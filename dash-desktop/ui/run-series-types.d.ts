@@ -1,3 +1,4 @@
+interface UiHistoryMembership {runId:string; seriesId:string; name:string}
 interface UiSeriesSummary {id:string; name:string; members:number}
 interface UiSeriesMark {key:string; name:string; score:number|null; scored:number; total:number; change?:number}
 interface UiSeriesEntry {

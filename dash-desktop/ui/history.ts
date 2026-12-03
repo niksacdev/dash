@@ -76,21 +76,81 @@ function historyTrend(s:UiPerformance) {
     '<p>Through the selected date, for the same dataset cases, prompt and scoring policy.</p>'+
     table(["Run",...s.candidates.map(c=>historyModel(c,s))],entries)+'</details>';
 }
+async function loadHistoryMemberships(runs:UiRunSummary[],seq:number) {
+  if(typeof api.historyMemberships!=="function")return {message:"Reopen the updated DASH app to group saved runs by series."};
+  const entries:UiHistoryMembership[]=[];
+  try {
+    for(let i=0;i<runs.length && seq===token;i+=100) {
+      entries.push(...await api.historyMemberships(runs.slice(i,i+100).map(run=>run.id)));
+    }
+    return {entries};
+  } catch(error) {
+    return {message:readFailure("Couldn’t load series membership",error,"Retry series grouping"),retry:true};
+  }
+}
+
+function historyRunBrowser(runs:UiRunSummary[],membership:Awaited<ReturnType<typeof loadHistoryMemberships>>,selected:string,fromGroup?:string) {
+  const byId=new Map(runs.map(run=>[run.id,run]));
+  const groups=new Map<string,{name:string;ids:Set<string>}>();
+  const linked=new Set<string>();
+  for(const row of membership.entries ?? []){
+    if(!byId.has(row.runId))continue;
+    const group=groups.get(row.seriesId) ?? {name:row.name,ids:new Set<string>()};
+    group.ids.add(row.runId);
+    linked.add(row.runId);
+    groups.set(row.seriesId,group);
+  }
+  const ranked=new Map(runs.map((r,index)=>[r.id,index]));
+  const ordered=[...groups].sort(([,a],[,b])=>a.name.localeCompare(b.name));
+  const activeGroup=fromGroup && groups.get(fromGroup)?.ids.has(selected) ? fromGroup : ordered.find(([,g])=>g.ids.has(selected))?.[0];
+  function section(title:string,items:UiRunSummary[],groupId?:string) {
+    if(!items.length)return "";
+    const header='<div class="run-group-heading"><h3>'+esc(title)+' <small>'+items.length+'</small></h3>'+
+      (groupId?link("View series","series/"+encodeURIComponent(groupId),"link"):"")+'</div>'+
+      (groupId?'<small class="series-correlation">Correlation ID <code>'+esc(groupId)+'</code></small>':"");
+    const rows=items.map(run=>{
+      const chosen=run.id===selected && groupId===activeGroup;
+      const path="history/"+encodeURIComponent(run.id)+(groupId?"/"+encodeURIComponent(groupId):"");
+      return '<li><a class="listrow history-choice" href="#'+esc(path)+'"'+(chosen?' aria-current="page"':"")+'><div><strong>'+esc(run.title)+'</strong><small>'+
+        esc(runKind(run))+' · '+esc(displayTime(run.created))+' · '+esc(run.id.slice(0,8))+'</small></div>'+tag(run.status,true)+'</a></li>';
+    }).join("");
+    return '<section data-run-group="'+esc(groupId ?? "")+'">'+header+'<ul>'+rows+'</ul></section>';
+  }
+  const named=ordered.map(([id,g])=>{
+    const items=[...g.ids].sort((a,b)=>(ranked.get(a) ?? 0)-(ranked.get(b) ?? 0)).flatMap(id=>byId.get(id) ?? []);
+    return section(g.name,items,id);
+  }).join("");
+  const notice=membership.retry ? membership.message : membership.message?'<p role="status">'+esc(membership.message)+'</p>':"";
+  return '<nav id="history-run" class="panel run-browser" aria-label="Saved runs"><h2>Saved runs</h2>'+notice+
+    '<div class="run-browser-list">'+named+section(membership.entries?"Independent runs":"Series unavailable",runs.filter(r=>!linked.has(r.id)))+'</div></nav>';
+}
+
+function revealHistorySelection(screen:HTMLElement,focus:boolean) {
+  const list=screen.querySelector<HTMLElement>(".run-browser-list"),selected=list?.querySelector<HTMLElement>('[aria-current="page"]');
+  if(!list || !selected)return;
+  if(focus)selected.focus({preventScroll:true});
+  const top=selected.getBoundingClientRect().top-list.getBoundingClientRect().top;
+  if(top<0 || top+selected.offsetHeight>list.clientHeight)list.scrollTop+=top;
+}
+
 let historyIndustry="All industries";
 const runIndustry=(r: UiRunSummary)=>r.industry || state.datasets.find(d=>d.id===r.datasetId)?.metadata?.industry || "Unclassified";
-async function historyPage(key:string|undefined, seq:number) {
+async function historyPage(key:string|undefined, seq:number, fromGroup?:string) {
   const linked=state.runs.find(r=>r.id===key);
   if(linked && historyIndustry!=="All industries" && runIndustry(linked)!==historyIndustry) historyIndustry="All industries";
   const selector='<label class="field"><span>Industry</span><select id="history-industry">'+industryOptions(historyIndustry,true)+'</select></label>';
   const runs=state.runs.filter(r=>historyIndustry==="All industries" || runIndustry(r)===historyIndustry);
-  if(!runs.length)return heading("Workbench","Run history")+selector+'<div class="panel">'+historyList(runs)+'</div>';
-  const selectedRun=runs.find(r=>r.id===key) || runs.find(r=>!r.fixture && r.mode==="dataset") || runs[0];
-  let saved:UiRunDetail;
-  try {saved=await api.detail(selectedRun.id);}
-  catch(error){return heading("Workbench","Run history")+selector+readFailure("Couldn’t open the selected run",error,"Retry run details")+bar("Saved runs")+'<div class="panel">'+historyList(runs)+'</div>';}
-  const [s,memberships]=await Promise.all([runPerformance(selectedRun.id,saved),
-    typeof api.listRunSeries==="function"?api.listRunSeries(selectedRun.id).catch(()=>null):Promise.resolve(null)]);
-  if (seq!==token) return "";
+  const title=heading("Workbench","Run history")+selector;
+  if(!runs.length)return title+'<p class="panel">No saved runs match this industry.</p>';
+  const selectedRun=runs.find(r=>r.id===key) ?? runs[0];
+  const [membership,detail]=await Promise.allSettled([loadHistoryMemberships(runs,seq),api.detail(selectedRun.id)]);
+  if(seq!==token)return "";
+  const groups=membership.status==="fulfilled"?membership.value:{message:"Series membership is unavailable."};
+  const browser=historyRunBrowser(runs,groups,selectedRun.id,fromGroup);
+  const layout=title+'<div class="history-master">'+browser;
+  if(detail.status==="rejected")return layout+readFailure("Couldn’t open the selected run",detail.reason,"Retry run details")+'</div>';
+  const saved=detail.value, s=await runPerformance(selectedRun.id,saved);
+  if(seq!==token)return "";
   current=saved;
   const report = saved.report;
   s.packKind=saved.manifest.pack?.kind;
@@ -99,23 +159,20 @@ async function historyPage(key:string|undefined, seq:number) {
   const records=saved.results.length;
   const unconfirmed=saved.results.filter(row=>row.dispatchState).length;
   const errors=saved.results.filter(row=>row.error && !row.dispatchState).length;
-  return heading("Workbench","Run history")+selector+
-    '<section class="panel"><label class="field"><span>Run to inspect</span><select id="history-run">'+runs.map(r=>
-      opt(r.id,r.title+" · "+runKind(r)+" · "+displayTime(r.created)+" · "+r.id.slice(0,6),s.id)).join("")+'</select></label>'+
+  return layout+'<section class="panel inspected-run"><small>Selected run</small><h2>'+esc(s.title)+'</h2><p>'+esc(displayTime(s.created))+'</p>'+
     '<div class="bar"><div class="row">'+tag(runKind(s))+(s.mode==="quick" && !selectedRun.industry ? "" : tag(runIndustry(selectedRun)))+tag(saved.status, true)+(ds?tag((ds.metadata?.family || ds.name)+" · "+s.version+" · "+s.split):"")+'</div>'+
     link("Open run details →","run/"+encodeURIComponent(s.id),"link")+
     (["running","queued"].includes(saved.status)?"":link("Add to run series","series/add/"+encodeURIComponent(s.id),"link"))+'</div>'+
     '<p>Run ID <code>'+esc(s.id)+'</code></p>'+
-    (memberships?.length?'<p>Run series · '+memberships.map(group=>link(esc(group.name)+' · '+esc(group.id.slice(0,8)),'series/'+encodeURIComponent(group.id),'link')).join(' · ')+'</p>':'')+
-    '<p>'+records+' of '+(s.perCandidate*s.candidates.length)+' cases recorded'+
+    '<p>'+records+' of '+(s.perCandidate*s.candidates.length)+' candidate results recorded · '+s.perCandidate+' cases × '+s.candidates.length+' candidates'+
       (unconfirmed?' · '+unconfirmed+' without a confirmed final response':'')+
       ' · '+errors+' runtime '+(errors===1?"error":"errors")+'</p>'+
-    (s.fixture?'<small>Saved answers exercise the grader. Timing and token usage apply to live model runs.</small>':'')+'</section>'+
+    (s.fixture?'<small>Saved answers exercise the grader. Timing and token usage apply to live model runs.</small>':'')+'</section></div>'+
     (live?"":scenarioResults(saved)+qualityLatencyPanel(saved))+
     (report && !s.fixture ? historyGraderTable(report,s.id) : "")+
     (s.fixture?"":bar("Performance"))+sharedPowerMeasurement(saved.manifest,live)+performanceCharts(s)+
     (live?"":responseComparison(saved))+
-    (isReportChallenge(saved)?reportRecovery(saved):"")+(await opikExperimentPanel(saved))+(saved.manifest.datasetScorer==="selected-graders"?"":historyTrend(s))+bar("Saved runs")+'<div class="panel">'+historyList(runs)+'</div>';
+    (isReportChallenge(saved)?reportRecovery(saved):"")+(await opikExperimentPanel(saved))+(saved.manifest.datasetScorer==="selected-graders"?"":historyTrend(s));
 }
 
 document.addEventListener("change", e=>{if(e.target instanceof HTMLSelectElement && e.target.id==="history-industry"){historyIndustry=e.target.value; if(trail()[1])location.hash="history";else render();}});

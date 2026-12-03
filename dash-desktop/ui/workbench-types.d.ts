@@ -187,6 +187,7 @@ interface DashBridge {
  assess(request:UiGradeRequest):Promise<UiAssessment>;diagnostics(id:string):Promise<UiDiagnostic>;
  opikExperimentStatus(id:string):Promise<UiOpikStatus>;syncOpikExperiment(id:string):Promise<UiOpikReceipt>;openOpikDashboard():Promise<void>;
  runSeriesCandidates(id:string):Promise<{id:string;model:string}[]>;
+ historyMemberships(ids:string[]):Promise<UiHistoryMembership[]>;
  listRunSeries(runId?:string):Promise<UiSeriesSummary[]>;openRunSeries(id:string,page?:number):Promise<UiRunSeries>;saveRunSeries(value:UiSeriesAction):Promise<string>;
  performance(id:string):Promise<UiPerformance>;start(request:UiStartRun):Promise<string>;stop(id:string):Promise<void>;
  import(pack:string):Promise<UiImportDraft|null>;commitImport(token:string,metadata:UiCommitImport):Promise<string>;export(id:string):Promise<boolean>;

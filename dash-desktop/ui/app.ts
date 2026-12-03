@@ -163,28 +163,6 @@ function tile(to:string, icon:string, title:string, desc:string) {
     "tile",
   );
 }
-function historyList(items:UiRunSummary[]) {
-  return items.length
-    ? items
-        .map(
-          (r) =>
-            '<a class="listrow" href="#run/' +
-            r.id +
-            '"><div><strong>' +
-            esc(r.title) +
-            "</strong><small>" +
-            displayTime(r.created) +
-            " · " +
-            runKind(r) +
-            " · " +
-            esc(r.id.slice(0, 8)) +
-            "</small></div>" +
-            tag(r.status, true) +
-            "</a>",
-        )
-        .join("")
-    : '<div class="empty">Your saved runs will appear here.</div>';
-}
 function overviewRuns(items:UiRunSummary[]) {
   if (!items.length) return '<div class="empty">Your saved runs will appear here.</div>';
   const labels = '<div class="overview-run overview-run-head" aria-hidden="true"><span>Run</span><span>Execution</span><span>Started</span><span>Status</span></div>';
@@ -884,6 +862,7 @@ async function render(discardEdits=false) {
   const rec = measure===undefined ? segment : undefined;
   const place=visibleHash;
   const screen=$("#screen"), replacing=renderedLocation!==place;
+  const selectedFromList=route==="history" && document.activeElement?.matches(".history-choice");
   if(replacing){
     current=null;
     screen.innerHTML='<p role="status">Loading workspace…</p>';
@@ -978,7 +957,7 @@ async function render(discardEdits=false) {
         html=await seriesPage(id,segment);
         break;
       case "history":
-        html = await historyPage(id,seq);
+        html = await historyPage(id,seq,segment);
         break;
       case "run":
         html = await runPage(id, rec, seq);
@@ -1004,6 +983,7 @@ async function render(discardEdits=false) {
       return;
     }
     paintWorkspace(screen,html,renderedLocation===place && !discardEdits);
+    if(route==="history" && replacing)revealHistorySelection(screen,Boolean(selectedFromList));
     renderedLocation=place;
     if(route==="compare" || route==="new")establishDraft(route==="new"?"dataset":"quick");
     if(route==="graders")applyCatalogFilter();
@@ -1048,7 +1028,6 @@ async function render(discardEdits=false) {
 document.addEventListener("change", (e) => {
   const t = e.target;
   if (!textInput(t)) return;
-  if (t.id === "history-run") { location.hash = "history/" + encodeURIComponent(t.value); return; }
   if (t.id === "developer-run") {
     location.hash = "developer/" + encodeURIComponent(t.value);
     return;
