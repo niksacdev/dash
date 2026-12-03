@@ -1,5 +1,9 @@
 # Choose and connect models
 
+Open **New run ▾** and choose **Quick compare** for a single prompt or **Dataset run** for a saved set of cases. Each choice starts a fresh setup. Use **Workbench → Drafts** to resume a saved one.
+
+During prompt review or evaluation setup, select **Business outcome** in the step row to see the objective, success measures and pass conditions. **Review prompt** takes you back to the prompt. Select the setup step to return to your model and grader choices. You can edit a prepared outcome or revise an approved one as a new prompt version.
+
 ## Save and resume an evaluation
 
 Use **Save draft** while entering the objective, reviewing a proposed prompt, or choosing candidates and graders. Leaving an edited Quick compare or Dataset run offers **Save and leave**, **Discard changes**, and **Stay here**. Opening the run’s grader catalogue keeps you in the same setup.

@@ -103,7 +103,11 @@
               <span><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M19.8 14.6a8.3 8.3 0 0 1-10.4-10.4 8.4 8.4 0 1 0 10.4 10.4Z"/></svg><b>Dark</b></span>
             </label>
           </fieldset>
-          <a href="#new" class="button yellow">＋ New run</a>
+          <button id="new-run-trigger" class="button yellow" type="button" popovertarget="new-run-choices">New run <span aria-hidden="true">▾</span></button>
+          <div id="new-run-choices" popover="auto" role="group" aria-label="Choose a new run">
+            <button type="button" data-new-run="quick"><svg class="icon" aria-hidden="true"><use href="#compare-i"/></svg><span><b>Quick compare</b><small>One prompt across models</small></span></button>
+            <button type="button" data-new-run="dataset"><svg class="icon" aria-hidden="true"><use href="#runs-i"/></svg><span><b>Dataset run</b><small>A versioned set of cases</small></span></button>
+          </div>
         </div>
       </header>
       <main id="screen" tabindex="-1"></main>

@@ -18,20 +18,48 @@ const roleEdits = new Map<string,{value:string;version:number}>();
 function capLabel(p:UiTokenCaps) {
   return [p.inputCap && p.inputCap + " input tokens", p.outputCap && p.outputCap + " output tokens"].filter(Boolean).join(" · ") || "Runtime token defaults";
 }
-function workflowSteps(index:number,mode:UiMode) {
-  return '<ol class="wf-steps" aria-label="Evaluation steps">' + ["Business outcome", "Review prompt", mode==="quick" ? "Set up evaluation" : "Start run"].map((s,i) =>
-    '<li' + (i === index ? ' aria-current="step"' : '') + '><span aria-hidden="true">' + (i < index ? "✓" : i+1) + '</span>' + s + '</li>').join("") + '</ol>';
+type RunStep = 0|1|2;
+function reachedStep(w:UiWorkflow):RunStep {
+  return w.approved ? 2 : w.draft ? 1 : 0;
+}
+function workflowSteps(w:UiWorkflow, displayed:RunStep, reached:RunStep) {
+  const labels=["Business outcome","Review prompt","Set up evaluation"];
+  return '<nav aria-label="Evaluation steps"><ol class="wf-steps">'+labels.map((label,index)=>{
+    const current=index===displayed;
+    const marker='<span aria-hidden="true">'+(index<reached && !current?"✓":index+1)+'</span>';
+    const content=index<=reached && !current && !w.busy
+      ? '<button type="button" data-wf-step="'+index+'">'+marker+label+'</button>' : marker+label;
+    return '<li'+(current?' aria-current="step"':'')+'>'+content+'</li>';
+  }).join("")+'</ol></nav>';
+}
+function previousStep(w:UiWorkflow,step:0|1) {
+  const prompt=w.approved ?? w.draft;
+  if(!prompt)return "";
+  const outcome=step===0;
+  const details=outcome
+    ? '<h3>Task objective</h3><p class="wf-objective">'+esc(prompt.objective)+'</p><h3>Success measures</h3>'+metricList(prompt.metrics)+
+      (prompt.requirements.length?'<h3>Pass conditions</h3>'+metricList(prompt.requirements):"")
+    : reviewedPromptContent(prompt)+metricList(prompt.metrics)+planningDetails(prompt);
+  const edit=w.approved
+    ? promptActions(w.approved,{reviseLabel:"Revise business outcome"})
+    : '<button type="button" data-wf-edit>Edit business outcome</button>';
+  const next=outcome?1:2;
+  return '<section class="wf-panel wf-past-step"><div class="wf-section-head"><h2>'+(outcome?"Business outcome":"Review prompt")+'</h2>'+
+    (w.approved?tag("Approved · v"+w.approved.version):tag("Prepared prompt"))+'</div>'+details+
+    '<div class="wf-actions">'+edit+'<button type="button" data-wf-step="'+next+'">'+
+    (next===1?"Review prompt":"Set up evaluation")+' →</button></div></section>';
 }
 function workflowPage(mode:UiMode) {
   const w = workflows[mode];
   if (mode === "dataset" && !w.draft && !w.approved && !w.busy && !w.parentId) w.datasetId = dataset()?.id || "";
   if (mode === "dataset" && !w.approved && !w.draft && !w.parentId && !w.variant)
     return savedDraftControls(mode)+datasetRunPage(w);
-  const step = w.approved ? 2 : w.draft ? 1 : 0;
-  return savedDraftControls(mode)+'<section class="wf-page"><div class="wf-title"><h1>' + modeName(mode) + '</h1>' + workflowSteps(step,mode) + '</div>' +
+  const reached=reachedStep(w);
+  const step=w.viewedStep!==undefined && w.viewedStep<reached ? w.viewedStep : reached;
+  return savedDraftControls(mode)+'<section class="wf-page"><div class="wf-title"><h1>' + modeName(mode) + '</h1>' + workflowSteps(w,step,reached) + '</div>' +
     (w.error ? '<div role="alert" class="wf-error">' + esc(w.error) + '</div>' : '') +
     (mode === "dataset" && !w.parentId && !w.busy ? '<button class="quiet" type="button" id="dataset-native">← Use dataset instructions</button>' : '') +
-    (w.approved ? workflowReady(w) : w.draft ? workflowReview(w) : workflowCompose(w)) + '</section>';
+    (step<reached && step!==2 ? previousStep(w,step) : w.approved ? workflowReady(w) : w.draft ? workflowReview(w) : workflowCompose(w)) + '</section>';
 }
 function outcomeExamples(w:UiWorkflow) {
   if (w.parentId) return "";
@@ -632,6 +660,19 @@ document.addEventListener("submit", async e=>{
 document.addEventListener("click", async e=>{
   if (!(e.target instanceof Element)) return;
 
+  const stepButton=e.target.closest<HTMLButtonElement>("button[data-wf-step]");
+  if(stepButton){
+    const mode=workflowMode();
+    const step=Number(stepButton.dataset.wfStep);
+    if(!mode || (step!==0 && step!==1 && step!==2))return;
+    const w=workflows[mode],reached=reachedStep(w);
+    if(w.busy || step>reached || !await allowPageReplacement("Leave this step") || !stepButton.isConnected)return;
+    w.viewedStep=step<reached && step!==2 ? step : undefined;
+    await render(true);
+    const current=document.querySelector<HTMLElement>(".wf-steps [aria-current]");
+    if(current){current.tabIndex=-1;current.focus({preventScroll:true});}
+    return;
+  }
   const reloadRole=e.target.closest("button[data-wf-restore]")?.closest("form");
   if (reloadRole && !reloadRole.dataset.saving) {
     roleEdits.delete(reloadRole.dataset.domain+"/"+reloadRole.dataset.role); await render(); return;
@@ -697,7 +738,7 @@ document.addEventListener("click", async e=>{
   if (!await allowPageReplacement("Discard and continue",editedReview?"unsaved changes to the reviewed prompt":
     button.hasAttribute("data-wf-reset")?unapprovedWorkflowLoss(w):"") || !button.isConnected)return;
   if (button.hasAttribute("data-wf-reset") && workflows[mode]===w) {workflows[mode]=plannerState(mode);detachWorkbenchDraft(mode);if (mode==="quick")leaveQuickSetup();}
-  else if (button.hasAttribute("data-wf-edit")) {w.draft=null;w.error="";}
+  else if (button.hasAttribute("data-wf-edit")) {w.viewedStep=undefined;w.draft=null;w.error="";}
   if(activeGraderPlanning()?.planner===w)repaintGradeDesigner(workspaceGradeScope,true);
   else await render(true);
   dashElement("#wf-objective",HTMLTextAreaElement)?.focus();

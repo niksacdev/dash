@@ -6,11 +6,21 @@ body:has(.wf-page) #screen {margin:0;max-width:none;padding:clamp(16px,2.2vw,32p
 .wf-title {margin-bottom:18px}
 .wf-title h1,.wf-page h2,.wf-page h3,.wf-run-plan h2 {margin:0;line-height:1.15}
 .wf-title h1 {font-size:clamp(26px,3vw,40px);letter-spacing:-.055em}
+.wf-title nav {margin:0;display:block}
 .wf-steps {display:flex;align-items:center;gap:clamp(7px,1.4vw,20px);padding:0;margin:0;list-style:none;font-size:12px;color:var(--muted)}
 .wf-steps li {display:flex;align-items:center;gap:6px}
 .wf-steps li span {display:grid;place-items:center;min-width:21px;height:21px;border:1px solid var(--control-border);border-radius:50%;font:11px var(--mono)}
 .wf-steps li[aria-current] {color:var(--ink);font-weight:650}
 .wf-steps li[aria-current] span {color:var(--on-accent);background:var(--accent);border-color:var(--accent)}
+.wf-steps button {
+  --button-fill:transparent; --button-hover:var(--selected); --button-active:var(--selected);
+  --button-ink:var(--accent-strong); color:var(--accent-strong);
+  padding:4px 6px; min-height:36px; border:0; font:inherit;
+  text-decoration:underline; text-underline-offset:3px; text-decoration-color:var(--control-border);
+}
+.wf-past-step > h3 {margin-top:1.2em}
+.wf-past-step .wf-actions {margin-top:1.2em}
+@media(pointer:coarse){.wf-steps button{min-height:44px}}
 .wf-panel {background:var(--panel);border:1px solid var(--border);border-radius:8px;margin-bottom:14px;padding:clamp(15px,2vw,26px);min-width:0}
 .wf-page .wf-panel h2,.wf-run-plan h2 {font-size:clamp(19px,2vw,27px);letter-spacing:-.035em;overflow-wrap:anywhere}
 .wf-panel h3 {font-size:16px;line-height:1.4}

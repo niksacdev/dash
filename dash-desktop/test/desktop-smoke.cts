@@ -339,6 +339,15 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
       })()`);
       assert.deepEqual(bounds,{overflow:0,left:0,top:0,controlsFit:true,countFits:true},"Overview controls at "+width+" px");
     }
+    await js("document.querySelector('#new-run-trigger').focus()");
+    await key("Enter",13);
+    await wait("document.querySelector('#new-run-choices').matches(':popover-open')");
+    const menuBounds=rectShape.parse(await js("document.querySelector('#new-run-choices').getBoundingClientRect().toJSON()"));
+    assert.ok(menuBounds.left>=0 && menuBounds.right<=390,"Both run types fit at phone width");
+    await key("Tab",9);await wait("document.activeElement.dataset.newRun==='quick'");
+    await key("Tab",9);await wait("document.activeElement.dataset.newRun==='dataset'");
+    await key("Escape",27);await wait("!document.querySelector('#new-run-choices').matches(':popover-open')");
+    assert.equal(await js("document.activeElement.id"),"new-run-trigger");
     await js("document.activeElement.blur()");
     const tap = async (position:z.infer<typeof pointShape>) => {
       await send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[position]});
