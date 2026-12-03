@@ -78,8 +78,8 @@ function navigationLoss(owner?:Element) {
 }
 let discardDecision:HTMLDialogElement|null=null;
 let navigationDecisionResult:Promise<boolean>|null=null;
-function confirmNavigationLoss(loss:string,action:string):Promise<boolean> {
-  if (!loss) return Promise.resolve(true);
+function confirmNavigationLoss(loss:string,action:string,draftMode?:UiMode|null):Promise<boolean> {
+  if (!loss && !draftMode) return Promise.resolve(true);
   if (discardDecision) return Promise.resolve(false);
   const dialog=document.createElement("dialog");
   discardDecision=dialog;
@@ -87,6 +87,11 @@ function confirmNavigationLoss(loss:string,action:string):Promise<boolean> {
   dialog.setAttribute("aria-labelledby","nav-dialog-title");
   dialog.setAttribute("aria-describedby","nav-dialog-description");
   dialog.innerHTML='<form method="dialog"><h2 id="nav-dialog-title">Discard unsaved changes?</h2><p id="nav-dialog-description">Continuing will discard '+esc(loss)+'.</p><div><button value="stay" autofocus>Stay here</button><button value="leave">'+esc(action)+'</button></div></form>';
+  if(draftMode){
+    dialog.innerHTML='<form method="dialog"><h2 id="nav-dialog-title">Save this evaluation draft?</h2><p id="nav-dialog-description">Resume it later in Workbench → Drafts. Save includes confirmed grader choices. Re-enter private case answer keys, custom grader rubric text and connection keys on resume.</p>'+
+      (loss?'<p>'+esc(loss)+' will be discarded if you leave.</p>':"")+
+      '<p role="alert"></p><div><button value="stay" autofocus>Stay here</button><button value="leave">Discard changes</button><button value="save">Save and leave</button></div></form>';
+  }
   const focus=document.querySelector("[data-nav-recent]") || document.activeElement;
   document.body.append(dialog);
   navigationDecisionResult=new Promise<boolean>(resolve=>{
@@ -96,11 +101,29 @@ function confirmNavigationLoss(loss:string,action:string):Promise<boolean> {
       if (!leave && focus instanceof HTMLElement && focus.isConnected)focus.focus({preventScroll:true});
       resolve(leave);
     }
-    dialog.addEventListener("submit",event=>{
+    let pending=false;
+    dialog.addEventListener("submit",async event=>{
       event.preventDefault();
-      finish(event.submitter instanceof HTMLButtonElement && event.submitter.value==="leave");
+      if(pending)return;
+      const choice=event.submitter instanceof HTMLButtonElement?event.submitter.value:"stay";
+      if(!draftMode || choice==="stay"){finish(choice==="leave");return;}
+      pending=true;
+      try{
+        if(mountedDrafts.get(draftMode)?.saving)throw Error("Wait for the current save to finish, then choose Save or Discard.");
+        if(workflows[draftMode].busy)throw Error("Wait for the current setup operation to finish, then choose Save or Discard.");
+        if(choice==="save"){
+          if(!await saveNamedDraft(draftMode) || mountedIsDirty(draftMode))throw Error("The setup changed while saving. Review it or save again to include the latest edits.");
+          const saved=mountedDrafts.get(draftMode);
+          if(saved)installDraft(saved.initial,saved.prepared);
+        }else{
+          const m=mountedDrafts.get(draftMode);
+          if(m){installDraft(m.initial,m.prepared);m.edited=false;m.privateEdited=false;}
+        }
+        finish(true);
+      }catch(error){const status=dialog.querySelector('[role="alert"]');if(status)status.textContent=errorText(error);}
+      finally{pending=false;}
     });
-    dialog.addEventListener("cancel",event=>{event.preventDefault();finish(false);});
+    dialog.addEventListener("cancel",event=>{event.preventDefault();if(!pending)finish(false);});
     dialog.showModal();
   });
   return navigationDecisionResult;
@@ -133,11 +156,11 @@ document.addEventListener("click",async event=>{
   if (event.button!==0 || event.defaultPrevented || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey || !(event.target instanceof Element)) return;
   const anchor=event.target.closest<HTMLAnchorElement>('a[href^="#"]');
   if (!anchor || anchor.hash===visibleHash || anchor.target || anchor.hasAttribute("download"))return;
-  const loss=navigationLoss();
-  if(!loss)return;
+  const loss=navigationLoss(),draft=departureMode(anchor.hash);
+  if(!loss && !draft)return;
   event.preventDefault();event.stopImmediatePropagation();
   const stillHere=currentVisit(),target=anchor.hash,focus=anchor.dataset.quickFocus;
-  if (await confirmNavigationLoss(loss,navDiscardLabel(target)) && stillHere()){
+  if (await confirmNavigationLoss(loss,navDiscardLabel(target),draft) && stillHere()){
     if(focus==="design" || focus==="grading")quickReturnFocus=focus;
     navigateAfterDecision(target.slice(1));
   }
@@ -151,7 +174,8 @@ window.addEventListener("hashchange",async (event:HashChangeEvent)=>{
   const allow=allowedHash===next;
   allowedHash=null;
   const loss=!allow && navigationLoss();
-  if(loss && !await confirmNavigationLoss(loss,navDiscardLabel(next))) {
+  const draft=!allow && departureMode(next);
+  if((loss || draft) && !await confirmNavigationLoss(loss || "",navDiscardLabel(next),draft || null)) {
     if(location.hash!==next)return;
     if(visibleStep!==undefined && nextStep!==undefined && visibleStep!==nextStep) {
       rollingBack=true;history.go(visibleStep-nextStep);

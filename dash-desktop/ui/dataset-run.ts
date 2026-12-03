@@ -226,7 +226,7 @@ document.addEventListener("submit",async e=>{
     if(!consent)return;
     const run=await api.start({...config,...consent,...launchWeights("dataset")});
     if(workflows.dataset===workflow)resetDatasetSetupReceipt();
-    workflow.error=""; if(stillHere() && workflows.dataset===workflow){baseline="";location.hash="run/"+run;}
+    workflow.error=""; detachWorkbenchDraft("dataset");if(stillHere() && workflows.dataset===workflow){baseline="";navigateAfterDecision("run/"+run);}
   } catch (err) {
     const msg=errorText(err);
     if (f.id==="dataset-run-form") {workflow.busy="";workflow.error=msg;if(stillHere() && workflows.dataset===workflow)await render();}

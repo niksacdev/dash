@@ -86,6 +86,7 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 
 | 2026-12-03 | [0048 · Case answer keys and model hosting](0048-case-answer-keys-and-model-hosting-guide.md) | Proposed | Show which graders need each case fact and relocate hosting guidance. | [Review](../reviews/case-answer-keys.md) |
 | 2026-12-03 | [0048 · Case answer keys and model hosting](0048-case-answer-keys-and-model-hosting-guide.md) | Accepted | Nik requested editable references without hand-authored JSON and the hosting legend in the carousel. | [Answer keys](../reader/src/graders.md#supply-a-case-answer-key) |
+| 2026-12-03 | [0049 · Save a local evaluation draft](0049-workbench-drafts.md) | Proposed | Preserve independent setups and generated prompts on explicit Save. Guard departures from the two shared run workflows. | [Scenario and review](../reviews/workbench-drafts.md) |
 
 ## Maintaining the history
 

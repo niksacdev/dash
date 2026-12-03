@@ -1,5 +1,7 @@
 # Run a dataset
 
+Use **Save draft** to retain the snapshot, model roster, graders, token budgets and weights. Resume it from Workbench → Drafts. [Save and resume an evaluation](models.md#save-and-resume-an-evaluation)
+
 Use **Weighted scenario rubric** in the shared grader controls to allocate points and set mandatory thresholds across the snapshot. [Choose and weight criteria](graders.md#weight-a-scenario-rubric)
 
 Choose this workflow when you want to ask the same questions again after changing a model, prompt or grader. One run can use one or two candidates.

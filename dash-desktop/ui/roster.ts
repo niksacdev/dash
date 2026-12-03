@@ -53,7 +53,7 @@ function laneBudgetText(budget:UiLaneBudget,model:UiModel) {
   if (budget.status==="blocked")
     return '<strong>Token check blocked</strong>'+esc(budget.message || "This prompt cannot run within the current limits.")+
       (isNumber(budget.inputTokens)?'<small>'+esc(input)+'</small>':'')+
-      '<a class="link" data-qc-revise href="#prompts">Revise approved prompt →</a>';
+      '<button type="button" class="link" data-qc-revise>Revise approved prompt →</button>';
   const prefix=budget.status==="verified"?"Verified · ":"";
   return esc(prefix+[input,output,context].filter(Boolean).join(" · "));
 }

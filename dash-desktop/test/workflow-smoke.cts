@@ -18,12 +18,15 @@ import {domainStarters} from "../lib/domain-starters.cjs";
 import {inspectionRuleId,inspectionRangeId} from "../lib/inspection-decision.cjs";
 import {verifyLiveRace} from "./live-race-fixture.cjs";
 
-const profile = mkdtempSync(path.join(os.tmpdir(), "dash-workflow-smoke-"));
+const restartPhase=process.argv.includes("--workbench-restart-write")?"write":process.argv.includes("--workbench-restart-read")?"read":null;
+const profile = restartPhase?z.string().min(1).parse(process.env.DASH_DRAFT_SMOKE_PROFILE):mkdtempSync(path.join(os.tmpdir(), "dash-workflow-smoke-"));
 app.setPath("userData", profile);
 let pausedSave:{channel:string;gate:Promise<void>;received:number}|null=null;
+let failWorkbenchSave=false;
 const register=ipcMain.handle.bind(ipcMain);
 mock.method(ipcMain,"handle",(channel:string,handler:Parameters<typeof ipcMain.handle>[1])=>{
   register(channel,async(event,...args)=>{
+    if(channel==="dash:saveWorkbenchDraft" && failWorkbenchSave)throw Error("Synthetic draft save unavailable");
     if (pausedSave?.channel===channel) {pausedSave.received++;await pausedSave.gate;}
     return handler(event,...args);
   });
@@ -371,7 +374,108 @@ async function smoke() {
     await wait(() => exists(selector), "Missing input " + selector);
     await js("(() => { const field = document.querySelector(" + q(selector) + "); field.value = " + q(text) + "; field.dispatchEvent(new Event('input',{bubbles:true})); field.dispatchEvent(new Event('change',{bubbles:true})); return true; })()");
   }
-  const route = (name:string) => js("location.hash=" + q(name));
+  const route = async(name:string)=>{
+    await js("location.hash=" + q(name));
+    // General workflow tests preserve a setup when deliberately switching tasks. Explicit navigation tests drive each choice below.
+    await js("new Promise(resolve=>setTimeout(resolve,0)).then(()=>{document.querySelector('.navigation-decision button[value=save]')?.click()})");
+  };
+  async function checkWorkbenchDrafts(){
+    await route("compare");await fill("#wf-objective","Grade the receiving inspection handoff.");
+    await click('#work a[href="#drafts"]');
+    await click('dialog button[value=stay]');assert.equal(await text("document.querySelector('#wf-objective').value"),"Grade the receiving inspection handoff.");
+    await click('#work a[href="#drafts"]');
+    failWorkbenchSave=true;
+    await click('dialog button[value=save]');await wait(()=>js("document.querySelector('dialog [role=alert]')?.textContent.includes('Synthetic draft save')"),"A failed save keeps the original form");
+    assert.equal(await text("location.hash"),"#compare");assert.equal(await text("document.querySelector('#wf-objective').value"),"Grade the receiving inspection handoff.");
+    failWorkbenchSave=false;await click('dialog button[value=save]');
+    await wait(()=>exists("[data-open-run-draft]"),"Saved Quick setup appears in Workbench Drafts");
+    const key=await text("document.querySelector('[data-open-run-draft]').dataset.openRunDraft");
+    await click("[data-open-run-draft]");await wait(()=>exists("#wf-objective"),"Quick draft reopened");
+    await click("#wf-objective");
+    await click('#work a[href="#drafts"]');await wait(()=>exists("[data-open-run-draft]"),"An unchanged reopened Quick setup leaves without a warning");
+    await click('[data-open-run-draft="'+key+'"]');await wait(()=>exists("#wf-objective"),"Reopen before pending save");
+    let release=()=>{};
+    const paused={channel:"dash:saveWorkbenchDraft",received:0,gate:new Promise<void>(resolve=>{release=resolve;})};pausedSave=paused;
+    try{
+      await click("[data-save-run-draft]");await wait(()=>paused.received===1,"Explicit save pending");
+      await fill("#wf-objective","Discard these changes.");release();
+      await wait(()=>js("!document.querySelector('[data-save-run-draft]').disabled"),"Save reply after a later edit");
+      assert.equal(await text("document.querySelector('#wf-objective').value"),"Discard these changes.");
+    }finally{pausedSave=null;release();}
+    await js("history.back()");await click('dialog button[value=stay]');await wait(()=>js("location.hash==='#compare'"),"Browser Back preserves the current draft on Stay");
+    await js("history.back()");await click('dialog button[value=leave]');await click('[data-open-run-draft="'+key+'"]');
+    await wait(()=>exists("#wf-objective"),"Discard returns the previously saved Quick objective");
+    assert.equal(await text("document.querySelector('#wf-objective').value"),"Grade the receiving inspection handoff.");
+    await route("new");await wait(()=>exists("#dataset-run-form"),"Native dataset setup");
+    await fill('#dataset-run-form [name=outputCap]',"245");
+    await click("[data-weight-toggle]");await wait(()=>exists("[data-points]"),"Weight the native dataset scenario");
+    await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
+    await wait(()=>js("document.querySelectorAll('[data-open-run-draft]').length===2"),"Distinct dataset draft");
+    const datasetKey=await text("Array.from(document.querySelectorAll('[data-open-run-draft]')).find(b=>b.dataset.openRunDraft!=="+q(key)+").dataset.openRunDraft");
+    await js(`(()=>{
+      for(const key of Object.keys(localStorage))if(key.startsWith("dash.weights.1."))localStorage.removeItem(key);
+      const original=Storage.prototype.setItem;
+      Storage.prototype.setItem=function(key,value){if(key.startsWith("dash.weights.1."))throw Error("Synthetic storage full");return original.call(this,key,value);};
+    })()`);
+    await click('[data-open-run-draft="'+datasetKey+'"]');
+    await wait(()=>exists("#dataset-run-form [data-points]"),"Saved weights restored despite unavailable browser storage");
+    assert.equal(await js("launchWeights('dataset').scorecard.some(r=>r.key==='@scenario' && r.weight===100)"),true);
+    await click("[data-gate]");await click('#work a[href="#drafts"]');await click('dialog button[value=leave]');
+    await click('[data-open-run-draft="'+datasetKey+'"]');await wait(()=>exists("#dataset-run-form [data-gate]"),"Discarding a mandatory-only edit restores the saved gate");
+    assert.equal(await js("document.querySelector('[data-gate]').checked"),false);
+    await click('#dataset-run-form [name=outputCap]');
+    await click('#work a[href="#drafts"]');await wait(()=>exists("[data-open-run-draft]"),"An unchanged reopened Dataset setup leaves without a warning");
+    await click('[data-open-run-draft="'+datasetKey+'"]');await wait(()=>exists("#dataset-run-form"),"Pinned snapshot reopened");
+    const reload=once(win.webContents,"did-finish-load");win.webContents.reload();await reload;
+    await wait(()=>js("document.querySelector('#dataset-run-form [name=outputCap]')?.value==='245'"),"Reload restores saved dataset budget");
+    const snapshot=await text("dataset().id");await openDatasetGraderCatalogue(snapshot);
+    assert.equal(await exists("dialog[open]"),false);await click(".qc-return a");
+    await wait(()=>exists("#dataset-run-form"),"Return to same saved dataset setup");
+    assert.equal(await text("dataset().id"),snapshot);
+    const imported=path.join(profile,"draft-references.jsonl");
+    writeFileSync(imported,JSON.stringify({case_id:"review",dataset_version:"1",split:"development",prompt:"Who reviews this handoff?",reference:"Receiving lead."})+"\n");
+    const file=mock.method(dialog,"showOpenDialog",async()=>({canceled:false,filePaths:[imported]}));
+    let referenceId:string;
+    try{referenceId=await text("window.dash.import('reference').then(d=>window.dash.commitImport(d.token,"+q({industry:"Manufacturing",family:"Draft judges",category:"Receiving",tags:[],source:"Synthetic",changeNote:"",parentId:null})+"))");}
+    finally{file.mock.restore();}
+    await route("home");await wait(()=>exists(".hero"),"New snapshot registered");await route("new");await fill("#pack","reference");await fill("#ds",referenceId);
+    await wait(()=>exists("[name=caseJudgeId]"),"Default G-Eval judge available");
+    const defaultJudge=await text("datasetCaseJudge(workflows.dataset)");assert.ok(defaultJudge);
+    await click("[data-save-run-draft]");await wait(()=>js("!document.querySelector('[data-save-run-draft]').disabled"),"Case judge saved");
+    const judgeDraft=z.string().parse(db.prepare("SELECT id FROM workbench_drafts WHERE json_extract(body,'$.datasetId')=?").get(referenceId)?.id);
+    await route("drafts");await wait(()=>exists('[data-open-run-draft="'+judgeDraft+'"]'),"Saved reference case setup");
+    await click('[data-open-run-draft="'+judgeDraft+'"]');await wait(()=>exists("[name=caseJudgeId]"),"Reference setup reopened");
+    const pinnedAfterRosterChange=await js(`(()=>{
+      const before=state.servers;
+      try{
+        state.servers=before.map(s=>({...s,models:s.models.filter(m=>m.id!==`+q(defaultJudge)+`)}));
+        return [datasetCaseJudge(workflows.dataset),referenceScoringIssue()];
+      }finally{state.servers=before;}
+    })()`);
+    assert.equal(await text("workflows.dataset.caseJudgeId"),defaultJudge);
+    assert.deepEqual(pinnedAfterRosterChange,[defaultJudge,"Choose an independent local judge, or use an applicable saved grader."]);
+    await route("drafts");await wait(()=>exists('[data-open-run-draft="'+key+'"]'),"Workbench saved drafts retained");
+    await click('[data-open-run-draft="'+key+'"]');await wait(()=>exists("#wf-objective"),"Quick setup resumed from Drafts");
+    assert.equal(await text("document.querySelector('#wf-objective').value"),"Grade the receiving inspection handoff.");
+    await click("#wf-structured");await click("#wf-design");
+    await fill("#wf-json-schema",JSON.stringify({type:"object",properties:{disposition:{type:"string"}},required:["disposition"],additionalProperties:false}));
+    await click("#wf-approve");await wait(()=>exists("#quick-models"),"Approved structured inspection fixture");
+    await click("[data-run-choose-graders]");await click(catalogVersion(inspectionRuleId)+" [data-quick-attach]");
+    await click(catalogVersion(inspectionRuleId)+" [data-quick-confirm]");
+    await wait(()=>exists("#qc-inspection-key"),"Confirmed inspection grader opens its guided key");
+    const privateSample="synthetic-private-sample-74";
+    await fill("[data-case-key=quick] [data-key-part=disposition]","review");
+    await fill("[data-case-key=quick] [data-key-part=sample]",privateSample);
+    assert.ok((await text("document.querySelector('#qc-inspection-key').value")).includes(privateSample));
+    await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
+    await wait(()=>exists('[data-open-run-draft="'+key+'"]'),"Saved quick setup with confirmed inspection grader");
+    const stored=db.prepare("SELECT body,prepared FROM workbench_drafts WHERE id=?").get(key);
+    assert.ok(!JSON.stringify(stored).includes(privateSample));
+    await click('[data-open-run-draft="'+key+'"]');await wait(()=>exists("#qc-inspection-key"),"Pinned inspection grader reopened");
+    assert.equal(await text("document.querySelector('#qc-inspection-key').value"),"");
+    assert.ok(await js("document.querySelector('[data-draft-key]').checkVisibility()"));
+    assert.ok(await js("document.querySelector('#setup .go-button').disabled"));
+  }
   const records = () => db.prepare("SELECT spec FROM outcome_prompts ORDER BY rowid").all().map(row => decodeApprovedPrompt(JSON.parse(z.string().parse(row.spec))));
   async function completedRun(count:number) {
     await wait(() => db.prepare("SELECT count(*) n FROM runs WHERE status='completed'").get()?.n === count, "Expected " + count + " completed runs");
@@ -542,11 +646,43 @@ async function smoke() {
     if(remove)await click('[data-remove="'+remove+'"]');
     await click('[data-model="ollama/qa-short-context"]');
     await wait(()=>exists("[data-qc-revise]"),"Blocked lane offers prompt revision");
-    await click("[data-qc-revise]");
+    await click("[data-qc-revise]");await click('dialog button[value=save]');
     await wait(()=>exists("#wf-objective"),"Blocked lane opens a revision of its approved task");
     assert.equal(await text("document.querySelector('#wf-objective').value"),approved.objective);
   }
   await wait(() => exists(".hero"), "Overview");
+  if(restartPhase){
+    try{
+      const reviewed="Write the receiving decision and cite the measurement for lot R.";
+      if(restartPhase==="write"){
+        await route("compare");await fill("#wf-objective","Review the receiving decision for lot R.");await click("#wf-design");
+        await fill("#wf-prompt",reviewed);await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
+        await wait(()=>exists("[data-open-run-draft]"),"Prepared Quick prompt saved");
+        await route("new");await fill('#dataset-run-form [name=outputCap]',"345");
+        await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
+        await wait(()=>js("document.querySelectorAll('[data-open-run-draft]').length===2"),"Second run setup saved before process exit");
+      }else{
+        const before=calls.length;
+        await route("drafts");await wait(()=>js("document.querySelectorAll('[data-open-run-draft]').length===2"),"Two drafts reopened after application restart");
+        for(const mode of ["dataset","quick"]){
+          const id=z.string().parse(db.prepare("SELECT id FROM workbench_drafts WHERE mode=?").get(mode)?.id);
+          await click('[data-open-run-draft="'+id+'"]');
+          if(mode==="dataset"){
+            await wait(()=>exists("#dataset-run-form"),"Dataset restored in new process");
+            assert.equal(await text("document.querySelector('#dataset-run-form [name=outputCap]').value"),"345");
+            await route("drafts");await wait(()=>exists("[data-open-run-draft]"),"Reopen saved Quick setup");
+          }else{
+            await wait(()=>exists("#wf-prompt"),"Prompt review restored in new process");
+            assert.equal(await text("document.querySelector('#wf-prompt').value"),reviewed);
+            await click("#wf-approve");await wait(()=>exists("#quick-models"),"Approve restored prompt without another design call");
+            assert.equal(calls.length,before,"Resuming and approving does not regenerate the task");
+          }
+        }
+      }
+    }finally{db.close();}
+    return;
+  }
+  if(process.argv.includes("--workbench-drafts")){try{await checkWorkbenchDrafts();}finally{db.close();}return;}
   if(process.argv.includes("--requested-items")){
     try {await verifyRequestedItems();}finally{db.close();}
     return;
@@ -2529,10 +2665,12 @@ async function smoke() {
 }
 
 app.whenReady().then(smoke).then(() => {
-  if(process.argv.includes("--requested-items"))console.log("Requested items smoke passed using local simulated native decisions, Quick compare and Dataset run.");
+  if(restartPhase)console.log("Workbench Drafts process restart phase passed:",restartPhase);
+  else if(process.argv.includes("--workbench-drafts"))console.log("Workbench Drafts smoke passed for Quick and Dataset, including Stay, Discard, Save, reload and catalogue return.");
+  else if(process.argv.includes("--requested-items"))console.log("Requested items smoke passed using local simulated native decisions, Quick compare and Dataset run.");
   else if(process.argv.includes("--structured-quick"))console.log("Structured Quick smoke passed: opt-in, input and schema approval, token preflight, matching dispatch and distinct per-model format results.");
   else console.log("Workflow smoke passed: mobile planning, mapped Quick graders, mixed verdict and case rationale, blocked preflight, direct dataset runs, approved variants, revisions, decision-grader consent, catalog forks, pinned prior revisions across two runs, native metric defaults, version-specific run links and structured Quick conformance.");
-  rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  if(!restartPhase)rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   app.exit(0);
 }).catch(err => {
   console.error(err, "\nIsolated test profile:", profile);

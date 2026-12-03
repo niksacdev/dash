@@ -114,6 +114,20 @@ export class OutcomeWorkflow {
     this.roleStore=new RoleStore(db,registry);
     db.exec("CREATE TABLE IF NOT EXISTS outcome_prompts(id TEXT PRIMARY KEY, family TEXT NOT NULL, version INTEGER NOT NULL, draft TEXT UNIQUE NOT NULL, approval_hash TEXT NOT NULL, spec TEXT NOT NULL, UNIQUE(family, version))");
   }
+  preparedForSave(id:string):PromptDraft {
+    const draft=this.drafts.get(id);
+    if(!draft)throw Error("The generated prompt is no longer available to save. Return to the objective and prepare it again.");
+    return draft;
+  }
+  restorePrepared(value:unknown,id:string,mode:string,datasetId:string):PromptDraft {
+    if(!isRecord(value) || value.draftId!==id || value.mode!==mode || (value.datasetId ?? "")!==datasetId ||
+      !(value.parentId===null || typeof value.parentId==="string"))throw Error("The saved prompt and evaluation setup disagree.");
+    const {id:unusedId,familyId:unusedFamily,version:unusedVersion,...core}=decodeApprovedPrompt({...value,id,familyId:id,version:1});
+    const draft:PromptDraft={...core,draftId:id,parentId:value.parentId};
+    this.drafts.set(id,draft);
+    if(this.drafts.size>64)this.drafts.delete(this.drafts.keys().next().value ?? "");
+    return draft;
+  }
   roles() {return this.roleStore.roles();}
   saveRole(input:unknown) {return this.roleStore.save(input);}
   get(id:unknown):ApprovedPrompt {
