@@ -123,6 +123,11 @@
       "path": "prompts/quick-prompt-assignment.md"
     },
     {
+      "id": "quick-draft-editor",
+      "version": 1,
+      "path": "prompts/quick-draft-editor.md"
+    },
+    {
       "id": "quick-prompt-optimizer",
       "version": 1,
       "path": "prompts/quick-prompt-optimizer.md"
@@ -167,8 +172,8 @@
     },
     {
       "id": "workflow-metric-auditor",
-      "version": 4,
-      "path": "prompts/workflow-metric-auditor-v3.md",
+      "version": 5,
+      "path": "prompts/workflow-metric-auditor-v5.md",
       "guidance": "prompts/grading-evidence-v2.md"
     }
   ]

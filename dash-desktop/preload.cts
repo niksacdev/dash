@@ -77,6 +77,8 @@ const bridge:DashBridge = {
   detail: (id) => invoke("detail", id),
   runLaneProgress:(id,revision,cursors)=>invoke("runLaneProgress",id,revision,cursors),
   runProgress: (id,revision,offset,usageRevision) => usageRevision===undefined ? invoke("runProgress",id,revision,offset) : invoke("runProgress",id,revision,offset,usageRevision),
+  generatePrompt: request=>invoke("generatePrompt",request),
+  optimizeDraft: request=>invoke("optimizeDraft",request),
   designPrompt: (request) => invoke("designPrompt", request),
   suggestMetrics: (request) => invoke("suggestMetrics", request),
   previewStructuredPrompt: request => invoke("previewStructuredPrompt",request),

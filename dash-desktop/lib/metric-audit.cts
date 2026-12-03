@@ -3,6 +3,8 @@ import type {ScenarioContract, EvidenceCoverage} from "./outcome-contracts.cjs";
 export const auditRow = z.object({
   metric:z.string().trim().min(1).max(2000), criterion:z.string().trim().min(1).max(2000),
   status:z.enum(["proposed","needs-evidence","external"]),
+  candidateFieldToCheck:z.string().trim().max(240).optional(),
+  denominator:z.string().trim().max(240).optional(),
   evidenceBasis:z.enum(["task-answer","reference","undetermined"]).optional(),
   evidence:z.string().trim().min(1).max(700), method:z.string().trim().min(1).max(700), reason:z.string().trim().min(1).max(700),
 });
@@ -11,9 +13,9 @@ export const persistedAudit = z.array(auditRow).max(16);
 export const rationaleSchema = z.object({kind:z.enum(["rewritten","retained","edited"]).optional(),original:z.string().max(12000),addition:z.string().max(24000),reason:z.string().min(1).max(800)});
 export type PromptRationale = z.infer<typeof rationaleSchema>;
 export const metricsAuditSchema = {type:"object",properties:{audit:{type:"array",minItems:1,maxItems:8,items:{
-  type:"object",additionalProperties:false,required:["metric","criterion","status","evidence","evidenceBasis","method","reason"],properties:{
+  type:"object",additionalProperties:false,required:["metric","criterion","status","evidence","evidenceBasis","method","reason","denominator","candidateFieldToCheck"],properties:{
     metric:{type:"string",maxLength:180},criterion:{type:"string",maxLength:300},status:{type:"string",enum:["proposed","needs-evidence","external"]},
-    evidenceBasis:{type:"string",enum:["task-answer","reference","undetermined"]},evidence:{type:"string",maxLength:240},method:{type:"string",maxLength:240},reason:{type:"string",maxLength:240},
+    candidateFieldToCheck:{type:"string",maxLength:240,description:"Name of one field to extract from a FUTURE model output, e.g. reported invoice quantity. Empty for an external business outcome."},denominator:{type:"string",maxLength:240},evidenceBasis:{type:"string",enum:["task-answer","reference","undetermined"]},evidence:{type:"string",maxLength:240},method:{type:"string",maxLength:240},reason:{type:"string",maxLength:240},
   }}}},required:["audit"],additionalProperties:false};
 const externalOutcome=/\b(?:ROI|return on investment|(?:money|dollars?|hours?|minutes?|time|costs?) saved|(?:revenue|profit|sales) (?:growth|increase|gain|uplift)|(?:realized|realised|actual|annual) savings|(?:reduce[ds]?|lower|cut|saving|savings? in) (?:operating costs?|costs?|(?:analyst|handling|review) (?:time|hours)|downtime|scrap)|(?:investor confidence|employee morale|brand reputation|customer satisfaction|plant downtime|scrap reduction|stock returns?|market share))\b/i;
 const genericTerms=new Set("a the candidate model business overall answer response its is high good better output task meet meets achieve achieves fulfill fulfills satisfy satisfies quality correctness accurate accuracy successful success requirement requirements objective outcome correct complete metric score pass rate as expected improve improves improved of goal goals".split(" "));
@@ -85,7 +87,7 @@ function anchors(text:string) {
   const stop=new Set("about across against along among and any are but for has have how include into its more must out should than then there those was were whether which will would without you your answer assess available based business case cases check compare dataset correct correctly each evaluate evidence expected from goal input labeled match measure measures metric model objective output performance provide proposed rate records reference reported required response source supplied task that the their this under using value with".split(" "));
   return new Set(words(text).split(" ").filter(w=>w.length>2 && !stop.has(w)).map(w=>w.replace(/(?:ing|ed|s)$/,"")));
 }
-function external(text:string):MetricAudit {
+export function externalOutcomeAudit(text:string):MetricAudit {
   const metric=text.slice(0,1500);
   return {metric,criterion:"Verify "+metric+" against observed operational records.",status:"external",
     evidence:"Operational observations and a comparable baseline for the requested outcome.",
@@ -103,14 +105,24 @@ export function validateMetricAudit(result:Record<string,unknown>, objective:str
     // count as a fact or target for any other check in this review.
     const exact=selected?.find(pair=>pair.metric===row.metric && pair.criterion===row.criterion);
     const allowed=exact ? new Set([...supplied,...quantities(exact.metric),...quantities(exact.criterion)]) : supplied;
-    return [row.metric,row.criterion,row.evidence,row.method,row.reason].every(text=>quantities(text).every(value=>allowed.has(value)));
+    return [row.metric,row.criterion,row.evidence,row.method,row.reason,row.denominator ?? "",row.candidateFieldToCheck ?? ""].every(text=>quantities(text).every(value=>allowed.has(value)));
   });
   if (!supported.length && !selected?.length) throw Error("the metric auditor introduced an unsupported number or year; refer to the supplied reporting period and source value without inventing a date, figure or threshold");
   const grounding=anchors([objective,requested,pack?.system,...(pack?.metrics ?? []),instructions[0]].filter(Boolean).join(" "));
   const grounded=supported.filter(row=>selected || [...anchors(row.metric+" "+row.criterion)].some(term=>grounding.has(term)));
   // Shared terms can remove an off-topic row from a mixed proposal. A fully paraphrased
   // proposal may use domain synonyms, so vocabulary overlap alone cannot reject them all.
+  // Compare a reported EPS figure with a per-share field unless the requested measure
+  // explicitly calls for an income total or a separate calculation.
+  const scoringScope=[objective,requested,...(selected ?? []).flatMap(pair=>[pair.metric,pair.criterion])].join(" ");
+  const reportedEps=/\b(?:EPS|earnings per share)\b/i.test(scoringScope) && !/\b(?:net income|total earnings|weighted.average shares|calculat\w*|deriv\w*)\b/i.test(scoringScope);
   const rows=(grounded.length?grounded:supported).map(row=>{
+    if (reportedEps && (/\b(?:net income|total earnings)\b/i.test(row.candidateFieldToCheck ?? "") ||
+        /\b(?:compare|match|use|extract)\s+(?:(?:the|reported|gaap|q[1-4])\s+)*(?:net income|total earnings)\b/i.test(row.method)))
+      throw Error("check the reported earnings-per-share value on its own accounting basis; an income total cannot substitute for a per-share field");
+    if (row.status!=="external" && row.candidateFieldToCheck!==undefined &&
+        (!row.candidateFieldToCheck || /^(?:not (?:explicitly |yet )?(?:provided|available|supplied|mentioned|present|stated)|no (?:specific|candidate|answer|information|response)|none|unknown|unconfirmed|n\/a)\b/i.test(row.candidateFieldToCheck)))
+      throw Error("name a future output field such as reported invoice quantity; do not assess whether a candidate has already provided it");
     if (instructionEcho(row.criterion,instructions) || /\[\s*(?:for|when|example)\b/i.test(row.criterion) || words(row.criterion).split(" ").every(term=>genericTerms.has(term)))
       throw Error("replace generic or copied instructions with a check of a specific candidate answer against a source");
     if (isExternalOutcomeMetric(row.metric) || isExternalOutcomeMetric(row.criterion) || row.status==="external") return {...row,status:"external" as const};
@@ -123,20 +135,20 @@ export function validateMetricAudit(result:Record<string,unknown>, objective:str
       return {...row,status:"needs-evidence" as const, reason:(row.reason.slice(0,500)+" "+(pack ? "This measure has no confirmed match to a labeled scenario score." : "Quick compare has no attached labeled dataset or scoring rule."))};
     return row;
   });
-  if (!selected && isExternalOutcomeMetric(objective) && !/\b(?:extract|cite|classify|route|identify|compute|read|compare|verify|summari[sz]e|triage|flag|report whether)\b/i.test(objective)) return [external(objective)];
+  if (!selected && isExternalOutcomeMetric(objective) && !/\b(?:extract|cite|classify|route|identify|compute|read|compare|verify|summari[sz]e|triage|flag|report whether)\b/i.test(objective)) return [externalOutcomeAudit(objective)];
   const unique = new Set(rows.map(r=>r.metric.toLowerCase()));
   if (unique.size!==rows.length) throw Error("combine duplicate metrics");
   if (selected) {
     return selected.map(item=>{
       const match=rows.find(r=>(!item.metric||r.metric===item.metric) && (!item.criterion||r.criterion===item.criterion));
       if (match) return match;
-      if (isExternalOutcomeMetric(item.metric) || isExternalOutcomeMetric(item.criterion)) return {...external(item.metric||item.criterion),criterion:item.criterion||item.metric};
+      if (isExternalOutcomeMetric(item.metric) || isExternalOutcomeMetric(item.criterion)) return {...externalOutcomeAudit(item.metric||item.criterion),criterion:item.criterion||item.metric};
       return {metric:item.metric,criterion:item.criterion||"Define a case-level test for this measure.",
         status:"needs-evidence",evidence:"A case-level reference or rubric aligned with the operator’s wording.",
         method:"Confirm the grading procedure for the edited measure.",reason:"The audit did not verify this exact selection."};
     });
   }
   for (const metric of requested.split(/\r?\n/).map(s=>s.trim()).filter(Boolean))
-    if (isExternalOutcomeMetric(metric) && !rows.some(r=>r.metric===metric)) rows.push(external(metric));
+    if (isExternalOutcomeMetric(metric) && !rows.some(r=>r.metric===metric)) rows.push(externalOutcomeAudit(metric));
   return rows.slice(0,16);
 }

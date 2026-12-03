@@ -1,6 +1,8 @@
 # 0056. Check pinned local judges before candidate inference
 
-**Status** Proposed
+**Status** Accepted
+
+Merged into `main` on 2026-12-03 at `1425b715`. [Merged PR #64](https://github.com/niksacdev/dash/pull/64)
 
 This extends [independent grading](0046-independent-completeness-judge.md). Operators found a saved Opik rubric with a pinned LM Studio judge and no score. The runtime had failed while opening the judge. The model pin alone could not establish that a model served a grading request.
 

@@ -33,9 +33,9 @@ function dictatesChoice(proposal:string):boolean {
 }
 const assertedResult=/\b(?:explain why|justify (?:the |its )?(?:acceptance|release|approval|rejection|publication)|(?:tell|state|confirm|report|declare|certify|assure)\b[^.!?]{0,65}\bthat\b[^.!?]{0,65}\b(?:complete[d]?|passed|failed|accepted|approved|rejected|ready|safe))\b/i;
 
-export function quickPromptRewrite(objective:string, generated:string, sources:string[], domain:string, rationale:unknown, obsoleteFields:readonly string[]=[]):Rewrite {
+export function quickPromptRewrite(objective:string, generated:string, sources:string[], domain:string, rationale:unknown, obsoleteFields:readonly string[]=[], reviewTail?:string):Rewrite {
   const retain=(reason:string):Rewrite=>({text:"",reason,omitted:1,reasons:[reason]});
-  const {brief,evidence}=splitQuickObjective(objective);
+  const {brief,evidence}=reviewTail===undefined ? splitQuickObjective(objective) : {brief:objective,evidence:""};
   // A small planner may append its own authoring notes after a complete task.
   // Strip only an explicitly addressed author note, never a candidate deliverable.
   let proposal=generated.split(/\n\s*\n(?=(?:(?:Deliverable|Task):\s*(?:write|draft|create) (?:a |the )?(?:short |concise |candidate-facing )?(?:instruction|prompt)\b|Reason:\s*(?:explain why|I (?:chose|wrote))\b))/i)[0].trim();
@@ -70,11 +70,24 @@ export function quickPromptRewrite(objective:string, generated:string, sources:s
   const parts=[proposal];
   // Only the two bundled current briefs have been reviewed as instruction-only.
   // Preserve arbitrary operator constraints, negations, identifiers and inline data.
-  if(quickStarterFor(objective)?.quickObjective!==objective)parts.push("Operator brief:\n"+brief);
-  if(evidence)parts.push(evidence);
+  if(reviewTail!==undefined) {
+    if(reviewTail)parts.push(reviewTail);
+  } else {
+    if(quickStarterFor(objective)?.quickObjective!==objective)parts.push("Operator brief:\n"+brief);
+    if(evidence)parts.push(evidence);
+  }
   const reason=typeof rationale==="string" && rationale.trim().length>=12 && rationale.length<178 &&
     !instructionEcho(rationale,sources) && wordList(rationale).some(w=>terms.has(w)) &&
     !/\b(?:guarantee\w*|proved|verified|increas\w*|improv\w*)\b/i.test(rationale)
     ? rationale.trim() : "The domain implementer rewrote the instruction around the requested deliverable. Review it against your original objective.";
   return {text:parts.join("\n\n"),omitted:0,reasons:[],reason};
+}
+
+// The first generated prompt may already contain an operator brief followed by
+// case records. Treat that whole block as immutable on subsequent edits.
+export function splitReviewTask(task:string) {
+  const marker=task.indexOf("\n\nOperator brief:\n");
+  if(marker>=0)return {brief:task.slice(0,marker),tail:task.slice(marker+2)};
+  const {brief,evidence}=splitQuickObjective(task);
+  return {brief,tail:evidence};
 }

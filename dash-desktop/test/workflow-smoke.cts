@@ -107,6 +107,8 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
       reason:"The cited record allows a grader to check the requested inspection decision."}))};
   }
   if (stage === "implementer") {
+    if(z.object({currentInstruction:z.string()}).safeParse(raw).success)
+      return {prompt:"Explain the inspection findings for the receiving team, cite the controlling drawing and identify the evidence for the next step.",reason:"The inspection findings need a drawing citation."};
     const brief=z.looseObject({objective:z.string().min(1)}).parse(raw);
     assert.equal(brief.expertBrief,undefined,"Held-out grader criteria stay with the evaluators");
     return { prompt: guidance, reason:"Asking for a citation lets the grader locate the inspection evidence.",
@@ -607,7 +609,7 @@ async function smoke() {
     await click('[data-wf-example="earnings"]');
     const financeExample=await text("document.querySelector('#wf-objective').value");
     assert.match(financeExample,/earnings figures the analyst can publish/);
-    assert.match(await text("document.querySelector(\u0027#wf-design\u0027).textContent"),/Optimize prompt/);
+    assert.match(await text("document.querySelector(\u0027#wf-design\u0027).textContent"),/Generate prompt/);
     assert.match(financeExample,/Synthetic earnings call/);
     assert.match(financeExample,/no reconciliation/);
     await fill("#wf-objective","");
@@ -619,6 +621,8 @@ async function smoke() {
     await click("#wf-structured");
     await fill("#wf-objective","Return exactly these fields: decision. "+await text("document.querySelector('#wf-objective').value"));
     await fill("#wf-output-cap","150");
+    await click("#wf-suggest");
+    await wait(()=>exists("#wf-chosen-metrics"),"Explicitly request the structured run’s scoring checks");
     await click("#wf-design");
     await wait(()=>exists("#wf-json-input"),"Review the generated JSON contract");
     const input=z.object({task:z.string(),inputs:z.record(z.string(),z.string())}).parse(JSON.parse(await text("document.querySelector('#wf-json-input').value")));
@@ -639,6 +643,7 @@ async function smoke() {
     assert.match(facts,/value must be text.*null value fails/s);
     assert.doesNotMatch(facts,/Implementer suggestion/);
     const attribution=await text("schemaAttribution({...workflows.quick.draft,metrics:[]})");
+    assert.match(attribution,/Manufacturing implementer v1/);
     assert.match(attribution,/expert helped prepare the task/);
     assert.doesNotMatch(attribution,/proposed measures|checked the success measures/);
     assert.match(input.task,/10.04 mm/);
@@ -651,6 +656,18 @@ async function smoke() {
     await fill("#wf-json-schema",JSON.stringify(contract));
     assert.match(await text("document.querySelector('[data-schema-field-notes]').textContent"),/lotCode.*Added by the operator/);
     assert.match(await text("document.querySelector('[data-schema-field-notes]').innerText"),/text or null when unavailable/);
+    const score=await text("document.querySelector('#wf-review-metrics').value");
+    assert.ok(score);
+    await click("#wf-optimize");
+    await wait(()=>exists("[data-opt-choice=use]"),"Structured prompt alternative available");
+    await click("[data-opt-choice=use]");
+    await wait(()=>exists("#wf-optimize"),"Structured alternative accepted");
+    const alternative=z.object({task:z.string(),inputs:z.record(z.string(),z.string())}).parse(JSON.parse(await text("document.querySelector('#wf-json-input').value")));
+    assert.match(alternative.task,/^Explain the inspection findings/);
+    assert.deepEqual(alternative.inputs,reviewed.inputs);
+    reviewed.task=alternative.task;
+    assert.deepEqual(JSON.parse(await text("document.querySelector('#wf-json-schema').value")),contract);
+    assert.equal(await text("document.querySelector('#wf-review-metrics').value"),score);
     await click("#wf-request-preview > summary");
     await wait(()=>exists("[data-exact-messages] pre"),"Show the exact candidate messages");
     const preview=z.array(z.string()).parse(await js("Array.from(document.querySelectorAll('[data-exact-messages] pre'),node=>node.textContent)"));
@@ -950,9 +967,11 @@ async function smoke() {
   assert.equal(await text("new DOMParser().parseFromString(deviceEnergyReading({average_w:10},'compatible'),'text/html').body.textContent"),"Unmeasured · DASH device only");
   assert.match(await text("new DOMParser().parseFromString(planningQueryRow({stage:'Prior query',model:'lm',status:'succeeded',usage:{inputTokens:3,outputTokens:2}}),'text/html').body.textContent"),/Device energy \(est\.\)Unmeasured/);
   assert.deepEqual(calls.map(c => c.stage), ["route", "expert", "audit"]);
-  assert.equal(await js("document.querySelector('#wf-measures .wf-explanation').open"),false);
-  await click("#wf-measures .wf-explanation summary");
+  assert.equal(await js("document.querySelector('#wf-measures .wf-explanation').open"),true);
   assert.match(await text("document.querySelector('#wf-measures .wf-explanation').innerText"),/Evidence needed/);
+  const measureNotes=(metric:string)=>text("metricExplanation({metricAudit:[{metric:"+q(metric)+",status:'needs-evidence',criterion:'Compare',evidence:'Release',method:'Match the field',reason:'Verify source'}]})");
+  assert.doesNotMatch(await measureNotes("Reported earnings per share agrees with release"),/Eligible cases for the rate/);
+  assert.match(await measureNotes("Share of eligible cases with correct EPS"),/Eligible cases for the rate/);
   assert.match(await text("document.querySelector('#wf-measure-fields').innerText"),/Inferred domain · Manufacturing/);
   await click("[data-open-planning-domain]");
   assert.equal(await js("document.activeElement.name"),"wf-domain");
@@ -968,16 +987,22 @@ async function smoke() {
   assert.equal(await exists("[data-model]"), false, "Models follow approval");
   await click("#wf-design");
   await wait(() => exists("#wf-prompt"), "Quick prompt review");
-  assert.deepEqual(calls.map(c => c.stage), ["route", "expert", "audit", "audit", "implementer"]);
-  assert.equal(await js("document.querySelectorAll('#wf-activity .ai-query').length"),2,"Editing a criterion triggers a new audit without repeating the domain proposal");
-  assert.equal(z.object({objective:z.string()}).parse(calls[1].brief).objective, quickGoal);
-  const auditInput=z.object({proposals:z.array(z.object({metric:z.string(),criterion:z.string()}))}).parse(calls[3].brief);
-  assert.deepEqual(auditInput.proposals,[{metric,criterion},{metric:markerMetric,criterion:markerCriterion}],"The auditor sees the exact edited pair");
-  assert.equal(z.object({objective:z.string()}).parse(calls[4].brief).objective,quickGoal);
-  assert.ok(!JSON.stringify(calls[4].brief).includes(criterion),"Grader-only criteria stay out of candidate prompt drafting");
+  assert.deepEqual(calls.map(c=>c.stage),["route","expert","audit","implementer"]);
+  assert.equal(await js("document.querySelectorAll('#wf-activity .ai-query').length"),1,"Generate calls the writer without resuggesting or auditing measures");
+  assert.equal(z.object({objective:z.string()}).parse(calls[3].brief).objective,quickGoal);
+  assert.ok(!JSON.stringify(calls[3].brief).includes(criterion),"Grader-only criteria stay out of candidate prompt drafting");
   assert.equal(records().length, 0, "Unapproved drafts stay out of the catalogue");
   const approvedText = quickGoal + "\n\n" + guidance + "\nShow the lot identifier.";
   assert.match(await text("document.querySelector('#wf-approval-form').textContent"),/Why this prompt\?/);
+  const reviewedMeasures=await text("document.querySelector('#wf-review-metrics').value");
+  await fill("#wf-prompt","Create an inspection summary for the receiving team. Source: Lot K7 has a drawing and inspection record.");
+  await click("#wf-optimize");await wait(()=>exists("[data-opt-choice=keep]"),"Proposed alternative");
+  await click("[data-opt-choice=keep]");await wait(()=>exists("#wf-optimize"),"Kept original draft");
+  assert.match(await text("document.querySelector('#wf-prompt').value"),/^Create an inspection summary/);
+  await click("#wf-optimize");await wait(()=>exists("[data-opt-choice=use]"),"Second alternative");
+  await click("[data-opt-choice=use]");await wait(()=>exists("#wf-optimize"),"Accepted proposed wording");
+  assert.match(await text("document.querySelector('#wf-prompt').value"),/^Explain the inspection findings/);
+  assert.equal(await text("document.querySelector('#wf-review-metrics').value"),reviewedMeasures);
   await fill("#wf-prompt", approvedText);
   assert.equal(await js("document.querySelector('[data-prompt-edit-note]').hidden"),false);
   await click("#wf-approve");
@@ -1399,6 +1424,8 @@ async function smoke() {
   await click('[data-wf-revise="' + first.id + '"]');
   await wait(()=>exists('[name="wf-domain"]:checked'),"Revision domain source");
   assert.equal(await js("document.querySelector('[name=wf-domain]:checked').value"),"","An inferred label stays automatic while revising.");
+  await click("#wf-suggest");
+  await wait(()=>exists("#wf-measures .wf-explanation"),"Metric review from the revised expert");
   await click("#wf-design");
   await click("#wf-approve");
   await wait(() => records().length === 2, "Saved revision");

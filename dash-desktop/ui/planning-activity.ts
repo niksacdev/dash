@@ -79,7 +79,7 @@ function planningActivityBody(w:Pick<UiWorkflow,"activity"|"busy">,pendingLabel=
 }
 function planningActivity(w:UiWorkflow) {
   if (!w.activity || (!w.busy && !w.activity.calls.length)) return "";
-  const busy = w.busy === "suggest" || w.busy === "design";
+  const busy = w.busy === "suggest" || w.busy === "design" || w.busy === "optimize";
   return '<section id="wf-activity" aria-label="AI planning activity"><div id="wf-progress" role="status" aria-atomic="true" class="visually-hidden">'+
     esc(w.activity.calls.at(-1)?.stage || "Finding a planning model")+'</div><div id="wf-query">'+planningActivityBody(w)+'</div>'+
     (busy ? '<button id="wf-cancel-design" type="button">Cancel preparation</button>' : '')+'</section>';

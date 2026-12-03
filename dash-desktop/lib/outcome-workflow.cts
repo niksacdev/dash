@@ -1,4 +1,4 @@
-import {quickPromptRewrite,splitQuickObjective} from "./quick-prompt-rewrite.cjs";
+import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
 import {quickStarterFor} from "./domain-starters.cjs";
 import {alignIntervalProposal,declaredOutputKeys,declaredPlannerFields,proposedOutputSchema} from "./quick-declaration.cjs";
 import {decodeQuickOutputSchema, decodeQuickTaskInput, inputsFromTask, reviewProposedFields, plannerFieldNotesSchema, plannerFieldsSchema, plannerInputsSchema, type QuickOutputSchema, type QuickTaskInput} from "./quick-structure.cjs";
@@ -7,7 +7,7 @@ import type {DatabaseSync} from "node:sqlite";
 import {hash} from "./packs.cjs";
 import {RoleStore,transaction,type DomainRole} from "./domain-profiles.cjs";
 import {bundledAgents,agentPin,isRecord,isDomain,type Domain,type AgentRegistry} from "../agents/registry.cjs";
-import {instructionEcho,knownScorer,proposals,pairSelection,revisedDomainSelection,metricsAuditSchema,validateMetricAudit,type MetricAudit} from "./metric-audit.cjs";
+import {isExternalOutcomeMetric,externalOutcomeAudit,instructionEcho,knownScorer,proposals,pairSelection,revisedDomainSelection,metricsAuditSchema,validateMetricAudit,type MetricAudit} from "./metric-audit.cjs";
 import {candidateGuidance,inspectionCheck} from "./prompt-fidelity.cjs";
 import {PlanningRoute,repetitive,tokens,type PlannerAdapters,type PlannerOptions,type PlannerIdentity,type PlanningAttempt} from "./planner-routing.cjs";
 import {required,optional,lines,cap,decodeRequest,decodeApprovedPrompt,type ApprovedPrompt,type DesignRequest,type DesignContext,type PlanningPurpose,type PlanningDomainSource,type ScenarioContract,type PromptDraft,type MetricSuggestion} from "./outcome-contracts.cjs";
@@ -146,11 +146,13 @@ export class OutcomeWorkflow {
   cancel() {
     for (const controller of this.controllers) controller.abort();
   }
-  design(input:unknown,context?:DesignContext,purpose?:"draft"):Promise<PromptDraft>;
+  design(input:unknown,context?:DesignContext,purpose?:"draft"|"generate"):Promise<PromptDraft>;
   design(input:unknown,context:DesignContext,purpose:"suggest"):Promise<MetricSuggestion>;
   design(input:unknown,context:DesignContext,purpose:PlanningPurpose):Promise<PromptDraft|MetricSuggestion>;
   async design(input:unknown, context:DesignContext = {}, purpose:PlanningPurpose = "draft"):Promise<PromptDraft|MetricSuggestion> {
     const request=decodeRequest(input);
+    const generate=purpose==="generate";
+    if(generate && request.mode!=="quick")throw Error("Generate prompt is available in Quick compare.");
     const objective = required(request.objective, "Business outcome", 12000);
     let requestedMetrics = optional(request.metrics, "Business metrics", 2000);
     const inputCap = cap(request.inputCap, "Input budget");
@@ -184,6 +186,15 @@ export class OutcomeWorkflow {
       };
     }
     const brief:{mode:DesignRequest['mode'];objective:string;requestedMetrics:string;inputCap:number|null;outputCap:number|null;dataset:typeof publicTask;successCriteria?:string[];previousApproved?:{prompt:string;metrics:string[]};priorRun?:DesignContext['priorRun']} = { mode:request.mode, objective, requestedMetrics, inputCap, outputCap, dataset:publicTask };
+    // When designing a reusable check, show which case records exist without asking the planner
+    // to solve this example and convert its own conclusion into a grading target.
+    const suggestingQuick=purpose==="suggest" && request.mode==="quick";
+    const metricSource=suggestingQuick ? splitQuickObjective(objective) : {brief:objective,evidence:""};
+    const recordNames=(evidence:string)=>evidence.split(/\n\s*\n/).flatMap(section=>{
+      const label=section.match(/^([^:\n]{1,48}):/);
+      return label ? [label[1]] : [];
+    });
+    const measureContext=metricSource.evidence ? {availableRecords:recordNames(metricSource.evidence)} : {};
     // Snapshot each role before starting asynchronous inference. An admin edit takes effect on the next draft.
     const configs = this.roles();
     const controller = new AbortController();
@@ -200,7 +211,7 @@ export class OutcomeWorkflow {
       if (!domain) {
         domain = await ask("Domain routing",
           promptAsset("workflow-router").instructions,
-          {objective,...(dataset && {scenario:dataset.title})},routeSchema,48,result=>{
+          {objective:metricSource.brief,...measureContext,...(dataset && {scenario:dataset.title})},routeSchema,48,result=>{
             const chosen=typeof result.check==="string" ? routingChecks.get(result.check) : undefined;
             if (!chosen) throw Error("the router returned an unknown verification task");
             return chosen;
@@ -228,7 +239,7 @@ export class OutcomeWorkflow {
         brief.requestedMetrics = choices.metrics.join("\n");
         brief.successCriteria = selected?.map(item=>item.criterion).filter(Boolean) ?? [];
       }
-      if (sameDomainParent && !explicitlyEmpty) brief.previousApproved = {prompt:sameDomainParent.prompt,metrics:sameDomainParent.metrics};
+      if (sameDomainParent && !explicitlyEmpty) brief.previousApproved = {prompt:suggestingQuick ? splitReviewTask(sameDomainParent.prompt).brief : sameDomainParent.prompt,metrics:sameDomainParent.metrics};
       if (sameDomainParent && context.priorRun) brief.priorRun = context.priorRun;
 
       const agents = configs.filter(c => c.domain === domain);
@@ -236,13 +247,13 @@ export class OutcomeWorkflow {
       const implementer = agents.find(c => c.role === "implementer");
       if (!expert || !implementer) throw Error("Missing configured domain role.");
       const grounding = (role:DomainRole) => role.instructions + "\nReference material behind this profile: " + JSON.stringify(role.sources);
-      const findings = prior?.findings ?? await ask(domain + " expert", grounding(expert) +
+      const findings:Findings = prior?.findings ?? (generate ? {title:titleFor(null,objective.split("\n")[0]),metrics:[],requirements:[]} : await ask(domain + " expert", grounding(expert) +
         "\n" + promptAsset("workflow-expert").instructions +
         (purpose === "suggest" ? "\nReturn only the metrics and requirements arrays." : "\nGive the brief a short title."),
-        { ...brief, assignment:promptAsset("workflow-expert-assignment").instructions.replace("{{objective}}",()=>objective) },
-        purpose === "suggest" ? measureSchema : expertSchema, 550, result => evaluationMeasures(result, objective, requestedMetrics, domain, dataset, [expert.instructions,promptAsset("workflow-expert").instructions,promptAsset("workflow-expert-assignment").instructions]), undefined, {advisoryMetrics:true});
+        { ...brief, objective:metricSource.brief, ...measureContext, assignment:promptAsset("workflow-expert-assignment").instructions.replace("{{objective}}",()=>metricSource.brief) },
+        purpose === "suggest" ? measureSchema : expertSchema, 550, result => evaluationMeasures(result, objective, requestedMetrics, domain, dataset, [expert.instructions,promptAsset("workflow-expert").instructions,promptAsset("workflow-expert-assignment").instructions]), undefined, {advisoryMetrics:true}));
       const expertDesigner = prior?.designer ?? route.designer;
-      if (!expertDesigner) throw Error("Missing expert planning identity.");
+      if (!expertDesigner && !generate) throw Error("Missing expert planning identity.");
       const auditor=promptAsset("workflow-metric-auditor");
       const priorSelected=prior?.metricAudit.filter(row=>row.status!=="external");
       const sameSelection=!!prior && (!choices || (
@@ -250,19 +261,29 @@ export class OutcomeWorkflow {
         JSON.stringify(choices.criteria)===JSON.stringify(priorSelected?.map(row=>row.criterion))));
       const edited=purpose==="suggest" && !selected?.length ? null : selected;
       const inputs=edited ?? proposals(findings.metrics,findings.requirements);
-      const metricAudit=sameSelection && prior ? prior.metricAudit : explicitlyEmpty ? [] :
+      const chosen=selected ?? previousRows ?? (generate && requestedMetrics ? lines(requestedMetrics.split(/\r?\n/).map(line=>line.trim()).filter(Boolean),"Your metrics",2000,0).map(metric=>({metric,criterion:""})) : []);
+      const keptAudit=prior?.metricAudit.filter(row=>row.status==="external" || chosen.some(item=>item.metric===row.metric && item.criterion===row.criterion)) ?? [];
+      if(generate)for(const {metric,criterion} of chosen) {
+        if((isExternalOutcomeMetric(metric) || isExternalOutcomeMetric(criterion)) && !keptAudit.some(row=>row.metric===metric)) {
+          const external=externalOutcomeAudit(metric);
+          keptAudit.push(criterion ? {...external,criterion} : external);
+        }
+      }
+      const metricAudit=generate ? keptAudit : sameSelection && prior ? prior.metricAudit : explicitlyEmpty ? [] :
         await ask("Evaluation metric audit",auditor.instructions,{
-          objective,requestedMetrics,mode:request.mode,proposals:inputs,
+          objective:metricSource.brief,...measureContext,requestedMetrics,mode:request.mode,proposals:inputs,
+          ...(metricSource.evidence && {assignment:"Name the output fields for a future grader. The candidate has not been run. Each listed case document will be available at grading time. Design the answer-to-source comparison without solving the case."}),
           scenario:dataset ? {title:dataset.title,scorer:dataset.scorer,metrics:dataset.metrics,coverage:context.coverage}:null,
           preserveSelectedWording:!!choices,
-        },metricsAuditSchema,1100,result=>validateMetricAudit(result,objective,context.pack,context.coverage,requestedMetrics,
+        },metricsAuditSchema,1100,result=>validateMetricAudit(result,metricSource.brief,context.pack,context.coverage,requestedMetrics,
           [expert.instructions,promptAsset("workflow-expert").instructions,promptAsset("workflow-expert-assignment").instructions,auditor.instructions],edited));
-      const auditDesigner=sameSelection && prior ? prior.auditDesigner : explicitlyEmpty ? null : route.designer;
-      if (!auditDesigner && !explicitlyEmpty) throw Error("Missing metric auditor identity.");
+      const auditDesigner=generate ? (keptAudit.length ? prior?.auditDesigner : null) : sameSelection && prior ? prior.auditDesigner : explicitlyEmpty ? null : route.designer;
+      if (!auditDesigner && !explicitlyEmpty && !generate) throw Error("Missing metric auditor identity.");
       const accepted=metricAudit.filter(row=>row.status!=="external");
-      const metrics=accepted.map(row=>row.metric), requirements=accepted.map(row=>row.criterion);
+      const scoring=generate ? chosen.filter(item=>!keptAudit.some(row=>row.metric===item.metric && row.status==="external")) : accepted;
+      const metrics=scoring.map(row=>row.metric), requirements=scoring.map(row=>row.criterion).filter(Boolean);
       if (purpose === "suggest") {
-        if (!auditDesigner) throw Error("Missing metric auditor identity.");
+        if (!auditDesigner || !expertDesigner) throw Error("Missing planning identity for the metric suggestion.");
         const id = randomUUID();
         this.suggestions.set(id, { scope, domain, domainSource, expert, designer:expertDesigner, findings, metricAudit, auditDesigner, planningAttempts:route.attempts });
         if (this.suggestions.size > 64) this.suggestions.delete(this.suggestions.keys().next().value ?? '');
@@ -282,7 +303,7 @@ export class OutcomeWorkflow {
         objective:source.brief,
         ...(structuredOutput && source.evidence && {sourceForFieldBindings:source.evidence}),
         mode:request.mode,inputCap,outputCap,
-        ...(quick && {availableTools:[],availableRecords:source.evidence.split(/\n\s*\n/).map(p=>p.match(/^([^:\n]{1,48}):/)?.[1]).filter(Boolean)}),
+        ...(quick && {availableTools:[],availableRecords:recordNames(source.evidence)}),
         dataset:dataset ? {title:dataset.title,description:dataset.description,system:dataset.system,outputSchema:dataset.outputSchema}:null,
         ...(isRecord(priorEvidence) && {refinement:{
           inputLimitExceeded:isRecord(priorEvidence.tokenConstraint),
@@ -359,14 +380,15 @@ export class OutcomeWorkflow {
       const draft:PromptDraft = {
         draftId:randomUUID(), mode:request.mode, objective, requestedMetrics, metrics, inputCap, outputCap,
         ...(guidance.outputSchema && {outputSchema:guidance.outputSchema,schemaReview:guidance.schemaReview,input:{task:prompt,inputs:boundInputs}}),
+        ...(generate && {metricCriteria:scoring.filter(row=>row.criterion).map(({metric,criterion})=>({metric,criterion}))}),
         metricAudit,...(context.coverage && {auditCoverage:{...context.coverage}}),...(auditDesigner && {auditAgent:agentPin(auditor),auditDesigner}),promptRationale:{original:objective,addition:quick ? "" : guidance.text,reason:authored.reason,...(quick && {kind:authored.text ? "rewritten" as const : "retained" as const})},
         domain, domainSource, title:findings.title, requirements,
         prompt, criteriaReview:findings.criteriaReview ?? null, guidanceReview:{omitted:authored.omitted,reasons:authored.reasons,...(authored.supplementSource && {supplementSource:authored.supplementSource})}, parentId:parent?.id ?? null,
         datasetId:dataset?.datasetId ?? null, packId:dataset?.packId ?? null, contractHash:dataset?.contractHash ?? null, dataset,
         sourceRunId:context.priorRun?.id ?? null, priorRun:brief.priorRun ?? null,
         suggestions:prior ? { domain, expertVersion:expert.version, designer:prior.designer, metrics:findings.metrics, criteria:findings.requirements } : null,
-        agents:[expert, implementer].map(({domain,role,version,hash,sources,origin,bundle}) => ({domain,role,version,hash,sources,origin,bundle})),
-        workflowAgents:[...(domainSource==="inferred"?["workflow-router"]:[]),"workflow-expert","workflow-expert-assignment",...(auditDesigner?["workflow-metric-auditor"]:[]),author.id,assignment.id,...(revision && revisionAssignment?[revision.id,revisionAssignment.id]:[]),...(structuredOutput?["workflow-structured-output"]:[])].map(id=>agentPin(promptAsset(id))),
+        agents:[...(generate && !prior ? [] : [expert]),implementer].map(({domain,role,version,hash,sources,origin,bundle}) => ({domain,role,version,hash,sources,origin,bundle})),
+        workflowAgents:[...(domainSource==="inferred"?["workflow-router"]:[]),...(generate && !prior ? [] : ["workflow-expert","workflow-expert-assignment"]),...(auditDesigner?["workflow-metric-auditor"]:[]),author.id,assignment.id,...(revision && revisionAssignment?[revision.id,revisionAssignment.id]:[]),...(structuredOutput?["workflow-structured-output"]:[])].map(id=>agentPin(promptAsset(id))),
         designer:route.designer, expertDesigner, planningAttempts:[...(prior?.planningAttempts ?? []), ...route.attempts],
         createdAt:new Date().toISOString(),
       };
@@ -376,6 +398,50 @@ export class OutcomeWorkflow {
     } finally {
       this.controllers.delete(controller);
     }
+  }
+  async optimizeDraft(raw:unknown,onStage?:DesignContext["onStage"]):Promise<{draft:PromptDraft|null;reason:string}> {
+    if(!isRecord(raw))throw Error("Choose a generated Quick compare prompt to optimize.");
+    const previous=this.preparedForSave(required(raw.draftId,"Draft ID",128));
+    if(previous.mode!=="quick")throw Error("Optimize prompt is available in Quick compare.");
+    const task=required(raw.prompt,"Current candidate prompt");
+    const requestId=optional(raw.requestId,"Planning request ID",64) || randomUUID();
+    if(!previous.outputSchema && (raw.input!==undefined || raw.outputSchema!==undefined))
+      throw Error("A plain-text prompt cannot acquire a JSON contract during optimization.");
+    const schema=previous.outputSchema ? decodeQuickOutputSchema(raw.outputSchema) : undefined;
+    const input=schema ? decodeQuickTaskInput(raw.input,task) : undefined;
+    const {brief,tail}=splitReviewTask(task);
+    // An operator can add a binding or constraint to the instruction before the labelled record.
+    // Keep that edited instruction verbatim alongside any previously preserved context.
+    const instructionEdited=brief!==splitReviewTask(previous.prompt).brief;
+    const preserved=instructionEdited || task===previous.objective
+      ? "Operator brief:\n"+[brief,tail.replace(/^Operator brief:\n/,"")].filter(Boolean).join("\n\n") : tail;
+    const controller=new AbortController();
+    this.controllers.add(controller);
+    try {
+      const editor=this.registry.get("quick-draft-editor");
+      const route=await PlanningRoute.start(this.adapters,this.planning,controller.signal,
+        event=>onStage?.({mode:"quick",...event}),requestId);
+      const proposal=await route.ask("Optimize reviewed prompt",editor.instructions,
+        {domain:previous.domain,currentInstruction:brief,requiredResponseFields:schema?.required,
+          assignment:"Write the revised candidate task. Ask what decision the evidence supports and which source supports it. Leave the answer to the reviewer."},
+        implementerSchema,650,result=>quickPromptRewrite(brief,required(result.prompt,"Proposed instruction",1500),
+          [editor.instructions],previous.domain,result.reason,[],preserved));
+      if(!proposal.text)return {draft:null,reason:proposal.reason};
+      if(proposal.text.length>24000 || Object.values(input?.inputs ?? {}).some(value=>!proposal.text.includes(value)))
+        return {draft:null,reason:"The revision would change a bound source value or exceed the prompt length limit. Your current draft is still available."};
+      const draft:PromptDraft={...previous,draftId:randomUUID(),prompt:proposal.text,
+        ...(schema && input && {outputSchema:schema,input:{...input,task:proposal.text},
+          ...(previous.schemaReview && {schemaReview:{...previous.schemaReview,taskEdited:true}})}),
+        promptRationale:{kind:"rewritten",original:previous.objective,addition:"",reason:proposal.reason},
+        workflowAgents:[...(previous.workflowAgents ?? []).filter(a=>a.id!==editor.id),agentPin(editor)],
+        planningAttempts:[...(previous.planningAttempts ?? []),...route.attempts],createdAt:new Date().toISOString()};
+      this.drafts.set(draft.draftId,draft);
+      if(this.drafts.size>64){
+        const oldestOther=[...this.drafts.keys()].find(id=>id!==previous.draftId);
+        if(oldestOther)this.drafts.delete(oldestOther);
+      }
+      return {draft:structuredClone(draft),reason:proposal.reason};
+    } finally {this.controllers.delete(controller);}
   }
   approve(input:unknown):ApprovedPrompt {
     if (!isRecord(input)) throw Error('Invalid prompt approval.');
@@ -416,7 +482,7 @@ export class OutcomeWorkflow {
       const sameMetrics=JSON.stringify(finalMetrics)===JSON.stringify(draft.metrics);
       // Edited metrics may be reordered, renamed, or newly authored. Only carry a
       // prior criterion when the operator kept its exact reviewed metric.
-      const reviewedCriteria=new Map(metricAudit?.filter(row=>row.status!=="external").map(row=>[row.metric,row.criterion]));
+      const reviewedCriteria=new Map((draft.metricCriteria ?? metricAudit?.filter(row=>row.status!=="external") ?? []).map(row=>[row.metric,row.criterion]));
       const finalRequirements=sameMetrics ? draft.requirements : finalMetrics.flatMap(metric=>{
         const criterion=reviewedCriteria.get(metric);
         return criterion ? [criterion] : [];
@@ -425,7 +491,7 @@ export class OutcomeWorkflow {
       const addition=approvedText.startsWith(draft.objective+"\n\n") ? approvedText.slice(draft.objective.length+2) : "";
       const finalRationale=unchanged ? promptRationale : promptRationale?.kind ? {kind:"edited" as const,original:draft.objective,addition:"",reason:"The operator edited the candidate prompt before approving this version."} : addition ? {original:draft.objective,addition,reason:"The operator edited the added instructions before approval."} : undefined;
       const entry = {
-        ...record,...(draft.schemaReview && {schemaReview:{...draft.schemaReview,taskEdited:!unchanged}}),...(outputSchema && {outputSchema,input:taskInput}),...(finalRationale && {promptRationale:finalRationale}),
+        ...record,...(draft.schemaReview && {schemaReview:{...draft.schemaReview,taskEdited:draft.schemaReview.taskEdited || !unchanged}}),...(outputSchema && {outputSchema,input:taskInput}),...(finalRationale && {promptRationale:finalRationale}),
         ...(metricAudit && unchanged && sameMetrics && {metricAudit}), id, familyId:parent?.familyId ?? id, version:parent ? parent.version + 1 : 1,
         prompt:approvedText, metrics:finalMetrics, requirements:finalRequirements,
         metricCriteria:finalMetrics.flatMap(metric=>{
