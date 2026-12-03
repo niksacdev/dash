@@ -1,6 +1,8 @@
 # 0051 · Model identity and timing in finished evaluations
 
-**Status** Proposed
+**Status** Accepted
+
+[Merged PR #58](https://github.com/niksacdev/dash/pull/58) shipped this change on `main` at `5d382c3`.
 
 DASH records response latency per request. A model already resident in LM Studio can return sooner than one loaded on demand. The roster snapshot can predate dispatch by several cases.
 

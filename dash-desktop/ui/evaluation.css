@@ -134,3 +134,12 @@
 .response-timing dd {margin:0;font-variant-numeric:tabular-nums}
 .response-timing p {color:var(--muted);font-size:.86rem}
 @media(forced-colors:active){.racer-header{border:1px solid CanvasText}.racer-header::before{display:none}}
+.series-entry,.series-form {margin-block:1rem}
+.series-form {display:grid;gap:.75rem;max-width:58rem}
+.series-form button {justify-self:start}
+.series-entry h3 {margin:.25rem 0}
+.series-overview {overflow:auto}
+.series-overview small {display:block;color:var(--muted)}
+.series-overview h3:not(:first-child) {margin-top:1.5rem}
+.series-form [hidden] {display:none}
+.series-entry code {overflow-wrap:anywhere}
