@@ -79,6 +79,7 @@ async function seriesPage(key?:string,fromRun?:string) {
   return title+(links?'<nav class="row" aria-label="Saved run series">'+links+(currentSeries?link("New series","series/add","link"):"")+'</nav>':'')+
     (currentSeries?'<div class="bar"><h2>'+esc(currentSeries.name)+'</h2></div><p>Correlation ID <code>'+esc(currentSeries.id)+'</code></p>'+
       '<p>Baseline · '+link(esc(currentSeries.baselineEntry.model),"history/"+encodeURIComponent(currentSeries.baselineEntry.runId),"link")+'</p>'+
+      (currentSeries.pendingReceipts?'<p role="status">'+esc(currentSeries.pendingReceipts)+(currentSeries.pendingReceipts===1?' finished run still needs':' finished runs still need')+' a series entry. '+btn("Retry saved entries","retry-read","quiet")+'</p>':"")+
       seriesScoreSummary(currentSeries)+bar("Original run receipts")+
       currentSeries.entries.map(entry=>seriesEntry(entry,currentSeries.id)).join("")+
       (currentSeries.pages>1?'<nav class="row" aria-label="Series pages">'+

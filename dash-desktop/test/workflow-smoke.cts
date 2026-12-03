@@ -2764,6 +2764,32 @@ async function smoke() {
     assert.deepEqual(await js("[...document.querySelectorAll('.er-response-card pre[aria-label]')].map(p=>[p.getAttribute('aria-label'),p.textContent])"),
       [["Partial candidate output","Observed fragment 0"],["Partial candidate output","Observed fragment 1"]]);
   } finally {privacyFixture.close();}
+
+  await route("history/"+quick.id);
+  await click('[data-repeat-run="'+quick.id+'"]');
+  await wait(()=>exists("#qc-grading [data-repeat-customize]"),"History repeat opens the original scoring setup");
+  assert.equal(await js("document.querySelector('.wf-steps [aria-current]')?.textContent?.includes('Set up evaluation')"),true);
+  assert.deepEqual(await js("selectedModels('quick')"),quick.candidates.map(c=>c.id));
+  await click('[data-remove="'+studioId+'"]');
+  await click('[data-model="ollama/'+independentJudge+'"]');
+  assert.equal(await js("document.querySelector('[data-picker-submit=quick]').disabled"),true);
+  assert.match(await visibleText("#qc-launch-state"),/independent judge/i);
+  await click('[data-remove="ollama/'+independentJudge+'"]');
+  await click('[data-model="'+studioId+'"]');
+  // Starting a repeat is a deliberate second action, and can survive a saved draft.
+  const beforeRepeat=Number(db.prepare("SELECT count(*) n FROM runs").get()?.n);
+  await click('[data-save-run-draft="quick"]');
+  await wait(()=>js("document.querySelector('[data-saved-time]')?.textContent.includes('Saved draft')"),"Save the repeat intent");
+  await route("drafts");
+  await wait(()=>exists("[data-open-run-draft]"),"Repeat in Drafts");
+  await click("[data-open-run-draft]");
+  await wait(()=>exists("#qc-grading [data-repeat-customize]"),"Resume repeat at the starting line");
+  assert.equal(Number(db.prepare("SELECT count(*) n FROM runs").get()?.n),beforeRepeat);
+  await click('[data-picker-submit="quick"]');
+  await wait(()=>db.prepare("SELECT 1 FROM runs WHERE json_extract(manifest,'$.parentId')=? AND status='completed'").get(quick.id),"Repeat finished with its original prompt and scoring");
+  await wait(()=>exists('a[href^="#series/"]'),"Open the repeat series from the result");
+  await click('a[href^="#series/"]');
+  await wait(()=>js("document.querySelectorAll('.series-entry').length===4"),"Two runs, both model lanes, one repeat series");
   db.close();
 }
 

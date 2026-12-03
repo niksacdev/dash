@@ -20,7 +20,6 @@ import { OpikExperiments } from "./lib/opik-experiments.cjs";
 import { confirmGraderPlan, designGraderPlan } from "./lib/grader-designer.cjs";
 import { graderEvidence } from "./lib/evaluation-cases.cjs";
 import { diagnostics } from "./lib/diagnostics.cjs";
-import { RunSeries } from "./lib/run-series.cjs";
 import { performance } from "./lib/performance.cjs";
 import { createDeviceSampler } from "./lib/device-stats.cjs";
 import { readPower } from "./lib/power.cjs";
@@ -51,6 +50,7 @@ const tokenCap=z.number().int().min(1).max(1_000_000).nullish();
 const startRequest=z.object({
   mode:z.enum(["quick","dataset"]), candidateIds:z.array(modelId).min(1).max(2),
   datasetId:idSchema.nullish(),caseId:idSchema.optional(),parentId:idSchema.optional(),
+  repeatOf:z.uuid().optional(),repeatRequestId:z.uuid().optional(),
   approvedPromptId:idSchema.nullish(),caseJudgeId:modelId.optional(),graderIds:z.array(idSchema).max(8).optional(),
   allowHostedDecision:z.boolean().optional(),animation:z.boolean().optional(),inputCap:tokenCap,outputCap:tokenCap,
   datasetScorer:z.enum(["scenario","selected-graders","exact-reference"]).nullish(),
@@ -60,7 +60,7 @@ const startRequest=z.object({
   scorecard:weightsSchema.optional(),measureGraders:measureGraderRequest.optional(),
   outcomeRubric:z.object({type:z.enum(["opik","judge"]).optional(),judgeId:modelId,
     criteria:z.string().min(1).max(6000).optional(),threshold:z.number().positive().max(1).optional()}).nullish(),
-});
+}).refine(request=>!!request.repeatOf===!!request.repeatRequestId,{path:["repeatRequestId"],message:"Repeat needs its saved run and a request ID."});
 const caseAssessment=z.strictObject({allowHostedDecision:z.boolean().optional(),grader:idSchema,run:idSchema,index:z.number().int().nonnegative()});
 const sampleAssessment=z.strictObject({calibrationTarget,allowHostedDecision:z.boolean().optional(),grader:idSchema,evidence:z.object({
   output:z.string().min(1).max(100000),input:z.unknown().optional(),reference:z.unknown().optional(),trajectory:z.array(z.unknown()).optional(),
@@ -124,6 +124,7 @@ function initialize():void {
   bind("graderRuns", id=>bench.graderRuns(identifier(id)));
   bind("setGeneralGraderDefault",(id,enabled)=>bench.setGeneralGraderDefault(identifier(id),z.boolean().parse(enabled)));
   bind("quickGraderOptions",value=>bench.quickGraderOptions(identifier(value)));
+  bind("quickRepeatReadiness",id=>bench.quickRepeatReadiness(identifier(id)));
   bind("previewQuickBudget",(value,candidates)=>bench.previewQuickBudget(identifier(value),z.array(modelId).max(2).parse(candidates)));
   bind("graderSamples",()=>bench.graders.recent());
   bind("reweightScorecard",raw=>{
@@ -172,7 +173,7 @@ function initialize():void {
     return {...await (detailed ? sampleDevice() : readPower()),host};
   },0);
   bind("diagnostics",value=>diagnostics(operatorRunDetail(bench.detail(identifier(value)))));
-  const series=new RunSeries(bench.db,id=>bench.detail(id));
+  const series=bench.series;
   bind("runSeriesCandidates",id=>series.candidates(id));
   bind("historyMemberships",ids=>series.historyMemberships(ids));
   bind("listRunSeries",id=>series.list(id),0);
@@ -195,6 +196,7 @@ function initialize():void {
         candidateIds:"Choose one or two models from the current roster.",
         datasetId:"Select the dataset snapshot again.",
         approvedPromptId:"Choose an approved prompt version.",
+        repeatRequestId:"Reopen the original Quick compare and choose Run again to restore the repeat request.",
         graderIds:"Choose up to eight saved grader versions.",
         caseAnswerKey:"Supply the private case facts for the selected graders. Each section accepts 1 to 12,000 characters.",
         expectedAnswer:"Enter the expected answer or verified facts in 1 to 12,000 characters.",

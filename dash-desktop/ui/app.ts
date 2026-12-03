@@ -661,6 +661,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
     ) +
     '<div class="row">' +
     tag(run.status, true) + (m.mode==="quick" && !m.industry ? "" : tag(m.industry || state.datasets.find(d=>d.id===m.datasetId)?.metadata?.industry || "Industry unrecorded")) +
+    (!live ? repeatRunButton(m) : "") + repeatSeriesLink(run) +
     (live ? btn("Stop run", "stop") : btn("Export run JSON", "export")) +
     "</div>";
   if (live) out+='<div id="live-read-status"></div>'+executionProgress(run);
@@ -901,7 +902,8 @@ async function render(discardEdits=false) {
     let html;
     switch (route) {
       case "compare":
-        await loadQuickGrading(workflows.quick.approved);
+        if(workflows.quick.repeat)await loadRepeatSetup(workflows.quick);
+        else await loadQuickGrading(workflows.quick.approved);
         if (seq !== token) return;
         html=(resumedQuickId && resumedQuickId===workflows.quick.approved?.id ? '<p class="wf-hint" role="status">Resumed your approved Quick setup.</p>' : "")+workflowPage("quick");
         break;
@@ -1071,14 +1073,15 @@ document.addEventListener("submit", async (e) => {
   launchButton.setAttribute("aria-busy","true");
   launchButton.textContent="Starting evaluation…";
   try {
-    const grading = runMode === "quick" ? quickGradePayload(quickGradePlan()) : {graderIds:selectedGraderIds()};
+    const repeat=w.repeat;
+    const grading = repeat ? {graderIds:[],repeatOf:repeat.sourceId,repeatRequestId:repeat.requestId} : runMode === "quick" ? quickGradePayload(quickGradePlan()) : {graderIds:selectedGraderIds()};
     const scope=runMode==="quick"?"this Quick comparison across "+candidateIds.length+" candidates":
       "this dataset run of "+(state.datasets.find(d=>d.id===approved.datasetId)?.count ?? 0)+" cases across "+candidateIds.length+" candidates";
-    const consent=graderConsentById(grading.graderIds,scope);
+    const consent=repeat?.pins ? hostedDecisionConsent(repeat.pins.graders,scope) : graderConsentById(grading.graderIds,scope);
     if(!consent)return;
     const id = await api.start({
       ...consent, mode: runMode, datasetId: approved.datasetId || null, approvedPromptId: approved.id,
-      ...grading,...launchWeights(runMode), candidateIds,
+      ...grading,...(!repeat && launchWeights(runMode)), candidateIds,
       animation: !matchMedia("(prefers-reduced-motion: reduce)").matches,
     });
     baseline = "";

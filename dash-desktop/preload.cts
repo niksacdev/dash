@@ -102,6 +102,7 @@ const bridge:DashBridge = {
   graderRuns: id => invoke("graderRuns",id),
   setGeneralGraderDefault: (id,enabled) => invoke("setGeneralGraderDefault",id,enabled),
   quickGraderOptions: (id) => invoke("quickGraderOptions", id),
+  quickRepeatReadiness: id => invoke("quickRepeatReadiness",id),
   previewQuickBudget: (id, models) => invoke("previewQuickBudget", id, models),
   reweightScorecard: request=>invoke("reweightScorecard",request),
   reviewSavedCase: request=>invoke("reviewSavedCase",request),
