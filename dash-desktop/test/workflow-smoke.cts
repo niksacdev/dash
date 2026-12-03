@@ -605,7 +605,8 @@ async function smoke() {
     assert.equal(await text("document.querySelector('.wf-examples small').textContent"),"Language model examples");
     await click('[data-wf-example="earnings"]');
     const financeExample=await text("document.querySelector('#wf-objective').value");
-    assert.match(financeExample,/two-sentence handoff/);
+    assert.match(financeExample,/earnings figures the analyst can publish/);
+    assert.match(await text("document.querySelector(\u0027#wf-design\u0027).textContent"),/Optimize prompt/);
     assert.match(financeExample,/Synthetic earnings call/);
     assert.match(financeExample,/no reconciliation/);
     await fill("#wf-objective","");

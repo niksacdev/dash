@@ -29,7 +29,7 @@ interface UiTaskInput {task:string;inputs:Record<string,string>}
 interface UiPrompt extends UiTokenCaps, UiReviewEvidence {
   schemaReview?:{taskEdited:boolean;declaredKeys?:boolean;fields:{name:string;type:string;nullable:boolean;interval?:"lower"|"upper"|"text";note:{quote:string;explanation:string}|null}[]};
   input?:UiTaskInput;outputSchema?:Record<string,unknown>;
-  promptRationale?:{original:string;addition:string;reason:string};
+  promptRationale?:{kind?:"rewritten"|"retained"|"edited";original:string;addition:string;reason:string};
   mode:UiMode; objective:string; domain:string; requestedMetrics?:string; title:string; prompt:string; metrics:string[]; requirements:string[];
   datasetId?:string|null; dataset?:UiPack|null; domainSource?:string; agents?:Pick<UiRole,"domain"|"role"|"version"|"sources">[]; designer?:UiModelIdentity|null;
   sourceRunId?:string|null;priorRun?:UiPriorRun|null; guidanceReview?:UiPlanningReview; criteriaReview?:UiPlanningReview;

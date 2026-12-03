@@ -56,17 +56,25 @@ If you explicitly select **Inspect answers without a quality verdict**, that cho
 
 ## Read AI planning activity
 
-During **Suggest Metrics** or **Draft evaluation prompt**, the activity indicator shows the stage and a colored label for the local or hosted model. The timer runs while each request is pending. LM Studio can show the total input tokens as soon as it starts reading the prompt, including cached tokens. The count stays visible as output streams. The ≈ mark denotes the running count of visible output tokens. The final receipt shows provider usage, which may also include reasoning tokens. Other connections may supply usage only at the end of a request. After each request, the receipt shows elapsed time and any first-token, token-count or generation-rate measurements the provider returned. The first receipt includes runtime lookup time where available. An unpinned domain can require three successive calls for routing, expert suggestions and evidence review. Choosing a domain in advance skips routing. **Earlier queries** shows retries and fallback calls for the current action. In the prompt review, **How the agents prepared this prompt** also includes previous suggestions used by the draft. The AI expert’s metrics are editable suggestions. Review each one against your objective.
+During **Suggest Metrics**, **Optimize prompt** in Quick compare, or **Draft evaluation prompt** in a Dataset run, the activity indicator shows the stage and a colored label for the local or hosted model. The timer runs while each request is pending. LM Studio can show the total input tokens as soon as it starts reading the prompt, including cached tokens. The count stays visible as output streams. The ≈ mark denotes the running count of visible output tokens. The final receipt shows provider usage, which may also include reasoning tokens. Other connections may supply usage only at the end of a request. After each request, the receipt shows elapsed time and any first-token, token-count or generation-rate measurements the provider returned. The first receipt includes runtime lookup time where available. An unpinned domain can require three successive calls for routing, expert suggestions and evidence review. Choosing a domain in advance skips routing. **Earlier queries** shows retries and fallback calls for the current action. In the prompt review, **How the agents prepared this prompt** also includes previous suggestions used by the draft. The AI expert’s metrics are editable suggestions. Review each one against your objective.
 
 Local calls show **No API charge**. For a supported OpenAI standard-tier snapshot, **est.** is an estimate in US dollars using the reported cached input, uncached input and output tokens. An unreported value stays **Unreported**. These numbers cover planning queries. The candidate run has its own measurements. [Pricing sources and scope](https://github.com/niksacdev/dash/blob/main/docs/adr/0021-planning-activity.md)
 
 AI planning query details also show **Device energy (est.)** and the sampled duration when the DASH host provides readings. [Read device energy](results.md#read-device-energy) explains coverage for local and hosted queries.
 
+## Optimize a business objective
+
+In **Quick compare**, describe what someone needs to decide. For example, a receiving inspector needs to know whether a sample can go to production or needs a signed recheck. Paste the drawing and inspection evidence under a **Source:** heading, or use an industry example.
+
+Choose **Optimize prompt** beneath the objective. Your domain implementer writes the candidate’s instruction. DASH attaches the supplied source record verbatim. Review the proposed task and open **Why this prompt?** to compare it with your original objective. If DASH displays **Original task retained**, inspect the reason, edit the task directly or return to the business outcome and try again.
+
+**Approve & choose models** saves the exact reviewed text as a version. Both candidates receive it. With structured output enabled, inspect the JSON input and required fields before approval. From evaluation setup, **Revise prompt** reopens preparation for a new version. A grader that relies on a verified answer may require you to supply a case answer key for the rewritten task.
+
 ## Check the planning domain
 
 Under **Language model examples** in Quick compare or **Dataset objective** in a Dataset run variant, select an industry example to fill **Task objective**. Selecting it again keeps one copy. Selecting another replaces the previous example. If you have written or edited the objective, choose **Stay here** to keep your text or **Replace objective** to use the example. Quick compare includes the sample case, while a Dataset run variant uses the task with the selected dataset.
 
-**Suggest Metrics** and prompt review show which domain supplied the expert and why. An unedited **Prepare a quality handoff** example uses Manufacturing. **Brief an earnings analyst** uses Financial Services. For a task you write or combine with an example, the router looks at what a reviewer must verify. A manufacturer's earnings release can be a Financial Services task.
+**Suggest Metrics** and prompt review show which domain supplied the expert and why. An unedited **Decide a sample’s disposition** example uses Manufacturing. **Review earnings for publication** uses Financial Services. For a task you write or combine with an example, the router looks at what a reviewer must verify. A manufacturer's earnings release can be a Financial Services task.
 
 If the label is wrong, choose **Change planning domain**, select the intended domain, and choose **Suggest Metrics** again. From prompt review, use **Edit outcome or domain**. To correct an approved prompt, open it in the catalogue and choose **Revise**. A new version and its runs carry the corrected domain. Earlier versions and results keep the domain recorded when they ran. A change of domain starts fresh suggestions and response fields. If you edited the measures, DASH keeps newly authored pairs and removes untouched pairs from the previous domain. The source run stays linked for comparison.
 
@@ -76,8 +84,8 @@ In **Quick compare → Language model examples**, choose the work product you wa
 
 | Example | What a reviewer can check |
 | --- | --- |
-| **Prepare a quality handoff** | Can the next shift act on the note? The answer should cite the measured shaft, select the active drawing, route the sample and distinguish a requested recheck from a signed result. |
-| **Brief an earnings analyst** | Can an analyst use the two-sentence briefing? Check that it labels reported and adjusted diluted EPS for Q2, attributes the freight comment to management and identifies the missing reconciliation. |
+| **Decide a sample’s disposition** | Can the next shift act on the note? The answer should cite the measured shaft, select the active drawing, route the sample and distinguish a requested recheck from a signed result. |
+| **Review earnings for publication** | Which figures can the analyst publish, and which claims need follow-up? Check that it labels reported and adjusted diluted EPS for Q2, attributes the freight comment to management and identifies the missing reconciliation. |
 
 You can bring other work in this form. A maintenance handoff might summarize the symptoms in a technician’s notes and identify an open repair ticket. A supplier-quality review could draft a question about a material certificate’s missing lot number. In Financial Services, compare how two candidates attribute a change in guidance to the correct speaker, or turn an unresolved earnings-call question into a research follow-up. Supply the source text and decide what a reviewer could actually verify.
 
@@ -87,7 +95,7 @@ A **Dataset run** uses each row’s input and the scenario’s output contract. 
 
 Open **Why these metrics?** after **Suggest Metrics**. Each entry gives the proposed pass condition, the evidence the grader would need, and how it would use that evidence. For a reported-EPS check, look for the source figure, accounting basis and period. For a goal such as reducing analyst review time, the model’s response alone cannot supply a time-savings estimate.
 
-Edit the measures before drafting. In prompt review, open **Why this prompt?** to see the original objective and the instruction added to make the requested behavior observable. The explanation describes the draft. Check edited wording before approval. A score appears only when a grader can evaluate an actual response. [Create or reuse a grader](graders.md)
+Edit the measures before drafting. In prompt review, open **Why this prompt?** to see the original objective and the explanation for the proposed wording. The explanation describes the draft. Check edited wording before approval. A score appears only when a grader can evaluate an actual response. [Create or reuse a grader](graders.md)
 
 ## Request structured JSON
 

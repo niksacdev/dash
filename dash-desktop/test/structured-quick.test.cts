@@ -68,7 +68,7 @@ test("Quick approves editable source/schema once, sends both lanes the pinned co
         const properties=planningSchema.parse(options.structured).properties;
         const response=properties.requirements ?
           {title:"Extract part labels",metrics:["Correct part identifier"],requirements:["Copy the part identifier from the label."]} :
-          {prompt:"Record the part identifier from the supplied label.",reason:"The label supplies the requested identifier.",
+          {prompt:"Read the label and return its part identifier and measured width. Leave a missing width unset.",reason:"The label supplies the requested identifier.",
             ...(!!properties.fields && {fields,inputs:[{name:"part_id",value:"P-04"},{name:"guessed",value:"18.6"}],
               fieldNotes:[{name:"part_id",quote:"Extract part_id",explanation:"A non-null string preserves the printed identifier."},
                 {name:"width_mm",quote:"The caliper read 77",explanation:"Unobserved quote."}]})};
@@ -83,6 +83,8 @@ test("Quick approves editable source/schema once, sends both lanes the pinned co
   await bench.refresh();
   const request={mode:"quick",domain:"Manufacturing",objective,measures:{metrics:[],criteria:[]},metrics:"PRIVATE_GRADER_TARGET"};
   const draft=await bench.designPrompt({...request,structuredOutput:true});
+  assert.equal(draft.promptRationale?.kind,"rewritten");
+  assert.ok(draft.prompt.startsWith("Read the label"));
   assert.deepEqual(draft.outputSchema,schema);
   const notes=present(draft.schemaReview);
   assert.equal(notes.fields[0].note?.quote,"Extract part_id");
@@ -136,7 +138,8 @@ test("Quick approves editable source/schema once, sends both lanes the pinned co
   const saved=bench.workflow.approve({draftId:plain.draftId,prompt:plain.prompt});
   const plainRun=start(saved.id);
   await present(bench.active).done;
-  assert.deepEqual(dispatched.at(-1),{messages:[{role:"user",content:saved.prompt}],schema:undefined,strict:undefined});
+  assert.equal(saved.promptRationale?.kind,"rewritten");
+  for(const lane of dispatched.slice(-2))assert.deepEqual(lane,{messages:[{role:"user",content:saved.prompt}],schema:undefined,strict:undefined});
   assert.equal(bench.detail(plainRun).results[0].structuredOutputCheck,undefined);
   assert.notEqual(bench.detail(plainRun).manifest.promptHash,run.manifest.promptHash);
   const changed=await bench.designPrompt({...request,structuredOutput:true});

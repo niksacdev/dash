@@ -8,7 +8,7 @@ export const auditRow = z.object({
 });
 export type MetricAudit = z.infer<typeof auditRow>;
 export const persistedAudit = z.array(auditRow).max(16);
-export const rationaleSchema = z.object({original:z.string().max(12000),addition:z.string().max(24000),reason:z.string().min(1).max(800)});
+export const rationaleSchema = z.object({kind:z.enum(["rewritten","retained","edited"]).optional(),original:z.string().max(12000),addition:z.string().max(24000),reason:z.string().min(1).max(800)});
 export type PromptRationale = z.infer<typeof rationaleSchema>;
 export const metricsAuditSchema = {type:"object",properties:{audit:{type:"array",minItems:1,maxItems:8,items:{
   type:"object",additionalProperties:false,required:["metric","criterion","status","evidence","evidenceBasis","method","reason"],properties:{

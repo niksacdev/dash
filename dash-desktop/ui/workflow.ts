@@ -114,7 +114,7 @@ function promptExplanation(p:UiPrompt, edited:boolean) {
   if (!why) return "";
   return '<details class="wf-options wf-explanation"><summary>Why this prompt?</summary><div class="wf-options-body">'+
     '<p>'+esc(why.reason)+'</p><dl><dt>Original objective</dt><dd>'+esc(why.original)+'</dd>'+
-    (why.addition ? '<dt>Instruction added to the draft</dt><dd>'+esc(why.addition)+'</dd>' : '<dt>Draft change</dt><dd>Kept the original objective.</dd>')+'</dl>'+
+    (why.kind ? '' : why.addition ? '<dt>Instruction added to the draft</dt><dd>'+esc(why.addition)+'</dd>' : '<dt>Draft change</dt><dd>Kept the original objective.</dd>')+'</dl>'+
     '<p class="wf-edit-note" data-prompt-edit-note '+(edited?'':'hidden')+'>This explanation covers the generated draft. You edited the prompt afterward.</p></div></details>';
 }
 function sameMeasureText(text:string, lines:string[]) {
@@ -167,19 +167,22 @@ function invalidateSuggestions(w:UiWorkflow) {
 }
 function workflowCompose(w:UiWorkflow, grader=false) {
   const busy = !!w.busy;
+  const quick=w.mode==="quick";
+  const optimize='<button class="yellow" id="wf-design" type="submit">'+(w.busy==="design" ? "Optimizing prompt…" : "Optimize prompt →")+'</button>';
   const objectiveHint = w.mode === "dataset" ? "What decision should these cases help you make?" : "What should a successful response help you do?";
   return '<form id="wf-design-form" class="wf-panel"><fieldset class="wf-fields"' + (busy ? ' disabled' : '') + '>' +
     '<h2>Define the business outcome</h2>' +
     (!grader && w.mode === "dataset" ? (w.parentId ? scenarioContract({...w,mode:"dataset"}) : pickers()) : '') +
     '<label class="field wf-primary"><span>Task objective</span><textarea id="wf-objective" required maxlength="12000" placeholder="' +
     objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + (grader?'':outcomeExamples(w)) +
+    (quick ? '<div class="wf-actions">'+optimize+'</div>' : '') +
     (!grader && w.mode==="quick" ? '<label class="wf-json-toggle"><input type="checkbox" id="wf-structured" '+(w.structuredOutput?'checked':'')+'><span>Structured output (JSON)<small>Review the input fields and required response format before either model runs.</small></span></label>' : '') +
     '<section class="wf-measures" id="wf-measures" aria-label="Success measures">' + measuresSection(w) + '</section>' +
     '<details class="wf-options"><summary>Domain and token budgets</summary><div class="wf-options-body">' + domainControl(w) + '<div class="cols"><label class="field"><span>Input token limit</span><input type="number" min="1" max="1000000" step="1" id="wf-input-cap" value="' +
     esc(w.inputCap) + '" placeholder="Runtime default"></label><label class="field"><span>Output token limit</span><input type="number" min="1" max="1000000" step="1" id="wf-output-cap" value="' +
     esc(w.outputCap) + '" placeholder="Runtime default"></label></div><p class="muted">A hard input limit requires exact token counting for the selected runtime. DASH stops before inference if it cannot verify every case against the limit.</p></div></details>' +
     '<div class="wf-actions"><span class="wf-hint">' + (w.sourceRunId?'Revising from run '+esc(w.sourceRunId.slice(0,8))+'. Changing domain starts fresh preparation.':w.parentId?'Revising a saved prompt version.':'The domain agents draft a prompt for your review.') +
-    '</span><button class="yellow" id="wf-design" type="submit">' + (w.busy === 'design' ? 'Drafting prompt…' : 'Draft evaluation prompt →') + '</button></div></fieldset></form>' +
+    '</span>'+(quick ? '' : '<button class="yellow" id="wf-design" type="submit">'+(w.busy === 'design' ? 'Drafting prompt…' : 'Draft evaluation prompt →')+'</button>')+'</div></fieldset></form>' +
     planningActivity(w) +
     (!grader && w.mode === "dataset" ? fixtureControl(w) : '');
 }
@@ -321,6 +324,7 @@ function workflowReview(w:UiWorkflow, grader=false) {
   if (!d) return "";
   return planningActivity(w) + '<form id="wf-approval-form" class="wf-panel"><fieldset class="wf-fields"' + (w.busy ? ' disabled' : '') +
     '><div class="wf-section-head"><h2>Review the evaluation prompt</h2>' + tag(planningDomainLabel(d.domain,d.domainSource)) + '</div>' +
+    (d.promptRationale?.kind==="retained" ? '<p role="status"><strong>Original task retained.</strong> '+esc(d.promptRationale.reason)+'</p>' : '')+
     (d.outputSchema && d.input ? structuredReview(w) : '<label class="field"><span>Task prompt sent to each candidate</span><textarea id="wf-prompt" required maxlength="24000" rows="10">' +
     esc(w.reviewPrompt) + '</textarea></label>') +
     '<label class="field"><span>Success metrics</span><textarea id="wf-review-metrics" rows="3">' +
@@ -346,8 +350,8 @@ function workflowReady(w:UiWorkflow) {
     return '<section class="qc-brief" aria-label="Approved task"><div class="qc-brief-top"><span>Approved task · v'+esc(p.version)+'</span><span>'+esc(p.domain)+'</span>'+responseFormat+'</div>'+
       '<h2>'+esc(p.title || p.objective)+'</h2>'+(p.title && p.title!==p.objective ? '<p class="qc-objective">'+esc(p.objective)+'</p>' : '')+
       '<details class="qc-brief-details"><summary>Inspect approved task</summary><div>'+reviewedPromptContent(p)+metricList(p.metrics)+
-      '<small>'+esc(capLabel(p))+'</small>'+planningDetails(p)+promptActions(p,{reviseLabel:"Revise outcome"})+
-      '<button class="wf-new" type="button" data-wf-reset>New outcome</button></div></details></section>'+setupQuick();
+      '<small>'+esc(capLabel(p))+'</small>'+planningDetails(p)+
+      '<button class="wf-new" type="button" data-wf-reset>New outcome</button></div></details>'+promptActions(p,{reviseLabel:"Revise prompt"})+'</section>'+setupQuick();
   }
   return '<section class="wf-panel wf-approved"><div class="wf-section-head"><div><small class="wf-eyebrow">Approved prompt · v' +
     esc(p.version) + '</small><h2>' + esc(p.title || p.objective) + '</h2></div>' + tag(p.domain) + '</div>' +

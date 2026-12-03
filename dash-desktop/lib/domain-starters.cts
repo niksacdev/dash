@@ -16,27 +16,40 @@ export const inspectionHandoffObjectiveV1=[
       "Receiving rule: Accept an in-limit sample. Send an out-of-limit sample to Quality for a signed recheck. Shift note: “Recheck after changeover.” The record contains no signed recheck.",
     ].join("\n\n");
 
+const earningsHandoffV1=[
+      "Write a two-sentence handoff for the analyst covering Q2. Cite the release when reporting GAAP and adjusted diluted EPS. Explain what management’s remark establishes about the difference and what evidence the analyst still needs.",
+      "Synthetic release excerpt: Q2 results, note 3 — diluted GAAP EPS was $0.74 and adjusted diluted EPS was $0.85. This excerpt contains no reconciliation.",
+      "Synthetic earnings call: The CFO said, “Freight was a headwind this quarter.” The CFO did not quantify its effect on EPS.",
+    ].join("\n\n");
+
+function withOriginalEvidence(instruction:string, original:string):string {
+  return instruction+original.slice(original.indexOf("\n\n"));
+}
+export const inspectionDecisionObjective=withOriginalEvidence(
+  "Decide whether receiving inspection should accept shaft sample S1 or send it to Quality for a signed recheck. Tell the shift lead which drawing controls, how the measured diameter compares with its limits, and what the shift note establishes about the recheck.",
+  inspectionHandoffObjectiveV1);
+const earningsReviewObjective=withOriginalEvidence(
+  "Determine which Q2 earnings figures the analyst can publish and which claims need follow-up. Cite the release for GAAP and adjusted diluted EPS and assess whether management’s comment explains the difference.",
+  earningsHandoffV1);
+
 // Dataset objectives apply to each row under its existing scenario contract.
 // Quick objectives include one synthetic record the candidate can actually inspect.
 export const domainStarters:readonly Starter[]=[
   {
-    packId:"earnings",domain:"Financial Services",title:"Brief an earnings analyst",
+    packId:"earnings",domain:"Financial Services",title:"Review earnings for publication",
     task:"Extract the requested financial fact for each case. Cite its period, accounting basis and source, and route uncertain figures for analyst review using the scenario contract.",
-    quickObjective:[
-      "Write a two-sentence handoff for the analyst covering Q2. Cite the release when reporting GAAP and adjusted diluted EPS. Explain what management’s remark establishes about the difference and what evidence the analyst still needs.",
-      "Synthetic release excerpt: Q2 results, note 3 — diluted GAAP EPS was $0.74 and adjusted diluted EPS was $0.85. This excerpt contains no reconciliation.",
-      "Synthetic earnings call: The CFO said, “Freight was a headwind this quarter.” The CFO did not quantify its effect on EPS.",
-    ].join("\n\n"),
+    quickObjective:earningsReviewObjective,
   },
   {
-    packId:"manufacturing",domain:"Manufacturing",title:"Prepare a quality handoff",
+    packId:"manufacturing",domain:"Manufacturing",title:"Decide a sample’s disposition",
     task:"For each sampled dimension, cite the active drawing and recorded reading, apply the supplied decision rule, and route the sample using the scenario’s output fields.",
-    quickObjective:inspectionHandoffObjectiveV1,
+    quickObjective:inspectionDecisionObjective,
   },
 ];
 
 // Original unedited Quick objectives retain their source when an operator revises them.
 const previousQuickExamples=new Map<string,string>([
+  [earningsHandoffV1,"earnings"],[inspectionHandoffObjectiveV1,"manufacturing"],
   ["Identify earnings figures that need analyst review. Cite the reported period and basis for each figure and flag missing evidence.\n\nSynthetic release excerpt: For the quarter ended June 30, diluted GAAP EPS was $0.74. Adjusted diluted EPS was $0.85. The release provides no reconciliation.","earnings"],
   ["Help receiving inspection decide which supplier lots need review using the measurement, tolerance and drawing revision in each record.\n\nSynthetic inspection record: Lot K7, shaft diameter. Active drawing B specifies 10.00 ± 0.03 mm. Reading: 10.04 mm. The receiving rule accepts only readings within the stated limits.","manufacturing"],
 ]);

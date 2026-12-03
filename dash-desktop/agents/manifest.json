@@ -21,8 +21,8 @@
     },
     {
       "id": "financial-services-implementer",
-      "version": 1,
-      "path": "prompts/financial-services-implementer.md",
+      "version": 2,
+      "path": "prompts/financial-services-implementer-v2.md",
       "domain": "Financial Services",
       "role": "implementer",
       "sources": [
@@ -57,8 +57,8 @@
     },
     {
       "id": "manufacturing-implementer",
-      "version": 1,
-      "path": "prompts/manufacturing-implementer.md",
+      "version": 2,
+      "path": "prompts/manufacturing-implementer-v2.md",
       "domain": "Manufacturing",
       "role": "implementer",
       "sources": [
@@ -106,6 +106,26 @@
       "version": 3,
       "path": "prompts/workflow-expert-v2.md",
       "guidance": "prompts/grading-evidence-v2.md"
+    },
+    {
+      "id": "quick-prompt-revision-assignment",
+      "version": 1,
+      "path": "prompts/quick-prompt-revision-assignment.md"
+    },
+    {
+      "id": "quick-prompt-revision",
+      "version": 1,
+      "path": "prompts/quick-prompt-revision.md"
+    },
+    {
+      "id": "quick-prompt-assignment",
+      "version": 1,
+      "path": "prompts/quick-prompt-assignment.md"
+    },
+    {
+      "id": "quick-prompt-optimizer",
+      "version": 1,
+      "path": "prompts/quick-prompt-optimizer.md"
     },
     {
       "id": "workflow-implementer",
