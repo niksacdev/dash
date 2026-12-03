@@ -73,7 +73,7 @@ type UiMeasureAssignment = {metric:string;kind:"skip"} | {metric:string;kind:"sa
   {metric:string;kind:"rubric";judgeId:string;threshold:number;criteria:string;scoreScale?:"binary";evidence:"task-answer"|"reference"};
 interface UiPinnedMeasure {metric:string;criterion:string|null;graderId:string|null;graderVersion:number|null;reason:string|null}
 interface UiQuickOptions extends UiGraderOptions {caseAnswerKeyVersion?:1;expectedAnswerVersion?:1;recommended:UiGrader[];measures:UiQuickMeasure[];generated:UiGraderDefinition|null;judges:UiModel[]}
-interface UiMeasureEditor {binary?:boolean;judgeEdited?:boolean;choice:string;removedChoice?:string;judgeId:string;threshold:string;criteria:string;evidence:"task-answer"|"reference";edited:boolean}
+interface UiMeasureEditor {restoredChoice?:boolean;restoreGeneratedCriteria?:boolean;binary?:boolean;judgeEdited?:boolean;choice:string;removedChoice?:string;judgeId:string;threshold:string;criteria:string;evidence:"task-answer"|"reference";edited:boolean}
 interface UiQuickPlan {inspectionDraft?:string;inspectionOnly?:boolean;expectedAnswer:string;options:UiQuickOptions|null;saved:Set<string>;designed:boolean;measures:Map<string,UiMeasureEditor>;error:string;recovery:"retry"|"restart";sequence:number}
 interface UiDatasetCaseSource {datasetId:string; datasetName:string; datasetVersion:string; caseId:string; scenarioId:string; scenarioVersion:string; contractHash:string}
 interface UiDeliverableReceipt {
@@ -157,6 +157,9 @@ interface UiPlanningEvent extends UiPlanningAttempt {
   mode:UiMode|"grader"; requestId:string; queryId:string; provider:string; attempt:number;
 }
 interface DashBridge {
+ listWorkbenchDrafts():Promise<WorkbenchDraftInfo[]>;
+ openWorkbenchDraft(id:string):Promise<WorkbenchDraftRecord>;
+ saveWorkbenchDraft(request:{id:string;revision:number;body:WorkbenchDraftBody}):Promise<WorkbenchDraftInfo>;
  loadLocalModel(key:string):Promise<{status:"already-loaded"|"loaded";instanceId:string}|{status:"unconfirmed"}>;
  list():Promise<UiState>;refresh():Promise<UiServer[]>;dataset(id:string):Promise<UiDatasetDetail>;detail(id:string):Promise<UiRunDetail>;
  runProgress(id:string,revision:number,offset:number,usageRevision?:number):Promise<UiRunProgress>;

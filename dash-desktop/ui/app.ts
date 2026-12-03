@@ -56,6 +56,7 @@ const nav = [
   ["compare", "Quick compare", "compare"],
   ["new", "Dataset run", "runs"],
   ["history", "Run history", "case"],
+  ["drafts", "Drafts", "case"],
   ["datasets", "Datasets", "database"],
   ["prompts", "Prompt catalog", "case"],
   ["roles", "Domain agents", "candidate"],
@@ -924,7 +925,10 @@ async function render(discardEdits=false) {
     const latest = await api.list();
     if (seq !== token) return;
     state = latest;
-    readQuickSession();recoverDatasetSetup();
+    readQuickSession();
+    const editingRun=currentDraftMode(place);
+    if(editingRun){await recoverNamedDraft(editingRun,()=>seq===token);if(seq!==token)return;}
+    recoverDatasetSetup();
     if(pendingQuickLineup && state.servers.length && workflows.quick.approved?.id===pendingQuickLineup) recoverQuickLineup(workflows.quick.approved);
     if (route==="compare") restoreActiveQuick();
     $("#machine").textContent = state.device;
@@ -940,8 +944,8 @@ async function render(discardEdits=false) {
         esc(label) +
         "</a>",
     );
-    $("#work").innerHTML = items.slice(0, 4).join("");
-    $("#env").innerHTML = items.slice(4).join("");
+    $("#work").innerHTML = items.slice(0, 5).join("");
+    $("#env").innerHTML = items.slice(5).join("");
     $("#crumb").textContent =
       route === "run"
         ? rec === undefined
@@ -968,6 +972,7 @@ async function render(discardEdits=false) {
         if(!workflows.dataset.variant || workflows.dataset.approved)rememberDatasetSetup();
         break;
       }
+      case "drafts": html=await workbenchDraftPage();break;
       case "prompts":
         html = promptCatalogPage();
         break;
@@ -1030,6 +1035,7 @@ async function render(discardEdits=false) {
     }
     paintWorkspace(screen,html,renderedLocation===place && !discardEdits);
     renderedLocation=place;
+    if(route==="compare" || route==="new")establishDraft(route==="new"?"dataset":"quick");
     if(route==="graders")applyCatalogFilter();
     if (route==="compare")scheduleBudgetPreview();
     if (route==="compare" || route==="new")focusReturnedQuickControl();
@@ -1130,7 +1136,8 @@ document.addEventListener("submit", async (e) => {
     const openResult=stillHere() && showCurrentWorkflow(w);
     if(runMode==="dataset" && workflows.dataset===w)resetDatasetSetupReceipt();
     if(runMode==="quick" && workflows.quick===w) {leaveQuickSetup();workflows.quick=plannerState("quick");}
-    if (openResult) location.hash = "run/" + id;
+    detachWorkbenchDraft(runMode);
+    if (openResult) navigateAfterDecision("run/" + id);
   } catch (error) {
     w.error = errorText(error);
 

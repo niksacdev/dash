@@ -1,0 +1,68 @@
+import {DatabaseSync} from "node:sqlite";
+import {z} from "zod";
+import type {OutcomeWorkflow} from "./outcome-workflow.cjs";
+
+const id=z.string().min(1).max(500), text=z.string().max(24000);
+const editor=z.strictObject({binary:z.boolean().optional(),judgeEdited:z.boolean().optional(),choice:z.string().max(520),
+  removedChoice:z.string().max(520).optional(),judgeId:z.string().max(500),threshold:z.string().max(24),
+  evidence:z.enum(["task-answer","reference"]),edited:z.boolean()});
+const points=z.strictObject({key:id,weight:z.int().min(0).max(100),mandatory:z.boolean()});
+const form=z.strictObject({
+  mode:z.enum(["quick","dataset"]),datasetId:z.string().max(256),approvedId:id.nullable(),preparedId:z.uuid().nullable(),parentId:id.nullable(),sourceRunId:id.nullable(),
+  objective:text,metrics:text,domain:z.string().max(120),chosenMetrics:text.nullable(),criteria:text,inputCap:z.string().max(12),outputCap:z.string().max(12),
+  structuredOutput:z.boolean(),variant:z.boolean(),reviewPrompt:text,reviewMetrics:text,reviewSchema:z.string().max(64000),reviewInput:z.string().max(64000),
+  lanes:z.array(id.nullable()).length(2),graderIds:z.array(id).max(32),measures:z.array(z.strictObject({metric:text,customRubric:z.boolean(),editor})).max(8),
+  designed:z.boolean(),inspectionOnly:z.boolean(),scorer:z.enum(["scenario","case-judge","selected-graders","exact-reference"]).nullable(),
+  caseJudgeId:z.string().max(500),weights:z.strictObject({enabled:z.boolean(),rows:z.array(points).max(32)}).nullable()
+}).refine(b=>!(b.preparedId && b.approvedId) && (b.mode==="quick" ? !b.datasetId : !!b.datasetId),"The run setup has conflicting references.");
+const request=z.strictObject({id:z.uuid(),revision:z.int().nonnegative(),body:form});
+const info=z.object({id:z.uuid(),revision:z.int().positive(),mode:z.enum(["quick","dataset"]),title:z.string(),snapshot:z.string(),stage:z.string(),updated:z.string()});
+const columns="id,revision,mode,title,snapshot,stage,updated";
+function decode(text:unknown):unknown{
+  if(typeof text!=="string")throw Error("This saved evaluation setup could not be read.");
+  return JSON.parse(text);
+}
+export class WorkbenchDrafts {
+  constructor(private db:DatabaseSync,private workflow:OutcomeWorkflow){
+    db.exec("CREATE TABLE IF NOT EXISTS workbench_drafts(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, mode TEXT NOT NULL, title TEXT NOT NULL, snapshot TEXT NOT NULL, stage TEXT NOT NULL, updated TEXT NOT NULL, body TEXT NOT NULL, prepared TEXT)");
+  }
+  list(){return this.db.prepare("SELECT "+columns+" FROM workbench_drafts ORDER BY updated DESC,id").all().map(r=>info.parse(r));}
+  save(raw:unknown){
+    const parsed=request.safeParse(raw);
+    if(!parsed.success)throw Error("Check the evaluation setup before saving the draft.");
+    const {id,revision,body}=parsed.data;
+    const data=JSON.stringify(body);
+    const current=this.db.prepare("SELECT "+columns+",body FROM workbench_drafts WHERE id=?").get(id);
+    if(current?.revision===revision+1 && current.body===data)return info.parse(current);
+    if((current?.revision ?? 0)!==revision)throw Error("A newer saved copy exists. Stay here to keep your edits, or reopen the saved draft.");
+    const snapshot=body.datasetId?this.db.prepare("SELECT name,json_extract(rows,'$[0].dataset_version') AS version FROM datasets WHERE id=?").get(body.datasetId):null;
+    if(body.datasetId && typeof snapshot?.name!=="string")throw Error("The selected dataset snapshot is unavailable. Choose it again before saving.");
+    const approved=body.approvedId?this.workflow.get(body.approvedId):null;
+    const prepared=body.preparedId?this.workflow.preparedForSave(body.preparedId):null;
+    for(const p of [approved,prepared])if(p && (p.mode!==body.mode || (p.datasetId ?? "")!==body.datasetId))
+      throw Error("The referenced prompt belongs to a different dataset or run type.");
+    const row={id,revision:revision+1,mode:body.mode,title:(approved?.title || prepared?.title || body.objective.trim() || String(snapshot?.name || "Quick compare")).slice(0,140),
+      snapshot:snapshot?String(snapshot.name)+" · "+String(snapshot.version ?? body.datasetId.slice(-8)):"",stage:approved || (body.mode==="dataset" && !body.variant)?"Run setup":prepared?"Prompt review":"Task objective",updated:new Date().toISOString()};
+    const trusted=prepared?JSON.stringify(prepared):null;
+    const saved=revision===0?this.db.prepare("INSERT INTO workbench_drafts("+columns+",body,prepared) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING")
+      .run(id,row.revision,row.mode,row.title,row.snapshot,row.stage,row.updated,data,trusted):
+      this.db.prepare("UPDATE workbench_drafts SET revision=?,mode=?,title=?,snapshot=?,stage=?,updated=?,body=?,prepared=? WHERE id=? AND revision=?")
+        .run(row.revision,row.mode,row.title,row.snapshot,row.stage,row.updated,data,trusted,id,revision);
+    if(!saved.changes){
+      const existing=this.db.prepare("SELECT "+columns+",body FROM workbench_drafts WHERE id=?").get(id);
+      if(existing?.revision===row.revision && existing.body===data)return info.parse(existing);
+      throw Error("A newer saved copy exists. Stay here to keep your edits, or reopen the saved draft.");
+    }
+    return row;
+  }
+  open(raw:unknown){
+    const key=z.uuid().parse(raw);
+    const r=this.db.prepare("SELECT * FROM workbench_drafts WHERE id=?").get(key);
+    if(!r)throw Error("This saved draft is unavailable.");
+    const body=form.parse(decode(r.body));
+    if(body.datasetId && !this.db.prepare("SELECT 1 FROM datasets WHERE id=?").get(body.datasetId))throw Error("The original dataset snapshot is unavailable. Reconnect it before opening this draft.");
+    if(body.approvedId)this.workflow.get(body.approvedId);
+    const prepared=body.preparedId?this.workflow.restorePrepared(decode(r.prepared),body.preparedId,body.mode,body.datasetId):null;
+    return {info:info.parse(r),body,prepared};
+  }
+}

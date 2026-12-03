@@ -1,3 +1,5 @@
+import {randomUUID} from "node:crypto";
+import {WorkbenchDrafts} from "../lib/workbench-drafts.cjs";
 import {domainStarters} from "../lib/domain-starters.cjs";
 import {isExternalOutcomeMetric} from "../lib/metric-audit.cjs";
 import {auditReply} from "./audit-fixture.cjs";
@@ -54,6 +56,34 @@ function fixture(t:TestContext, options:FixtureOptions = {}) {
   }
   return { db, adapters, calls, work:new OutcomeWorkflow(db, adapters) };
 }
+
+test("Workbench drafts save the trusted proposed prompt across a new workflow instance and reject conflicts and private fields",async t=>{
+  const {db,work,calls,adapters}=fixture(t),store=new WorkbenchDrafts(db,work);
+  const proposed=await work.design(quick);
+  const body:WorkbenchDraftBody={mode:"quick",datasetId:"",approvedId:null,preparedId:proposed.draftId,parentId:null,sourceRunId:null,objective:quick.objective,
+    metrics:"",domain:"",chosenMetrics:null,criteria:"",inputCap:"",outputCap:"160",structuredOutput:false,variant:false,reviewPrompt:proposed.prompt,reviewMetrics:"",reviewInput:"",reviewSchema:"",
+    lanes:["model-a",null],graderIds:[],measures:[],designed:false,inspectionOnly:false,scorer:null,caseJudgeId:"",weights:null};
+  const key=randomUUID(), request={id:key,revision:0,body};
+  const count=calls.length;
+  assert.equal(store.save(request).revision,1);
+  assert.equal(store.save(request).revision,1,"A retry after a lost reply returns the saved revision");
+  assert.throws(()=>store.save({...request,body:{...body,objective:"Different objective"}}),/newer saved copy/);
+  assert.throws(()=>store.save({...request,id:randomUUID(),body:{...body,expectedAnswer:"Synthetic held-out value"}}),/Check the evaluation setup/);
+  for(const privateFields of [{inspectionDraft:{reading:"private"}},{caseAnswerKey:{facts:["private"],inspection:{sample:"private"}}},
+    {measures:[{metric:"Evidence",customRubric:true,editor:{choice:"rubric",judgeId:"test",threshold:"1",evidence:"reference",edited:true,criteria:"private"}}]}]){
+    assert.throws(()=>store.save({...request,id:randomUUID(),body:{...body,...privateFields}}),/Check the evaluation setup/);
+  }
+  const key2=randomUUID();store.save({id:key2,revision:0,body:{...body,lanes:[null,"model-b"]}});
+  const reopened=new OutcomeWorkflow(db,adapters), other=new WorkbenchDrafts(db,reopened);
+  assert.equal(other.save(request).revision,1,"An identical committed write can be retried before the new main process restores its prompt cache");
+  assert.equal(other.list().length,2);
+  assert.deepEqual(other.open(key2).body.lanes,[null,"model-b"]);const resumed=other.open(key);
+  assert.deepEqual(resumed.body.lanes,["model-a",null]);
+  assert.equal(resumed.prepared?.draftId,proposed.draftId);
+  const prompt=reopened.approve({draftId:proposed.draftId,prompt:proposed.prompt,metrics:proposed.metrics});
+  assert.equal(prompt.prompt,proposed.prompt);assert.equal(calls.length,count);
+  assert.equal(JSON.stringify(store.list()).includes(proposed.prompt),false);
+});
 
 test("the router selects the domain and the two local domain roles prepare a reusable outcome", async t => {
   const { work, calls } = fixture(t, { inventory:[{ ...model, provider:"remote", parameterSize:"1T" }, { ...model, model:"small", parameterSize:"1B" }, model] });

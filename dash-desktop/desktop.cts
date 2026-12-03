@@ -12,6 +12,7 @@ import {measureGraderRequest} from "./lib/measure-graders.cjs";
 import {operatorRunDetail} from "./lib/export-diagnostics.cjs";
 import { desktopFailure } from "./lib/desktop-errors.cjs";
 import type {JudgeComparison} from "./lib/judge-independence.cjs";
+import { WorkbenchDrafts } from "./lib/workbench-drafts.cjs";
 import { Bench } from "./lib/bench.cjs";
 import { scenarioCacheSupport } from "./lib/runtime-types.cjs";
 import { PromptGuide } from "./lib/prompt-guide.cjs";
@@ -98,6 +99,10 @@ function initialize():void {
   bind("designPrompt",value=>{guide.cancel();return bench.designPrompt(value,onStage,"draft");});
   bind("suggestMetrics",value=>{guide.cancel();return bench.designPrompt(value,onStage,"suggest");});
   bind("previewStructuredPrompt",value=>previewStructuredMessages(value));
+  const drafts=new WorkbenchDrafts(bench.db,bench.workflow);
+  bind("listWorkbenchDrafts",()=>drafts.list());
+  bind("openWorkbenchDraft",key=>drafts.open(key));
+  bind("saveWorkbenchDraft",value=>drafts.save(value));
   bind("approvePrompt",value=>bench.workflow.approve(value));
   bind("cancelDesign",()=>bench.workflow.cancel());
   bind("saveDomainRole",value=>bench.workflow.saveRole(value));

@@ -26,9 +26,9 @@ function workflowPage(mode:UiMode) {
   const w = workflows[mode];
   if (mode === "dataset" && !w.draft && !w.approved && !w.busy && !w.parentId) w.datasetId = dataset()?.id || "";
   if (mode === "dataset" && !w.approved && !w.draft && !w.parentId && !w.variant)
-    return datasetRunPage(w);
+    return savedDraftControls(mode)+datasetRunPage(w);
   const step = w.approved ? 2 : w.draft ? 1 : 0;
-  return '<section class="wf-page"><div class="wf-title"><h1>' + modeName(mode) + '</h1>' + workflowSteps(step,mode) + '</div>' +
+  return savedDraftControls(mode)+'<section class="wf-page"><div class="wf-title"><h1>' + modeName(mode) + '</h1>' + workflowSteps(step,mode) + '</div>' +
     (w.error ? '<div role="alert" class="wf-error">' + esc(w.error) + '</div>' : '') +
     (mode === "dataset" && !w.parentId && !w.busy ? '<button class="quiet" type="button" id="dataset-native">← Use dataset instructions</button>' : '') +
     (w.approved ? workflowReady(w) : w.draft ? workflowReview(w) : workflowCompose(w)) + '</section>';
@@ -378,8 +378,12 @@ function useWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:string|null
 async function openWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:string|null = null) {
   const prior=workflows[p.mode],stillHere=currentVisit();
   if(prior.busy){message("Wait for the current evaluation setup operation to finish.");return;}
-  if(!await allowPageReplacement("Discard and open prompt",unapprovedWorkflowLoss(prior)) || !stillHere() || prior!==workflows[p.mode])return;
+  const active=currentDraftMode()===p.mode && mountedIsDirty(p.mode);
+  const allowed=active?await confirmNavigationLoss(navigationLoss(),"Open prompt",p.mode):
+    await allowPageReplacement("Discard and open prompt",unapprovedWorkflowLoss(prior));
+  if(!allowed || !stillHere() || (!active && prior!==workflows[p.mode]))return;
   if (!useWorkflowPrompt(p,revise,sourceRunId)) return;
+  detachWorkbenchDraft(p.mode);
   if (trail()[0] === modeRoute(p.mode)) render(true); else navigateAfterDecision(modeRoute(p.mode));
 }
 function workflowRunSummary(m:UiManifest, status:string) {
@@ -692,7 +696,7 @@ document.addEventListener("click", async e=>{
     (w.draft.input && w.reviewInput!==JSON.stringify(w.draft.input,null,2)));
   if (!await allowPageReplacement("Discard and continue",editedReview?"unsaved changes to the reviewed prompt":
     button.hasAttribute("data-wf-reset")?unapprovedWorkflowLoss(w):"") || !button.isConnected)return;
-  if (button.hasAttribute("data-wf-reset") && workflows[mode]===w) {workflows[mode]=plannerState(mode);if (mode==="quick")leaveQuickSetup();}
+  if (button.hasAttribute("data-wf-reset") && workflows[mode]===w) {workflows[mode]=plannerState(mode);detachWorkbenchDraft(mode);if (mode==="quick")leaveQuickSetup();}
   else if (button.hasAttribute("data-wf-edit")) {w.draft=null;w.error="";}
   if(activeGraderPlanning()?.planner===w)repaintGradeDesigner(workspaceGradeScope,true);
   else await render(true);

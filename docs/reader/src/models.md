@@ -1,5 +1,13 @@
 # Choose and connect models
 
+## Save and resume an evaluation
+
+Use **Save draft** while entering the objective, reviewing a proposed prompt, or choosing candidates and graders. Leaving an edited Quick compare or Dataset run offers **Save and leave**, **Discard changes**, and **Stay here**. Opening the run’s grader catalogue keeps you in the same setup.
+
+Open **Workbench → Drafts** and select **Resume** to restore a saved setup on this device. Drafts shows the evaluation type, preparation stage, dataset snapshot and save time. Confirm proposed graders before saving to include them. Saving again updates the open draft. A different new evaluation can use the same prompt or dataset and have its own draft.
+
+Re-enter the private case answer key and any custom Quick grader rubric text. Saved grader versions reopen by ID. Reconnect endpoints that need a session key. The selected snapshot, prompt, grading weights and reference-case judge stay pinned. If the judge is unavailable, choose another before running. Starting a run creates a separate run record. Drafts can be reused.
+
 Quick compare supports the same [weighted scenario rubric](graders.md#weight-a-scenario-rubric) as Dataset run. Map each approved measure to a grader before allocating points.
 
 Use **Quick compare** when you are still shaping the task. Use **Dataset run** when you have cases to repeat across candidate models or versions. The two workflows share the **Starting line**, **Model roster** and **Graders** panel. **Selected graders** shows the saved versions that will assess the answers. Use **Choose graders** to browse them without leaving your evaluation draft. Select a model card to add it to a lane. An outlined card with a checkmark shows your selection. When both lanes are full, remove a model to free a lane before choosing its replacement.

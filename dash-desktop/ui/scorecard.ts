@@ -35,14 +35,25 @@ function apportion(criteria:ScoreCriterion[],hints?:Map<string,{priority:number}
   for(const {i} of order.slice(0,100-points.reduce((a,b)=>a+b,0)))points[i]++;
   return criteria.map((c,i)=>({key:c.key,weight:points[i],mandatory:false}));
 }
+// The live scorecard stays authoritative when browser storage is full or read-only.
+const activeScorecards:Partial<Record<UiMode,{scope:string;value:DraftWeights|null}>>={};
+function installScorecardDraft(mode:UiMode,scope:string,value:DraftWeights|null){
+  activeScorecards[mode]={scope,value};
+  try{
+    if(value)localStorage.setItem("dash.weights.1."+scope,JSON.stringify(value));
+    else localStorage.removeItem("dash.weights.1."+scope);
+    return true;
+  }catch{return false;}
+}
 function draftCard(mode:UiMode,criteria=scoreCriteria(mode)):DraftWeights{
   const scope=cardScope(mode),initial=apportion(criteria,cardSuggestions.get(scope));
   try{
-    const raw:unknown=JSON.parse(localStorage.getItem("dash.weights.1."+scope) ?? "null");
+    const active=activeScorecards[mode];
+    const raw:unknown=active?.scope===scope?active.value:JSON.parse(localStorage.getItem("dash.weights.1."+scope) ?? "null");
     if(isRecord(raw) && Array.isArray(raw.rows) && typeof raw.enabled==="boolean"){
       const saved=raw.rows.filter((r:unknown):r is UiWeights[number]=>isRecord(r) && typeof r.key==="string" && typeof r.weight==="number" && Number.isInteger(r.weight) &&
         r.weight>=0 && r.weight<=100 && typeof r.mandatory==="boolean");
-      return {enabled:raw.enabled,rows:initial.map(r=>saved.find(v=>v.key===r.key) ?? r)};
+      return {enabled:raw.enabled,rows:initial.map(r=>({...(saved.find(v=>v.key===r.key) ?? r)}))};
     }
   }catch{/* A damaged draft can be rebuilt from current selections. */}
   return {enabled:false,rows:initial};
@@ -98,8 +109,7 @@ function changeCard(el:HTMLInputElement|HTMLButtonElement){
       r.weight=el.valueAsNumber;
     }else return;
   }
-  try{localStorage.setItem("dash.weights.1."+scope,JSON.stringify(d));}
-  catch{message("DASH could not save the scorecard draft on this device.");return;}
+  if(!installScorecardDraft(mode,scope,d))message("Scorecard changed for this run. Choose Save draft to keep it on this device.");
   if(mode==="quick")updateQuickGradingControls();else updateDatasetGradingControls();
 }
 document.addEventListener("change",event=>{if(event.target instanceof HTMLInputElement && event.target.closest("[data-card-mode]"))changeCard(event.target);});

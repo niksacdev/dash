@@ -50,7 +50,7 @@ function refreshQuickDefaults(plan:UiQuickPlan){
   if(!plan.options)return;
   for(const row of quickGradingRows(plan.options)){
     const editor=plan.measures.get(row.metric);
-    if(!editor)continue;
+    if(!editor || editor.restoredChoice)continue;
     const defaults=quickDefaults(plan.options,row,plan.designed);
     if(!editor.edited && !plan.designed)Object.assign(editor,defaults);
     else if(editor.choice==="rubric" && !editor.judgeEdited)editor.judgeId=defaults.judgeId;
@@ -86,7 +86,10 @@ async function loadQuickGrading(approved:UiApproved|null) {
     for (const [index,row] of quickGradingRows(options).entries()) {
       const defaults=quickDefaults(options,row,plan.designed);
       const existing=plan.measures.get(row.metric);
-      if(existing)continue;
+      if(existing){
+        if(existing.restoreGeneratedCriteria){existing.criteria=row.generated?.criteria ?? "";delete existing.restoreGeneratedCriteria;}
+        continue;
+      }
       const saved=options.measures.length && !row.reason && remembered?.has(index)
         ? remembered.get(index) : undefined;
 
@@ -342,7 +345,7 @@ function quickGradePicker() {
   return runGraderPanel("quick",scope,quickSelectedVersions(plan),controls,options.automatic);
 }
 function updateQuickGradingControls() {
-  refreshScorecard("quick");
+  refreshDraftHints();refreshScorecard("quick");
   const text=document.getElementById("qc-grade-status"),go=dashElement(".qc-launch .go-button",HTMLButtonElement);
   const status=document.getElementById("qc-launch-state");
   const summary=quickGradeSummary();
