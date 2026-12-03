@@ -400,25 +400,29 @@ function repeatPins(source:UiRunDetail) {
   return {graders:m.graders,measures:m.measureGraders ?? [],weights:m.scorecard?.rows ?? [],
     hasKey:!!source.hasPrivateQuickEvidence,inspection:!!m.inspectionOnly,seriesId:source.repeatSeriesId ?? m.repeatSeriesId};
 }
+const repeatReads=new WeakMap<UiRepeatSetup,symbol>();
 async function loadRepeatSetup(w:UiWorkflow) {
   const repeat=w.repeat;
   if(!repeat)return;
+  const read=Symbol();repeatReads.set(repeat,read);
   delete repeat.readiness;
   if(state.quickRepeatVersion!==1 || typeof api.quickRepeatReadiness!=="function")return;
   try {
     if(!repeat.pins){
       const source=await api.detail(repeat.sourceId);
+      if(repeatReads.get(repeat)!==read)return;
       if(source.manifest.mode!=="quick" || source.manifest.approvedPrompt?.id!==w.approved?.id)
         throw Error("The saved run and approved prompt do not match. Open the original report and choose Run again.");
       repeat.pins=repeatPins(source);
     }
-    repeat.readiness=await api.quickRepeatReadiness(repeat.sourceId);
-  } catch(error){w.error=errorText(error);}
+    const readiness=await api.quickRepeatReadiness(repeat.sourceId);
+    if(repeatReads.get(repeat)===read){repeat.readiness=readiness;delete repeat.readError;}
+  } catch(error){if(repeatReads.get(repeat)===read)repeat.readError=errorText(error);}
 }
 function repeatGradingPanel(repeat:UiRepeatSetup) {
   const pins=repeat.pins;
-  if(!pins)return readFailure("Couldn’t load the original run setup","Retry to read the saved grader versions.","Retry");
-  const readinessIssue=!repeat.readiness ? readFailure("Couldn’t verify the pinned judges","Refresh to check the original graders against the current runtimes.","Retry") : "";
+  if(!pins)return readFailure("Couldn’t load the original run setup",repeat.readError || "Retry to read the saved grader versions.","Retry");
+  const readinessIssue=!repeat.readiness ? readFailure("Couldn’t verify the pinned judges",repeat.readError || "Refresh to check the original graders against the current runtimes.","Retry") : "";
   const checks=pins.graders.map(g=>{
     const measures=pins.measures.filter(m=>m.graderId===g.id).map(m=>m.metric);
     const weight=pins.weights.find(row=>row.key===g.id);

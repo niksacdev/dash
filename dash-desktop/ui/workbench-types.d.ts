@@ -40,6 +40,7 @@ interface UiApproved extends UiPrompt {id:string; version:number; familyId:strin
 interface UiSuggestion extends UiReviewEvidence {id:string;domainSource?:string; planningAttempts?:UiPlanningAttempt[]; domain:string; metrics:string[]; criteria:string[]; criteriaReview?:UiPlanningReview}
 interface UiRepeatReadiness {setupIssues:Record<string,string>;judgeCandidateConflicts:Record<string,string[]>}
 interface UiRepeatSetup {
+  readError?:string;
   readiness?:UiRepeatReadiness;
   sourceId:string; requestId:string;
   pins?:{graders:UiGrader[]; measures:UiPinnedMeasure[]; weights:UiWeights; hasKey:boolean; inspection:boolean; seriesId?:string};

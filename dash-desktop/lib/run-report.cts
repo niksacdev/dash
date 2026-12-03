@@ -1,3 +1,4 @@
+import {skippedJudgeReason,type JudgeIssue} from "./judge-readiness.cjs";
 import { z } from "opik";
 import type { RunData, RunResult, ScenarioPack } from "./run-types.cjs";
 import type { RecordedAssessment, GraderSpec } from "./grader-types.cjs";
@@ -140,7 +141,7 @@ function gradeDecision(grader:DecisionGrader, a:RecordedAssessment,checklistHash
       decision:{...evidence,status:"unscored"}};
   return {score:a.value,pass:expected,reason:a.reason,decision:{...evidence,status:expected?"passed":"failed"}};
 }
-function gradeAt(result:RunResult|undefined, assessment:RecordedAssessment|undefined, builtIn:boolean, grader:GraderSpec|undefined,checklistHash?:string,verifyThreshold=false):Omit<z.infer<typeof scoreValue>,"candidateId"> {
+function gradeAt(result:RunResult|undefined, assessment:RecordedAssessment|undefined, builtIn:boolean, grader:GraderSpec|undefined,checklistHash?:string,verifyThreshold=false,skipped?:JudgeIssue):Omit<z.infer<typeof scoreValue>,"candidateId"> {
   const missing = (reason:string) => ({ score: null, pass: null, reason });
   if (!result) return missing("No response was recorded.");
   if (grader?.type!=="catalog" || !isInformationalRule(grader.ruleKey)) {
@@ -154,6 +155,7 @@ function gradeAt(result:RunResult|undefined, assessment:RecordedAssessment|undef
       ? "The response passed the pinned scenario check."
       : score.reasons?.join(" · ") || "The response failed the pinned scenario check." };
   }
+  if(skipped)return missing(skippedJudgeReason(skipped));
   if (!assessment) return missing("The selected grader has no assessment for this case.");
   if (grader?.type === "decision") return gradeDecision(grader, assessment,checklistHash);
   if (assessment.value===null || !Number.isFinite(assessment.value) || assessment.value < 0 || assessment.value > 1 || typeof assessment.pass !== "boolean")
@@ -170,12 +172,12 @@ function gradeAt(result:RunResult|undefined, assessment:RecordedAssessment|undef
   return { score: assessment.value, pass: assessment.pass, reason: assessment.reason || "" };
 }
 
-function analyzeMetric(spec:MetricSpec, cases:string[], candidates:Candidate[], byCase:Results, judgments:Judgments|undefined, grader:GraderSpec|undefined,checklistHashes?:Record<string,string>,verifyThreshold=false):Metric {
+function analyzeMetric(spec:MetricSpec, cases:string[], candidates:Candidate[], byCase:Results, judgments:Judgments|undefined, grader:GraderSpec|undefined,checklistHashes?:Record<string,string>,verifyThreshold=false,skipped?:JudgeIssue):Metric {
   const caseScores = cases.map(caseId => ({
     caseId,
     values: candidates.map(c => {
       const key = coordinate(c.id, caseId);
-      return { candidateId: c.id, ...gradeAt(byCase.get(key), judgments?.get(key), spec.builtIn, grader,checklistHashes?.[caseId],verifyThreshold) };
+      return { candidateId: c.id, ...gradeAt(byCase.get(key), judgments?.get(key), spec.builtIn, grader,checklistHashes?.[caseId],verifyThreshold,skipped) };
     }),
   }));
   // Model aliases can resolve to different served revisions during a run.
@@ -239,7 +241,7 @@ export function analyzeOutputs({ manifest, results, assessments }:Pick<RunData,"
     // A later manual re-grade has a separate identity and never replaces the original verdict.
     if (map && !map.has(key)) map.set(key, a);
   }
-  const metrics = specs.map(spec => analyzeMetric(spec, cases, candidates, byCase, judgments.get(spec.id), pinned.get(spec.id),manifest.deliverableChecklistHashes,verifyThreshold));
+  const metrics = specs.map(spec => analyzeMetric(spec, cases, candidates, byCase, judgments.get(spec.id), pinned.get(spec.id),manifest.deliverableChecklistHashes,verifyThreshold,manifest.skippedJudges?.find(skip=>skip.graderId===spec.id)?.issue));
   return {
     analyzer: { name: "Output Analyzer", method: "deterministic" },
     caseCount: cases.length, candidates, metrics, targets: manifest.approvedPrompt?.metrics || [],

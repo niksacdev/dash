@@ -1,3 +1,4 @@
+import {judgeReadinessReasons} from "./lib/judge-readiness.cjs";
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
 import * as path from "node:path";
 import * as fs from "node:fs/promises";
@@ -210,7 +211,13 @@ function initialize():void {
     const request:StartRun={...parsed.data,datasetId:parsed.data.datasetId ?? undefined};
     if (request.parentId) bench.detail(request.parentId);
     guide.cancel();
-    return bench.start(request);
+    return bench.startReviewed(request,async warnings=>{
+      const detail=warnings.map(w=>w.model+" · "+w.graders.join(", ")+"\n"+judgeReadinessReasons[w.issue]).join("\n\n");
+      const choice=await dialog.showMessageBox(owner(),{type:"warning",title:"Judge readiness",message:"Some graders cannot score this evaluation.",
+        detail:detail+"\n\nContinue to collect candidate responses and run the remaining checks. The affected scores will be missing.",
+        buttons:["Fix setup","Continue without these scores"],defaultId:0,cancelId:0,noLink:true});
+      return choice.response===1;
+    });
   });
   bind("stop",value=>bench.stop(identifier(value)));
   bind("import",async value=>{

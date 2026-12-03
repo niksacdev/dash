@@ -199,7 +199,7 @@ function quickCompatible(grader:GraderSpec, judges:LocalCandidate[], approved:Ap
   if (grader.type === "contains" || grader.type === "exact") return true;
   if (!judgeTypes.has(grader.type) || (grader.type === "opik" && !sdkEnabled())) return false;
   const current = judges.find(m => m.id === grader.judge?.id);
-  return !!current && (!grader.judge?.revision || grader.judge.revision === current.revision);
+  return !!grader.judge && (!current || !grader.judge.revision || grader.judge.revision===current.revision);
 }
 function onlyExternalMeasures(approved:ApprovedPrompt):boolean {
   if (!approved.auditAgent) return false;
@@ -420,6 +420,7 @@ export class Graders {
     const briefTerms = terms([approved.objective, approved.title, ...(approved.requirements || []), ...(approved.metrics || [])]);
     const scored = [];
     for (const grader of this.heads().filter(eligible)) {
+      if(grader.judge && !judges.some(model=>model.id===grader.judge?.id))continue;
       const inDomain = grader.industry === approved.domain;
       if (!inDomain && !["General", "Cross-industry", "Unclassified"].includes(grader.industry)) continue;
       const matched = [...terms([grader.name, grader.category, grader.criteria])].filter(term => briefTerms.has(term));

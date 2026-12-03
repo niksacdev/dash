@@ -1,6 +1,6 @@
 # 0057 · Repeat an approved Quick comparison
 
-**Status** Proposed
+**Status** Accepted
 
 ## Decision
 

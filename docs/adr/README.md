@@ -99,6 +99,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-03 | [0054 · Quick prompt optimization](0054-quick-prompt-optimization.md) | Accepted | Nik requested a newly generated candidate prompt specific to the business problem. | [Workflow specification](../reviews/outcome-workflow.md#quick-compare-prompt-optimization) |
 
 | 2026-12-03 | [0057 · Repeat an approved Quick comparison](0057-repeat-quick-comparisons.md) | Proposed | Restore the source scoring setup and automatically group intentional repeat runs. | [Scenario](../reviews/run-series.md#repeat-a-quick-compare-from-its-report) |
+| 2026-12-03 | [0056 · Judge readiness](0056-judge-readiness.md) | Proposed | Check pinned judges before candidate requests. Keep the setup editable or explicitly continue without affected scores. | [Operator workflow](../reader/src/graders.md#when-a-judge-cannot-score) |
+| 2026-12-03 | [0057 · Repeat an approved Quick comparison](0057-repeat-quick-comparisons.md) | Accepted | Verified the original scoring setup, idempotent repeat request and linked series on main at `67ddf92`. | [Merged PR #63](https://github.com/niksacdev/dash/pull/63) |
 
 ## Maintaining the history
 

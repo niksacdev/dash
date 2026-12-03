@@ -1071,7 +1071,7 @@ document.addEventListener("submit", async (e) => {
   const launchButton=requireElement("button[type=submit]",HTMLButtonElement,form);
   launchButton.disabled=true;
   launchButton.setAttribute("aria-busy","true");
-  launchButton.textContent="Starting evaluation…";
+  launchButton.textContent="Checking run setup…";
   try {
     const repeat=w.repeat;
     const grading = repeat ? {graderIds:[],repeatOf:repeat.sourceId,repeatRequestId:repeat.requestId} : runMode === "quick" ? quickGradePayload(quickGradePlan()) : {graderIds:selectedGraderIds()};

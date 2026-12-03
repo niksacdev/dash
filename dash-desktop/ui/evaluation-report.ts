@@ -2,6 +2,12 @@
 
 const scorePercent = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? (value * 100).toLocaleString(undefined,{maximumFractionDigits:2})+"%" : "Unscored";
 const scoreMethod = (method: UiReportMetric["method"]) => ({"deterministic":"Rule-based check","llm-judge":"LLM judge","opik-judge":"Opik G-Eval","opik-metric":"Opik metric","decision-model":"Decision model"}[method] || method);
+function missingGradeLabel(reason?:string):string {
+  if(reason?.startsWith("Judge model unavailable"))return "Judge model unavailable";
+  if(reason?.startsWith("Judge model on disk."))return "Judge model not loaded";
+  if(reason?.startsWith("Judge readiness unverified.") || reason?.startsWith("Native decision judge unavailable or unverified."))return "Judge readiness unverified";
+  return "Unscored";
+}
 function reportCandidateLabel(c: UiReportCandidate, candidates: UiReportCandidate[]) {
   return candidates.some(other=>other.id!==c.id && other.label===c.label)?c.id:c.label;
 }
@@ -180,7 +186,7 @@ function responseComparison(run:UiRunDetail) {
         (measures.length?'<p>'+measures.map(row=>'<b>Expected · </b>'+esc(row.criterion || row.metric)).join('<br>')+'</p>':'')+
         (pin?'<details><summary>Original scoring rule</summary><pre>'+esc(pin.criteria)+'</pre></details>':'')+
         '<small>Pass threshold · '+esc(metric.threshold)+' / 1 · '+esc(required.length?'Requires '+required.join(" and "):pin?.evidenceView==="answer-only"?"Uses candidate answer only":"No extra evidence required")+esc(reference)+'</small>'+
-        '<p><b>'+esc(judged?"Judge score":"Rule score")+' · </b>'+esc(grade?.score==null?"Unscored":grade.score+" / 1")+
+        '<p><b>'+esc(judged?"Judge score":"Rule score")+' · </b>'+esc(grade?.score==null?missingGradeLabel(grade?.reason):grade.score+" / 1")+
         (grade?.score!=null?' · '+(grade.pass?"Passed":"Below threshold"):'')+
         (judgeIdentity?' · '+esc(judgeIdentity)+(alsoCandidate?' · also a candidate in this run':''):'')+'</p>'+
         (alsoCandidate ? '<p>A candidate also judged this comparison. Choose an independent grader to review the saved responses.</p>' :
@@ -253,7 +259,7 @@ function quickMeasureScores(run:UiRunDetail,report:UiReport) {
       (row.reason?'<small>'+esc(row.reason)+'</small>':'')+(metric?reportEvidence(run.manifest.id,index,metric.pairedCases<metric.totalCases):'');
     return [measure,...report.candidates.map((c,lane)=>{
       const value=scores?.find(v=>v.candidateId===c.id);
-      if (!value || value.score==null) return '<strong>Unscored</strong>'+(value?.reason?'<small>'+esc(gradingExplanation(value.reason))+'</small>':'');
+      if (!value || value.score==null) return '<strong>'+esc(missingGradeLabel(value?.reason))+'</strong>'+(value?.reason?'<small>'+esc(gradingExplanation(value.reason))+'</small>':'');
       const verdict=value.decision?.status==="review"?"Review":value.pass==null?"Unscored":value.pass?"Passed":"Below threshold";
       const display=value.score+" / 1";
       return '<strong>'+esc(display)+'</strong><small>'+esc(verdict)+'</small>'+
