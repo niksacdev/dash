@@ -1,6 +1,8 @@
 # 0050 · Revisit completed steps and choose a new run type
 
-**Status** Proposed
+**Status** Accepted
+
+[PR #56](https://github.com/niksacdev/dash/pull/56) shipped this workflow on `main` at [ad5fcd4](https://github.com/niksacdev/dash/commit/ad5fcd43653dab1b40b91e859b6eb9869b6bfb5c).
 
 Nik reported that a saved evaluation showed completed steps that could not be opened and that New run always opened a dataset. A reviewer needs to see the approved business outcome and return to the same lineup.
 
