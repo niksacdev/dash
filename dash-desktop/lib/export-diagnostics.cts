@@ -1,3 +1,4 @@
+import {historicalOpenFailure,historicalOpenExplanation,judgeReadinessReasons,skippedJudgeReason,type JudgeIssue} from "./judge-readiness.cjs";
 import {missingExpectedAnswer} from "./grading-errors.cjs";
 import {graderRequiredEvidence,type RecordedAssessment} from "./grader-types.cjs";
 import type {RunDetail} from "./run-types.cjs";
@@ -65,6 +66,7 @@ function exportManifest(manifest:RunDetail["manifest"]) {
 }
 
 const knownGradingFailures=new Set([
+  historicalOpenExplanation,...(Object.keys(judgeReadinessReasons) as JudgeIssue[]).map(skippedJudgeReason),
   "No response was recorded.","No output was available for scoring.","The scenario check has no score.",
   "The selected grader has no assessment for this case.","The grader did not return a valid score.",
   "The native Opik metric receipt does not match the pinned grader.","The decision request does not match the pinned grader.",
@@ -145,6 +147,7 @@ export function exportDiagnostics(run:Pick<RunDetail,"manifest"|"results"|"repor
 
 function operatorFailure(reason:string,kind:"candidate"|"grader",decision?:{probabilityYes?:number;failAt:number;passAt:number}) {
   if(kind==="grader"){
+    if(reason===historicalOpenFailure)return historicalOpenExplanation;
     if(knownGradingFailures.has(reason))return reason;
     const p=decision?.probabilityYes;
     if(p!==undefined && decision && p>decision.failAt && p<decision.passAt)

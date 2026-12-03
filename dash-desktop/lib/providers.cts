@@ -5,6 +5,11 @@ import {httpGuidance, reportsTemplateFailure, templateAdvice} from "./provider-e
 import { ProviderFailure, ProviderPreflightError, ProviderRejectedError, isRecord, finite, errorText, isPositiveInteger, cachedInputTokenCount, reportedTokenCount, supportsScenarioCache, type StartEvidence, type LocalProvider, type LocalCandidate, type RuntimeInstance,
   type RuntimeInventory, type ModelLoadReceipt, type ModelCandidate, type InvokeOptions, type ChatTurn, type InferenceResult, type InferenceTelemetry } from "./runtime-types.cjs";
 export { checkInputBudget };
+export async function probeChatJudge(judge:LocalCandidate,signal:AbortSignal):Promise<void> {
+  const receipt=await checkInputBudget({candidate:judge,measureContext:true,signal,
+    messages:[{role:"user",content:"Check the scoring rubric."}],disableThinking:judge.reasoningOff});
+  if(!receipt?.contextTokens)throw new ProviderPreflightError("The runtime did not report its active judge context.");
+}
 
 const localProviders = ["ollama", "lmstudio"] as const;
 const servers: Record<LocalProvider,string> = {

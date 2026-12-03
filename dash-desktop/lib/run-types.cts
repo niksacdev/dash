@@ -52,6 +52,7 @@ export interface RunManifest {
   format:number; id:string; created:string; mode:RunMode; fixture:boolean; title:string; hostedDecisionApproved?:boolean;
   candidates:Candidate[]; caseIds:string[]; pack:ScenarioPack|null; graders:GraderSpec[];
   inspectionOnly?:true;
+  skippedJudges?:{graderId:string;issue:import("./judge-readiness.cjs").JudgeIssue}[];
   scorecard?:import('./scorecard.cjs').Policy;
   measureGraders?:PinnedMeasure[];
   /** Automatic local decisions see only the candidate-visible task and answer. */

@@ -912,7 +912,13 @@ async function render(discardEdits=false) {
         const selected=workflows.dataset.approved?.datasetId ?? dataset()?.id;
         if(datasetGradingRead.snapshot!==selected)applyDatasetGrading(pendingDatasetGrading(selected ?? null));
         if(currentDatasetScope!==activeDatasetGraderScope())rememberDatasetSetup();
-        if(replacing && datasetGradingRead.pending){paintWorkspace(screen,workflowPage("dataset"),false);renderedLocation=place;}
+        if(replacing && datasetGradingRead.pending){
+          // A fresh draft needs its scoring defaults before edits can be tracked.
+          // An existing draft already has that baseline when returning from its catalogue.
+          const pending=mountedDrafts.has("dataset") ? workflowPage("dataset") : datasetGradingFailure();
+          paintWorkspace(screen,pending,false);
+          renderedLocation=place;
+        }
         const choices=selected ? await fetchDatasetGrading(selected) : null;
         if(seq!==token)return;
         if(choices)applyDatasetGrading(choices);
@@ -1071,7 +1077,7 @@ document.addEventListener("submit", async (e) => {
   const launchButton=requireElement("button[type=submit]",HTMLButtonElement,form);
   launchButton.disabled=true;
   launchButton.setAttribute("aria-busy","true");
-  launchButton.textContent="Starting evaluation…";
+  launchButton.textContent="Checking run setup…";
   try {
     const repeat=w.repeat;
     const grading = repeat ? {graderIds:[],repeatOf:repeat.sourceId,repeatRequestId:repeat.requestId} : runMode === "quick" ? quickGradePayload(quickGradePlan()) : {graderIds:selectedGraderIds()};

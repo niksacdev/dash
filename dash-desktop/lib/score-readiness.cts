@@ -12,7 +12,10 @@ export function scoringOptions(graders:GraderSpec[],models:ModelCandidate[]) {
   const setupIssues:Record<string,string>={};
   for (const g of graders) {
     const problem=graderEngineIssue(g);
-    const registration=judgeRegistrationIssue(g,models);
+    // An absent pinned model can be skipped after explicit confirmation. A different
+    // checkpoint in the same slot is an identity mismatch and blocks launch.
+    const registered=g.judge && models.some(m=>m.provider===g.judge?.provider && m.id===g.judge.id);
+    const registration=registered ? judgeRegistrationIssue(g,models) : undefined;
     if (problem) setupIssues[g.id]=g.name+" · "+problem;
     else if(registration)setupIssues[g.id]=registration;
     else if (g.type==="decision" && g.decision.provider==="openrouter" && !process.env.OPENROUTER_API_KEY?.trim())

@@ -16,7 +16,7 @@ import {starterInspectionV1} from "./domain-starters.cjs";
 import {completenessChecklist,completenessPreset,isCompleteness,checklistHelp} from "./semantic-completeness.cjs";
 import {referencePack,caseMessages as candidateMessages,graderEvidence,exactReference,caseJudgeSpec} from "./evaluation-cases.cjs";
 import {canChallengeVerdict,SavedScoreReviews,reviewRequest,reviewResults} from "./saved-score-review.cjs";
-import {checkLocalDecision} from "./decision-model.cjs";
+import {checkRunJudges,judgeSetupSignature,judgeRouteKey,judgeReadinessReasons,type CheckedJudges,type JudgeWarning} from "./judge-readiness.cjs";
 import {quickVerdictIssue,scoringOptions} from "./score-readiness.cjs";
 import {RunSeries} from "./run-series.cjs";
 import {RunReports} from "./run-report.cjs";
@@ -475,7 +475,32 @@ export class Bench {
       fixtureId: replayCandidate.id,
     };
   }
-  start({
+  private reviewingLaunch=false;
+  async startReviewed(request:StartRun,decide:(issues:JudgeWarning[])=>Promise<boolean>):Promise<string> {
+    if(this.reviewingLaunch)throw Error("Finish the pending judge check before starting another evaluation.");
+    this.reviewingLaunch=true;
+    try{
+      const preview=this.prepareLaunch(request,true);
+      if(typeof preview==="string")return preview;
+      return await this.withRuntimeUse(async()=>{
+        const checked=await checkRunJudges(preview.graders,this.adapters,AbortSignal.timeout(30000),preview.candidates);
+        if(checked.warnings.length){
+          if(!await decide(checked.warnings))throw Error("No evaluation started. Your setup is open. Load or replace the unavailable judge, refresh the models, then run again.");
+          // An operator can take time to decide. Never extend consent to a newly affected route.
+          const latest=await checkRunJudges(preview.graders.filter(g=>!checked.issues.has(judgeRouteKey(g) ?? "")),this.adapters,AbortSignal.timeout(30000),preview.candidates);
+          if(latest.warnings.length)throw Error("Another judge became unavailable. Review the setup again. No candidate requests were sent.");
+        }
+        return this.prepareLaunch(request,false,checked);
+      });
+    }finally{this.reviewingLaunch=false;}
+  }
+  start(request:StartRun):string {
+    if(this.reviewingLaunch)throw Error("Finish the pending judge check before starting another evaluation.");
+    return this.prepareLaunch(request,false);
+  }
+  private prepareLaunch(request:StartRun,preview:true):CurrentManifest|string;
+  private prepareLaunch(request:StartRun,preview:false,checked?:CheckedJudges):string;
+  private prepareLaunch({
     mode,
     datasetId,
     candidateIds,
@@ -497,7 +522,7 @@ export class Bench {
     expectedAnswer,
     caseAnswerKey,
     animation = true,
-  }:StartRun) {
+  }:StartRun,preview:boolean,checked?:CheckedJudges):CurrentManifest|string {
     if((repeatOf!==undefined || repeatRequestId!==undefined) && (!repeatOf || !z.uuid().safeParse(repeatRequestId).success))
       throw Error("A repeat request needs its saved Quick compare and a valid request ID.");
     if(repeatOf!==undefined && (!repeatOf || mode!=="quick" || parentId!==undefined || datasetId!=null || caseId!==undefined ||
@@ -725,6 +750,7 @@ export class Bench {
       replayHash: fixture ? hash(replay) : null,
       parentId: repeatOf || parentId || null,
     };
+    let needsReview=false;
     const insertRun = () => {
       if (!original) {
         const selected = new Set(manifest.graders.map(g=>g.id));
@@ -763,6 +789,17 @@ export class Bench {
         manifest.scorecard=pinScorecard(scorecard,manifest);
         manifest.policyHash=hash([manifest.policyHash,manifest.scorecard.id]);
       }
+      needsReview=preview && manifest.graders.some(g=>g.judge || g.type==="decision");
+      if(needsReview)return;
+      if(checked){
+        if(checked.signature!==judgeSetupSignature(manifest.graders))throw Error("The selected judges changed during the readiness check. Review setup and try again.");
+        const skipped=manifest.graders.flatMap(g=>{
+          const issue=checked.issues.get(judgeRouteKey(g) ?? "");
+          return issue ? [{graderId:g.id,issue}] : [];
+        });
+        if(skipped.length)manifest.skippedJudges=skipped;
+      }
+      if(repeat)manifest.repeatSeriesId=this.series.seriesForRepeat(repeat);
       this.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(id, manifest.created, "queued", JSON.stringify(manifest));
     };
     if (mode === "quick") {
@@ -801,8 +838,8 @@ export class Bench {
         if(key?.inspection && !needsInspection)throw Error("The selected graders already have inspection facts or do not use them. Remove the inspection section before GO.");
         if((key?.facts || (verifiedAnswer && !needsInspection)) && !references.length)
           throw Error("The selected graders do not use an expected answer in the verified facts section. Refresh the grading setup before GO.");
-        if(repeat)manifest.repeatSeriesId=this.series.seriesForRepeat(repeat);
         insertRun();
+        if(needsReview){this.db.exec("ROLLBACK");return manifest;}
         if(repeat && manifest.repeatSeriesId){
           // Preserve the historical key format because series receipts fingerprint its exact representation.
           this.db.prepare("INSERT INTO quick_expected_answers SELECT ?,answer FROM quick_expected_answers WHERE run=?").run(id,repeat.manifest.id);
@@ -818,11 +855,12 @@ export class Bench {
       }
     } else {
       insertRun();
+      if(needsReview)return manifest;
     }
     const job:Job = { id, mode, revision:0, controller: new AbortController(), partial: null,lanes:new Map() };
     this.active = job;
     job.done = new Promise<void>((resolve) => setImmediate(resolve))
-      .then(() => this.execute(job, manifest, rows, replay))
+      .then(() => this.execute(job, manifest, rows, replay,!!checked))
       .catch(() => {
         // Even the terminal database update can fail. Startup reconciles any still-open record.
         console.error("DASH could not persist the final state or report for run " + id + ".");
@@ -830,7 +868,7 @@ export class Bench {
       .finally(() => { this.active = null; });
     return id;
   }
-  async execute(job:Job, m:CurrentManifest, rows:CaseRow[], replay:Record<string,unknown>) {
+  async execute(job:Job, m:CurrentManifest, rows:CaseRow[], replay:Record<string,unknown>,judgesChecked=false) {
     const comparison={candidates:m.candidates,inventory:this.servers.flatMap(s=>s.models)};
     const fatal=new AbortController();
     const signal=AbortSignal.any([job.controller.signal,fatal.signal]);
@@ -862,16 +900,12 @@ export class Bench {
       // Complete all lane/case checks before generating the first candidate response.
       type TimedDecision = GuardrailDecision & { checkMs:number };
       const decisions = new Map<string,Map<string,TimedDecision>>();
-      const nativePolicies=new Set<string>();
-      for (const grader of m.graders) {
-        if(grader.type!=="decision" || grader.decision.provider!=="local")continue;
-        const {endpoint,protocol,model,fallbackModel}=grader.decision;
-        const key=JSON.stringify([endpoint,protocol,model,fallbackModel]);
-        if(nativePolicies.has(key))continue;
-        nativePolicies.add(key);
-        try {await checkLocalDecision(grader.decision,AbortSignal.any([signal,AbortSignal.timeout(5000)]));}
-        catch {throw Error(grader.name+" could not verify its local decision model. Start its decision server, verify the saved model and refresh the run setup. No candidate requests were sent.");}
+      if(!judgesChecked){
+        const checks=await checkRunJudges(m.graders,this.adapters,signal,m.candidates);
+        const issue=checks.warnings[0];
+        if(issue)throw Error(issue.graders.join(", ")+" · "+(issue.issue==="native"?"Could not verify the local decision model. ":"")+judgeReadinessReasons[issue.issue]+" No candidate requests were sent.");
       }
+      const skippedGraders=new Set(m.skippedJudges?.map(g=>g.graderId));
       if (!m.fixture) {
         for (const candidate of m.candidates) {
           const cases = new Map<string,TimedDecision>();
@@ -1059,7 +1093,7 @@ export class Bench {
           if (!signal.aborted && observedOutput) {
             for (const scorer of m.graders || []) {
               if (signal.aborted) break;
-              if (rec.error && !scorer.library?.automatic) continue;
+              if (skippedGraders.has(scorer.id) || (rec.error && !scorer.library?.automatic)) continue;
               job.lanes.set(c.id,{candidateId:c.id,caseId:row.case_id,text:"",startedAt:trace.started,
                 grading:{name:scorer.name,version:scorer.version,startedAt:now()}});
               job.revision++;

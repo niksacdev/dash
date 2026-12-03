@@ -26,7 +26,7 @@ export type ReviewSummary=Pick<RunReport,"verdict"|"winnerId"|"summary">;
 // Reuse the verdict's pinned-receipt validation, including served revision and decision abstention.
 function reviewMetric(run:RunData,review:SavedReview,grader:GraderSpec) {
   return analyzeOutputs({
-    manifest:{...run.manifest,...(review.checklistHash && !run.manifest.deliverableChecklistHashes?.[review.caseId] && {deliverableChecklistHashes:{[review.caseId]:review.checklistHash}}),caseIds:[review.caseId],graders:[grader],pack:null},
+    manifest:{...run.manifest,skippedJudges:undefined,...(review.checklistHash && !run.manifest.deliverableChecklistHashes?.[review.caseId] && {deliverableChecklistHashes:{[review.caseId]:review.checklistHash}}),caseIds:[review.caseId],graders:[grader],pack:null},
     results:run.results.filter(result=>result.caseId===review.caseId),assessments:review.grades,
   }).metrics[0];
 }
@@ -79,7 +79,11 @@ export function reviewResults(run:RunData,original:RunReport|null,history:SavedR
   const decisionReviewTargets=Object.keys(targets).length ? targets : undefined;
   if(!replacements.size)return {...evidence,decisionReviewTargets};
   const unchanged=run.assessments.filter(a=>!replacements.has(JSON.stringify([a.caseId,a.graderId])));
-  const revised=buildReport({...run,assessments:[...unchanged,...[...replacements.values()].flatMap(r=>r.grades)]});
+  // Launch-time skips describe the first attempt. Only a verified supplemental
+  // receipt can restore that criterion in this separate review projection.
+  const reviewedGraders=new Set([...replacements.values()].map(r=>r.graderId));
+  const manifest={...run.manifest,skippedJudges:run.manifest.skippedJudges?.filter(g=>!reviewedGraders.has(g.graderId))};
+  const revised=buildReport({...run,manifest,assessments:[...unchanged,...[...replacements.values()].flatMap(r=>r.grades)]});
   const reviewedVerdict:ReviewSummary|undefined=revised && revised.verdict!=="incomplete" ?
     {verdict:revised.verdict,winnerId:revised.winnerId,summary:revised.summary} : undefined;
   return {...evidence,decisionReviewTargets,reviewedVerdict};

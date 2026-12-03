@@ -7,7 +7,8 @@ import {auditReply} from "./audit-fixture.cjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {graderEvidence} from "../lib/evaluation-cases.cjs";
-import {exportDiagnostics} from "../lib/export-diagnostics.cjs";
+import {exportDiagnostics,operatorRunDetail} from "../lib/export-diagnostics.cjs";
+import {historicalOpenFailure} from "../lib/judge-readiness.cjs";
 import { Bench } from "../lib/bench.cjs";
 
 import { opikJudgeRequest, judgeEvidence } from "./opik-judge-fixture.cjs";
@@ -863,4 +864,118 @@ test("an unreadable pending repeat remains visible while scoped recovery complet
   const repaired=bench.series.get(damaged.series);
   assert.equal(repaired.pendingReceipts,undefined);
   assert.equal(repaired.entries.length,4);
+});
+
+test("Quick Fix preserves the confirmed setup and Continue skips only failed judge routes",async t=>{
+  const {bench,models,approved,save,candidateCalls,judgeCalls}=await setup(t);
+  const rule=save("EPS wording"), judge=models[2];
+  const request:StartRun={mode:"quick",approvedPromptId:approved.id,candidateIds:models.slice(0,2).map(m=>m.id),
+    graderIds:[rule],outcomeRubric:{judgeId:judge.id,criteria:"Compare GAAP EPS with the cited source."}};
+  let checked=0;
+  bench.adapters.probeChatJudge=async()=>{checked++;throw Error("PRIVATE_PROVIDER_TEXT");};
+  const count=bench.graders.list().length;
+  await assert.rejects(bench.startReviewed(request,async warnings=>{
+    assert.equal(warnings.length,1);
+    assert.equal(warnings[0].model,judge.model);
+    assert.equal(warnings[0].issue,"unverified");
+    assert.doesNotMatch(JSON.stringify(warnings),/PRIVATE_PROVIDER_TEXT/);
+    assert.equal(candidateCalls.length,0);return false;
+  }),/No evaluation started/);
+  assert.equal(bench.list().runs.length,0);
+  assert.equal(bench.graders.list().length,count);
+  const id=await bench.startReviewed(request,async()=>true);
+  await present(bench.active).done;
+  const result=operatorRunDetail(bench.detail(id));
+  assert.equal(checked,2);
+  assert.equal(judgeCalls.length,0);
+  assert.equal(result.manifest.skippedJudges?.length,1);
+  assert.equal(result.manifest.graders.length,4);
+  assert.equal(result.report?.verdict,"incomplete");
+  const affected=result.report?.metrics.find(m=>m.id===result.manifest.skippedJudges?.[0]?.graderId);
+  assert.ok(affected?.caseScores[0].values.every(v=>v.score===null && v.reason.includes("operator continued")));
+  assert.equal(result.assessments.filter(a=>a.graderId===rule).length,2);
+  assert.equal(result.results.length,2);
+  bench.adapters.probeChatJudge=async()=>{};
+  const skipped=present(result.manifest.skippedJudges?.[0]);
+  const restoreRequest={run:id,caseId:"prompt",grader:skipped.graderId};
+  await bench.reviewSavedCase(restoreRequest);
+  const reviewed=bench.detail(id);
+  assert.equal(reviewed.report?.verdict,"incomplete","The original report remains the launch result");
+  assert.equal(reviewed.reviewedVerdict?.verdict,"winner");
+  assert.equal(reviewed.savedReviews?.[0].finding?.status,"higher");
+  assert.equal(judgeCalls.length,2);
+  const samplesAfterReview=candidateCalls.length;
+  await assert.rejects(bench.reviewSavedCase(restoreRequest),/already scores this case/);
+  assert.equal(judgeCalls.length,2);
+  assert.equal(candidateCalls.length,samplesAfterReview);
+  const restored=await bench.startReviewed(request,async()=>assert.fail("Ready judge should not prompt"));
+  await present(bench.active).done;
+  const recovered=bench.detail(restored);
+  assert.equal(recovered.manifest.skippedJudges,undefined);
+  assert.equal(judgeCalls.length,4);
+  const original=present(recovered.assessments.find(a=>a.engine==="opik"));
+  const failed={...original,pass:null,value:null,reason:historicalOpenFailure};
+  const cell=present(recovered.report?.metrics.find(m=>m.id===original.graderId)?.caseScores[0]?.values[0]);
+  cell.score=null;cell.pass=null;cell.reason=historicalOpenFailure;
+  const projection=operatorRunDetail({...recovered,assessments:[failed]});
+  assert.match(projection.assessments[0].reason,/LM Studio could not open the pinned judge/);
+  assert.match(present(projection.report?.metrics.find(m=>m.id===original.graderId)).caseScores[0].values[0].reason,/grade the saved response/);
+  assert.equal(failed.reason,historicalOpenFailure);
+});
+test("case-authored Dataset runs check one judge shared by several pinned graders before candidates",async t=>{
+  const {bench,models,save,candidateCalls,approved}=await setup(t);
+  const names=["Evidence grounding","Financial label"];
+  const ids=names.map(name=>save(name,{type:"opik",judgeId:models[2].id}));
+  const datasetId=bench.import("reference","Synthetic EPS",JSON.stringify({case_id:"eps",dataset_version:"1",split:"development",prompt:"Cite the GAAP EPS.",reference:"GAAP EPS 1.24."}),{industry:"Financial Services",family:"Synthetic EPS",category:"Extraction"});
+  const request:StartRun={mode:"dataset",datasetId,candidateIds:[models[0].id],graderIds:ids};
+  let probes=0;
+  bench.adapters.probeChatJudge=async()=>{probes++;throw Error("SYNTHETIC");};
+  await assert.rejects(bench.startReviewed(request,async issues=>{
+    assert.deepEqual(issues.map(i=>i.graders),[names]);assert.equal(candidateCalls.length,0);return false;
+  }),/No evaluation started/);
+  assert.equal(probes,1);
+  assert.equal(bench.list().runs.length,0);
+  bench.adapters.discover=async()=>[inventory(models.filter(m=>m.id!==models[2].id))];
+  await bench.refresh();
+  for(const id of ids){
+    assert.equal(bench.datasetGraderOptions(datasetId).setupIssues[id],undefined);
+    assert.ok(bench.quickGraderOptions(approved.id).available.some(g=>g.id===id));
+  }
+  const id=await bench.startReviewed(request,async issues=>{assert.equal(issues[0].issue,"unavailable");return true;});
+  await present(bench.active).done;
+  const result=bench.detail(id);
+  assert.equal(probes,1);
+  assert.equal(result.manifest.skippedJudges?.length,2);
+  assert.deepEqual(result.report?.metrics.filter(m=>ids.includes(m.id)).map(m=>m.caseScores[0].values[0].score),[null,null]);
+  assert.equal(result.results.length,1);
+});
+
+test("repeat judge preflight keeps the source scoring pins and records one run for an idempotent request",async t=>{
+  const {bench,approved,models,judgeCalls,candidateCalls,start}=await setup(t);
+  const source=start({outcomeRubric:{judgeId:models[2].id,criteria:"Check the requested GAAP figure."}});
+  await present(bench.active).done;
+  const request:StartRun={mode:"quick",repeatOf:source,repeatRequestId:randomUUID(),approvedPromptId:approved.id,candidateIds:models.slice(0,2).map(m=>m.id)};
+  let probes=0;
+  bench.adapters.probeChatJudge=async()=>{probes++;throw Error("simulated local runtime failure");};
+  const assertOriginal=()=>{
+    assert.equal(bench.list().runs.length,1);
+    assert.equal(bench.db.prepare("SELECT count(*) n FROM run_series").get()?.n,0);
+    assert.equal(bench.db.prepare("SELECT count(*) n FROM quick_repeat_lineage").get()?.n,0);
+    assert.equal(candidateCalls.length,2);
+    assert.equal(judgeCalls.length,2);
+  };
+  await assert.rejects(bench.startReviewed(request,async()=>{assertOriginal();return false;}),/No evaluation started/);
+  assertOriginal();
+  const child=await bench.startReviewed(request,async()=>{assertOriginal();return true;});
+  await present(bench.active).done;
+  const result=bench.detail(child);
+  assert.equal(result.manifest.parentId,source);
+  assert.equal(result.manifest.skippedJudges?.length,1);
+  assert.deepEqual(result.manifest.graders,bench.detail(source).manifest.graders);
+  assert.equal(result.report?.verdict,"incomplete");
+  assert.equal(bench.series.get(present(result.repeatSeriesId)).entries.length,4);
+  bench.adapters.discover=async()=>assert.fail("Known repeat receipts must not query an offline runtime.");
+  assert.equal(await bench.startReviewed(request,async()=>assert.fail("Known repeat needs no new confirmation")),child);
+  assert.equal(probes,2);assert.equal(candidateCalls.length,4);assert.equal(judgeCalls.length,2);
+  assert.equal(bench.list().runs.length,2);
 });

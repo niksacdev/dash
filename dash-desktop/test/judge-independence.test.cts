@@ -1,5 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
+import {checkRunJudges} from "../lib/judge-readiness.cjs";
 import {Bench} from "../lib/bench.cjs";
 import {scoringOptions} from "../lib/score-readiness.cjs";
 import {judgeRegistrationIssue,judgeConflictMap,independentJudgeIssue} from "../lib/judge-independence.cjs";
@@ -148,4 +149,14 @@ test("a reassigned live judge slot blocks grading before dispatch while earlier 
   const saved=bench.detail(initial);
   await assert.rejects(bench.reviewSavedCase({run:initial,caseId:saved.manifest.caseIds[0],grader:id}),/verify the saved judge/);
   assert.equal(calls,count);assert.equal(bench.list().runs.length,1);assert.deepEqual(bench.detail(initial).assessments,saved.assessments);
+});
+
+test("native-only judge readiness rejects a candidate slot reassigned to the same decision checkpoint",async()=>{
+  const original=local("operator-slot-7","other/text-generator"),d1=local("operator-slot-7","mlx-community/D1-Omni-2B-MLX-4bit");
+  const grader=policy("LiquidAI/D1-Omni-2B");
+  assert.equal(independentJudgeIssue([grader],[original],[original]),undefined);
+  let checks=0;
+  const adapters={discover:async()=>{checks++;return [inventory([d1])];}};
+  await assert.rejects(checkRunJudges([grader],adapters,new AbortController().signal,[original]),/judge that is also a candidate/);
+  assert.equal(checks,1);
 });

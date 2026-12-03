@@ -137,6 +137,7 @@ export class ConfirmedInputMismatch extends Error {
 }
 export type ModelLoadReceipt = {status:"already-loaded"|"loaded";instanceId:string}|{status:"unconfirmed"};
 export interface RuntimeAdapters {
+  probeChatJudge?(judge:LocalCandidate,signal:AbortSignal):Promise<void>;
   loadLocalModel?(nativeKey:string):Promise<ModelLoadReceipt>;
   discover(): Promise<RuntimeInventory[]>;
   invoke(candidate: ModelCandidate, messages: ChatTurn[], options: InvokeOptions): Promise<InferenceResult>;

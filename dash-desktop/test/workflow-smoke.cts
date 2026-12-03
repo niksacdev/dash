@@ -67,6 +67,7 @@ const gradedDetail = z.object({
 });
 const models = { ollama: "lfm3-qa-7b", lmstudio: "qa-ledger-2b" };
 const independentJudge="qa-independent-judge";
+let hideJudgeInFreshInventory=false;
 const quickGoal = "Help inspection staff decide which nonconforming parts need a second inspection.";
 const metric = "Inspection evidence citation rate";
 const markerMetric="Hold instruction compliance";
@@ -164,7 +165,7 @@ globalThis.fetch = async (url, options = {}) => {
     if(holdDiscovery)await holdDiscovery();
     return Response.json({ models: [
       { name: models.ollama, digest: "qa-7b-v1", context_length: 4096, details: { parameter_size: "7B" } },
-      { name: independentJudge, digest: "qa-independent-v1", context_length:8192, details:{parameter_size:"3B"} },
+      ...(hideJudgeInFreshInventory ? [] : [{ name: independentJudge, digest: "qa-independent-v1", context_length:8192, details:{parameter_size:"3B"} }]),
       { name: "qa-short-context", digest: "qa-short-v1", context_length: 128, details: { parameter_size: "1B" } },
     ] });
   }
@@ -704,7 +705,21 @@ async function smoke() {
         await route("compare");await fill("#wf-objective","Review the receiving decision for lot R.");await click("#wf-design");
         await fill("#wf-prompt",reviewed);await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
         await wait(()=>exists("[data-open-run-draft]"),"Prepared Quick prompt saved");
-        await route("new");await fill('#dataset-run-form [name=outputCap]',"345");
+        const previous=Bench.prototype.datasetGraderOptions;
+        let release=()=>{};
+        const gate=new Promise<void>(resolve=>{release=resolve;});
+        const held=mock.method(Bench.prototype,"datasetGraderOptions",function(this:Bench,id:string){
+          const options=previous.call(this,id);
+          return gate.then(()=>options);
+        });
+        try{
+          await route("new");
+          await wait(()=>exists("[data-pending-dataset-graders]"),"First dataset setup explains the pending grader check");
+          assert.equal(await exists("#dataset-run-form"),false,"A new draft cannot accept edits before its baseline exists");
+        }finally{release();held.mock.restore();}
+        const cap='#dataset-run-form [name=outputCap]';
+        await reveal(cap);await js("document.querySelector("+q(cap)+").focus()");await fill(cap,"345");
+        assert.equal(await js("mountedIsDirty('dataset')"),true,"The first token-limit edit is protected on departure");
         await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
         await wait(()=>js("document.querySelectorAll('[data-open-run-draft]').length===2"),"Second run setup saved before process exit");
       }else{
@@ -1176,6 +1191,22 @@ async function smoke() {
   await wait(()=>js("document.querySelector('#setup .go-button')?.disabled===false"),"Ready after restoring approved scoring rubric");
   assert.deepEqual(await js("window.dash.runProgress('previous-session',0,0)"),{kind:"refresh"},"Prior preload argument count");
   await click("#setup [data-weight-toggle]");
+  const readinessDialog=mock.method(dialog,"showMessageBox",async(_owner:unknown,options:{buttons?:string[];detail?:string;defaultId?:number;cancelId?:number})=>{
+    assert.deepEqual(options.buttons,["Fix setup","Continue without these scores"]);
+    assert.ok(options.detail?.includes(independentJudge));
+    assert.equal(options.defaultId,0);assert.equal(options.cancelId,0);
+    return {response:0,checkboxChecked:false};
+  });
+  try{
+    hideJudgeInFreshInventory=true;
+    const before=calls.length;
+    await click("#setup .go-button");
+    await wait(()=>js("document.getElementById('screen')?.textContent.includes('No evaluation started.')"),"Fix setup keeps the approved Quick run open");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,0);
+    assert.equal(calls.length,before);
+    assert.equal(readinessDialog.mock.callCount(),1);
+    assert.equal(await text("document.querySelector("+q(controls(rowB,"choice"))+").value"),"saved:"+markerGrader);
+  }finally{hideJudgeInFreshInventory=false;readinessDialog.mock.restore();}
   streamedCache.armed=true;streamedQuick.armed=true;
   await click("#setup .go-button");
   const studioId="lmstudio/"+models.lmstudio,ollamaId="ollama/"+models.ollama;
@@ -2766,8 +2797,17 @@ async function smoke() {
   } finally {privacyFixture.close();}
 
   await route("history/"+quick.id);
-  await click('[data-repeat-run="'+quick.id+'"]');
-  await wait(()=>exists("#qc-grading [data-repeat-customize]"),"History repeat opens the original scoring setup");
+  const readiness=mock.method(Bench.prototype,"quickRepeatReadiness",()=>{throw Error("Synthetic judge inventory read failed.");});
+  try{
+    await click('[data-repeat-run="'+quick.id+'"]');
+    await wait(()=>js("document.querySelector('#qc-grading [data-read-error]')?.textContent.includes('Synthetic judge inventory read failed.')"),"Repeat lookup error appears in the grading panel");
+    await js("workflows.quick.error='Independent launch validation';true");
+  }finally{readiness.mock.restore();}
+  await click("#qc-grading [data-act=retry-read]");
+  await wait(()=>js("!!document.querySelector('#qc-grading [data-repeat-customize]') && !document.querySelector('#qc-grading [data-read-error]')"),"Retry clears the repeat lookup error");
+  assert.equal(await js("workflows.quick.error"),"Independent launch validation");
+  assert.doesNotMatch(await text("document.getElementById('screen').textContent"),/Synthetic judge inventory read failed/);
+  await js("workflows.quick.error='';true");
   assert.equal(await js("document.querySelector('.wf-steps [aria-current]')?.textContent?.includes('Set up evaluation')"),true);
   assert.deepEqual(await js("selectedModels('quick')"),quick.candidates.map(c=>c.id));
   await click('[data-remove="'+studioId+'"]');
