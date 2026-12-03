@@ -18,7 +18,15 @@ The **Approved scorecard** shows each candidate’s points out of 100, the contr
 
 To ask whether different priorities would change the outcome, open **Reweight saved scores**, change points or gates and select **Save weighted comparison**. The original verdict stays visible alongside the separate local comparison. This operation reads the original grader receipts and makes zero model calls. Changing a grader’s rubric or judge requires grading the saved answers again.
 
-Open **Run history** and select the run. **Responses and grader results** puts each saved answer beside the checks used on that case. Read the expected criterion, the score and the judge’s stated reason together. **Performance** follows the answers. The detailed correctness breakdown and response diagnostics come next.
+## Interpret model comparisons in Run history
+
+Select a saved run under **Workbench → Run history**. For a domain pack, **Full-case pass rate** counts answers that passed every required scenario check. If both models show 0% with eight failed cases each, all sixteen answers were scored. Open a count in **Why cases failed** to see an original response and its checks. A case can appear under several reasons. A format failure can prevent field checks from running.
+
+**Scenario routing** estimates review workload. The earnings pack flags a case if any required check fails or if the answer calls for review. Each domain supplies its own routing actions. For example, the support pack tracks requests for clarification. An appropriate request for review can pass all checks. Each fraction uses cases with that routing flag recorded. The run does not record a person taking action.
+
+**Quality vs. latency** plots mean case grade against median end-to-end response time. Choose a saved business measure and, when available, a start state. Each model uses the same subset of cases with both timings and scores across candidates in that group. The table gives exact values when points overlap. An unknown start means residency was unverified. A single case can describe the observed run. More cases and repeated runs are needed to establish a trend. [Pipette comparison methodology](https://pipette.liquid.ai/docs/reading-results)
+
+**Responses and grader results** opens the candidate answers and their pinned checks. **Response latency by start** shows median, P95 and sample count on a common scale. With eight timed cases, nearest-rank P95 is the slowest observed case. Expand **Resource usage** for input and output tokens, host energy and power. Different tokenizers can assign different counts to the same prompt.
 
 The **Traceability and Observability** slide uses a GAAP-versus-adjusted EPS mismatch as an example. Inspect the grader reason locally or [sync the run to Opik OSS](opik.md) to follow a case trace with latency, available token counts and grader scores.
 
@@ -36,7 +44,7 @@ In **Evaluation in progress**, each selected model has a labeled lane. **Waiting
 
 On a Dataset run, the marker shows how many case results have been recorded for that candidate, including errors. Quick compare shows a brief movement when output arrives. An open request has no percentage. **Answers received** counts successful responses. **Grader assessments recorded** includes unscored checks. All labels and measurements are available with reduced motion.
 
-A live candidate can show **Input tokens** with the label **checked** when its local tokenizer measured the formatted prompt before dispatch. Quick compare and the active Dataset case show counts as the runtime reports them. The input total usually stays fixed for one request. A native LM Studio run can show a growing **≈** output count from its prediction fragments, including tokens spent on reasoning. Only the answer text is displayed. First visible output records the delay before answer text arrived. An endpoint that only supplies final usage leaves the running token count pending. Completed results use the provider’s final receipt. In **Run history**, the two token charts show per-model averages over the responses that reported each count. An unreported count stays out of its average.
+A live candidate can show **Input tokens** with the label **checked** when its local tokenizer measured the formatted prompt before dispatch. Quick compare and the active Dataset case show counts as the runtime reports them. The input total usually stays fixed for one request. A native LM Studio run can show a growing **≈** output count from its prediction fragments, including tokens spent on reasoning. Only the answer text is displayed. First visible output records the delay before answer text arrived. An endpoint that only supplies final usage leaves the running token count pending. Completed results use the provider’s final receipt. In **Run history → Resource usage**, each token column shows its per-model average and the number of measured responses. An unreported count stays out of its average.
 
 ## Compare two answers by business measure
 
@@ -103,7 +111,7 @@ Run history’s per-candidate energy averages use cases with a request-level mea
 | How much work did the model do? | The report shows input and output tokens when supplied. Power reflects the whole DASH host during the call on supported devices. |
 | How long did preflight, all inference, judges and reporting take together? | DASH currently has no end-to-end elapsed-time chart or separate duration for each stage. Per-response latency alone cannot answer this question. |
 
-In **Performance**, each card uses a shared scale for the candidates shown. A marker farther right on **Response latency** means the model took longer. On **Device energy (est.)**, it means more joules were measured on the host. Its position describes the quantity in the card's units. **Pass rate across runs** uses the same 0–100% scale across run dates. In a Dataset run, choose a compatible **Saved baseline** to compare passed cases and false accepts. The two lanes use only cases measured on both sides. **Change in count** gives the current count minus the baseline count.
+In **Run history**, expand **Dataset pass rates on earlier runs** to inspect compatible prior runs. In a Dataset run, choose a compatible **Saved baseline** to compare passed cases and false accepts. The two lanes use only cases measured on both sides. **Change in count** gives the current count minus the baseline count.
 
 These charts use local records. A recorded-answer replay has no measured candidate inference timing. An unavailable sensor reading stays missing. To inspect the same run as experiments in Opik, [sync the saved run](opik.md).
 

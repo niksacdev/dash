@@ -94,6 +94,7 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-03 | [0051 · Model identity and response timing](0051-response-timing.md) | Accepted | Verified the shared report, timing evidence and racer artwork on main at `5d382c3`. | [Merged PR #58](https://github.com/niksacdev/dash/pull/58) |
 | 2026-12-03 | [0052 · Persistent local run series](0052-run-series.md) | Proposed | Pin a baseline candidate and track saved evaluations by correlation ID. | [Review](../reviews/run-series.md) |
 | 2026-12-03 | [0052 · Persistent local run series](0052-run-series.md) | Accepted | Verified baseline series and same-task model comparisons on main at `0e1f2f7`. | [Merged PR #59](https://github.com/niksacdev/dash/pull/59) |
+| 2026-12-03 | [0053 · Interpret model comparisons](0053-evaluation-history-charts.md) | Proposed | Chart domain quality against latency on matched cases. Explain failed checks, review flags and resource usage. | [Run history](../reader/src/results.md#interpret-model-comparisons-in-run-history) |
 
 ## Maintaining the history
 

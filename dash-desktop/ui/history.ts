@@ -8,7 +8,7 @@ async function runPerformance(id: string, loadedRun?: UiRunDetail): Promise<UiPe
     }
   } else readError="Reopen DASH to load performance history for this session.";
   const run = loadedRun || await api.detail(id), m = run.manifest;
-  const records = run.results.map(r => ({candidate:r.candidateId, error:r.dispatchState ? null : r.error, pass:r.score?.pass,
+  const records = run.results.filter(r=>r.dispatchState!=="pending").map(r => ({candidate:r.candidateId, error:r.dispatchState ? null : r.error, pass:r.score?.pass,
     review:r.score?.review, latency:r.telemetry?.latency_ms, startEvidence:r.telemetry?.start_evidence, input:r.telemetry?.input_tokens,
     output:r.telemetry?.output_tokens, watts:r.telemetry?.device_power?.average_w, energy:r.telemetry?.device_power}));
   return {id,readError,packKind:m.pack?.kind, title:m.title,created:m.created,status:run.status,fixture:m.fixture,mode:m.mode,
@@ -17,88 +17,64 @@ async function runPerformance(id: string, loadedRun?: UiRunDetail): Promise<UiPe
 }
 const runKind = (r: { fixture: boolean | number; mode: string }) => r.fixture ? "Grader test" : r.mode === "quick" ? "Quick compare" : "Live evaluation";
 const metricNumber = (n: number) => n.toLocaleString(undefined, {maximumFractionDigits: 1});
-interface HistoryChartRow {
-  lane?: number;
-  label: string;
-  value: number | null;
-  note: string;
-  display: string;
+const measuredNumber = (value:number) => value.toLocaleString(undefined,{maximumSignificantDigits:4});
+
+function historyModel(c:UiCandidateMetrics, summary:UiPerformance) {
+  return summary.candidates.some(other=>other.id!==c.id && other.model===c.model) ? c.id : c.model;
 }
-type HistoryUnit = "%" | "s" | "tokens" | "J" | "W";
-const measuredNumber = (value:number) => value.toLocaleString(undefined,{maximumSignificantDigits:5});
-function chartPanel(title: string, notes: string, rows: HistoryChartRow[], unit:HistoryUnit) {
-  const values = rows.map(r => r.value).filter((v): v is number => v !== null && Number.isFinite(v) && v >= 0);
-  const scale = unit==="%" ? 100 : Math.max(0,...values) || 1;
-  const scaleLabel = values.length ? '<small class="chart-scale">Scale · 0–'+esc(measuredNumber(scale))+(unit==="%"?"":" ")+esc(unit)+'</small>' : "";
-  return '<section class="panel metric-chart"><h3>'+esc(title)+'</h3><p>'+esc(notes)+'</p>'+
-    rows.map((r,lane) => '<div class="chart-line"><div class="chart-heading"><span>'+esc(r.label)+'</span><strong>'+esc(r.display)+'</strong></div>'+
-      comparisonTrack(r.label+' · '+title,r.value,scale,r.display,r.lane ?? lane)+
-      '<small>'+esc(r.note)+'</small></div>').join("")+scaleLabel+'</section>';
-}
-function performanceCharts(s: UiPerformance & {readError?:string}) {
-  const scored = s.mode === "dataset" && s.packKind !== "reference";
-  const cards = [];
-  const candidateLabel = (c:UiCandidateMetrics) =>
-    s.candidates.some(other=>other.id!==c.id && other.model===c.model) ? c.id : c.model;
-  if (scored) {
-    for (const [key,title,description] of [
-      ["passed","Quality checks passed","Share of scored answers that matched the reference."],
-      ["review","Sent for review","Share of scored answers routed to a person."]] as const) {
-      cards.push(chartPanel(title,description,s.candidates.map(c=>{
-        const value = c.scored ? 100*c[key]/c.scored : null;
-        return {label:candidateLabel(c),value,display:value===null?"No scores":metricNumber(value)+"%",
-          note:c[key]+" of "+c.scored+" scored"};
-      }),"%"));
-    }
+
+function performanceCharts(s:UiPerformance & {readError?:string}) {
+  const warning=s.readError ? readFailure("Showing measurements from the saved run.",s.readError,"Refresh performance") : "";
+  if(s.fixture)return warning;
+  const timings=s.candidates.flatMap(c=>{
+    const groups=c.starts ?? (c.p50!==null && c.p95!==null ? [{state:"unknown" as const, median:c.p50,p95:c.p95,count:c.timed}] : []);
+    return groups.map(group=>({model:historyModel(c,s),...group}));
+  });
+  const max=Math.max(1,...timings.map(t=>t.p95));
+  const rows=timings.map(t=>[esc(t.model),esc(startGroupLabels[t.state]),esc(t.count),esc(timingDuration(t.median)),esc(timingDuration(t.p95)),
+    '<svg class="latency-range" aria-hidden="true"><line class="plot-grid" x1="0" x2="100%" y1="50%" y2="50%"/>'+
+    '<line class="plot-range" x1="'+(100*t.median/max)+'%" x2="'+(100*t.p95/max)+'%" y1="50%" y2="50%"/>'+
+    '<line class="plot-end" x1="'+(100*t.p95/max)+'%" x2="'+(100*t.p95/max)+'%" y1="20%" y2="80%"/>'+
+    '<circle cx="'+(100*t.median/max)+'%" cy="50%" r="3.5"/></svg>']);
+  for(const c of s.candidates){
+    if(!timings.some(t=>t.model===historyModel(c,s)))rows.push([esc(historyModel(c,s)),"Unmeasured","0","—","—",""]);
   }
-  if (!s.fixture) {
-    const grouped=s.candidates.flatMap<HistoryChartRow>((c,lane)=>!c.starts?.length ?
-      [{lane,label:candidateLabel(c),value:null,display:"Unmeasured",note:"No recorded timings"}] : c.starts.map(group=>({
-      lane,label:candidateLabel(c)+" · "+startGroupLabels[group.state], value:group.median/1000,
-      display:timingDuration(group.median)+" median", note:group.count+" measured "+(group.count===1?"request":"requests")+" · 95th percentile "+timingDuration(group.p95),
-    })));
-    if (s.candidates.some(c=>c.starts!==undefined)) cards.push(chartPanel("Response latency by start","Request to completion, grouped by the runtime evidence for each case.",grouped,"s"));
-    else cards.push(chartPanel("Response latency","Request to completion. Start state is unavailable.",s.candidates.map(c=>({
-      label:candidateLabel(c),value:c.p50===null?null:c.p50/1000,display:c.p50===null?"Unmeasured":measuredNumber(c.p50/1000)+" s median",
-      note:c.timed && c.p95 !== null ? "95th percentile "+measuredNumber(c.p95/1000)+" s · "+c.timed+" measured" : "No recorded timings"
-    })),"s"));
-    for (const [field,title,description,count] of [
-      ["input","Input tokens","Average prompt tokens per response with reported input usage.","inputCount"],
-      ["output","Output tokens","Average generated tokens per response with reported output usage.","outputCount"],
-    ] as const) {
-      cards.push(chartPanel(title,description,s.candidates.map(c=>{
-        const value=c[field];
-        return {label:candidateLabel(c),value,display:value===null?"Unreported":measuredNumber(value)+" tokens",note:c[count]+" measured"};
-      }),"tokens"));
-    }
-    if(s.candidates.some(c=>c.energyCount!==undefined)) {
-      cards.push(chartPanel("Device energy (est.)","Average joules over sampled intervals per measured case on the device running DASH. Remote server energy is unavailable.",s.candidates.map(c=>({
-        label:candidateLabel(c),value:c.energy ?? null,display:c.energy==null?"Unmeasured":measuredNumber(c.energy)+" J",
-        note:(c.energyCount ?? 0)+" of "+c.recorded+" recorded cases measured"
-      })),"J"));
-    }
-    cards.push(chartPanel("DASH host power","Mean of the measured case averages on the device running DASH. Hosted inference server power is unavailable.",s.candidates.map(c=>({
-      label:candidateLabel(c),value:c.watts,display:c.watts==null?"Unmeasured":measuredNumber(c.watts)+" W",
-      note:(c.powerCount || 0)+" measured responses"
-    })),"W"));
-  }
-  return (s.readError?readFailure('Showing metrics from the saved run. Historical comparisons are unavailable.',s.readError,'Refresh performance'):'')+'<div class="metric-grid">'+cards.join("")+'</div>';
+  const latency='<section class="panel metric-chart"><h3>Response latency by start</h3>'+
+    (timings.length?'<p>Median and 95th percentile from request to completion. Lower is faster.</p>'+table(["Model","Start","Requests","Median","P95","0 to "+timingDuration(max)],rows):
+    '<p>No request timings were recorded.</p>')+'</section>';
+  const usage=(value:number|null|undefined,count:number|undefined)=>value==null ? "Unreported" : measuredNumber(value)+(count===undefined ? "":' <small>(n = '+count+')</small>');
+  return warning+latency+'<details class="panel usage-table"><summary>Resource usage</summary><p>Average per measured response. Token counts depend on the model tokenizer and help explain context use and cost. Energy and power describe the DASH host.</p>'+
+    table(["Model","Input tokens","Output tokens","Device energy (J, est.)","Host power (W)"],s.candidates.map(c=>[
+      esc(historyModel(c,s)),usage(c.input,c.inputCount),usage(c.output,c.outputCount),usage(c.energy,c.energyCount),usage(c.watts,c.powerCount)]))+'</details>';
 }
-function historyTrend(s: UiPerformance) {
-  const plots = s.candidates.map((c,lane)=>{
-    const points = s.history.flatMap(run => {
-      const score = run.scores.find(s => s.candidate === c.id);
-      return score ? [{ run, passed: score.passed, scored: score.scored }] : [];
+
+function historyGraderTable(report:UiReport,runId:string) {
+  const labels=report.candidates.map(c=>reportCandidateLabel(c,report.candidates));
+  const rows=(informational:boolean)=>report.metrics.flatMap((m,index)=>{
+    if(Boolean(m.informational)!==informational)return [];
+    const cells=report.candidates.map(c=>{
+      const value=m.values.find(v=>v.candidateId===c.id);
+      return value?.score==null ? "No comparable score" : scorePercent(value.score);
     });
-    if(points.length<2)return "";
-    return '<section class="panel"><h3>'+esc(c.model)+'</h3><div class="trend-points">'+points.map(({run,passed,scored})=>{
-      const pct=passed!==null && scored>0 ? 100*passed/scored : null, display=pct===null ? "Unscored" : metricNumber(pct)+"%";
-      return '<a href="#run/'+esc(run.id)+'"><strong>'+esc(display)+'</strong>'+
-        comparisonTrack(c.model+' · pass rate · '+displayTime(run.created),pct,100,display,lane)+
-        '<span>'+esc(displayTime(run.created))+'</span><small>'+(pct===null?'No recorded scores':passed+'/'+scored+' passed')+' · '+esc(run.id.slice(0,6))+'</small></a>';
-    }).join("")+'</div></section>';
-  }).join("");
-  return plots ? bar("Pass rate across runs")+'<p class="muted">Up to eight completed runs through this date using the same dataset snapshot, cases, prompt and grader. Each row follows one candidate.</p>'+plots : "";
+    return [[esc(m.label)+'<small class="plot-provider">'+esc(scoreMethod(m.method))+'</small>',...cells,
+      m.pairedCases+" / "+m.totalCases,reportEvidence(runId,index,m.pairedCases<m.totalCases,true)]];
+  });
+  const columns=["Measure",...labels,"Matched cases","Evidence"],business=rows(false),other=rows(true);
+  return '<section class="panel history-report"><h2>Grader results</h2><p>'+esc(report.summary)+'</p>'+
+    (business.length?table(columns,business):"")+(other.length?'<details class="routing-summary"><summary>Response diagnostics</summary>'+table(columns,other)+'</details>':"")+'</section>';
+}
+
+function historyTrend(s:UiPerformance) {
+  if(s.history.length<2)return "";
+  const entries=s.history.map(run=>[link(esc(displayTime(run.created)),"run/"+encodeURIComponent(run.id),"link"),
+    ...s.candidates.map(c=>{
+      const point=run.scores.find(v=>v.candidate===c.id);
+      if(!point)return "No saved result";
+      return point.passed!=null && point.scored>0 ? metricNumber(100*point.passed/point.scored)+"% ("+point.passed+"/"+point.scored+")" : "Unscored";
+    })]);
+  return '<details class="panel usage-table"><summary>Dataset pass rates on earlier runs</summary>'+
+    '<p>Through the selected date, for the same dataset cases, prompt and scoring policy.</p>'+
+    table(["Run",...s.candidates.map(c=>historyModel(c,s))],entries)+'</details>';
 }
 let historyIndustry="All industries";
 const runIndustry=(r: UiRunSummary)=>r.industry || state.datasets.find(d=>d.id===r.datasetId)?.metadata?.industry || "Unclassified";
@@ -119,6 +95,7 @@ async function historyPage(key:string|undefined, seq:number) {
   const report = saved.report;
   s.packKind=saved.manifest.pack?.kind;
   const ds=state.datasets.find(d=>d.id===s.datasetId);
+  const live=saved.status==="running" || saved.status==="queued";
   const records=saved.results.length;
   const unconfirmed=saved.results.filter(row=>row.dispatchState).length;
   const errors=saved.results.filter(row=>row.error && !row.dispatchState).length;
@@ -134,11 +111,11 @@ async function historyPage(key:string|undefined, seq:number) {
       (unconfirmed?' · '+unconfirmed+' without a confirmed final response':'')+
       ' · '+errors+' runtime '+(errors===1?"error":"errors")+'</p>'+
     (s.fixture?'<small>Saved answers exercise the grader. Timing and token usage apply to live model runs.</small>':'')+'</section>'+
-    (saved.status==="running" || saved.status==="queued" ? "" : responseComparison(saved))+
-    bar("Performance")+sharedPowerMeasurement(saved.manifest,saved.status==="running" || saved.status==="queued")+performanceCharts(s)+
-    (report && !s.fixture ? '<section class="panel history-report"><h3>Evaluation result</h3><p>'+esc(report.summary)+'</p>'+
-      reportMetricGroups(report.metrics.map((metric,index)=>({metric,index})),report,s.id,true)+'</section>':'')+
-    (isReportChallenge(saved)?reportRecovery(saved):"")+(await opikExperimentPanel(saved))+historyTrend(s)+bar("Saved runs")+'<div class="panel">'+historyList(runs)+'</div>';
+    (live?"":scenarioResults(saved)+qualityLatencyPanel(saved))+
+    (report && !s.fixture ? historyGraderTable(report,s.id) : "")+
+    (s.fixture?"":bar("Performance"))+sharedPowerMeasurement(saved.manifest,live)+performanceCharts(s)+
+    (live?"":responseComparison(saved))+
+    (isReportChallenge(saved)?reportRecovery(saved):"")+(await opikExperimentPanel(saved))+(saved.manifest.datasetScorer==="selected-graders"?"":historyTrend(s))+bar("Saved runs")+'<div class="panel">'+historyList(runs)+'</div>';
 }
 
 document.addEventListener("change", e=>{if(e.target instanceof HTMLSelectElement && e.target.id==="history-industry"){historyIndustry=e.target.value; if(trail()[1])location.hash="history";else render();}});

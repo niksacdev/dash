@@ -508,18 +508,6 @@ function table(cols:string[], rows:unknown[][]) {
     "</tbody></table></div>"
   );
 }
-function measures(run:UiRunDetail, candidate:UiModel) {
-  const recs = run.results.filter((r) => r.candidateId === candidate.id),
-    scored = recs.filter((r) => r.score);
-  return {
-    recs,
-    scored,
-    ready: scored.filter((r) => r.score?.ready).length,
-    unsafe: scored.filter((r) => r.score?.falseAccept).length,
-    review: scored.filter((r) => r.score?.review).length,
-    errors: recs.filter((r) => r.error && !r.dispatchState).length,
-  };
-}
 async function paired(run:UiRunDetail) {
   const m = run.manifest;
   const choices = state.runs.filter(
@@ -713,7 +701,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
   }
   if (m.guardrailFailure) out += guardrailDetails(m.guardrailFailure);
   if (!live) {
-    out += responseComparison(run) + bar("Performance") + sharedPowerMeasurement(m,false) +
+    out += scenarioResults(run) + responseComparison(run) + bar("Performance") + sharedPowerMeasurement(m,false) +
       performanceCharts(await runPerformance(id, run)) + evaluationReport(run) + structuredOutputSummary(run);
   }
   out += workflowRunSummary(m, run.status);
@@ -753,31 +741,8 @@ async function runPage(id:string, record:string|undefined, seq:number) {
         .join("") +
       "</div>";
   } else {
+    if (live) out+=scenarioResults(run);
     if (!live) out+=bar("Candidate progress")+candidateRace(run);
-    if (m.pack && m.pack.kind !== "reference") out +=
-      bar("Business outcomes") +
-      '<div class="panel">' +
-      table(
-        [
-          "Candidate",
-          ...m.pack.metrics,
-          "Quality checks passed",
-          "Runtime errors",
-        ],
-        m.candidates.map((c) => {
-          const z = measures(run, c),
-            n = z.scored.length;
-          return [
-            esc(c.model),
-            n ? z.ready : "—",
-            n ? z.unsafe : "—",
-            n ? Math.round((z.review / n) * 100) + "%" : "—",
-            n ? z.scored.filter((r) => r.score?.pass).length + " / " + n : "—",
-            z.errors,
-          ];
-        }),
-      ) +
-      "<small>Review rate uses scored responses. A false accept is an incorrect proposal to auto-accept. Failed checks route to review.</small></div>";
     out +=
       bar("Cases") +
       '<div class="panel">' +
