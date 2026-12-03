@@ -6,7 +6,7 @@ DASH helps you test whether a model makes the right business decision. A Financi
 
 The header shows the app version and, in Git builds, the short commit ID beside **Light** and **Dark**. Include both when reporting a problem.
 
-Use the banner arrows on **Overview** to walk through the six slides in order.
+Use the banner arrows on **Overview** to walk through the seven slides in order.
 
 1. **Run domain-specific use cases** opens the tour. Financial Services and Manufacturing have runnable scenarios. Automotive is planned.
 2. **Task Objective, Success Metrics (AI Optimized)** uses a Manufacturing example. The goal is to flag bearings outside tolerance. The AI suggests measuring the share of defective parts caught and the share of good parts incorrectly flagged. You can edit both metrics.
@@ -14,6 +14,7 @@ Use the banner arrows on **Overview** to walk through the six slides in order.
 4. **Grade each answer against your rubric** shows an answer passing through **AI Industry Graders** to produce a case score. Choose an industry grader or review criteria drafted by AI.
 5. **Traceability and Observability** shows why a GAAP earnings check failed when the model returned adjusted EPS. DASH uses Opik OSS for per-case tracing. [Sync a run](opik.md) to inspect its traces, latency, available token counts and grader scores.
 6. **Hardware in the Loop**, labeled **FUTURES**, illustrates a planned test. A real controller sends commands to a simulated motor, which returns speed feedback for the next control step.
+7. **Where models run** explains the hosting labels you see when choosing a model. Local runs on your device, a frontier closed API runs with its provider, and private hosted runs on your infrastructure. [Connect models](models.md)
 
 **New to DASH?** [Start with a recorded earnings case](first-run.md). See why a recorded answer fails the scenario grader before choosing a live model.
 

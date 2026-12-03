@@ -10,6 +10,11 @@ import type { LocalCandidate } from "./runtime-types.cjs";
 
 export const graderType = z.enum(["contains", "exact", "field", "trajectory", "judge", "opik", "decision", "catalog", "opik-metric"]);
 export type GraderMethod = z.infer<typeof graderType>;
+const answerKeySection=z.string().trim().min(1).max(12000);
+export const caseAnswerKeySchema=z.strictObject({facts:answerKeySection.optional(),inspection:answerKeySection.optional()})
+  .refine(key=>!!(key.facts || key.inspection),"Enter the verified facts required by the selected graders.");
+export type CaseAnswerKey=z.infer<typeof caseAnswerKeySchema>;
+
 export type JudgeMethod = "judge" | "opik";
 export const rubricOrigin = z.object({
   kind: z.literal("approved-outcome"), promptId: z.string(), promptFamilyId: z.string(), promptVersion: z.number().int(), measure:z.string().min(1).max(2000).optional(),

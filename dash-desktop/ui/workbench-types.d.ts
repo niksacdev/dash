@@ -66,15 +66,15 @@ type UiGraderScope = "general" | "industry" | "customer";
 interface UiGraderLibrary {scope:UiGraderScope;familyId:string;parentRevisionId?:string;scenario?:string;automatic?:boolean}
 type UiGraderSave = UiGraderDefinition & ({intent:"create"}|{intent:"derive"|"revise";sourceGraderId:string});
 interface UiGraderRun {id:string;title:string;created:string}
-interface UiGraderOptions {judgeCandidateConflicts?:Record<string,string[]>;modelCandidateConflicts?:Record<string,string[]>;sourcedInspection?:boolean;inspectionCaseCount?:number;inspectionRangeCount?:number;scoringVersion?:1;diagnosticIds?:string[];setupIssues?:Record<string,string>;fieldCoverage?:Record<string,number>;literalAnswerCount?:number;expectedAnswerCount?:number;casesWithoutGuidance?:number;hasReferences?:boolean;automatic:UiGrader[];available:UiGrader[]}
+interface UiGraderOptions {missingEvidenceCases?:{reference:string[];literal:string[];guidance:string[];inspection:string[];range:string[];fields:Record<string,string[]>};judgeCandidateConflicts?:Record<string,string[]>;modelCandidateConflicts?:Record<string,string[]>;sourcedInspection?:boolean;inspectionCaseCount?:number;inspectionRangeCount?:number;scoringVersion?:1;diagnosticIds?:string[];setupIssues?:Record<string,string>;fieldCoverage?:Record<string,number>;literalAnswerCount?:number;expectedAnswerCount?:number;casesWithoutGuidance?:number;hasReferences?:boolean;automatic:UiGrader[];available:UiGrader[]}
 interface UiGrader extends UiGraderDefinition {presetId?:string;generalDefaultKey?:string|null;library?:UiGraderLibrary;ruleKey?:string;ruleVersion?:number;id:string;version:number;judge?:UiModel|null;origin?:unknown;reason?:string}
 interface UiQuickMeasure {canMapRequestedItems?:boolean;defaultGraderId?:string;metric:string;criterion:string|null;generated:UiGraderDefinition|null;reason:string|null}
 type UiMeasureAssignment = {metric:string;kind:"skip"} | {metric:string;kind:"saved";graderId:string} |
   {metric:string;kind:"rubric";judgeId:string;threshold:number;criteria:string;scoreScale?:"binary";evidence:"task-answer"|"reference"};
 interface UiPinnedMeasure {metric:string;criterion:string|null;graderId:string|null;graderVersion:number|null;reason:string|null}
-interface UiQuickOptions extends UiGraderOptions {expectedAnswerVersion?:1;recommended:UiGrader[];measures:UiQuickMeasure[];generated:UiGraderDefinition|null;judges:UiModel[]}
+interface UiQuickOptions extends UiGraderOptions {caseAnswerKeyVersion?:1;expectedAnswerVersion?:1;recommended:UiGrader[];measures:UiQuickMeasure[];generated:UiGraderDefinition|null;judges:UiModel[]}
 interface UiMeasureEditor {binary?:boolean;judgeEdited?:boolean;choice:string;removedChoice?:string;judgeId:string;threshold:string;criteria:string;evidence:"task-answer"|"reference";edited:boolean}
-interface UiQuickPlan {inspectionOnly?:boolean;expectedAnswer:string;options:UiQuickOptions|null;saved:Set<string>;designed:boolean;measures:Map<string,UiMeasureEditor>;error:string;recovery:"retry"|"restart";sequence:number}
+interface UiQuickPlan {inspectionDraft?:string;inspectionOnly?:boolean;expectedAnswer:string;options:UiQuickOptions|null;saved:Set<string>;designed:boolean;measures:Map<string,UiMeasureEditor>;error:string;recovery:"retry"|"restart";sequence:number}
 interface UiDatasetCaseSource {datasetId:string; datasetName:string; datasetVersion:string; caseId:string; scenarioId:string; scenarioVersion:string; contractHash:string}
 interface UiDeliverableReceipt {
   requirement:string;
@@ -138,7 +138,7 @@ interface UiLaneBudget {candidateId?:string;status:"pending"|"verified"|"blocked
 interface UiStartRun extends UiTokenCaps {
  scorecard?:UiWeights;
  mode:UiMode;datasetId:string|null;candidateIds:string[];graderIds:string[];animation:boolean;approvedPromptId?:string;parentId?:string;caseId?:string;
- inspectionOnly?:true;expectedAnswer?:string;allowHostedDecision?:true;datasetScorer?:string;caseJudgeId?:string;measureGraders?:UiMeasureAssignment[];outcomeRubric?:{criteria:string;judgeId:string;threshold:number;type:"opik"|"judge"};
+ inspectionOnly?:true;caseAnswerKey?:{facts?:string;inspection?:string};expectedAnswer?:string;allowHostedDecision?:true;datasetScorer?:string;caseJudgeId?:string;measureGraders?:UiMeasureAssignment[];outcomeRubric?:{criteria:string;judgeId:string;threshold:number;type:"opik"|"judge"};
 }
 type UiDatasetCaseTest = {calibrationTarget?:number|null;grader:string;datasetId:string;caseId:string;output:string};
 type UiGradeRequest = UiDatasetCaseTest | ({grader:string;allowHostedDecision?:true} & ({run:string;index:number} | {calibrationTarget?:number|null;evidence:{input:string;output:string;reference:unknown;trajectory?:unknown[]}}));

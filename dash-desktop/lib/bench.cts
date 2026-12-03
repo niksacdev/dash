@@ -35,7 +35,7 @@ import {errorMessage,isCaseRow,jsonText,stringValue,statusValue} from "./run-typ
 import type {CaseRow,DatasetCase,DatasetSnapshot,PackBundle,ScoredPack,RunPartial,RunCandidatePartial,RunLaneCursor,RunLaneProgress,RunData,RunDetail,RunManifest,CurrentManifest,StartRun,RunResult,RunStatus,ScenarioPack} from "./run-types.cjs";
 import {scenarioCacheSupport,cachedInputTokenCount,ConfirmedInputMismatch, ProviderFailure, ProviderPreflightError, ProviderRejectedError} from "./runtime-types.cjs";
 import type {Candidate,RuntimeAdapters,RuntimeInventory,FixtureCandidate,ModelLoadReceipt} from "./runtime-types.cjs";
-import {decodeFieldAnswer,quickGradingReference,graderRequiredEvidence,parseFieldRule,requireAssessmentEvidence} from "./grader-types.cjs";
+import {caseAnswerKeySchema,type CaseAnswerKey,decodeFieldAnswer,quickGradingReference,hasExpectedAnswerFor,graderRequiredEvidence,parseFieldRule,requireAssessmentEvidence} from "./grader-types.cjs";
 import {AssessmentStorageError} from "./grading-errors.cjs";
 const datasetCaseTest = z.strictObject({
   calibrationTarget,
@@ -86,13 +86,21 @@ const systemPrompt = (pack:ScoredPack) =>
   JSON.stringify(pack.outputSchema) +
   "\nReturn only the raw JSON object. Start with { and end with }. Omit Markdown code fences, labels, comments and surrounding prose.";
 
-function countExpectedAnswers(rows:readonly CaseRow[],referenceField?:string):number {
+function hasRowAnswer(row:CaseRow,field?:string):boolean {
+  const value=row.reference ?? row.gold;
+  return field===undefined ? hasEvidence(value) : packField(value,field)!==undefined;
+}
+function countExpectedAnswers(rows:readonly CaseRow[],field?:string):number {
+  return rows.reduce((count,row)=>count+Number(hasRowAnswer(row,field)),0);
+}
+function evidenceCoverage(rows:readonly CaseRow[],matches:(row:CaseRow)=>boolean) {
   let count=0;
-  for (const row of rows) {
-    const expected=row.reference ?? row.gold;
-    if (referenceField===undefined ? hasEvidence(expected) : packField(expected,referenceField)!==undefined) count++;
+  const missing:string[]=[];
+  for(const row of rows){
+    if(matches(row))count++;
+    else if(missing.length<3)missing.push(row.case_id);
   }
-  return count;
+  return {count,missing};
 }
 export class Bench {
   readonly db:DatabaseSync;
@@ -126,6 +134,8 @@ export class Bench {
       UPDATE runs SET status='interrupted' WHERE status IN ('running','queued');
       COMMIT;`);
     this.db.exec("CREATE TABLE IF NOT EXISTS quick_expected_answers(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, answer TEXT NOT NULL)");
+    // A separate row format keeps historical free-form answers literal, even when they look like a structured key.
+    this.db.exec("CREATE TABLE IF NOT EXISTS quick_case_answer_keys(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, facts TEXT, inspection TEXT, CHECK(facts IS NOT NULL OR inspection IS NOT NULL))");
     this.reports = new RunReports(this.db);
     this.scoreReviews=new SavedScoreReviews(this.db);
     this.packs = loadPacks();
@@ -259,9 +269,14 @@ export class Bench {
   private sourceGraders(approved:ApprovedPrompt){
     return [inspectionRuleId,inspectionRangeId].map(id=>this.graders.get(id)).filter(g=>!inspectionSchemaIssue(g,approved.outputSchema,starterInspectionV1));
   }
-  quickExpectedAnswer(runId:string):string|null {
-    const entry=this.db.prepare("SELECT answer FROM quick_expected_answers WHERE run=?").get(runId);
-    return entry ? stringValue(entry.answer,"saved expected answer") : null;
+  private caseAnswerKey(runId:string):CaseAnswerKey|null {
+    const entry=this.db.prepare(`SELECT facts,inspection FROM quick_case_answer_keys WHERE run=?
+      UNION ALL SELECT answer,answer FROM quick_expected_answers WHERE run=?`).get(runId,runId);
+    return entry ? caseAnswerKeySchema.parse({facts:entry.facts ?? undefined,inspection:entry.inspection ?? undefined}) : null;
+  }
+  quickExpectedAnswer(runId:string,grader?:GraderSpec):string|null {
+    const key=this.caseAnswerKey(runId);
+    return (isInspectionCheck(grader) ? key?.inspection : key?.facts) ?? null;
   }
   quickGraderOptions(approvedPromptId:string) {
     const approved=this.workflow.get(approvedPromptId);
@@ -283,7 +298,7 @@ export class Bench {
       const issue=inspectionSchemaIssue(g,approved.outputSchema,sourcedInspection?starterInspectionV1:null);
       if(issue)readiness.setupIssues[g.id]=issue;
     }
-    return {...options,measures,sourcedInspection,expectedAnswerVersion:1 as const,automatic,...readiness};
+    return {...options,measures,sourcedInspection,expectedAnswerVersion:1 as const,caseAnswerKeyVersion:1 as const,automatic,...readiness};
   }
   private scoringOptions(graders:GraderSpec[]) {
     const models=this.servers.filter(server=>server.online).flatMap(server=>server.models);
@@ -321,25 +336,30 @@ export class Bench {
     if(approved && (approved.mode!=="dataset" || approved.datasetId!==datasetId))throw Error("Choose an approved task for this dataset snapshot.");
     const dataset = this.dataset(datasetId);
     const pack = this.pack(dataset.pack).pack;
-    const expectedAnswerCount=countExpectedAnswers(dataset.rows);
+    const coverage=(matches:(row:CaseRow)=>boolean)=>evidenceCoverage(dataset.rows,matches);
+    const refs=coverage(row=>hasRowAnswer(row)), literals=coverage(row=>row.reference!=null);
+    const guidance=coverage(row=>hasRowAnswer(row) || !!row.rubric);
     const available=this.graders.list().filter(g=>this.graders.appliesToDataset(g,dataset.metadata.industry,pack.id));
     const fields=new Set(available.filter(g=>g.type==="field").map(g=>parseFieldRule(g.criteria).referenceField));
-    const fieldCoverage=Object.fromEntries([...fields].map(field=>[field,countExpectedAnswers(dataset.rows,field)]));
+    const perField=[...fields].map(field=>[field,coverage(row=>hasRowAnswer(row,field))] as const);
+    const fieldCoverage=Object.fromEntries(perField.map(([field,v])=>[field,v.count]));
     const automatic=this.automaticGraders(pack.outputSchema !== null);
     const inspectionCoverage=(ruleKey:string)=>{
       const check={type:"catalog",ruleKey};
-      return dataset.rows.filter(row=>hasInspectionReferenceFor(check,inspectionCaseReference(check,row,pack))).length;
+      return coverage(row=>hasInspectionReferenceFor(check,inspectionCaseReference(check,row,pack)));
     };
-    const inspectionCaseCount=inspectionCoverage(inspectionRuleKey), inspectionRangeCount=inspectionCoverage(inspectionRangeKey);
+    const inspection=inspectionCoverage(inspectionRuleKey),range=inspectionCoverage(inspectionRangeKey);
+    const missingEvidenceCases={reference:refs.missing,literal:literals.missing,guidance:guidance.missing,
+      inspection:inspection.missing,range:range.missing,fields:Object.fromEntries(perField.map(([field,v])=>[field,v.missing]))};
     const readiness=this.scoringOptions([...available,...automatic]);
     const presets=available.filter(isCompleteness);
     if(presets.length){
       const missing=dataset.rows.find(row=>!completenessChecklist({row,pack,approved}));
       if(missing)for(const g of presets)readiness.setupIssues[g.id]="Case "+missing.case_id+": "+checklistHelp;
     }
-    return {...readiness,inspectionCaseCount,inspectionRangeCount,expectedAnswerCount,fieldCoverage,literalAnswerCount:dataset.rows.filter(row=>row.reference!=null).length,
-      casesWithoutGuidance:dataset.rows.filter(row=>!hasEvidence(row.reference ?? row.gold) && !row.rubric).length,
-      hasReferences:expectedAnswerCount>0,automatic,available};
+    return {...readiness,missingEvidenceCases,inspectionCaseCount:inspection.count,inspectionRangeCount:range.count,expectedAnswerCount:refs.count,
+      fieldCoverage,literalAnswerCount:literals.count,casesWithoutGuidance:dataset.rows.length-guidance.count,
+      hasReferences:refs.count>0,automatic,available};
   }
   graderRuns(id:string) {
     this.graders.get(id);
@@ -459,6 +479,7 @@ export class Bench {
     scorecard,
     inspectionOnly,
     expectedAnswer,
+    caseAnswerKey,
     animation = true,
   }:StartRun) {
     if (this.modelLoading) throw Error("Wait for the LM Studio model load to finish before starting a run.");
@@ -480,7 +501,14 @@ export class Bench {
       throw Error("Use measure mappings on an approved Quick compare prompt without a combined outcome rubric.");
     if (expectedAnswer!==undefined && (mode!=="quick" || typeof expectedAnswer!=="string" || !expectedAnswer.trim() || expectedAnswer.length>12000))
       throw Error("For Quick compare, enter an expected answer or verified facts in 1 to 12,000 characters.");
+    if(caseAnswerKey!==undefined && (mode!=="quick" || expectedAnswer!==undefined))
+      throw Error("Supply one case answer key for a Quick compare run.");
+    const validated=caseAnswerKeySchema.optional().safeParse(caseAnswerKey);
+    if(!validated.success)throw Error("Enter the verified facts for this run. Each answer key section accepts 1 to 12,000 characters.");
+    const key=validated.data;
     const verifiedAnswer=expectedAnswer?.trim();
+    const facts=key?.facts ?? verifiedAnswer;
+    const inspection=key?.inspection ?? verifiedAnswer;
     const all = [...this.servers.flatMap((s) => s.models), ...this.endpoints.list(), replayCandidate];
     const candidates = candidateIds.map((id) => {
       const c = all.find((x) => x.id === id);
@@ -711,19 +739,22 @@ export class Bench {
           }
         }
         const checks=[...manifest.graders,...defaults];
-        for(const g of checks.filter(isInspectionCheck)){
-          if(sourcedInspection && inspectionSourceConflict(verifiedAnswer))throw Error("The supplied inspection reference disagrees with the approved inspection source. Review the task or its expected answer before GO.");
-          const issue=inspectionSchemaIssue(g,approved.outputSchema,sourcedInspection?starterInspectionV1:verifiedAnswer);
+        const inspectionChecks=checks.filter(isInspectionCheck);
+        for(const g of inspectionChecks){
+          if(sourcedInspection && inspectionSourceConflict(inspection))throw Error("The supplied inspection reference disagrees with the approved inspection source. Review the task or its expected answer before GO.");
+          const issue=inspectionSchemaIssue(g,approved.outputSchema,sourcedInspection?starterInspectionV1:inspection);
           if(issue)throw Error(issue);
+          if(!sourcedInspection && !hasInspectionReferenceFor(g,inspection))throw Error(inspectionEvidenceHelp(g));
         }
-        const missingCheck=checks.find(g=>isInspectionCheck(g) && !sourcedInspection && !hasInspectionReferenceFor(g,verifiedAnswer));
-        if(missingCheck)throw Error(inspectionEvidenceHelp(missingCheck));
-        const needsExpectedAnswer=checks.some(g=>graderRequiredEvidence(g).includes("reference") && !(isInspectionCheck(g) && sourcedInspection));
-        if (needsExpectedAnswer && !verifiedAnswer)
-          throw Error("Add an expected answer or verified facts in Graders before GO, or choose a grader that uses the task and model answer alone.");
-        if (!needsExpectedAnswer && verifiedAnswer)
-          throw Error("The selected graders do not use an expected answer. Refresh the grading setup before GO.");
+        const needsInspection=inspectionChecks.length>0 && !sourcedInspection;
+        const references=checks.filter(g=>!isInspectionCheck(g) && graderRequiredEvidence(g).includes("reference"));
+        if(references.some(g=>!hasExpectedAnswerFor(g,quickGradingReference(g,facts ?? null))))
+          throw Error("Add an expected answer or verified facts for the selected grader before GO, or choose a check that uses the task and model answer alone.");
+        if(key?.inspection && !needsInspection)throw Error("The selected graders already have inspection facts or do not use them. Remove the inspection section before GO.");
+        if((key?.facts || (verifiedAnswer && !needsInspection)) && !references.length)
+          throw Error("The selected graders do not use an expected answer in the verified facts section. Refresh the grading setup before GO.");
         insertRun();
+        if(key)this.db.prepare("INSERT INTO quick_case_answer_keys(run,facts,inspection) VALUES(?,?,?)").run(id,key.facts ?? null,key.inspection ?? null);
         if (verifiedAnswer) this.db.prepare("INSERT INTO quick_expected_answers(run,answer) VALUES(?,?)").run(id,verifiedAnswer);
         this.db.exec("COMMIT");
       } catch (error) {
@@ -976,7 +1007,7 @@ export class Bench {
               job.revision++;
               const evidence = graderEvidence(m,row,rec,scorer.type === "catalog",scorer.id);
               if (m.mode==="quick" && graderRequiredEvidence(scorer).includes("reference"))
-                evidence.reference=quickGradingReference(scorer,this.quickExpectedAnswer(m.id));
+                evidence.reference=quickGradingReference(scorer,this.quickExpectedAnswer(m.id,scorer));
               await this.graders.record(scorer,evidence,
                 {run:m.id,candidate:c.id,caseId:row.case_id},this.adapters,signal,m.hostedDecisionApproved === true,comparison);
               job.revision++;
@@ -1093,7 +1124,7 @@ export class Bench {
     if(problem)throw Error(problem);
     const row=run.manifest.datasetId ? this.dataset(run.manifest.datasetId).rows.find(r=>r.case_id===request.caseId) : {case_id:request.caseId};
     if(!row)throw Error("This case is missing from its saved dataset snapshot.");
-    return this.withRuntimeUse(()=>this.scoreReviews.assess(request,run,grader,row,this.quickExpectedAnswer(request.run),this.graders,this.adapters,comparison));
+    return this.withRuntimeUse(()=>this.scoreReviews.assess(request,run,grader,row,this.quickExpectedAnswer(request.run,grader),this.graders,this.adapters,comparison));
   }
   detail(id:string):RunDetail {
     const run = this.db
@@ -1127,17 +1158,17 @@ export class Bench {
       detail.results.sort((a,b)=>(a.finalizedIndex ?? Number.MAX_SAFE_INTEGER)-(b.finalizedIndex ?? Number.MAX_SAFE_INTEGER));
     const report=this.reports.get(detail);
     const savedReviews=report && (report.verdict==="incomplete" || report.verdict==="ungraded" || canChallengeVerdict(report,detail)) ? this.scoreReviews.list(id) : [];
-    const quickAnswer=terminal && manifest.mode==="quick" ? this.quickExpectedAnswer(id) : null;
+    const key=manifest.mode==="quick" ? this.caseAnswerKey(id) : null;
     const quickFields=terminal && manifest.mode==="quick" ? {
-      quickFieldGraderIds:this.graders.fieldGradersFor(decodeFieldAnswer(quickAnswer)),
-      hasInspectionReference:!!inspectionReference(quickAnswer),
-      hasInspectionRangeReference:!!inspectionRangeReference(quickAnswer),
+      quickFieldGraderIds:this.graders.fieldGradersFor(decodeFieldAnswer(key?.facts ?? null)),
+      hasInspectionReference:!!inspectionReference(key?.inspection),
+      hasInspectionRangeReference:!!inspectionRangeReference(key?.inspection),
       hasSourcedInspectionDecision:manifest.industry==="Manufacturing" && detail.results.length>0 &&
         detail.results.every(r=>hasInspectionSource(r.dispatchedMessages,manifest.approvedPrompt?.objective)),
     } : {};
     const reviewGraders=terminal && report ? [...this.graders.list(),...manifest.graders] : [];
     const conflictingReviewGraderIds=reviewGraders.length ? Object.keys(judgeConflictMap(reviewGraders,this.servers.flatMap(s=>s.models),manifest.candidates).judgeCandidateConflicts) : undefined;
-    return {...detail,...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!this.db.prepare("SELECT 1 FROM quick_expected_answers WHERE run=?").get(id)}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
+    return {...detail,...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
   }
   exportRun(id:string) {
     const detail=this.detail(id);

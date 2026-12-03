@@ -325,7 +325,7 @@ function workflowReady(w:UiWorkflow) {
     esc(p.version) + '</small><h2>' + esc(p.title || p.objective) + '</h2></div>' + tag(p.domain) + '</div>' +
     '<details class="wf-options"><summary>Inspect approved prompt and success metrics</summary><div class="wf-options-body">' + reviewedPromptContent(p) + metricList(p.metrics) + '<small>' + esc(capLabel(p)) + '</small></div></details>' + planningDetails(p) + scenarioContract(p) +
     promptActions(p, {reviseLabel:"Revise outcome"}) + '<button class="wf-new" type="button" data-wf-reset>New outcome</button></section>' +
-    '<form id="setup" class="qc-workbench">'+runSetupControls("dataset")+'</form>'+endpointForm()+hostingLegend();
+    '<form id="setup" class="qc-workbench">'+runSetupControls("dataset")+'</form>'+endpointForm();
 }
 function promptCatalogPage() {
   const prompts = state.prompts || [];

@@ -1,5 +1,13 @@
 # Choose a grader for a run
 
+## Supply a case answer key
+
+A **case answer key** records what is true for one example. A **grader** is the reusable rule that scores each answer. For example, “use the active drawing” is a rule. “For this part, revision B allows 9.97–10.03 mm and the reading is 10.04 mm” is evidence for this case.
+
+In **Quick compare → Answer key for this case**, enter the verified answer in your own words. When an inspection check needs precise values, fill in the labeled fields using the case source. The names above each input show which graders use it. Both candidates are scored against the same key. Candidate requests exclude the key. Checks that can read a verified bundled sample use its existing evidence.
+
+In **Dataset run**, the key belongs to the individual case in the selected version. In **Test one output** or a saved-answer review, a field grader asks for the expected value and its type. Choose **Text** for identifiers such as `0012`. Choose **Number** for a numeric measurement. When testing a grader, **Calibration target** is the score you expect the grader to assign to that particular answer.
+
 ## Weight a scenario rubric
 
 In Quick compare or Dataset run, select business graders and turn on **Weighted scenario rubric**. Allocate 100 points across criteria. Set **Mandatory** for a requirement that every case must pass, even when its point allocation is zero. Automatic diagnostics such as valid JSON stay visible separately.
@@ -59,7 +67,7 @@ Quick compare shows the names of the checks that need your expected answer. You 
 
 From an approved Quick comparison, choose **Choose graders** to open the catalogue for that specific draft. Attach a compatible version, then return to the comparison to see it beside the two chosen models. When you open the catalogue independently, **Use in Run** still offers the dataset workflow.
 
-After approving the task prompt, inspect each measure and its pass condition before selecting **Run evaluation**. A saved deterministic check can answer a literal question. Choose a dedicated Opik rubric and judge when several phrasings can satisfy the condition. Read its full-credit and failure conditions. For a check that needs a known correct answer, enter **Expected answer or verified facts** once. Both candidates receive the same approved task. DASH supplies what you entered to the graders that require it after the candidates respond. For a dataset, supply the answer on each row. A business outcome that needs later operational data stays unscored until you have that evidence.
+After approving the task prompt, inspect each measure and its pass condition before selecting **Run evaluation**. A saved deterministic check can answer a literal question. Choose a dedicated Opik rubric and judge when several phrasings can satisfy the condition. Read its full-credit and failure conditions. For a check that needs a known correct answer, fill in **Answer key for this case** once. Both candidates receive the same approved task. DASH supplies what you entered to the graders that require it after the candidates respond. For a dataset, supply the answer on each row. A business outcome that needs later operational data stays unscored until you have that evidence.
 
 Both candidates receive the same task and each returned answer goes to the same pinned grader versions. A prompt with two independent model-judged measures and two candidates can require four assessments. Additional automatic diagnostics appear separately in the results. Earlier prompt versions can still use their original combined rubric.
 
@@ -103,7 +111,7 @@ The cross-industry decision questions are editable experimental starters. They h
 
 Open **Workspace → Graders → Create a grader → Write manually → Decision examples · grade an answer**. Select **GAAP diluted EPS support** to judge whether an answer uses the correct period and accounting basis from the release. Select **Inspection disposition evidence** to judge whether the answer supports its sample disposition with the active drawing, reading and receiving rule. Inspect the editable yes/no question and select a native decision model such as local D1. Save the grader version, then use **Test one output** with a candidate answer and a reference.
 
-Both industry decision examples need a known correct answer. In Quick compare, attach the version and enter **Expected answer or verified facts** before GO. In a Dataset run, use cases that each have their own expected answer. To grade an answer you already have, use **Test one output** and provide the expected facts separately. The two cross-industry examples can instead use just the task and answer. The deterministic dataset checks remain useful for exact figures, unit conversion and drawing limits. [Synthetic handoffs and checks](https://github.com/niksacdev/dash/blob/main/docs/reviews/outcome-workflow.md#evaluate-a-language-model-handoff-and-its-decision)
+Both industry decision examples need a known correct answer. In Quick compare, attach the version and complete **Answer key for this case** before GO. In a Dataset run, use cases that each have their own expected answer. To grade an answer you already have, use **Test one output** and provide the expected facts separately. The two cross-industry examples can instead use just the task and answer. The deterministic dataset checks remain useful for exact figures, unit conversion and drawing limits. [Synthetic handoffs and checks](https://github.com/niksacdev/dash/blob/main/docs/reviews/outcome-workflow.md#evaluate-a-language-model-handoff-and-its-decision)
 
 ## Run a local decision check on both candidates
 

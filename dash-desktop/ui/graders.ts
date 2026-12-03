@@ -128,7 +128,7 @@ function runGraderPanel(mode:UiMode,scope:string,versions:string,controls:string
 function graderPicker(){
   const scope=activeDatasetGraderScope(),chosen=datasetGradeSelection(scope),issue=referenceScoringIssue();
   if(!datasetGradingChoices)return runGraderPanel("dataset",scope,selectedRunGraders("dataset",scope,chosen),datasetGradingFailure());
-  const controls=datasetScorerControl()+'<div id="dataset-judge-note" role="status" class="wf-hint">'+selectedJudgeNotice(chosen)+'</div>'+
+  const controls='<p class="wf-hint">Each case has its own answer key in the selected dataset version. Both candidates are graded against the same key for that case.</p>'+datasetScorerControl()+'<div id="dataset-judge-note" role="status" class="wf-hint">'+selectedJudgeNotice(chosen)+'</div>'+
     '<div id="dataset-score-readiness">'+datasetScoreReadiness()+'</div>'+
     '<p id="dataset-scoring-issue" role="status" class="wf-hint" '+(issue?'':'hidden')+'>'+esc(issue)+'</p>';
   return runGraderPanel("dataset",scope,selectedRunGraders("dataset",scope,chosen),controls,datasetGradingChoices?.automatic || []);
@@ -394,11 +394,15 @@ function includesJsonField(reference:unknown,field:string) {
   return reference!==undefined;
 }
 function expectedAnswerHelp(grader:UiGrader|undefined) {
-  if(grader?.ruleKey==="inspection-active-range")return 'Supply the active revision and dimensions, for example {"active":"C","lower_mm":"1.0","upper_mm":"1.2","measured_mm":"1.1"}.';
-  if(inspectionDecisionRule(grader))return 'Use an approved JSON case decision such as {"disposition":"review","required_action":"signed_recheck","recheck_complete":false}, or provide the inclusive limits and reading in millimetres.';
+  if(grader?.ruleKey==="inspection-active-range")return "Use the active drawing revision, its lower and upper limits, and the measured dimension, all in millimetres.";
+  if(inspectionDecisionRule(grader))return "Use the approved disposition and any verified recheck requirement for this case.";
   const field=referenceFieldFor(grader);
-  return field ? "Supply the expected answer as a JSON object containing the field "+field+"." :
-    "Supply the facts a correct response should match. For example, “Q2 diluted GAAP EPS was $0.74.” The grader uses this after the candidate has answered. Text and JSON are supported.";
+  return field?"Enter the verified value for "+field+".":"Use verified facts from the case source. A short sentence is enough.";
+}
+function sampleKey(g:UiGrader|undefined,value=""){
+  if(g && !needsGraderReference(g) && ((g.type==="decision" && (!g.decisionView || g.decisionView==="case")) || (["judge","opik"].includes(g.type) && (!g.evidenceView || g.evidenceView==="case"))))
+    return '<p>Optional case facts for '+esc(g.name)+'.</p>'+guidedKey("sample",[g],value,false);
+  return g && needsGraderReference(g)?'<h4>Answer key for this test case</h4><p>'+esc(g.name)+' checks this key against the output you pasted.</p>'+guidedKey("sample",[g],value,true)+'<small id="expected-answer-help">'+esc(expectedAnswerHelp(g))+'</small>':"";
 }
 function sampleExpectedAnswer(raw:string):unknown {
   if (!raw.trim()) return null;
@@ -413,8 +417,8 @@ function showSampleEvidence(g:UiGrader|undefined) {
   const steps=g?.type==="trajectory" || !!g?.requiredEvidence?.includes("trajectory");
   const detail=requireElement("#grade-sample [data-sample-evidence]",HTMLDetailsElement);
   if(reference || steps)detail.open=true;
-  requireElement("[name=reference]",HTMLTextAreaElement,detail).required=reference;
-  $("#expected-answer-help",detail).textContent=expectedAnswerHelp(g);
+  const key=requireElement("[data-sample-key]",HTMLElement,detail);
+  if(key.dataset.sampleKey!==(g?.id ?? "")){key.innerHTML=sampleKey(g);key.dataset.sampleKey=g?.id ?? "";}
   requireElement("[name=trajectory]",HTMLTextAreaElement,detail).required=steps;
   $("summary",detail).textContent=sampleEvidenceLabel(reference,steps);
 }
@@ -554,12 +558,15 @@ function gradingOutcome(g:UiGrader):string {
   if(g.type==="contains")return "1 when the answer contains the case-sensitive text, 0 otherwise.";
   if(g.type==="field")return "1 when the output field equals the expected field’s JSON value, 0 for a mismatch. Missing expected fields leave the case unscored.";
   if(g.type==="trajectory")return "1 when the recorded actions include the required sequence, 0 when one is missing or out of order.";
+  if(g.type==="catalog" && (g.ruleKey==="inspection-fact-coverage" || g.ruleKey==="earnings-context-coverage"))
+    return "The score is the fraction of verified fields matched. Partial matches earn partial credit. Pass at "+g.threshold+" or higher. Missing required reference facts leave the case unscored.";
   if(g.type==="catalog")return "1 when the check passes, 0 when it fails. A required observation that is unavailable stays unscored.";
   return "Pass at a DASH score of "+g.threshold+" or higher on a 0–1 scale.";
 }
 function scoringInspection(id:string,title:string,criterion:string,inputs:string,outcome:string,judge?:string) {
   const label=esc(title);
-  return '<div class="gc-rule-head"><span>'+label+'</span><button type="button" class="gc-info" data-grader-details aria-expanded="false" aria-controls="'+esc(id)+'">Inspect scoring</button></div>'+
+  const hint=criterion.length>180 ? criterion.slice(0,177)+"…" : criterion;
+  return '<div class="gc-rule-head"><span>'+label+'</span><button type="button" class="gc-info" data-grader-details title="'+esc(hint)+'" aria-expanded="false" aria-controls="'+esc(id)+'">Inspect scoring</button></div>'+
     '<p class="gc-rule-text">'+esc(criterion)+'</p>'+
     '<dl class="gc-detail-body" id="'+esc(id)+'" hidden><dt>Evidence</dt><dd>'+esc(inputs)+'</dd>'+
     (judge?'<dt>Judge</dt><dd>'+esc(judge)+'</dd>':'')+'<dt>Scoring</dt><dd>'+esc(outcome)+'</dd></dl>';
@@ -688,30 +695,9 @@ function setCardDetails(card:HTMLElement,open:boolean) {
   button.setAttribute("aria-expanded",String(open));
   detail.hidden=!open;
 }
-function previewCard(event:PointerEvent,open:boolean) {
-  if(event.pointerType!=="mouse" || !(event.target instanceof Element))return;
-  const card=event.target.closest<HTMLElement>(".gc-card");
-  if(!card || card.hasAttribute("data-info-pinned") || (event.relatedTarget instanceof Node && card.contains(event.relatedTarget)))return;
-  if(!open && card.querySelector("[data-grader-details]:focus-visible"))return;
-  setCardDetails(card,open);
-}
-document.addEventListener("pointerover",event=>previewCard(event,true));
-document.addEventListener("pointerout",event=>previewCard(event,false));
-document.addEventListener("focusin",event=>{
-  if(event.target instanceof HTMLElement && event.target.matches("[data-grader-details]:focus-visible")){
-    const card=event.target.closest<HTMLElement>(".gc-card");
-    if(card)setCardDetails(card,true);
-  }
-});
-document.addEventListener("focusout",event=>{
-  if(!(event.target instanceof HTMLElement) || !event.target.matches("[data-grader-details]"))return;
-  const card=event.target.closest<HTMLElement>(".gc-card");
-  if(card && !card.hasAttribute("data-info-pinned"))setCardDetails(card,false);
-});
 document.addEventListener("keydown",event=>{
   if(event.key!=="Escape")return;
   for(const card of document.querySelectorAll<HTMLElement>(".gc-card:has([data-grader-details][aria-expanded=true])")){
-    delete card.dataset.infoPinned;
     setCardDetails(card,false);
   }
 });
@@ -740,8 +726,7 @@ async function gradersPage(){
   const outputTest='<details id="grade-sample-panel" data-own-open class="panel" '+(samplePanelOpen || retrySample?.error?'open':'')+'><summary>Test one output</summary><p>Paste the task and an existing answer to see the score and rationale from one grader.</p><form id="grade-sample" aria-busy="'+!!pendingSample+'"><fieldset class="gc-sample-fields"'+group+'><legend class="visually-hidden">Output test</legend>'+formField("Grader",gradeSelect(draft?.grader,true))+
     '<div class="cols">'+formField("Task or input",'<textarea name="input" required>'+esc(draft?.input)+'</textarea>')+formField("Model or agent output",'<textarea name="output" required>'+esc(draft?.output)+'</textarea>')+'</div>'+
     '<details data-sample-evidence '+(wantsAnswer || wantsSteps || draft?.reference || draft?.trajectory?'open':'')+'><summary>'+esc(sampleEvidenceLabel(wantsAnswer,wantsSteps))+'</summary>'+
-    formField("Expected answer or verified facts",'<textarea name="reference" rows="3" aria-describedby="expected-answer-help" '+(wantsAnswer?'required':'')+'>'+esc(draft?.reference)+'</textarea>')+
-    '<p id="expected-answer-help" class="wf-hint">'+esc(expectedAnswerHelp(selected))+'</p>'+
+    '<div data-sample-key="'+esc(selected?.id ?? "")+'">'+sampleKey(selected,draft?.reference)+'</div>'+
     formField("Agent steps in order (JSON array)",'<textarea name="trajectory" '+(wantsSteps?'required':'')+' placeholder=\'[{"tool":"search"},{"tool":"summarize"}]\'>'+esc(draft?.trajectory)+'</textarea>')+'</details>'+
     calibrationField()+'<button class="yellow spacer" type="submit" '+(pendingSample || !state.graders.length?'disabled':'')+'>'+(pendingSample?'Scoring…':'Score this output')+'</button></fieldset><div data-sample-recovery>'+sampleRecovery()+'</div></form>'+
     '<div id="grade-sample-scores" tabindex="-1">'+history+'</div></details>';
@@ -850,9 +835,8 @@ document.addEventListener("click",async e=>{
   if (!(e.target instanceof Element)) return;
   const detail=e.target.closest<HTMLButtonElement>("[data-grader-details]");
   const card=detail?.closest<HTMLElement>(".gc-card");
-  if(card){
-    const pinned=card.toggleAttribute("data-info-pinned");
-    setCardDetails(card,pinned);return;
+  if(detail && card){
+    setCardDetails(card,detail.getAttribute("aria-expanded")!=="true");return;
   }
   const jump=e.target.closest<HTMLButtonElement>("[data-catalog-jump]");
   if(jump){

@@ -1,6 +1,6 @@
 # Using the workbench
 
-Start on **Overview** to see the Financial Services and Manufacturing examples. The [capabilities guide](../reader/src/index.md) follows all six slides. **FUTURES** marks the proposed Hardware in the Loop test.
+Start on **Overview** to see the Financial Services and Manufacturing examples. The [capabilities guide](../reader/src/index.md) follows the slides, including **Where models run** for local, frontier API and private hosted destinations. **FUTURES** marks the proposed Hardware in the Loop test.
 
 ## Evaluate a business outcome
 

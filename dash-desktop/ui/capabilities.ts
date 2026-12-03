@@ -1,5 +1,6 @@
 "use strict";
 
+const hostingTitle = "Where models run";
 const industryTitle = "Run domain-specific use cases";
 const industryExamples = [
   { domain: "Financial Services", decision: "Verify reported EPS", image: "financial" },
@@ -7,7 +8,7 @@ const industryExamples = [
   { domain: "Automotive", decision: "Planned · vehicle testing", image: "automotive" },
 ];
 
-type CapabilityVisual = "objective" | "race" | "industries" | "grading" | "report" | "hardware";
+type CapabilityVisual = "objective" | "race" | "industries" | "grading" | "report" | "hardware" | "hosting";
 interface CapabilityScene { context: string; title: string; detail: string; visual: CapabilityVisual }
 
 const scenes: readonly CapabilityScene[] = [
@@ -23,6 +24,7 @@ const scenes: readonly CapabilityScene[] = [
     detail: "Built on Opik OSS, DASH includes per-case tracing out of the box. Sync a run to review latency, available token counts and grader scores." },
   { visual: "hardware", context: "FUTURES", title: "Hardware in the Loop",
     detail: "In this planned test, a real controller drives a simulated motor and uses its speed feedback to adjust the next command." },
+  { visual: "hosting", context: "Model connections", title: hostingTitle, detail: "" },
 ];
 const reducedBannerMotion = matchMedia("(prefers-reduced-motion: reduce)");
 let currentScene = 0;
@@ -46,7 +48,7 @@ function capabilityCopy(scene: CapabilityScene) {
 }
 
 function capabilityIllustration(visual: CapabilityVisual): string {
-  if (visual === "industries" || visual === "race") return "";
+  if (visual === "industries" || visual === "race" || visual === "hosting") return "";
   const template = document.getElementById("diagram-" + visual);
   if (!(template instanceof HTMLTemplateElement)) throw new Error("Missing Overview diagram: " + visual);
   return template.innerHTML;
@@ -54,7 +56,7 @@ function capabilityIllustration(visual: CapabilityVisual): string {
 
 function bannerCapabilities() {
   const scene = scenes[currentScene];
-  const sizers = scenes.filter(item => item.visual !== "industries").map(item =>
+  const sizers = scenes.filter(item => item.visual !== "industries" && item.visual !== "hosting").map(item =>
     '<div class="capability-sizer" aria-hidden="true" data-visual="' + item.visual + '">' +
     capabilityCopy(item) + '</div>').join("");
   const button = (action: string, label: string, icon: string) => '<button type="button" data-carousel="' + action +
@@ -64,6 +66,13 @@ function bannerCapabilities() {
     '</h2><div class="industry-examples">' + industryExamples.map(({domain, decision, image}) =>
       '<figure><img src="assets/industry-' + image + '.jpg" alt=""><figcaption><strong>' + esc(domain) +
       '</strong><small>' + esc(decision) + '</small></figcaption></figure>').join("") + '</div></div>';
+  const hosting = '<div class="hosting-view"><h2>' + esc(hostingTitle) + '</h2><div class="hosting-examples">' + [
+    ["local", "Local", "Runs on your device."],
+    ["frontier", "Frontier closed API", "Runs with the model provider."],
+    ["private", "Private hosted", "Runs on your own infrastructure."],
+  ].map(([view, label, description]) =>
+    '<figure><img src="assets/model-hosting.svg#' + view + '" alt=""><figcaption><strong>' + esc(label) +
+    '</strong><small>' + esc(description) + '</small></figcaption></figure>').join("") + '</div></div>';
   const position = (currentScene + 1) + " / " + scenes.length;
   return '<section class="capability-reel" aria-roledescription="carousel" aria-label="DASH overview" data-scene="' +
     currentScene + '" data-visual="' + scene.visual + '" data-playing="' + playing + '"><div class="capability-toolbar"><p class="capability-context">' +
@@ -73,7 +82,7 @@ function bannerCapabilities() {
     '</div></div><div class="capability-slide" id="dash-capability-slide" role="group" aria-roledescription="slide" aria-label="' +
     (currentScene + 1) + ' of ' + scenes.length + '"><div class="capability-standard"><div class="capability-live"><div class="capability-frame">' +
     capabilityCopy(scene) + '</div><div class="capability-illustration">' +
-    capabilityIllustration(scene.visual) + '</div></div>' + sizers + '</div>' + gallery + '</div><span class="capability-announcement" role="status" aria-atomic="true"></span></section>';
+    capabilityIllustration(scene.visual) + '</div></div>' + sizers + '</div>' + gallery + hosting + '</div><span class="capability-announcement" role="status" aria-atomic="true"></span></section>';
 }
 
 function setPlaying(reel: HTMLElement, value: boolean) {

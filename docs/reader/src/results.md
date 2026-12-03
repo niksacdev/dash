@@ -1,5 +1,7 @@
 # Read scores and timings
 
+When you review saved answers, the selected grader can reuse the case’s verified evidence. If a value is missing, enter the value for that case using the same controls as a grader test. [Supply a case answer key](graders.md#supply-a-case-answer-key)
+
 ## Read a weighted result
 
 The **Approved scorecard** shows each candidate’s points out of 100, the contribution from each criterion, and failures by case. Expand **Points by case** to inspect individual totals. Each case has equal weight. An eligible candidate must pass every mandatory check across the run. Missing required scores prevent a winner.

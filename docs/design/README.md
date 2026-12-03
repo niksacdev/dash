@@ -18,7 +18,7 @@ The [original prototype](DASH_Design_Prototype.html), [approved preview](DASH_De
 
 ## Industry photographs
 
-The opening slide pairs each domain with its own locally bundled editorial photograph. The images were generated using OpenAI ImageGen and exported as JPEGs for offline use. All six slides share a graphite-to-garnet ground. Feather the photographs at their edges and keep their centers clear. Captions sit below the photographs and identify the shipped examples and the Automotive roadmap. See the [desktop view](industry-overview.png) and [phone-width view](industry-overview-mobile.png) captured from Electron.
+The opening slide pairs each domain with its own locally bundled editorial photograph. The images were generated using OpenAI ImageGen and exported as JPEGs for offline use. All slides share a graphite-to-garnet ground. Feather the photographs at their edges and keep their centers clear. Captions sit below the photographs and identify the shipped examples and the Automotive roadmap. See the [desktop view](industry-overview.png) and [phone-width view](industry-overview-mobile.png) captured from Electron.
 
 - [Financial Services](../../dash-desktop/ui/assets/industry-financial.jpg) — Photorealistic editorial photograph for a DASH Financial Services banner, landscape 4:3. A close overhead view of a quarterly earnings release on ivory paper with paired columns of small printed financial figures, a small understated blue bar chart and a fingertip tracing one reported figure with a graphite pencil. A second sheet of financial statements beneath it on a navy desk. Strong natural window light, understated midnight blue and cream with a small muted crimson accent. Form a simple unmistakable focal point near the center for a small card. Real paper texture, clean precise editorial photography. No digital UI, overlaid titles, logos, car imagery or watermark.
 - [Manufacturing](../../dash-desktop/ui/assets/industry-manufacturing.jpg) — Photorealistic editorial photograph for a DASH Manufacturing banner, landscape 4:3. In a modern inspection lab, extreme close-up of a precision outside micrometer measuring the outer diameter of a silver machined bearing, discreet blue engineering drawing underneath on a dark slate inspection bench. A gloved technician's fingers hold the micrometer. Clear central silhouette of the bearing and measuring tool at small size. Directional cool daylight, brushed steel, restrained teal accent, tactile real detail. No overlaid titles, logos, car imagery or watermark.
@@ -26,6 +26,8 @@ The opening slide pairs each domain with its own locally bundled editorial photo
 
 ## Capability diagrams
 
-[View all six slides captured in Electron](overview-capabilities.png).
+[View the first six slides captured in Electron](overview-capabilities.png).
+
+The seventh slide, **Where models run**, groups the three [hosting illustrations](../../dash-desktop/ui/assets/model-hosting.svg) with text descriptions. The run roster keeps its section labels and the runtime or endpoint beside each model.
 
 The four [inline diagrams](../../dash-desktop/ui/index.html) show a bearing-inspection objective branching into defect detection and false-alarm metrics, a dataset answer passing through AI Industry Graders, an example case with mismatched earnings bases, and a planned closed loop between a real controller and a simulated motor. A short highlight follows a connection when a diagram plays. Each diagram has a static reading order and an accessible description. Manual navigation pauses the carousel. [Presentation decision](../adr/0018-capability-diagrams.md)

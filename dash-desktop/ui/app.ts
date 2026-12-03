@@ -226,9 +226,11 @@ function deviceDetails(power:UiPower|null) {
     '<small>'+esc([power?.source, Number.isFinite(time) ? new Date(time).toLocaleTimeString() : ""].filter(Boolean).join(" · "))+'</small>';
 }
 function overviewStats(power:UiPower|null) {
-  return '<div class="timing-strip"><div class="power-stat"><button type="button" class="device-stat" popovertarget="device-details" aria-describedby="device-details">'+
+  const host=power?.host;
+  const hint=[host?.cpu || state.device,host?.memoryGiB ? host.memoryGiB+" GiB RAM" : "",power?.watts!=null ? developerMetric(power.watts," W") : ""].filter(Boolean).join(" · ");
+  return '<div class="timing-strip"><div class="power-stat"><button type="button" class="device-stat" popovertarget="device-details" title="'+esc(hint+'. Open live device measurements.')+'">'+
     'Device power<strong>'+(isNumber(power?.watts) ? developerMetric(power.watts," W") : "Unavailable")+'</strong><span aria-hidden="true">ⓘ</span></button>'+
-    '<div id="device-details" popover="auto" role="tooltip">'+deviceDetails(power)+'</div></div>'+
+    '<div id="device-details" popover="auto" role="region" aria-label="Live device measurements">'+deviceDetails(power)+'</div></div>'+
     '<a href="#providers" title="Models confirmed loaded by the latest LM Studio and Ollama inventory.">Loaded models<strong id="overview-loaded-models">'+loadedModelCount()+'</strong></a>'+
     '<a href="#datasets" title="Versioned snapshots in the local DASH dataset catalog.">Dataset snapshots<strong>'+state.datasets.length+'</strong></a>'+
     '<a href="#history" title="Every saved run in this workspace, including failed runs and grader tests.">Total runs<strong id="overview-total-runs">'+state.runs.length+'</strong></a></div>';
@@ -238,8 +240,6 @@ function bindDeviceDetails() {
   if (!stat) return;
   const button = stat.querySelector("button"), details = dashElement("[popover]",HTMLElement,stat);
   if (!button || !details) return;
-  const show = () => { if (!details.matches(":popover-open")) details.showPopover(); };
-  const hide = () => { if (details.matches(":popover-open")) details.hidePopover(); };
   let generation = 0;
   let refreshTimer: number | undefined;
   details.addEventListener("toggle", () => {
@@ -257,10 +257,6 @@ function bindDeviceDetails() {
     };
     void refresh();
   });
-  stat.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") show(); });
-  stat.addEventListener("pointerleave", () => { if (!button.matches(":focus-visible")) hide(); });
-  button.addEventListener("focus", () => { if (button.matches(":focus-visible")) show(); });
-  button.addEventListener("blur", hide);
 }
 async function home() {
   const power = typeof api.power === "function" ? await api.power().catch(() => null) : null;

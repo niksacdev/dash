@@ -67,7 +67,7 @@ async function loadQuickGrading(approved:UiApproved|null) {
   if (!approved) return;
   const plan=quickGradingPlans.get(approved.id) || newQuickGradingPlan(approved.id);
   quickGradingPlans.set(approved.id,plan);
-  for (const other of quickGradingPlans.values()) if (other!==plan) other.expectedAnswer="";
+  for (const other of quickGradingPlans.values()) if (other!==plan){other.expectedAnswer="";other.inspectionDraft="";}
   const sequence=++plan.sequence;
   try {
     if (typeof api.quickGraderOptions!=="function") {
@@ -111,19 +111,38 @@ async function loadQuickGrading(approved:UiApproved|null) {
 function quickGradePlan() {return quickGradingPlans.get(workflows.quick.approved?.id || "");}
 
 function quickNeedsReference(g:UiGrader,options:UiGraderOptions){return needsGraderReference(g) && !(inspectionDecisionRule(g) && options.sourcedInspection);}
-function quickReferenceChecks(plan:UiQuickPlan):string[] {
-  const options=plan.options;
-  if (!options) return [];
-  const saved=new Set(plan.saved), names=new Set<string>();
-  for (const row of options.measures) {
-    const editor=plan.measures.get(row.metric);
-    if (editor?.choice==="rubric" && editor.evidence==="reference") names.add(row.metric);
-    if (editor?.choice.startsWith("saved:")) saved.add(editor.choice.slice(6));
+function quickKeyUsers(plan:UiQuickPlan){
+  const options=plan.options,facts=new Set<string>(),inspection:UiGrader[]=[],sourced:UiGrader[]=[];
+  if(options){
+    const saved=new Set(plan.saved);
+    for(const row of options.measures){
+      const editor=plan.measures.get(row.metric);
+      if(editor?.choice==="rubric" && editor.evidence==="reference")facts.add(row.metric);
+      if(editor?.choice.startsWith("saved:"))saved.add(editor.choice.slice(6));
+    }
+    for(const g of [...options.automatic,...options.available.filter(g=>saved.has(g.id))]){
+      if(inspectionDecisionRule(g)){
+        const group=options.sourcedInspection?sourced:inspection;
+        if(!group.some(old=>old.id===g.id))group.push(g);
+      }else if(quickNeedsReference(g,options))facts.add(g.name);
+    }
   }
-  for (const grader of [...options.automatic,...options.available.filter(g=>saved.has(g.id))]) {
-    if (quickNeedsReference(grader,options)) names.add(grader.name);
-  }
-  return [...names];
+  return {facts:[...facts],inspection,sourced};
+}
+function quickReferenceChecks(plan:UiQuickPlan){
+  const users=quickKeyUsers(plan);
+  return [...users.facts,...users.inspection.map(g=>g.name)];
+}
+function hasQuickKey(plan:UiQuickPlan,g:UiGrader){return !!(inspectionDecisionRule(g)?plan.inspectionDraft:plan.expectedAnswer)?.trim();}
+function quickCaseKeyPanel(plan:UiQuickPlan){
+  const {facts,inspection,sourced}=quickKeyUsers(plan),signature=JSON.stringify([facts,inspection.map(g=>g.id),sourced.map(g=>g.id)]);
+  const users=(names:string[])=>'<small>Used by '+esc(names.join(" · "))+'</small>';
+  return '<section class="qc-expected" data-qc-expected data-key-shape="'+esc(signature)+'" '+(facts.length || inspection.length || sourced.length?'':'hidden')+'><h3>Answer key for this case</h3>'+
+    '<p>Both candidates answer the same task. Their graders use this private key after the answers are saved.</p>'+
+    (sourced.length?'<p>Inspection facts already supplied by the verified Manufacturing sample.</p>'+users(sourced.map(g=>g.name)):'')+
+    '<div '+(facts.length?'':'hidden')+'><label for="qc-expected-answer">What should a correct answer say?</label>'+users(facts)+
+    '<textarea id="qc-expected-answer" rows="3" maxlength="12000" placeholder="Write the verified answer in your own words." '+(facts.length?'required':'disabled')+'>'+esc(plan.expectedAnswer)+'</textarea></div>'+
+    (inspection.length?'<h4>Verified inspection facts</h4>'+users(inspection.map(g=>g.name))+guidedKey("quick",inspection,plan.inspectionDraft ?? "",true):'')+'</section>';
 }
 interface ScoreSetupCheck {label:string;correction?:string}
 function renderScoreLanes(mode:UiMode,checks:ScoreSetupCheck[]) {
@@ -143,7 +162,7 @@ function quickScoreChecks(plan:UiQuickPlan):ScoreSetupCheck[] {
     const saved=options.available.find(g=>choice?.choice==="saved:"+g.id);
     if(saved)assigned.add(saved.id);
     const correction=row.reason || (!choice || choice.choice==="skip" ? "Choose a grader" :
-      saved ? (savedJudgeIssue("quick",options,saved) || options.setupIssues?.[saved.id] || (options.diagnosticIds?.includes(saved.id)?"Choose a quality grader":"") || (quickNeedsReference(saved,options) && !plan.expectedAnswer.trim()?"Add expected answer":"")) :
+      saved ? (savedJudgeIssue("quick",options,saved) || options.setupIssues?.[saved.id] || (options.diagnosticIds?.includes(saved.id)?"Choose a quality grader":"") || (quickNeedsReference(saved,options) && !hasQuickKey(plan,saved)?"Add expected answer":"")) :
       choice.choice!=="rubric" ? "Choose an available grader" :
       judgeOverlap("quick",options.modelCandidateConflicts,choice.judgeId) || (!options.judges.some(j=>j.id===choice.judgeId) ? "Choose an independent judge" :
       !choice.criteria.trim() ? "Enter the rubric" :
@@ -155,7 +174,7 @@ function quickScoreChecks(plan:UiQuickPlan):ScoreSetupCheck[] {
   for (const g of [...options.automatic,...options.available.filter(g=>plan.saved.has(g.id))]) {
     if(assigned.has(g.id) || options.diagnosticIds?.includes(g.id))continue;
     assigned.add(g.id);
-    const correction=savedJudgeIssue("quick",options,g) || options.setupIssues?.[g.id] || (quickNeedsReference(g,options) && !plan.expectedAnswer.trim()?"Add expected answer":"");
+    const correction=savedJudgeIssue("quick",options,g) || options.setupIssues?.[g.id] || (quickNeedsReference(g,options) && !hasQuickKey(plan,g)?"Add expected answer":"");
     checks.push({label:g.name,...(correction && {correction})});
   }
   return checks;
@@ -174,11 +193,11 @@ function quickLaunchLabel() {
   const plan=quickGradePlan();
   return plan?.inspectionOnly && quickCoverageIssue(plan)?"Run answer inspection":"Run evaluation";
 }
-function quickGradePayload(plan?:UiQuickPlan):Pick<UiStartRun,"inspectionOnly"|"graderIds"|"measureGraders"|"outcomeRubric"|"expectedAnswer"> {
+function quickGradePayload(plan?:UiQuickPlan):Pick<UiStartRun,"inspectionOnly"|"graderIds"|"measureGraders"|"outcomeRubric"|"expectedAnswer"|"caseAnswerKey"> {
   if (!plan?.options) return {graderIds:[]};
   const ids=new Set(plan.saved);
-  const expectedAnswer=plan.expectedAnswer.trim();
-  const evidence={...(expectedAnswer && quickReferenceChecks(plan).length && {expectedAnswer}),...(plan.inspectionOnly && quickCoverageIssue(plan) && {inspectionOnly:true as const})};
+  const users=quickKeyUsers(plan),facts=users.facts.length && plan.expectedAnswer.trim(),inspection=users.inspection.length && plan.inspectionDraft?.trim();
+  const evidence={...(facts || inspection?{caseAnswerKey:{...(facts && {facts}),...(inspection && {inspection})}}:{}),...(plan.inspectionOnly && quickCoverageIssue(plan) && {inspectionOnly:true as const})};
   if (!plan.options.measures.length) {
     const legacy=plan.measures.get("Combined outcome rubric");
     return {graderIds:[...ids],...evidence,...(legacy?.choice==="rubric" && {outcomeRubric:{type:"opik",
@@ -213,7 +232,10 @@ function quickGradeIssue(plan?:UiQuickPlan) {
   if (graderIds.some(id=>!plan.options?.available.some(g=>g.id===id))) return "A selected grader version is unavailable. Refresh grading options or change the selection.";
   if (quickReferenceChecks(plan).length) {
     if (plan.options.expectedAnswerVersion!==1) return "Quit and reopen DASH to supply an expected answer before running this grader.";
-    if (!plan.expectedAnswer.trim()) return "Add the expected answer or verified facts below, or choose a check that uses the task and answer alone.";
+    if(plan.options.caseAnswerKeyVersion!==1)return "Restart the updated DASH app to use the case answer key.";
+    const users=quickKeyUsers(plan);
+    if(users.facts.length && !plan.expectedAnswer.trim())return "Enter the verified answer in your own words under Answer key for this case.";
+    if(users.inspection.length && !plan.inspectionDraft?.trim())return "Complete the verified inspection facts for this case.";
   }
   const mapped=new Set<string>();
   const assignments = outcomeRubric ? [{...outcomeRubric,metric:"Combined outcome rubric",kind:"rubric" as const}] : measureGraders;
@@ -238,7 +260,7 @@ function quickGradeSummary() {
   const {measureGraders=[],graderIds,outcomeRubric}=quickGradePayload(plan);
   const options=plan.options;
   const selected=options.available.filter(g=>graderIds.includes(g.id));
-  const available=(g:UiGrader)=>(!quickNeedsReference(g,options) || !!plan.expectedAnswer.trim()) && !g.requiredEvidence?.includes("trajectory");
+  const available=(g:UiGrader)=>(!quickNeedsReference(g,options) || hasQuickKey(plan,g)) && !g.requiredEvidence?.includes("trajectory");
   const runsModel=(g:UiGrader)=>["judge","opik","decision","opik-metric"].includes(g.type);
   const runnable=(r:UiMeasureAssignment)=>r.kind==="rubric" ? (r.evidence==="task-answer" || !!plan.expectedAnswer.trim()) :
     r.kind==="saved" && selected.some(g=>g.id===r.graderId && available(g));
@@ -310,14 +332,7 @@ function quickGradePicker() {
   const scope="prompt:"+workflows.quick.approved?.id;
   if(!plan || !options || plan.error)return runGraderPanel("quick",scope,plan?quickSelectedVersions(plan):selectedRunGraders("quick",scope,[]),
     plan?.error?quickGraderFailure(plan):'<p role="status">Loading grading options…</p>');
-  const checks=quickReferenceChecks(plan);
-  const inspection=options.available.find(g=>g.ruleKey==="inspection-active-range" && checks.includes(g.name)) ?? options.available.find(g=>inspectionDecisionRule(g) && checks.includes(g.name));
-  const example=inspection ? '{"active":"C","rule":"inclusive_limits","lower_mm":"4.90","upper_mm":"5.10","measured_mm":"5.12","required_action":"signed_recheck","recheck_complete":false}' : workflows.quick.approved?.domain==="Manufacturing" ? "Drawing B allows up to 10.03 mm. Sample S1 measured 10.04 mm and needs a signed recheck." :
-    "The Q2 release reports diluted GAAP EPS of $0.74 and adjusted diluted EPS of $0.85.";
-  const expected='<section class="qc-expected" data-qc-expected '+(checks.length?'':'hidden')+'><label for="qc-expected-answer">Expected answer or verified facts</label>'+
-    '<p id="qc-expected-help">Give the correct result a reviewer would accept. Both candidates receive the approved task. The checks listed here receive these facts when grading their answers.</p>'+
-    '<small id="qc-expected-checks">'+esc(checks.join(" · "))+'</small><textarea id="qc-expected-answer" rows="3" maxlength="12000" aria-describedby="qc-expected-help qc-expected-checks" placeholder="'+esc("Example: "+example)+'" '+
-    (checks.length?'required':'disabled')+'>'+esc(plan.expectedAnswer)+'</textarea></section>';
+  const expected=quickCaseKeyPanel(plan);
   const missing=[...plan.saved].some(id=>!options.available.some(g=>g.id===id));
   const controls='<h3 class="qc-line-label">Approved measures</h3>'+
     quickGradingRows(options).map((m,i)=>quickMeasureRow(m,i,plan,options)).join("")+
@@ -341,15 +356,11 @@ function updateQuickGradingControls() {
     const preview=document.getElementById("qc-score-readiness");
     if(preview){const focused=preview.contains(document.activeElement);preview.innerHTML=quickScoreReadiness(plan);if(focused)preview.querySelector<HTMLInputElement>("input")?.focus({preventScroll:true});}
     attached.innerHTML=quickSelectedVersions(plan);
-    const checks=quickReferenceChecks(plan);
     const section=document.querySelector<HTMLElement>("[data-qc-expected]");
-    const input=document.querySelector<HTMLTextAreaElement>("#qc-expected-answer");
-    if (section && input) {
-      section.hidden=!checks.length;
-      input.disabled=!checks.length;
-      input.required=!!checks.length;
-      const names=document.getElementById("qc-expected-checks");
-      if (names) names.textContent=checks.join(" · ");
+    if(section){
+      const {facts,inspection,sourced}=quickKeyUsers(plan);
+      const shape=JSON.stringify([facts,inspection.map(g=>g.id),sourced.map(g=>g.id)]);
+      if(section.dataset.keyShape!==shape)section.outerHTML=quickCaseKeyPanel(plan);
     }
   }
 }
@@ -400,6 +411,7 @@ function handleQuickGradingField(e:Event) {
   if (target instanceof HTMLInputElement && target.hasAttribute("data-qc-inspect")) {
     if(e.type==="change"){plan.inspectionOnly=target.checked;rememberQuickLineup();updateQuickGradingControls();}return;
   }
+  if(target.id==="qc-inspection-key"){plan.inspectionDraft=target.value;updateQuickGradingControls();return;}
   if (target.id==="qc-expected-answer") {
     plan.expectedAnswer=target.value;
     updateQuickGradingControls();return;

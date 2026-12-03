@@ -550,7 +550,7 @@ a.link:hover {
 .model-picker {margin:18px 0;}
 .picker-note {font-size:13px;color:var(--muted);margin:8px 0;}
 .picker-heading {display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
-.picker-heading h2,.hosting-key h2 {font-size:17px;letter-spacing:-.025em}
+.picker-heading h2 {font-size:17px;letter-spacing:-.025em}
 #pick-count {font-size:12px;color:var(--muted)}
 .picker-heading button {margin-left:auto;min-height:44px}
 .model-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px}
@@ -571,14 +571,6 @@ a.link:hover {
 .model-input:checked+.model-face .pick-indicator::after {content:"✓";font-weight:800;font-size:13px}
 .model-title {font-size:16px;line-height:1.2;overflow-wrap:anywhere;letter-spacing:-.02em}
 .model-meta {font-size:12px;line-height:1.4;color:var(--muted)}
-.hosting-key {margin-top:20px}
-.hosting-items {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-soft);overflow:hidden}
-.hosting-items figure {margin:0;padding:10px 14px 13px;text-align:center;min-width:0}
-.hosting-items figure+figure {border-left:1px solid var(--border)}
-.hosting-items img {width:80px;height:54px;display:block;margin:0 auto 4px}
-.hosting-items figcaption strong,.hosting-items figcaption span {display:block}
-.hosting-items figcaption strong {font-size:14px}
-.hosting-items figcaption span {font-size:12px;color:var(--muted);line-height:1.4;margin-top:2px}
 
 @media(max-width:680px){
   body:has(#quick-models,.capability-reel,[data-catalog-scope],.run-activity) aside {width:52px;padding:0 3px;overflow-y:auto}
@@ -590,10 +582,6 @@ a.link:hover {
   body:has(#quick-models,.capability-reel,[data-catalog-scope],.run-activity) main {padding:18px 12px 36px}
   body:has(#quick-models) #setup {padding:14px}
   body:has(#quick-models) #setup .listrow {align-items:stretch;flex-direction:column}
-  .hosting-items {grid-template-columns:1fr}
-  .hosting-items figure {display:flex;align-items:center;text-align:left;gap:12px;padding:6px 12px}
-  .hosting-items figure+figure {border-left:0;border-top:1px solid var(--border)}
-  .hosting-items img {width:62px;height:46px;margin:0}
 }
 
 .metric-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}

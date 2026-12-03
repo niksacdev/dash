@@ -274,7 +274,7 @@ function reviewFields(run:UiRunDetail,caseId:string,selected?:string) {
   const matched=inspection ? run.hasSourcedInspectionDecision || (range?run.hasInspectionRangeReference:run.hasInspectionReference) : field && grader ? run.quickFieldGraderIds?.includes(grader.id) : run.hasQuickExpectedAnswer;
   const facts=grader && needsGraderReference(grader) && !(quick && matched);
   const required=quick && !(field && run.hasQuickExpectedAnswer && run.quickFieldGraderIds===undefined);
-  const fieldHint=field && quick && run.hasQuickExpectedAnswer && matched===false ? "The saved answer lacks the field "+field+". Choose a grader compatible with that answer, or provide a JSON object with this field for this review." : "";
+  const fieldHint=field && quick && run.hasQuickExpectedAnswer && matched===false ? "The saved answer lacks the field "+field+". Enter the verified value for this review, or choose a grader that uses the saved fields." : "";
   const alignment=grader && run.decisionReviewTargets?.[grader.id];
   const aligned=alignment && !alignment.caseIds.includes(caseId);
   const gaps=reviewCaseGaps(run,caseId);
@@ -288,7 +288,7 @@ function reviewFields(run:UiRunDetail,caseId:string,selected?:string) {
     (inspection && run.hasSourcedInspectionDecision?'<p>The saved task matches the versioned inspection sample. The deterministic grader compares each answer against that sample’s verified facts.</p>':'')+
     (alignment?'<p>'+esc(aligned?"This case already has comparable grades from "+alignment.model+". Select a case still missing this revision.":
       "Use "+alignment.model+" to grade both saved answers for "+caseId+". The other cases in this comparison use this revision.")+'</p>':'')+
-    (facts && !aligned?formField(run.manifest.mode==="quick"?"Expected answer or verified facts for both answers":"Verified facts if missing from the saved case",'<textarea name="reviewReference" maxlength="12000" '+(required?'required':'')+'></textarea>')+'<small>'+esc(fieldHint || expectedAnswerHelp(grader))+'</small>':'')+
+    (facts && !aligned?'<h4>Answer key for '+esc(caseId)+'</h4><p>'+esc(grader.name)+' uses the same key for both saved answers. '+(quick?'':'Supply facts only if the dataset case is missing them.')+'</p>'+guidedKey("review",[grader],"",required)+'<small>'+esc(fieldHint || expectedAnswerHelp(grader))+'</small>':'')+
     '<p>The selected grader receives each saved response'+(facts?' and these facts':'')+'. Only the grader runs. A model-based grader can use tokens.</p><button class="yellow" type="submit" '+(aligned?'disabled':'')+'>Grade saved answers</button>';
 }
 function reportRecovery(run:UiRunDetail) {

@@ -234,7 +234,7 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
   })()`));
   const key = async (name:string, code:number) => {
     for (const type of ["keyDown", "keyUp"])
-      await send("Input.dispatchKeyEvent", {type, key:name, code:name, windowsVirtualKeyCode:code});
+      await send("Input.dispatchKeyEvent", {type, key:name, code:name, windowsVirtualKeyCode:code, ...(name==="Enter" && type==="keyDown" ? {text:"\r"} : {})});
   };
   const selectTheme = (value:"light"|"dark") =>
     js(`document.querySelector('#appearance input[value="${value}"]').closest('label').click()`);
@@ -307,17 +307,21 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
     assert.equal(detailedSamples,0,"Idle Overview must only request the lightweight power reading");
     const device = await point(".device-stat");
     await send("Input.dispatchMouseEvent", {type:"mouseMoved", ...device});
+    await wait("!" + open);
+    assert.ok(await js("document.querySelector('.device-stat').title.includes('RAM')"),"Hover exposes a native device summary");
+    const quickLink = await point('.outcome-track a[href="#compare"]');
+    await send("Input.dispatchMouseEvent",{type:"mouseMoved",...quickLink});
+    assert.equal(await js("document.elementFromPoint("+quickLink.x+","+quickLink.y+")?.closest('a')?.hash"),"#compare",
+      "Moving across device stats leaves the workflow link reachable");
+    assert.equal(detailedSamples,0,"Passing over the readout leaves live sampling idle");
+    await send("Emulation.setFocusEmulationEnabled", {enabled:true});
+    await js("document.querySelector('[data-carousel=next]').focus()");
+    await key("Tab",9);
+    await wait("document.activeElement.matches('.device-stat') && !" + open);
+    await key("Enter",13);
     await wait(open);
     await waitForSamples(1);
     await wait("Array.from(document.querySelectorAll('#device-details dt')).some(n=>n.textContent==='Data volume' && n.nextElementSibling.textContent.includes('GiB'))");
-    await send("Input.dispatchMouseEvent", {type:"mouseMoved",x:5,y:5});
-    await wait("!" + open);
-    await send("Emulation.setFocusEmulationEnabled", {enabled:true});
-    await js("document.querySelector('[data-carousel=next]').focus()");
-    const beforeFocus=detailedSamples;
-    await key("Tab",9);
-    await wait("document.activeElement.matches('.device-stat') && " + open);
-    await waitForSamples(beforeFocus+1);
     await key("Escape",27);
     await wait("!" + open);
 

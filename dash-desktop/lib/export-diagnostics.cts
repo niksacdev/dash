@@ -99,12 +99,12 @@ function publicAssessmentReason(a:RecordedAssessment):string {
   return safe===opaqueProviderError ? "No score was recorded. Inspect the pinned grader and its required evidence in the local workspace." : safe;
 }
 
-export function exportDiagnostics(run:Pick<RunDetail,"manifest"|"results"|"report"|"assessments"|"hasQuickExpectedAnswer">) {
+export function exportDiagnostics(run:Pick<RunDetail,"manifest"|"results"|"report"|"assessments"|"hasQuickExpectedAnswer"|"hasPrivateQuickEvidence">) {
   const manifest=exportManifest(run.manifest);
   // A successful judge can quote the private answer verbatim, including in a cached report.
   const pinned=new Map(manifest.graders.map(g=>[g.id,g]));
   const privateGraders=new Set<string>();
-  if(manifest.mode==="quick" && run.hasQuickExpectedAnswer){
+  if(manifest.mode==="quick" && (run.hasPrivateQuickEvidence || run.hasQuickExpectedAnswer)){
     const ids=new Set([...pinned.keys(),...run.assessments.map(a=>a.graderId)]);
     for(const id of ids){
       // A grader attached later from the trace can also receive the held-out answer.

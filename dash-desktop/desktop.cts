@@ -23,7 +23,7 @@ import { performance } from "./lib/performance.cjs";
 import { createDeviceSampler } from "./lib/device-stats.cjs";
 import { readPower } from "./lib/power.cjs";
 import { isRecord, type DatasetCase, type StartRun } from "./lib/run-types.cjs";
-import { quickGradingReference, graderRequiredEvidence, requireAssessmentEvidence, type GraderEvidence } from "./lib/grader-types.cjs";
+import { caseAnswerKeySchema, quickGradingReference, graderRequiredEvidence, requireAssessmentEvidence, type GraderEvidence } from "./lib/grader-types.cjs";
 
 const page = path.join(__dirname, "ui", "index.html");
 const pageUrl = pathToFileURL(page).href;
@@ -54,6 +54,7 @@ const startRequest=z.object({
   datasetScorer:z.enum(["scenario","selected-graders","exact-reference"]).nullish(),
   inspectionOnly:z.literal(true).optional(),
   expectedAnswer:z.string().trim().min(1).max(12000).optional(),
+  caseAnswerKey:caseAnswerKeySchema.optional(),
   scorecard:weightsSchema.optional(),measureGraders:measureGraderRequest.optional(),
   outcomeRubric:z.object({type:z.enum(["opik","judge"]).optional(),judgeId:modelId,
     criteria:z.string().min(1).max(6000).optional(),threshold:z.number().positive().max(1).optional()}).nullish(),
@@ -140,7 +141,7 @@ function initialize():void {
       comparison=bench.requireIndependentJudge(selected,manifest.candidates);
       evidence=graderEvidence(manifest,row ?? {case_id:result.caseId},result,selected.type==="catalog",grader);
       if (manifest.mode==="quick" && graderRequiredEvidence(selected).includes("reference"))
-        evidence.reference=quickGradingReference(selected,bench.quickExpectedAnswer(run));
+        evidence.reference=quickGradingReference(selected,bench.quickExpectedAnswer(run,selected));
       graderId=grader;where={run,candidate:result.candidateId,caseId:result.caseId};
     } else {
       const sample=sampleAssessment.safeParse(value);
@@ -183,6 +184,7 @@ function initialize():void {
         datasetId:"Select the dataset snapshot again.",
         approvedPromptId:"Choose an approved prompt version.",
         graderIds:"Choose up to eight saved grader versions.",
+        caseAnswerKey:"Supply the private case facts for the selected graders. Each section accepts 1 to 12,000 characters.",
         expectedAnswer:"Enter the expected answer or verified facts in 1 to 12,000 characters.",
         measureGraders:"Review each measure, its selected grader and pass threshold.",
         inputCap:"Use a positive whole number for the input token limit.",
