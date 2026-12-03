@@ -105,7 +105,7 @@ function historyRunBrowser(runs:UiRunSummary[],membership:Awaited<ReturnType<typ
   const activeGroup=fromGroup && groups.get(fromGroup)?.ids.has(selected) ? fromGroup : ordered.find(([,g])=>g.ids.has(selected))?.[0];
   function section(title:string,items:UiRunSummary[],groupId?:string) {
     if(!items.length)return "";
-    const header='<div class="run-group-heading"><h3>'+esc(title)+' <small>'+items.length+'</small></h3>'+
+    const header='<div class="run-group-heading"><h3>'+esc(title)+' <small>· '+items.length+(items.length===1?' run':' runs')+'</small></h3>'+
       (groupId?link("View series","series/"+encodeURIComponent(groupId),"link"):"")+'</div>'+
       (groupId?'<small class="series-correlation">Correlation ID <code>'+esc(groupId)+'</code></small>':"");
     const rows=items.map(run=>{
@@ -164,7 +164,7 @@ async function historyPage(key:string|undefined, seq:number, fromGroup?:string) 
     link("Open run details →","run/"+encodeURIComponent(s.id),"link")+
     (["running","queued"].includes(saved.status)?"":link("Add to run series","series/add/"+encodeURIComponent(s.id),"link"))+'</div>'+
     '<p>Run ID <code>'+esc(s.id)+'</code></p>'+
-    '<p>'+records+' of '+(s.perCandidate*s.candidates.length)+' candidate results recorded · '+s.perCandidate+' cases × '+s.candidates.length+' candidates'+
+    '<p>'+records+' of '+(s.perCandidate*s.candidates.length)+' candidate results recorded · '+s.perCandidate+(s.perCandidate===1?' case × ':' cases × ')+s.candidates.length+(s.candidates.length===1?' candidate':' candidates')+
       (unconfirmed?' · '+unconfirmed+' without a confirmed final response':'')+
       ' · '+errors+' runtime '+(errors===1?"error":"errors")+'</p>'+
     (s.fixture?'<small>Saved answers exercise the grader. Timing and token usage apply to live model runs.</small>':'')+'</section></div>'+
