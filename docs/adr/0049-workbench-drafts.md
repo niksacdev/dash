@@ -1,6 +1,8 @@
 # 0049 · Save a local evaluation draft before leaving
 
-**Status** Proposed
+**Status** Accepted
+
+Nik requested a save-or-discard choice when leaving an edited evaluation and a Workbench destination for saved setups. [PR #54](https://github.com/niksacdev/dash/pull/54) reached `main` at [52e8a91](https://github.com/niksacdev/dash/commit/52e8a9198b741053ee28c61bf531b7b05c0cbecb). The two-process Electron check reopened both saved workflows and approved the previously reviewed Quick prompt.
 
 Operators need to leave a partially prepared evaluation and return to its exact snapshot, prompt and grading setup. This extends [ADR 0031](0031-quick-evaluation-setup.md), [ADR 0032](0032-workflow-navigation.md) and [ADR 0041](0041-shared-run-setup.md).
 
