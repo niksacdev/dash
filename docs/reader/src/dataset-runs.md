@@ -2,7 +2,7 @@
 
 Choose **New run ▾ → Dataset run**. When using a prompt variant, select **Business outcome** or **Review prompt** in the step row to revisit it. **Set up evaluation** returns to your model and grader choices. The launch button inside setup dispatches the evaluation.
 
-Use **Save draft** to retain the snapshot, model roster, graders, token budgets and weights. Resume it from Workbench → Drafts. [Save and resume an evaluation](models.md#save-and-resume-an-evaluation)
+Opening a new Dataset run checks the snapshot’s graders before the setup form appears. Use **Save draft** to retain the snapshot, model roster, graders, token budgets and weights. Resume it from Workbench → Drafts. [Save and resume an evaluation](models.md#save-and-resume-an-evaluation)
 
 Use **Weighted scenario rubric** in the shared grader controls to allocate points and set mandatory thresholds across the snapshot. [Choose and weight criteria](graders.md#weight-a-scenario-rubric)
 

@@ -11,7 +11,7 @@ function captureRunDraft(mode:UiMode):WorkbenchDraftBody{
   const w=workflows[mode],q=mode==="quick"?quickGradePlan():undefined,d=mode==="dataset"?dataset():null;
   const criteria=scoreCriteria(mode);
   const scorer=d?(pack()?.kind==="reference"?datasetScoringMethod(d):"scenario"):null;
-  return {mode,datasetId:d?.id ?? "",approvedId:w.approved?.id ?? null,preparedId:w.approved?null:w.draft?.draftId ?? null,parentId:w.parentId,sourceRunId:w.sourceRunId,
+  return {mode,...(w.repeat && {repeat:{sourceId:w.repeat.sourceId,requestId:w.repeat.requestId}}),datasetId:d?.id ?? "",approvedId:w.approved?.id ?? null,preparedId:w.approved?null:w.draft?.draftId ?? null,parentId:w.parentId,sourceRunId:w.sourceRunId,
     objective:w.objective,metrics:w.metrics,domain:w.domain,chosenMetrics:w.chosenMetrics,criteria:w.criteria,inputCap:w.inputCap,outputCap:w.outputCap,
     structuredOutput:!!w.structuredOutput,variant:!!w.variant,reviewPrompt:w.reviewPrompt,reviewMetrics:w.reviewMetrics,reviewInput:w.reviewInput ?? "",reviewSchema:w.reviewSchema ?? "",
     lanes:[...modelSelections[mode].lanes],graderIds:mode==="dataset"?[...datasetGradeSelection(activeDatasetGraderScope())]:[...(q?.saved ?? [])],
@@ -55,6 +55,8 @@ function installDraft(body:WorkbenchDraftBody,prepared:UiDraft|null){
   const snapshot=body.datasetId?state.datasets.find(d=>d.id===body.datasetId):null;
   if(body.datasetId && !snapshot)throw Error("The saved dataset snapshot is unavailable.");
   const approved=body.approvedId?state.prompts.find(p=>p.id===body.approvedId && p.mode===mode):null;
+  if(body.repeat && (mode!=="quick" || !approved))throw Error("The saved repeat needs its original approved Quick prompt.");
+  if(body.repeat)w.repeat={...body.repeat};
   if(body.approvedId && !approved)throw Error("The saved prompt version is unavailable.");
   if(snapshot){packId=snapshot.pack;datasetId=snapshot.id;readDatasetSetup=true;missingDatasetSetup=false;}
   Object.assign(w,{objective:body.objective,metrics:body.metrics,domain:body.domain,chosenMetrics:body.chosenMetrics,criteria:body.criteria,inputCap:body.inputCap,outputCap:body.outputCap,
@@ -65,7 +67,8 @@ function installDraft(body:WorkbenchDraftBody,prepared:UiDraft|null){
   previous.forEach(p=>{p.expectedAnswer="";p.inspectionDraft="";});
   modelSelections[mode]={...emptySelection(),lanes:[...body.lanes]};
   const scope=cardScope(mode);
-  if(mode==="quick"){
+  if(w.repeat){leaveQuickSetup();}
+  else if(mode==="quick"){
     if(approved){
       const plan=newQuickGradingPlan(approved.id);
       plan.saved=new Set(body.graderIds);plan.designed=body.designed;plan.inspectionOnly=body.inspectionOnly;

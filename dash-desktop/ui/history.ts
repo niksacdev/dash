@@ -161,7 +161,7 @@ async function historyPage(key:string|undefined, seq:number, fromGroup?:string) 
   const errors=saved.results.filter(row=>row.error && !row.dispatchState).length;
   return layout+'<section class="panel inspected-run"><small>Selected run</small><h2>'+esc(s.title)+'</h2><p>'+esc(displayTime(s.created))+'</p>'+
     '<div class="bar"><div class="row">'+tag(runKind(s))+(s.mode==="quick" && !selectedRun.industry ? "" : tag(runIndustry(selectedRun)))+tag(saved.status, true)+(ds?tag((ds.metadata?.family || ds.name)+" · "+s.version+" · "+s.split):"")+'</div>'+
-    link("Open run details →","run/"+encodeURIComponent(s.id),"link")+
+    link("Open run details →","run/"+encodeURIComponent(s.id),"link")+(!live?repeatRunButton(saved.manifest):"")+repeatSeriesLink(saved)+
     (["running","queued"].includes(saved.status)?"":link("Add to run series","series/add/"+encodeURIComponent(s.id),"link"))+'</div>'+
     '<p>Run ID <code>'+esc(s.id)+'</code></p>'+
     '<p>'+records+' of '+(s.perCandidate*s.candidates.length)+' candidate results recorded · '+s.perCandidate+(s.perCandidate===1?' case × ':' cases × ')+s.candidates.length+(s.candidates.length===1?' candidate':' candidates')+

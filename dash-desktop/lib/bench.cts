@@ -16,8 +16,9 @@ import {starterInspectionV1} from "./domain-starters.cjs";
 import {completenessChecklist,completenessPreset,isCompleteness,checklistHelp} from "./semantic-completeness.cjs";
 import {referencePack,caseMessages as candidateMessages,graderEvidence,exactReference,caseJudgeSpec} from "./evaluation-cases.cjs";
 import {canChallengeVerdict,SavedScoreReviews,reviewRequest,reviewResults} from "./saved-score-review.cjs";
-import {checkLocalDecision} from "./decision-model.cjs";
+import {checkRunJudges,judgeSetupSignature,judgeRouteKey,judgeReadinessReasons,type CheckedJudges,type JudgeWarning} from "./judge-readiness.cjs";
 import {quickVerdictIssue,scoringOptions} from "./score-readiness.cjs";
+import {RunSeries} from "./run-series.cjs";
 import {RunReports} from "./run-report.cjs";
 import {independentJudgeIssue,judgeConflictMap,judgeRegistrationIssue,type JudgeComparison} from "./judge-independence.cjs";
 import {isInformationalRule} from "./grader-catalog.cjs";
@@ -105,6 +106,7 @@ function evidenceCoverage(rows:readonly CaseRow[],matches:(row:CaseRow)=>boolean
 export class Bench {
   readonly db:DatabaseSync;
   readonly reports:RunReports;
+  readonly series:RunSeries;
   readonly packs:PackBundle[];
   readonly graders:Graders;
   readonly endpoints:Endpoints;
@@ -151,6 +153,9 @@ export class Bench {
     this.designing = false;
     this.servers = [];
     this.active = null;
+    this.series=new RunSeries(this.db,id=>this.detail(id));
+    // A receipt capture may have been interrupted after the terminal run was safely recorded.
+    try {this.series.recoverRepeats();} catch {console.error("Some repeat-series receipts remain pending. Open Run series to retry.");}
   }
   saveDataset(pack:string, name:string, rows:DatasetCase[]) {
     const id = pack + "-" + hash(rows);
@@ -303,6 +308,14 @@ export class Bench {
       if(issue)readiness.setupIssues[g.id]=issue;
     }
     return {...options,measures,sourcedInspection,expectedAnswerVersion:1 as const,caseAnswerKeyVersion:1 as const,automatic,...readiness};
+  }
+  quickRepeatReadiness(id:string) {
+    const row=this.db.prepare("SELECT manifest FROM runs WHERE id=?").get(id);
+    if(!row)throw Error("The original Quick compare could not be found.");
+    const source=decodeManifest(row.manifest);
+    if(source.id!==id || source.mode!=="quick")throw Error("The saved run does not match this Quick comparison.");
+    const {setupIssues,judgeCandidateConflicts}=this.scoringOptions(source.graders);
+    return {setupIssues,judgeCandidateConflicts};
   }
   private scoringOptions(graders:GraderSpec[]) {
     const models=this.servers.filter(server=>server.online).flatMap(server=>server.models);
@@ -459,13 +472,39 @@ export class Bench {
       generalGraderDefaults:this.configuredGeneralGraders().map(g=>g.id),
       opikLibraryTemplates,
       scorecardVersion:1 as const,
+      quickRepeatVersion:1 as const,
       opikReady: sdkEnabled(),
       active: this.active?.id ?? null,
       device: os.platform() + " / " + os.arch(),
       fixtureId: replayCandidate.id,
     };
   }
-  start({
+  private reviewingLaunch=false;
+  async startReviewed(request:StartRun,decide:(issues:JudgeWarning[])=>Promise<boolean>):Promise<string> {
+    if(this.reviewingLaunch)throw Error("Finish the pending judge check before starting another evaluation.");
+    this.reviewingLaunch=true;
+    try{
+      const preview=this.prepareLaunch(request,true);
+      if(typeof preview==="string")return preview;
+      return await this.withRuntimeUse(async()=>{
+        const checked=await checkRunJudges(preview.graders,this.adapters,AbortSignal.timeout(30000),preview.candidates);
+        if(checked.warnings.length){
+          if(!await decide(checked.warnings))throw Error("No evaluation started. Your setup is open. Load or replace the unavailable judge, refresh the models, then run again.");
+          // An operator can take time to decide. Never extend consent to a newly affected route.
+          const latest=await checkRunJudges(preview.graders.filter(g=>!checked.issues.has(judgeRouteKey(g) ?? "")),this.adapters,AbortSignal.timeout(30000),preview.candidates);
+          if(latest.warnings.length)throw Error("Another judge became unavailable. Review the setup again. No candidate requests were sent.");
+        }
+        return this.prepareLaunch(request,false,checked);
+      });
+    }finally{this.reviewingLaunch=false;}
+  }
+  start(request:StartRun):string {
+    if(this.reviewingLaunch)throw Error("Finish the pending judge check before starting another evaluation.");
+    return this.prepareLaunch(request,false);
+  }
+  private prepareLaunch(request:StartRun,preview:true):CurrentManifest|string;
+  private prepareLaunch(request:StartRun,preview:false,checked?:CheckedJudges):string;
+  private prepareLaunch({
     mode,
     datasetId,
     candidateIds,
@@ -476,6 +515,8 @@ export class Bench {
     outputCap,
     caseId,
     parentId,
+    repeatOf,
+    repeatRequestId,
     graderIds = [],
     allowHostedDecision = false,
     outcomeRubric,
@@ -485,7 +526,17 @@ export class Bench {
     expectedAnswer,
     caseAnswerKey,
     animation = true,
-  }:StartRun) {
+  }:StartRun,preview:boolean,checked?:CheckedJudges):CurrentManifest|string {
+    if((repeatOf!==undefined || repeatRequestId!==undefined) && (!repeatOf || !z.uuid().safeParse(repeatRequestId).success))
+      throw Error("A repeat request needs its saved Quick compare and a valid request ID.");
+    if(repeatOf!==undefined && (!repeatOf || mode!=="quick" || parentId!==undefined || datasetId!=null || caseId!==undefined ||
+      graderIds.length || [datasetScorer,caseJudgeId,inputCap,outputCap,outcomeRubric,measureGraders,scorecard,inspectionOnly,expectedAnswer,caseAnswerKey].some(v=>v!==undefined)))
+      throw Error("A repeat uses the saved Quick compare prompt, evidence and scoring setup. To change them, customize the setup for a new run.");
+    const repeatFingerprint=hash([repeatOf,approvedPromptId,candidateIds,allowHostedDecision,animation]);
+    if(repeatRequestId){
+      const previous=this.series.previousRepeat(repeatRequestId,repeatFingerprint);
+      if(previous)return previous;
+    }
     if (this.modelLoading) throw Error("Wait for the LM Studio model load to finish before starting a run.");
     if (this.scoreReviews.busy) throw Error("Wait for the saved-answer review to finish before starting an evaluation.");
     if (this.designing) throw Error("Wait for the prompt preparation to finish.");
@@ -511,8 +562,20 @@ export class Bench {
     if(!validated.success)throw Error("Enter the verified facts for this run. Each answer key section accepts 1 to 12,000 characters.");
     const key=validated.data;
     const verifiedAnswer=expectedAnswer?.trim();
-    const facts=key?.facts ?? verifiedAnswer;
-    const inspection=key?.inspection ?? verifiedAnswer;
+    const repeat=repeatOf ? this.detail(repeatOf) : null;
+    if(repeat){
+      const source=repeat.manifest;
+      if(repeat.status==="queued" || repeat.status==="running" || source.mode!=="quick" || source.fixture ||
+        !source.approvedPromptId || !source.approvedPrompt || source.approvedPrompt.id!==source.approvedPromptId ||
+        source.prompt!==source.approvedPrompt.prompt || source.caseIds.length!==1 || source.caseIds[0]!=="prompt" || source.candidates.length!==2)
+        throw Error("Repeat needs a finished Quick compare with its original approved prompt and two recorded lanes.");
+      if(approvedPromptId && approvedPromptId!==source.approvedPromptId)throw Error("A repeat uses the original approved prompt version.");
+      approvedPromptId=source.approvedPromptId;
+      inspectionOnly=source.inspectionOnly;
+    }
+    const savedKey=repeat ? this.caseAnswerKey(repeat.manifest.id) : undefined;
+    const facts=savedKey?.facts ?? key?.facts ?? verifiedAnswer;
+    const inspection=savedKey?.inspection ?? key?.inspection ?? verifiedAnswer;
     const all = [...this.servers.flatMap((s) => s.models), ...this.endpoints.list(), replayCandidate];
     const candidates = candidateIds.map((id) => {
       const c = all.find((x) => x.id === id);
@@ -524,7 +587,7 @@ export class Bench {
     const fixture = candidateIds.includes(replayCandidate.id);
     if (fixture && (mode !== "dataset" || candidates.length !== 1))
       throw Error("Fixture replay requires a separate dataset run.");
-    let original:RunManifest|null = null;
+    let original:RunManifest|null = repeat?.manifest ?? null;
     if (parentId) {
       original = this.detail(parentId).manifest;
       if (mode !== "dataset" || original.mode !== mode || original.datasetId !== datasetId ||
@@ -538,7 +601,7 @@ export class Bench {
     if (fixture && approvedPromptId) throw Error("A recorded replay uses its original saved responses.");
     if (mode === "quick" && !approvedPromptId && !original)
       throw Error("Approve a prompt before choosing models and starting the run.");
-    const approved = approvedPromptId ? this.workflow.get(approvedPromptId) : null;
+    const approved = repeat?.manifest.approvedPrompt ?? (approvedPromptId ? this.workflow.get(approvedPromptId) : null);
     if (approved && (approved.mode !== mode || approved.datasetId !== (datasetId || null)))
       throw Error("This prompt revision belongs to a different run type or dataset snapshot.");
     const prompt = approved?.prompt;
@@ -689,8 +752,9 @@ export class Bench {
       animation: !!animation,
       ...(hostedDecision && {hostedDecisionApproved: true}),
       replayHash: fixture ? hash(replay) : null,
-      parentId: parentId || null,
+      parentId: repeatOf || parentId || null,
     };
+    let needsReview=false;
     const insertRun = () => {
       if (!original) {
         const selected = new Set(manifest.graders.map(g=>g.id));
@@ -710,13 +774,17 @@ export class Bench {
         if(!checklist)throw Error("Case "+row.case_id+": "+checklistHelp);
         return [row.case_id,hash(checklist)];
       }));
+      if(repeat && (manifest.promptHash!==repeat.manifest.promptHash || manifest.caseSetHash!==repeat.manifest.caseSetHash ||
+        hash(manifest.deliverableChecklistHashes ?? {})!==hash(repeat.manifest.deliverableChecklistHashes ?? {})))
+        throw Error("The recorded task or grader checklist cannot be reproduced by this version. Customize the setup to start a new comparison.");
       const conflict=independentJudgeIssue(manifest.graders,this.servers.flatMap(s=>s.models),manifest.candidates);
       if(conflict)throw Error(conflict);
       const readiness=scoringOptions(manifest.graders,this.servers.filter(s=>s.online).flatMap(s=>s.models));
       const unavailable=Object.values(readiness.setupIssues)[0];
       if (unavailable) throw Error(unavailable);
       if (mode==="quick" && !inspectionOnly && approved) {
-        const issue=quickVerdictIssue(approved,manifest.graders,manifest.measureGraders,!!outcomeRubric);
+        const combined=!!outcomeRubric || !!repeat && manifest.graders.some(g=>g.origin?.promptId===approved.id && !g.origin.measure);
+        const issue=quickVerdictIssue(approved,manifest.graders,manifest.measureGraders,combined);
         if (issue) throw Error(issue);
       }
       if(original && scorecard)throw Error("A case rerun uses its original scorecard.");
@@ -725,6 +793,17 @@ export class Bench {
         manifest.scorecard=pinScorecard(scorecard,manifest);
         manifest.policyHash=hash([manifest.policyHash,manifest.scorecard.id]);
       }
+      needsReview=preview && manifest.graders.some(g=>g.judge || g.type==="decision");
+      if(needsReview)return;
+      if(checked){
+        if(checked.signature!==judgeSetupSignature(manifest.graders))throw Error("The selected judges changed during the readiness check. Review setup and try again.");
+        const skipped=manifest.graders.flatMap(g=>{
+          const issue=checked.issues.get(judgeRouteKey(g) ?? "");
+          return issue ? [{graderId:g.id,issue}] : [];
+        });
+        if(skipped.length)manifest.skippedJudges=skipped;
+      }
+      if(repeat)manifest.repeatSeriesId=this.series.seriesForRepeat(repeat);
       this.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(id, manifest.created, "queued", JSON.stringify(manifest));
     };
     if (mode === "quick") {
@@ -732,7 +811,13 @@ export class Bench {
       this.db.exec("BEGIN IMMEDIATE");
       try {
         const models=this.servers.flatMap(s=>s.models);
-        if(measureGraders===undefined)manifest.graders=this.graders.resolveQuick(approved,manifest.graders,outcomeRubric,models);
+        if(repeat){
+          if(repeatRequestId){
+            const previous=this.series.previousRepeat(repeatRequestId,repeatFingerprint);
+            if(previous){this.db.exec("ROLLBACK");return previous;}
+          }
+          manifest.measureGraders=repeat.manifest.measureGraders;
+        } else if(measureGraders===undefined)manifest.graders=this.graders.resolveQuick(approved,manifest.graders,outcomeRubric,models);
         else {
           const resolved=this.graders.resolveMeasureGraders(approved,manifest.graders,measureGraders,models);
           manifest.graders=resolved.graders;
@@ -758,6 +843,13 @@ export class Bench {
         if((key?.facts || (verifiedAnswer && !needsInspection)) && !references.length)
           throw Error("The selected graders do not use an expected answer in the verified facts section. Refresh the grading setup before GO.");
         insertRun();
+        if(needsReview){this.db.exec("ROLLBACK");return manifest;}
+        if(repeat && manifest.repeatSeriesId){
+          // Preserve the historical key format because series receipts fingerprint its exact representation.
+          this.db.prepare("INSERT INTO quick_expected_answers SELECT ?,answer FROM quick_expected_answers WHERE run=?").run(id,repeat.manifest.id);
+          this.db.prepare("INSERT INTO quick_case_answer_keys SELECT ?,facts,inspection FROM quick_case_answer_keys WHERE run=?").run(id,repeat.manifest.id);
+          this.series.recordRepeat(id,manifest.repeatSeriesId,z.uuid().parse(repeatRequestId),repeatFingerprint);
+        }
         if(key)this.db.prepare("INSERT INTO quick_case_answer_keys(run,facts,inspection) VALUES(?,?,?)").run(id,key.facts ?? null,key.inspection ?? null);
         if (verifiedAnswer) this.db.prepare("INSERT INTO quick_expected_answers(run,answer) VALUES(?,?)").run(id,verifiedAnswer);
         this.db.exec("COMMIT");
@@ -767,11 +859,12 @@ export class Bench {
       }
     } else {
       insertRun();
+      if(needsReview)return manifest;
     }
     const job:Job = { id, mode, revision:0, controller: new AbortController(), partial: null,lanes:new Map() };
     this.active = job;
     job.done = new Promise<void>((resolve) => setImmediate(resolve))
-      .then(() => this.execute(job, manifest, rows, replay))
+      .then(() => this.execute(job, manifest, rows, replay,!!checked))
       .catch(() => {
         // Even the terminal database update can fail. Startup reconciles any still-open record.
         console.error("DASH could not persist the final state or report for run " + id + ".");
@@ -779,7 +872,7 @@ export class Bench {
       .finally(() => { this.active = null; });
     return id;
   }
-  async execute(job:Job, m:CurrentManifest, rows:CaseRow[], replay:Record<string,unknown>) {
+  async execute(job:Job, m:CurrentManifest, rows:CaseRow[], replay:Record<string,unknown>,judgesChecked=false) {
     const comparison={candidates:m.candidates,inventory:this.servers.flatMap(s=>s.models)};
     const fatal=new AbortController();
     const signal=AbortSignal.any([job.controller.signal,fatal.signal]);
@@ -811,16 +904,12 @@ export class Bench {
       // Complete all lane/case checks before generating the first candidate response.
       type TimedDecision = GuardrailDecision & { checkMs:number };
       const decisions = new Map<string,Map<string,TimedDecision>>();
-      const nativePolicies=new Set<string>();
-      for (const grader of m.graders) {
-        if(grader.type!=="decision" || grader.decision.provider!=="local")continue;
-        const {endpoint,protocol,model,fallbackModel}=grader.decision;
-        const key=JSON.stringify([endpoint,protocol,model,fallbackModel]);
-        if(nativePolicies.has(key))continue;
-        nativePolicies.add(key);
-        try {await checkLocalDecision(grader.decision,AbortSignal.any([signal,AbortSignal.timeout(5000)]));}
-        catch {throw Error(grader.name+" could not verify its local decision model. Start its decision server, verify the saved model and refresh the run setup. No candidate requests were sent.");}
+      if(!judgesChecked){
+        const checks=await checkRunJudges(m.graders,this.adapters,signal,m.candidates);
+        const issue=checks.warnings[0];
+        if(issue)throw Error(issue.graders.join(", ")+" · "+(issue.issue==="native"?"Could not verify the local decision model. ":"")+judgeReadinessReasons[issue.issue]+" No candidate requests were sent.");
       }
+      const skippedGraders=new Set(m.skippedJudges?.map(g=>g.graderId));
       if (!m.fixture) {
         for (const candidate of m.candidates) {
           const cases = new Map<string,TimedDecision>();
@@ -1008,7 +1097,7 @@ export class Bench {
           if (!signal.aborted && observedOutput) {
             for (const scorer of m.graders || []) {
               if (signal.aborted) break;
-              if (rec.error && !scorer.library?.automatic) continue;
+              if (skippedGraders.has(scorer.id) || (rec.error && !scorer.library?.automatic)) continue;
               job.lanes.set(c.id,{candidateId:c.id,caseId:row.case_id,text:"",startedAt:trace.started,
                 grading:{name:scorer.name,version:scorer.version,startedAt:now()}});
               job.revision++;
@@ -1068,6 +1157,10 @@ export class Bench {
     // Save the terminal report even if the user never opens the run. If this cache write fails,
     // the original case evidence and terminal status are durable and detail() can rebuild it.
     this.detail(m.id);
+    if(m.repeatSeriesId){
+      try {this.series.completeRepeat(m.id);}
+      catch {console.error("DASH saved repeat "+m.id+"; its run-series receipts are pending.");}
+    }
   }
   private legacyPartial(job:Job):RunPartial|null {
     if(job.partial)return job.partial;
@@ -1141,6 +1234,7 @@ export class Bench {
     const savedStatus=statusValue(run.status);
     const status=this.visibleStatus(id,savedStatus);
     const manifest=decodeManifest(run.manifest);
+    if(manifest.id!==id)throw Error("The saved manifest does not match the requested run ID. Check the workspace database before using this run.");
     if (status!==savedStatus) manifest.error="DASH stopped the job but could not save its final status. Check storage and workspace access. The last saved case records are available.";
     const terminal=status!=="queued" && status!=="running";
     const detail:RunData = {
@@ -1175,7 +1269,8 @@ export class Bench {
     } : {};
     const reviewGraders=terminal && report ? [...this.graders.list(),...manifest.graders] : [];
     const conflictingReviewGraderIds=reviewGraders.length ? Object.keys(judgeConflictMap(reviewGraders,this.servers.flatMap(s=>s.models),manifest.candidates).judgeCandidateConflicts) : undefined;
-    return {...detail,...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
+    const repeatSeriesId=manifest.mode==="quick" ? this.series.repeatSeriesId(id) : undefined;
+    return {...detail,...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
   }
   exportRun(id:string) {
     const detail=this.detail(id);

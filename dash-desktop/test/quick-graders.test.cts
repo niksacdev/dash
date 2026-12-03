@@ -1,9 +1,14 @@
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {randomUUID} from "node:crypto";
 import {AsyncLocalStorage} from "node:async_hooks";
 import {auditReply} from "./audit-fixture.cjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {graderEvidence} from "../lib/evaluation-cases.cjs";
-import {exportDiagnostics} from "../lib/export-diagnostics.cjs";
+import {exportDiagnostics,operatorRunDetail} from "../lib/export-diagnostics.cjs";
+import {historicalOpenFailure} from "../lib/judge-readiness.cjs";
 import { Bench } from "../lib/bench.cjs";
 
 import { opikJudgeRequest, judgeEvidence } from "./opik-judge-fixture.cjs";
@@ -20,7 +25,7 @@ const epsMetric="GAAP EPS source agreement";
 const periodMetric="Reporting period citation";
 const epsCriterion="The answer gives the GAAP EPS stated in the supplied release.";
 const periodCriterion="The answer explicitly names a reporting period.";
-async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=>string,echoReference=false) {
+async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=>string,echoReference=false,file=":memory:") {
   const models = ["lfm3-1.7b","lane-b","local-judge"].map((model):LocalCandidate => ({
     id:"lmstudio/" + model, provider:"lmstudio", kind:"model", model, revision:"weights-v1", loaded:true,
   }));
@@ -59,7 +64,7 @@ async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=
       return reply(model.model === "lfm3-1.7b" ? "GAAP EPS 1.24" : paired ? "Adjusted EPS 1.80 for June." : "Adjusted EPS 1.80");
     },
   };
-  const bench = new Bench(":memory:", adapters, withoutPower);
+  const bench = new Bench(file, adapters, withoutPower);
   t.after(() => bench.db.close());
   await bench.refresh();
   const draft = await bench.designPrompt({mode:"quick",domain:"Financial Services",objective:paired ? "Extract GAAP EPS and cite the reporting period. The release states June GAAP EPS 1.24 and adjusted EPS 1.80." : "Extract GAAP EPS from the earnings release."});
@@ -695,4 +700,282 @@ test("supplemental reviews use the fact section and preserve legacy answers rese
   assert.equal(bench.quickExpectedAnswer(legacyRun),legacy);
   assert.ok(!bench.detail(legacyRun).quickFieldGraderIds?.includes(field));
   assert.throws(()=>start({expectedAnswer:legacy,caseAnswerKey:{facts},measureGraders:mapping}),/one case answer key/);
+});
+
+for(const keyFormat of ["legacy","structured"] as const){
+  test("repeat restores the source scoring receipts and "+keyFormat+" key across a failed baseline and three generations",async t=>{
+    const {bench,approved,models,candidateCalls,save}=await setup(t,true);
+    const grader=save("Pinned GAAP check",{criteria:"GAAP"});
+    const candidateIds=models.slice(0,2).map(c=>c.id);
+    const secret="Synthetic held-out period marker";
+    const sourceSetup:StartRun={mode:"quick",approvedPromptId:approved.id,candidateIds,graderIds:[grader],
+      ...(keyFormat==="legacy"?{expectedAnswer:secret}:{caseAnswerKey:{facts:secret}}),
+      scorecard:[{key:"@measure/0",weight:65,mandatory:true},{key:"@measure/1",weight:35,mandatory:false}],
+      measureGraders:[{metric:epsMetric,kind:"saved",graderId:grader},
+        {metric:periodMetric,kind:"rubric",judgeId:models[2].id,threshold:1,evidence:"reference"}]};
+    const invoke=bench.adapters.invoke;
+    bench.adapters.invoke=async()=>{throw Error("Synthetic endpoint failure");};
+    const source=bench.start(sourceSetup);
+    await present(bench.active).done;
+    const original=bench.detail(source);
+    assert.equal(original.status,"failed");
+    const manual=randomUUID();
+    bench.series.save({action:"create",id:manual,runId:source,candidateId:candidateIds[1],name:"Manual group",label:""});
+    assert.notEqual(save("Pinned GAAP check",{criteria:"Changed criteria"}),grader);
+    bench.adapters.invoke=invoke;
+    const command:StartRun={mode:"quick",repeatOf:source,repeatRequestId:randomUUID(),candidateIds,approvedPromptId:approved.id,graderIds:[]};
+    for(const override of [{expectedAnswer:"other"},{graderIds:[grader]},{scorecard:sourceSetup.scorecard},{approvedPromptId:"a different version"}])
+      assert.throws(()=>bench.start({...command,...override}),/saved Quick compare|original approved prompt/);
+    assert.equal(bench.series.list().length,1);
+    for(const token of [undefined,"invalid"]){
+      assert.throws(()=>bench.start({...command,repeatRequestId:token}),/valid request ID/);
+      assert.equal(bench.list().runs.length,1);
+      assert.equal(bench.series.list().length,1);
+      assert.equal(bench.active,null);
+    }
+    const child=bench.start(command);
+    assert.equal(bench.start(command),child);
+    assert.throws(()=>bench.start({...command,candidateIds:[...candidateIds].reverse()}),/different setup/);
+    const series=present(bench.detail(child).manifest.repeatSeriesId);
+    assert.notEqual(series,manual);
+    await present(bench.active).done;
+    assert.equal(bench.start(command),child);
+    const result=bench.detail(child);
+    assert.equal(result.status,"completed");
+    assert.equal(result.manifest.parentId,source);
+    assert.equal(bench.detail(source).repeatSeriesId,series);
+    assert.deepEqual(bench.detail(source).manifest,original.manifest);
+    for(const field of ["approvedPrompt","measureGraders","graders","scorecard","tokenBudget","promptHash","caseSetHash","policyHash"] as const)
+      assert.deepEqual(result.manifest[field],original.manifest[field],field);
+    assert.equal(bench.quickExpectedAnswer(child),secret);
+    assert.ok(result.results.every(r=>r.dispatchedMessages?.length && !JSON.stringify(r.dispatchedMessages).includes(secret)));
+    const comparison=bench.series.get(series);
+    assert.equal(comparison.baselineEntry.candidateId,candidateIds[0]);
+    assert.equal(comparison.baselineEntry.status,"failed");
+    assert.equal(comparison.entries.length,4);
+    assert.ok(comparison.entries.every(e=>e.marks.every(m=>m.change===undefined)));
+    assert.ok(!JSON.stringify(comparison).includes(secret));
+    const next=bench.start({...command,repeatOf:child,repeatRequestId:randomUUID(),candidateIds:[...candidateIds].reverse()});
+    await present(bench.active).done;
+    assert.equal(bench.detail(next).manifest.parentId,child);
+    assert.equal(bench.detail(next).manifest.repeatSeriesId,series);
+    assert.deepEqual(bench.detail(next).manifest.candidates.map(c=>c.id),[...candidateIds].reverse());
+    bench.series.save({action:"baseline",id:series,runId:child,candidateId:candidateIds[0]});
+    const timeline=bench.series.get(series);
+    assert.equal(timeline.entries.length,6);
+    assert.ok(timeline.entries.some(e=>e.runId===next && e.marks.some(m=>m.change===0)));
+    assert.equal(bench.series.get(manual).entries.length,1);
+    assert.equal(candidateCalls.length,4);
+  });
+}
+
+test("a terminal series write failure and queued repeat recover on restart without dispatch",async t=>{
+  const directory=mkdtempSync(join(tmpdir(),"dash-repeat-fixture-"));
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  const file=join(directory,"runs.sqlite");
+  const {bench,models,start,candidateCalls}=await setup(t,false,undefined,false,file);
+  const source=start({inspectionOnly:true});
+  await present(bench.active).done;
+  const request:StartRun={mode:"quick",candidateIds:models.slice(0,2).map(m=>m.id),repeatOf:source,repeatRequestId:randomUUID()};
+  const child=bench.start(request);
+  bench.db.exec("CREATE TRIGGER test_receipt_failure BEFORE INSERT ON run_series_members BEGIN SELECT RAISE(ABORT,'simulated series write failure'); END");
+  await present(bench.active).done;
+  const result=bench.detail(child);
+  assert.equal(result.status,"completed");
+  assert.ok(result.manifest.inspectionOnly);
+  const series=present(result.repeatSeriesId);
+  assert.equal(bench.db.prepare("SELECT attached FROM quick_repeat_lineage WHERE run=?").get(child)?.attached,0);
+  bench.db.exec("DROP TRIGGER test_receipt_failure");
+  // Simulate a second queued invocation interrupted before the runner dispatched either lane.
+  const queued=randomUUID(),interruptedRequest=randomUUID();
+  bench.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(queued,result.manifest.created,"queued",JSON.stringify({...result.manifest,id:queued,parentId:child}));
+  bench.series.recordRepeat(queued,series,interruptedRequest,"fixture");
+  const reopened=new Bench(file,bench.adapters,withoutPower);
+  t.after(()=>reopened.db.close());
+  const timeline=reopened.series.get(series);
+  assert.equal(timeline.entries.length,6);
+  assert.ok(timeline.entries.filter(e=>e.runId===queued).every(e=>e.status==="interrupted" && e.marks.every(m=>m.score===null)));
+  assert.equal(reopened.start(request),child);
+  assert.equal(reopened.active,null);
+  assert.equal(candidateCalls.length,4);
+});
+
+test("a saved manifest naming a different run cannot read or copy the other run's evidence",async t=>{
+  const {bench,models,start,candidateCalls}=await setup(t,true);
+  const launch=(eps:string)=>start({inspectionOnly:true,caseAnswerKey:{facts:JSON.stringify({eps})},measureGraders:[
+    {metric:epsMetric,kind:"rubric",judgeId:models[2].id,threshold:1,evidence:"reference"},
+    {metric:periodMetric,kind:"skip"}]});
+  const requested=launch("SOURCE-PRIVATE");await present(bench.active).done;
+  const other=launch("OTHER-PRIVATE");await present(bench.active).done;
+  bench.db.prepare("UPDATE runs SET manifest=json_set(manifest,'$.id',?) WHERE id=?").run(other,requested);
+  bench.db.prepare("DELETE FROM run_reports WHERE run IN (?,?)").run(requested,other);
+  const runs=bench.list().runs.length,invocations=candidateCalls.length;
+  assert.throws(()=>bench.detail(requested),/does not match the requested run ID/);
+  assert.throws(()=>bench.start({mode:"quick",repeatOf:requested,repeatRequestId:randomUUID(),candidateIds:models.slice(0,2).map(m=>m.id)}),
+    /does not match the requested run ID/);
+  assert.throws(()=>bench.series.save({action:"create",id:randomUUID(),runId:requested,candidateId:models[0].id,label:"",name:"Fixture"}),
+    /does not match the requested run ID/);
+  assert.equal(bench.db.prepare("SELECT COUNT(*) AS n FROM run_reports").get()?.n,0);
+  assert.equal(bench.db.prepare("SELECT COUNT(*) AS n FROM quick_case_answer_keys").get()?.n,2);
+  assert.equal(bench.quickExpectedAnswer(other),JSON.stringify({eps:"OTHER-PRIVATE"}));
+  assert.equal(bench.quickExpectedAnswer(requested),JSON.stringify({eps:"SOURCE-PRIVATE"}));
+  assert.equal(bench.list().runs.length,runs);
+  assert.equal(bench.series.list().length,0);
+  assert.equal(candidateCalls.length,invocations);
+});
+
+test("an unreadable pending repeat remains visible while scoped recovery completes unrelated memberships",async t=>{
+  const {bench,models,start}=await setup(t);
+  async function family(){
+    const source=start({inspectionOnly:true});
+    await present(bench.active).done;
+    const run=bench.start({mode:"quick",candidateIds:models.slice(0,2).map(m=>m.id),repeatOf:source,repeatRequestId:randomUUID()});
+    await present(bench.active).done;
+    return {run,series:present(bench.detail(run).repeatSeriesId)};
+  }
+  const damaged=await family(),intact=await family();
+  function pending(run:string) {
+    bench.db.prepare("DELETE FROM run_series_members WHERE run=?").run(run);
+    bench.db.prepare("UPDATE quick_repeat_lineage SET attached=0 WHERE run=?").run(run);
+  }
+  pending(damaged.run);pending(intact.run);
+  bench.db.prepare("UPDATE runs SET manifest=json_set(manifest,'$.id',?) WHERE id=?").run(intact.run,damaged.run);
+  const attempts:string[]=[],complete=bench.series.completeRepeat.bind(bench.series);
+  bench.series.completeRepeat=run=>{attempts.push(run);complete(run);};
+  assert.deepEqual(bench.series.list().map(s=>s.pendingReceipts),[1,1]);
+  assert.deepEqual(attempts,[]);
+  assert.equal(bench.series.list(intact.run)[0].members,4);
+  assert.deepEqual(attempts,[intact.run]);
+  attempts.length=0;
+  pending(intact.run);
+  assert.equal(bench.series.historyMemberships([intact.run])[0].seriesId,intact.series);
+  assert.deepEqual(attempts,[intact.run]);
+  attempts.length=0;
+  pending(intact.run);
+  assert.equal(bench.series.recoverRepeats(),1);
+  assert.deepEqual(new Set(attempts),new Set([intact.run,damaged.run]));
+  const group=bench.series.get(damaged.series);
+  assert.equal(group.pendingReceipts,1);
+  assert.equal(group.entries.length,2);
+  assert.equal(bench.series.list(damaged.run)[0].pendingReceipts,1);
+  assert.equal(bench.series.historyMemberships([damaged.run])[0].seriesId,damaged.series);
+  assert.equal(bench.series.get(intact.series).entries.length,4);
+  bench.db.prepare("UPDATE runs SET manifest=json_set(manifest,'$.id',?) WHERE id=?").run(damaged.run,damaged.run);
+  const repaired=bench.series.get(damaged.series);
+  assert.equal(repaired.pendingReceipts,undefined);
+  assert.equal(repaired.entries.length,4);
+});
+
+test("Quick Fix preserves the confirmed setup and Continue skips only failed judge routes",async t=>{
+  const {bench,models,approved,save,candidateCalls,judgeCalls}=await setup(t);
+  const rule=save("EPS wording"), judge=models[2];
+  const request:StartRun={mode:"quick",approvedPromptId:approved.id,candidateIds:models.slice(0,2).map(m=>m.id),
+    graderIds:[rule],outcomeRubric:{judgeId:judge.id,criteria:"Compare GAAP EPS with the cited source."}};
+  let checked=0;
+  bench.adapters.probeChatJudge=async()=>{checked++;throw Error("PRIVATE_PROVIDER_TEXT");};
+  const count=bench.graders.list().length;
+  await assert.rejects(bench.startReviewed(request,async warnings=>{
+    assert.equal(warnings.length,1);
+    assert.equal(warnings[0].model,judge.model);
+    assert.equal(warnings[0].issue,"unverified");
+    assert.doesNotMatch(JSON.stringify(warnings),/PRIVATE_PROVIDER_TEXT/);
+    assert.equal(candidateCalls.length,0);return false;
+  }),/No evaluation started/);
+  assert.equal(bench.list().runs.length,0);
+  assert.equal(bench.graders.list().length,count);
+  const id=await bench.startReviewed(request,async()=>true);
+  await present(bench.active).done;
+  const result=operatorRunDetail(bench.detail(id));
+  assert.equal(checked,2);
+  assert.equal(judgeCalls.length,0);
+  assert.equal(result.manifest.skippedJudges?.length,1);
+  assert.equal(result.manifest.graders.length,4);
+  assert.equal(result.report?.verdict,"incomplete");
+  const affected=result.report?.metrics.find(m=>m.id===result.manifest.skippedJudges?.[0]?.graderId);
+  assert.ok(affected?.caseScores[0].values.every(v=>v.score===null && v.reason.includes("operator continued")));
+  assert.equal(result.assessments.filter(a=>a.graderId===rule).length,2);
+  assert.equal(result.results.length,2);
+  bench.adapters.probeChatJudge=async()=>{};
+  const skipped=present(result.manifest.skippedJudges?.[0]);
+  const restoreRequest={run:id,caseId:"prompt",grader:skipped.graderId};
+  await bench.reviewSavedCase(restoreRequest);
+  const reviewed=bench.detail(id);
+  assert.equal(reviewed.report?.verdict,"incomplete","The original report remains the launch result");
+  assert.equal(reviewed.reviewedVerdict?.verdict,"winner");
+  assert.equal(reviewed.savedReviews?.[0].finding?.status,"higher");
+  assert.equal(judgeCalls.length,2);
+  const samplesAfterReview=candidateCalls.length;
+  await assert.rejects(bench.reviewSavedCase(restoreRequest),/already scores this case/);
+  assert.equal(judgeCalls.length,2);
+  assert.equal(candidateCalls.length,samplesAfterReview);
+  const restored=await bench.startReviewed(request,async()=>assert.fail("Ready judge should not prompt"));
+  await present(bench.active).done;
+  const recovered=bench.detail(restored);
+  assert.equal(recovered.manifest.skippedJudges,undefined);
+  assert.equal(judgeCalls.length,4);
+  const original=present(recovered.assessments.find(a=>a.engine==="opik"));
+  const failed={...original,pass:null,value:null,reason:historicalOpenFailure};
+  const cell=present(recovered.report?.metrics.find(m=>m.id===original.graderId)?.caseScores[0]?.values[0]);
+  cell.score=null;cell.pass=null;cell.reason=historicalOpenFailure;
+  const projection=operatorRunDetail({...recovered,assessments:[failed]});
+  assert.match(projection.assessments[0].reason,/LM Studio could not open the pinned judge/);
+  assert.match(present(projection.report?.metrics.find(m=>m.id===original.graderId)).caseScores[0].values[0].reason,/grade the saved response/);
+  assert.equal(failed.reason,historicalOpenFailure);
+});
+test("case-authored Dataset runs check one judge shared by several pinned graders before candidates",async t=>{
+  const {bench,models,save,candidateCalls,approved}=await setup(t);
+  const names=["Evidence grounding","Financial label"];
+  const ids=names.map(name=>save(name,{type:"opik",judgeId:models[2].id}));
+  const datasetId=bench.import("reference","Synthetic EPS",JSON.stringify({case_id:"eps",dataset_version:"1",split:"development",prompt:"Cite the GAAP EPS.",reference:"GAAP EPS 1.24."}),{industry:"Financial Services",family:"Synthetic EPS",category:"Extraction"});
+  const request:StartRun={mode:"dataset",datasetId,candidateIds:[models[0].id],graderIds:ids};
+  let probes=0;
+  bench.adapters.probeChatJudge=async()=>{probes++;throw Error("SYNTHETIC");};
+  await assert.rejects(bench.startReviewed(request,async issues=>{
+    assert.deepEqual(issues.map(i=>i.graders),[names]);assert.equal(candidateCalls.length,0);return false;
+  }),/No evaluation started/);
+  assert.equal(probes,1);
+  assert.equal(bench.list().runs.length,0);
+  bench.adapters.discover=async()=>[inventory(models.filter(m=>m.id!==models[2].id))];
+  await bench.refresh();
+  for(const id of ids){
+    assert.equal(bench.datasetGraderOptions(datasetId).setupIssues[id],undefined);
+    assert.ok(bench.quickGraderOptions(approved.id).available.some(g=>g.id===id));
+  }
+  const id=await bench.startReviewed(request,async issues=>{assert.equal(issues[0].issue,"unavailable");return true;});
+  await present(bench.active).done;
+  const result=bench.detail(id);
+  assert.equal(probes,1);
+  assert.equal(result.manifest.skippedJudges?.length,2);
+  assert.deepEqual(result.report?.metrics.filter(m=>ids.includes(m.id)).map(m=>m.caseScores[0].values[0].score),[null,null]);
+  assert.equal(result.results.length,1);
+});
+
+test("repeat judge preflight keeps the source scoring pins and records one run for an idempotent request",async t=>{
+  const {bench,approved,models,judgeCalls,candidateCalls,start}=await setup(t);
+  const source=start({outcomeRubric:{judgeId:models[2].id,criteria:"Check the requested GAAP figure."}});
+  await present(bench.active).done;
+  const request:StartRun={mode:"quick",repeatOf:source,repeatRequestId:randomUUID(),approvedPromptId:approved.id,candidateIds:models.slice(0,2).map(m=>m.id)};
+  let probes=0;
+  bench.adapters.probeChatJudge=async()=>{probes++;throw Error("simulated local runtime failure");};
+  const assertOriginal=()=>{
+    assert.equal(bench.list().runs.length,1);
+    assert.equal(bench.db.prepare("SELECT count(*) n FROM run_series").get()?.n,0);
+    assert.equal(bench.db.prepare("SELECT count(*) n FROM quick_repeat_lineage").get()?.n,0);
+    assert.equal(candidateCalls.length,2);
+    assert.equal(judgeCalls.length,2);
+  };
+  await assert.rejects(bench.startReviewed(request,async()=>{assertOriginal();return false;}),/No evaluation started/);
+  assertOriginal();
+  const child=await bench.startReviewed(request,async()=>{assertOriginal();return true;});
+  await present(bench.active).done;
+  const result=bench.detail(child);
+  assert.equal(result.manifest.parentId,source);
+  assert.equal(result.manifest.skippedJudges?.length,1);
+  assert.deepEqual(result.manifest.graders,bench.detail(source).manifest.graders);
+  assert.equal(result.report?.verdict,"incomplete");
+  assert.equal(bench.series.get(present(result.repeatSeriesId)).entries.length,4);
+  bench.adapters.discover=async()=>assert.fail("Known repeat receipts must not query an offline runtime.");
+  assert.equal(await bench.startReviewed(request,async()=>assert.fail("Known repeat needs no new confirmation")),child);
+  assert.equal(probes,2);assert.equal(candidateCalls.length,4);assert.equal(judgeCalls.length,2);
+  assert.equal(bench.list().runs.length,2);
 });

@@ -128,6 +128,17 @@ function quickLaunchIssue() {
   if (models.length!==2) return models.length ? "Choose a second model." : "Choose two models from the roster.";
   const blocked=rosterModels().find(c=>models.includes(c.id) && laneBudgetState(c,approved).status==="blocked");
   if (blocked) return "Resolve the token limit for "+displayModel(blocked.model)+" or choose another model.";
+  if(workflows.quick.repeat){
+    if(state.quickRepeatVersion!==1)return "Save your draft, quit DASH, and reopen the updated app to repeat this run.";
+    const {pins,readiness}=workflows.quick.repeat;
+    if(!pins || !readiness)return "Verify the original run setup before starting.";
+    for(const grader of pins.graders){
+      const issue=readiness.setupIssues[grader.id] || judgeOverlap("quick",readiness.judgeCandidateConflicts,grader.id);
+      if(issue)return grader.name+" · "+issue;
+    }
+    if(models.some(id=>!rosterModels().some(c=>c.id===id && !c.needsKey)))return "Reconnect or replace the unavailable candidate.";
+    return "";
+  }
   return quickGradeIssue(quickGradePlan()) || scorecardIssue("quick");
 }
 function canStartQuick() {return !quickLaunchIssue();}
@@ -136,7 +147,7 @@ function lineSlots(mode:UiMode){
   const roster=rosterModels();
   return [0,1].map(i=>{
     const id=lanes[i],model=roster.find(c=>c.id===id);
-    if(mode==="dataset" && id && (!model || model.needsKey))return '<div class="grid-slot occupied"><div><small>Lane '+(i+1)+'</small><strong>'+esc(model?displayModel(model.model):id)+'</strong><small>Unavailable · reconnect or replace this model</small></div><button type="button" class="remove-model" data-remove="'+esc(id)+'" aria-label="'+esc("Remove "+id)+'">×</button></div>';
+    if((mode==="dataset" || workflows.quick.repeat) && id && (!model || model.needsKey))return '<div class="grid-slot occupied"><div><small>Lane '+(i+1)+'</small><strong>'+esc(model?displayModel(model.model):id)+'</strong><small>Unavailable · reconnect or replace this model</small></div><button type="button" class="remove-model" data-remove="'+esc(id)+'" aria-label="'+esc("Remove "+id)+'">×</button></div>';
     return '<div class="grid-slot '+(model?'occupied':'')+'"><div><small>Lane '+(i+1)+'</small>'+
       (model?'<strong>'+esc(displayModel(model.model))+'</strong>':'<button class="choose-slot" type="button" data-choose-slot="'+i+'">Choose a model <span aria-hidden="true">↗</span></button>')+(model?'<small>'+esc(model.endpoint || (model.provider==="lmstudio"?"LM Studio":model.provider==="ollama"?"Ollama":model.provider))+'</small>' + (mode==="quick" ? laneBudgetMarkup(model,workflows.quick.approved) : '<small>'+esc(modelCapacityNote(model))+'</small>'):'')+'</div>'+
       (model?'<button type="button" class="remove-model" data-remove="'+esc(model.id)+'" aria-label="Remove '+esc(model.model)+'">×</button>':'')+'</div>';
@@ -164,7 +175,7 @@ function canStartDataset() {
 }
 function modelPicker(mode:UiMode) {
   const selection=modelSelections[mode],available=rosterModels();
-  if(mode==="quick")selection.lanes=selection.lanes.map(id=>available.some(c=>c.id===id && !c.needsKey)?id:null);
+  if(mode==="quick" && !workflows.quick.repeat)selection.lanes=selection.lanes.map(id=>available.some(c=>c.id===id && !c.needsKey)?id:null);
   return '<section class="model-picker" data-picker-mode="'+mode+'" id="'+mode+'-models"><div class="qc-launch-row">'+
     '<div class="picker-heading"><h2>Models</h2><span id="pick-count" role="status">'+selectedModels(mode).length+' / 2 selected</span></div></div>'+
     '<h3 class="qc-line-label">Starting line</h3><div class="starting-grid">'+lineSlots(mode)+'</div>'+
@@ -187,7 +198,7 @@ function runSetupControls(mode:UiMode) {
   const message=quick ? quickLaunchIssue() || "Ready to evaluate both answers." : datasetLaunchStatus();
   const count=quick ? quickSetupCounts(quickGradeSummary().coverage) : datasetCaseCount();
   return '<div class="qc-setup-columns">'+modelPicker(mode)+'<div class="qc-grader-column">'+
-    (quick?quickGradePicker():graderPicker())+launchScorecard(mode)+'</div></div>'+
+    (quick && workflows.quick.repeat ? repeatGradingPanel(workflows.quick.repeat) : (quick?quickGradePicker():graderPicker())+launchScorecard(mode))+'</div></div>'+
     '<div class="qc-launch"><div><strong id="qc-launch-state" role="status">'+esc(message)+'</strong>'+
     '<p id="qc-setup-counts">'+esc(count)+'</p></div><button type="submit" class="go-button" data-picker-submit="'+mode+'" aria-describedby="qc-launch-state" '+
     ((quick?canStartQuick():canStartDataset())?'':'disabled')+'>'+esc(quick?quickLaunchLabel():"Run evaluation")+' <b aria-hidden="true">❯</b></button></div>';

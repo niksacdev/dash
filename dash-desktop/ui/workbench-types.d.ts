@@ -38,7 +38,15 @@ interface UiPrompt extends UiTokenCaps, UiReviewEvidence {
 interface UiDraft extends UiPrompt {draftId:string}
 interface UiApproved extends UiPrompt {id:string; version:number; familyId:string;metricCriteria?:{metric:string;criterion:string}[]}
 interface UiSuggestion extends UiReviewEvidence {id:string;domainSource?:string; planningAttempts?:UiPlanningAttempt[]; domain:string; metrics:string[]; criteria:string[]; criteriaReview?:UiPlanningReview}
+interface UiRepeatReadiness {setupIssues:Record<string,string>;judgeCandidateConflicts:Record<string,string[]>}
+interface UiRepeatSetup {
+  readError?:string;
+  readiness?:UiRepeatReadiness;
+  sourceId:string; requestId:string;
+  pins?:{graders:UiGrader[]; measures:UiPinnedMeasure[]; weights:UiWeights; hasKey:boolean; inspection:boolean; seriesId?:string};
+}
 interface UiWorkflow {
+  repeat?:UiRepeatSetup;
   mode:UiMode; objective:string; metrics:string; domain:string; inputCap:string; outputCap:string;
   datasetId:string; parentId:string|null; sourceRunId:string|null; draft:UiDraft|null; approved:UiApproved|null;
   viewedStep?:0|1; structuredOutput?:boolean;reviewInput?:string;reviewSchema?:string;
@@ -101,6 +109,7 @@ interface UiResult {dispatchedMessages?:{role:string;content:string}[];structure
   trace?:unknown;guardrail?:UiGuardrail|null;inputBudget?:{tokens:number;cap:number|null;source:string}|null}
 interface UiRunSummary {id:string;mode:UiMode;status:string;title:string;created:string;fixture:boolean|number;industry?:string|null;datasetId?:string|null}
 interface UiManifest {
+  repeatSeriesId?:string; scorecard?:{rows:UiWeights};
   datasetScorer?: "scenario"|"selected-graders"|"exact-reference"|null;
   inspectionOnly?:true;
   executionMode?:"parallel-lanes"|"single-lane";
@@ -128,7 +137,7 @@ interface UiLaneCursor {candidateId:string;caseId:string;offset:number;usageRevi
 interface UiLaneUpdate {candidateId:string;caseId:string;text?:string;usage?:CandidateUsageSample}
 type UiLaneProgress = {kind:"refresh"}|{kind:"lanes";updates:UiLaneUpdate[]};
 interface UiSavedReview {finding?:{status:"higher"|"equal"|"inconclusive";candidateId?:string};comparisonIssue?:string;id:string;caseId:string;graderId:string;graderName:string;version:number;created:string;source:string;status:"grading"|"completed"|"interrupted";grades:(UiAssessment & {candidate:string})[]}
-interface UiRunDetail {
+interface UiRunDetail {repeatSeriesId?:string;hasPrivateQuickEvidence?:boolean;
  scorecardReviewIssue?:string;scorecardReviews?:{created:string;card:UiScorecard;summary:string;winnerId?:string}[];conflictingReviewGraderIds?:string[];hasSourcedInspectionDecision?:boolean;hasInspectionReference?:boolean;hasInspectionRangeReference?:boolean;decisionReviewTargets?:Record<string,{model:string;caseIds:string[]}>;savedReviews?:UiSavedReview[];reviewedVerdict?:Pick<UiReport,"verdict"|"summary"|"winnerId">;quickFieldGraderIds?:string[];hasQuickExpectedAnswer?:boolean;liveUsageVersion?:1;liveRevision:number|null;manifest:UiManifest;status:string;results:UiResult[];assessments:UiAssessment[];report:UiReport|null;liveLaneProgressVersion?:1;candidatePartials?:UiLanePartial[];partial?:UiRunPartial|null}
 interface UiDiagnostic {status:string;fixture:boolean;candidates:Pick<UiModel,"model"|"id">[];traces:{
   candidateId:string;caseId:string;index:number;telemetry?:UiTelemetry|null;stage:string;note:string;traceId:string;started:string;finished?:string;finishReason?:string|null;adapter?:string|null}[]}
@@ -138,10 +147,11 @@ interface UiPower {at:string;watts:number|null;source:string|null;
  disk?:{totalBytes:number|null;availableBytes:number|null;usedBytes:number|null};host?:{arch:string;cpu:string;memoryGiB:number;os:string;platform:string}}
 interface UiPlannerFallback {model:string;enabled:boolean;hasKey:boolean}
 interface UiCompletenessPreset {id:"dash/semantic-completeness/v1";name:string;criteria:string;category:string;industry:string}
-interface UiState {completenessPreset?:UiCompletenessPreset;generalGraderDefaults:string[];opikLibraryTemplates:readonly UiOpikLibraryTemplate[];packs:UiPack[];datasets:UiDataset[];runs:UiRunSummary[];prompts:UiApproved[];domainRoles:UiRole[];plannerFallback:UiPlannerFallback;servers:UiServer[];
+interface UiState {quickRepeatVersion?:1;completenessPreset?:UiCompletenessPreset;generalGraderDefaults:string[];opikLibraryTemplates:readonly UiOpikLibraryTemplate[];packs:UiPack[];datasets:UiDataset[];runs:UiRunSummary[];prompts:UiApproved[];domainRoles:UiRole[];plannerFallback:UiPlannerFallback;servers:UiServer[];
   scenarioCacheSupport?:{baseUrl:string;models:readonly string[];guideUrl:string}; endpoints:UiModel[];graders:UiGrader[];scorecardVersion?:1;opikReady:boolean;active:string|null;device:string;fixtureId:string}
 interface UiLaneBudget {candidateId?:string;status:"pending"|"verified"|"blocked"|"unverified";message?:string;inputTokens?:number|null;contextTokens?:number|null;outputReserve?:number|null}
 interface UiStartRun extends UiTokenCaps {
+ repeatOf?:string; repeatRequestId?:string;
  scorecard?:UiWeights;
  mode:UiMode;datasetId:string|null;candidateIds:string[];graderIds:string[];animation:boolean;approvedPromptId?:string;parentId?:string;caseId?:string;
  inspectionOnly?:true;caseAnswerKey?:{facts?:string;inspection?:string};expectedAnswer?:string;allowHostedDecision?:true;datasetScorer?:string;caseJudgeId?:string;measureGraders?:UiMeasureAssignment[];outcomeRubric?:{criteria:string;judgeId:string;threshold:number;type:"opik"|"judge"};
@@ -163,6 +173,7 @@ interface UiPlanningEvent extends UiPlanningAttempt {
   mode:UiMode|"grader"; requestId:string; queryId:string; provider:string; attempt:number;
 }
 interface DashBridge {
+ quickRepeatReadiness(id:string):Promise<UiRepeatReadiness>;
  listWorkbenchDrafts():Promise<WorkbenchDraftInfo[]>;
  openWorkbenchDraft(id:string):Promise<WorkbenchDraftRecord>;
  saveWorkbenchDraft(request:{id:string;revision:number;body:WorkbenchDraftBody}):Promise<WorkbenchDraftInfo>;

@@ -8,6 +8,7 @@ const editor=z.strictObject({binary:z.boolean().optional(),judgeEdited:z.boolean
   evidence:z.enum(["task-answer","reference"]),edited:z.boolean()});
 const points=z.strictObject({key:id,weight:z.int().min(0).max(100),mandatory:z.boolean()});
 const form=z.strictObject({
+  repeat:z.strictObject({sourceId:z.uuid(),requestId:z.uuid()}).optional(),
   mode:z.enum(["quick","dataset"]),datasetId:z.string().max(256),approvedId:id.nullable(),preparedId:z.uuid().nullable(),parentId:id.nullable(),sourceRunId:id.nullable(),
   objective:text,metrics:text,domain:z.string().max(120),chosenMetrics:text.nullable(),criteria:text,inputCap:z.string().max(12),outputCap:z.string().max(12),
   structuredOutput:z.boolean(),variant:z.boolean(),reviewPrompt:text,reviewMetrics:text,reviewSchema:z.string().max(64000),reviewInput:z.string().max(64000),
@@ -38,6 +39,9 @@ export class WorkbenchDrafts {
     const snapshot=body.datasetId?this.db.prepare("SELECT name,json_extract(rows,'$[0].dataset_version') AS version FROM datasets WHERE id=?").get(body.datasetId):null;
     if(body.datasetId && typeof snapshot?.name!=="string")throw Error("The selected dataset snapshot is unavailable. Choose it again before saving.");
     const approved=body.approvedId?this.workflow.get(body.approvedId):null;
+    if(body.repeat && (body.mode!=="quick" || !approved || !this.db.prepare(
+      "SELECT 1 FROM runs WHERE id=? AND json_extract(manifest,'$.mode')='quick' AND json_extract(manifest,'$.approvedPromptId')=?"
+    ).get(body.repeat.sourceId,approved.id)))throw Error("The repeat draft needs its original Quick compare and approved prompt.");
     const prepared=body.preparedId?this.workflow.preparedForSave(body.preparedId):null;
     for(const p of [approved,prepared])if(p && (p.mode!==body.mode || (p.datasetId ?? "")!==body.datasetId))
       throw Error("The referenced prompt belongs to a different dataset or run type.");
