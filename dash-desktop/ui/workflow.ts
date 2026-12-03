@@ -41,7 +41,7 @@ function previousStep(w:UiWorkflow,step:0|1) {
       (prompt.requirements.length?'<h3>Pass conditions</h3>'+metricList(prompt.requirements):"")
     : reviewedPromptContent(prompt)+metricList(prompt.metrics)+planningDetails(prompt);
   const edit=w.approved
-    ? promptActions(w.approved,{reviseLabel:"Revise business outcome"})
+    ? promptActions(w.approved,{reviseLabel:"Revise business outcome",runId:w.repeat?.sourceId})
     : '<button type="button" data-wf-edit>Edit business outcome</button>';
   const next=outcome?1:2;
   return '<section class="wf-panel wf-past-step"><div class="wf-section-head"><h2>'+(outcome?"Business outcome":"Review prompt")+'</h2>'+
@@ -172,6 +172,7 @@ function workflowCompose(w:UiWorkflow, grader=false) {
   const objectiveHint = w.mode === "dataset" ? "What decision should these cases help you make?" : "What should a successful response help you do?";
   return '<form id="wf-design-form" class="wf-panel"><fieldset class="wf-fields"' + (busy ? ' disabled' : '') + '>' +
     '<h2>Define the business outcome</h2>' +
+    (!grader && quick && w.sourceRunId && w.parentId ? '<p>Editing a new prompt revision. <button type="button" class="quiet" data-wf-use="'+esc(w.parentId)+'" data-repeat-run="'+esc(w.sourceRunId)+'">Use the approved prompt and continue to setup →</button></p>':'') +
     (!grader && w.mode === "dataset" ? (w.parentId ? scenarioContract({...w,mode:"dataset"}) : pickers()) : '') +
     '<label class="field wf-primary"><span>Task objective</span><textarea id="wf-objective" required maxlength="12000" placeholder="' +
     objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + (grader?'':outcomeExamples(w)) +
@@ -351,7 +352,7 @@ function workflowReady(w:UiWorkflow) {
       '<h2>'+esc(p.title || p.objective)+'</h2>'+(p.title && p.title!==p.objective ? '<p class="qc-objective">'+esc(p.objective)+'</p>' : '')+
       '<details class="qc-brief-details"><summary>Inspect approved task</summary><div>'+reviewedPromptContent(p)+metricList(p.metrics)+
       '<small>'+esc(capLabel(p))+'</small>'+planningDetails(p)+
-      '<button class="wf-new" type="button" data-wf-reset>New outcome</button></div></details>'+promptActions(p,{reviseLabel:"Revise prompt"})+'</section>'+setupQuick();
+      '<button class="wf-new" type="button" data-wf-reset>New outcome</button></div></details>'+promptActions(p,{reviseLabel:"Revise prompt",runId:w.repeat?.sourceId})+'</section>'+setupQuick();
   }
   return '<section class="wf-panel wf-approved"><div class="wf-section-head"><div><small class="wf-eyebrow">Approved prompt · v' +
     esc(p.version) + '</small><h2>' + esc(p.title || p.objective) + '</h2></div>' + tag(p.domain) + '</div>' +
@@ -386,10 +387,57 @@ function roleEditor(r:UiRole) {
       '<li><strong>'+esc(s.title)+'</strong><small>'+esc(s.url)+'</small></li>').join("")+'</ul></details>' : '') +
     '<div class="wf-version-actions"><button type="submit">Save agent version</button><button type="button" data-wf-restore>Reload saved instructions</button></div></form>';
 }
+function repeatRunButton(m:UiManifest) {
+  return m.mode==="quick" && m.approvedPrompt
+    ? '<button type="button" class="yellow" data-repeat-run="'+esc(m.id)+'" data-wf-use="'+esc(m.approvedPrompt.id)+'">Run again with this prompt →</button>' : "";
+}
+function repeatSeriesLink(run:UiRunDetail) {
+  const series=run.repeatSeriesId ?? run.manifest.repeatSeriesId;
+  return series ? link("View repeat series","series/"+encodeURIComponent(series),"link") : "";
+}
+function repeatPins(source:UiRunDetail) {
+  const m=source.manifest;
+  return {graders:m.graders,measures:m.measureGraders ?? [],weights:m.scorecard?.rows ?? [],
+    hasKey:!!source.hasPrivateQuickEvidence,inspection:!!m.inspectionOnly,seriesId:source.repeatSeriesId ?? m.repeatSeriesId};
+}
+async function loadRepeatSetup(w:UiWorkflow) {
+  const repeat=w.repeat;
+  if(!repeat)return;
+  delete repeat.readiness;
+  if(state.quickRepeatVersion!==1 || typeof api.quickRepeatReadiness!=="function")return;
+  try {
+    if(!repeat.pins){
+      const source=await api.detail(repeat.sourceId);
+      if(source.manifest.mode!=="quick" || source.manifest.approvedPrompt?.id!==w.approved?.id)
+        throw Error("The saved run and approved prompt do not match. Open the original report and choose Run again.");
+      repeat.pins=repeatPins(source);
+    }
+    repeat.readiness=await api.quickRepeatReadiness(repeat.sourceId);
+  } catch(error){w.error=errorText(error);}
+}
+function repeatGradingPanel(repeat:UiRepeatSetup) {
+  const pins=repeat.pins;
+  if(!pins)return readFailure("Couldn’t load the original run setup","Retry to read the saved grader versions.","Retry");
+  const readinessIssue=!repeat.readiness ? readFailure("Couldn’t verify the pinned judges","Refresh to check the original graders against the current runtimes.","Retry") : "";
+  const checks=pins.graders.map(g=>{
+    const measures=pins.measures.filter(m=>m.graderId===g.id).map(m=>m.metric);
+    const weight=pins.weights.find(row=>row.key===g.id);
+    const info=[...measures,g.judge?.model ?? g.decision?.model,
+      weight && (weight.weight+" points"+(weight.mandatory?" · required":""))].filter(Boolean).join(" · ");
+    return '<li><strong>'+esc(g.name+" v"+g.version)+'</strong>'+(info?'<small>'+esc(info)+'</small>':"")+'</li>';
+  });
+  const series=pins.seriesId?link("View repeat series","series/"+encodeURIComponent(pins.seriesId),"link"):"The first repeat creates a series with lane 1 of the original run as its baseline.";
+  return '<section class="qc-grading" id="qc-grading" tabindex="-1"><h2>Scoring from the original run</h2>'+
+    '<p>'+link("Run "+esc(repeat.sourceId.slice(0,8)),"run/"+encodeURIComponent(repeat.sourceId),"link")+' · '+series+'</p>'+
+    readinessIssue+(checks.length?'<ul class="gc-attached-list">'+checks.join("")+'</ul>':'<p>No grader versions were pinned.</p>')+
+    (pins.inspection?'<p>Answer inspection · No quality verdict.</p>':'')+
+    (pins.hasKey?'<p>The graders will reuse the original private answer key.</p>':'')+
+    '<button type="button" class="quiet" data-repeat-customize>Start a separate setup with different graders</button></section>';
+}
 function workflowRecord(id:string) {
   return (state.prompts || []).find(p => p.id === id) || (current?.manifest?.approvedPrompt?.id===id ? current.manifest.approvedPrompt : null);
 }
-function useWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:string|null) {
+function useWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:string|null, source?:UiRunDetail) {
   const w = plannerState(p.mode);
   Object.assign(w, {structuredOutput:!!p.outputSchema,objective:p.objective,metrics:p.requestedMetrics || "",domain:p.domainSource==="user" ? p.domain : "",inputCap:p.inputCap?.toString()??"",outputCap:p.outputCap?.toString()??"",datasetId:p.datasetId||"",parentId:p.id,sourceRunId});
   if (p.mode === "dataset") {
@@ -403,18 +451,31 @@ function useWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:string|null
     w.criteria = (p.requirements || []).join("\n");
   }
   workflows[p.mode] = w;
-  if(p.mode==="quick" && !revise) recoverQuickLineup(p);
+  if(source){
+    leaveQuickSetup();
+    w.repeat={sourceId:source.manifest.id,requestId:crypto.randomUUID(),pins:repeatPins(source)};
+    modelSelections.quick={...emptySelection(),lanes:source.manifest.candidates.map(c=>c.id)};
+  } else if(p.mode==="quick" && !revise) recoverQuickLineup(p);
   else {resetModelSelection(p.mode);if(p.mode==="quick")leaveQuickSetup();}
   return true;
 }
-async function openWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:string|null = null) {
+async function openWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:string|null = null, repeatId?:string) {
   const prior=workflows[p.mode],stillHere=currentVisit();
   if(prior.busy){message("Wait for the current evaluation setup operation to finish.");return;}
   const active=currentDraftMode()===p.mode && mountedIsDirty(p.mode);
   const allowed=active?await confirmNavigationLoss(navigationLoss(),"Open prompt",p.mode):
     await allowPageReplacement("Discard and open prompt",unapprovedWorkflowLoss(prior));
   if(!allowed || !stillHere() || (!active && prior!==workflows[p.mode]))return;
-  if (!useWorkflowPrompt(p,revise,sourceRunId)) return;
+  let source:UiRunDetail|undefined;
+  if(repeatId){
+    try {
+      source=current?.manifest.id===repeatId ? current : await api.detail(repeatId);
+      if(source.manifest.mode!=="quick" || source.manifest.approvedPrompt?.id!==p.id || ["running","queued"].includes(source.status))
+        throw Error("Choose a finished Quick compare with this approved prompt.");
+    }catch(error){if(stillHere())message(errorText(error));return;}
+    if(!stillHere() || (!active && workflows[p.mode]!==prior))return;
+  }
+  if (!useWorkflowPrompt(p,revise,sourceRunId,source)) return;
   detachWorkbenchDraft(p.mode);
   if (trail()[0] === modeRoute(p.mode)) render(true); else navigateAfterDecision(modeRoute(p.mode));
 }
@@ -426,7 +487,7 @@ function workflowRunSummary(m:UiManifest, status:string) {
     '<small>'+esc(capLabel(p))+'</small><details class="wf-options"><summary>Scoring and prompt versions</summary><div class="wf-options-body"><p>'+
     esc([m.pack?.scorer,...(m.graders || []).map(g=>g.name+" v"+g.version)].filter(Boolean).join(" · ") || "No grader was selected for this run.")+
     '</p><p>Prompt revision '+esc(p.version)+' · '+esc(m.promptHash || p.id)+'</p>'+planningDetails(p)+'</div></details>'+
-    (["completed","failed","canceled"].includes(status) ? promptActions(p,{use:true,runId:m.id,reviseLabel:m.guardrailFailure?"Shorten the prompt for this limit →":"Revise for the next run →"}) : '')+'</section>';
+    (["completed","failed","canceled"].includes(status) ? promptActions(p,{use:m.mode!=="quick",runId:m.id,reviseLabel:m.guardrailFailure?"Revise prompt for this limit":"Revise the approved prompt"}) : '')+'</section>';
 }
 function structuredOutputSummary(run:UiRunDetail) {
   if(!run.manifest.approvedPrompt?.outputSchema)return "";
@@ -715,12 +776,16 @@ document.addEventListener("click", async e=>{
     field.focus();
     return;
   }
+  if(e.target.closest("[data-repeat-customize]") && workflows.quick.repeat && workflows.quick.approved){
+    await openWorkflowPrompt(workflows.quick.approved,false);
+    return;
+  }
   const button=e.target.closest<HTMLButtonElement>("[data-wf-use],[data-wf-revise],[data-wf-edit],[data-wf-reset],#wf-fixture");
   if (!button) return;
   const id=button.dataset.wfUse || button.dataset.wfRevise;
   if (id) {
     const p=workflowRecord(id);
-    if (p) await openWorkflowPrompt(p, !!button.dataset.wfRevise, button.dataset.sourceRun || null);
+    if (p) await openWorkflowPrompt(p, !!button.dataset.wfRevise, button.dataset.sourceRun || null,button.dataset.repeatRun);
     else message("This saved prompt could not be loaded.");
     return;
   }

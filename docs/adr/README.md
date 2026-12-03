@@ -98,6 +98,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-03 | [0053 · Interpret model comparisons](0053-evaluation-history-charts.md) | Accepted | Nik requested selectable run rows grouped by series alongside the model comparison charts. | [PR #61](https://github.com/niksacdev/dash/pull/61) |
 | 2026-12-03 | [0054 · Quick prompt optimization](0054-quick-prompt-optimization.md) | Accepted | Nik requested a newly generated candidate prompt specific to the business problem. | [Workflow specification](../reviews/outcome-workflow.md#quick-compare-prompt-optimization) |
 
+| 2026-12-03 | [0057 · Repeat an approved Quick comparison](0057-repeat-quick-comparisons.md) | Proposed | Restore the source scoring setup and automatically group intentional repeat runs. | [Scenario](../reviews/run-series.md#repeat-a-quick-compare-from-its-report) |
+
 ## Maintaining the history
 
 Use the next unused four-digit identifier. Start a new ADR as **Proposed**. Include context, alternatives, the decision, consequences, evidence and its relationship to earlier records. Add a table row in the same PR and link the review. When an identified maintainer accepts or rejects the proposal, append the corresponding event and update the ADR’s status. The merged PR can serve as acceptance evidence when it adopts the decision on the default branch. Check the actual merge destination.

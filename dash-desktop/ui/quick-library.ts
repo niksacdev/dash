@@ -41,7 +41,7 @@ function persistQuickSession() {
 }
 function rememberQuickLineup(lanesChanged=false) {
   const id=workflows.quick.approved?.id;
-  if (!id) return;
+  if (!id || workflows.quick.repeat) return;
   if (lanesChanged) pendingQuickLineup=null;
   const plan=quickGradePlan();
   const previous=quickSession.lineups.find(l=>l.promptId===id);

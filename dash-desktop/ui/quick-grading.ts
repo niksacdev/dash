@@ -111,7 +111,7 @@ async function loadQuickGrading(approved:UiApproved|null) {
     plan.error=missing?"Restart DASH to choose graders.":reason;
   }
 }
-function quickGradePlan() {return quickGradingPlans.get(workflows.quick.approved?.id || "");}
+function quickGradePlan() {return workflows.quick.repeat ? undefined : quickGradingPlans.get(workflows.quick.approved?.id || "");}
 
 function quickNeedsReference(g:UiGrader,options:UiGraderOptions){return needsGraderReference(g) && !(inspectionDecisionRule(g) && options.sourcedInspection);}
 function quickKeyUsers(plan:UiQuickPlan){
@@ -193,6 +193,7 @@ function quickScoreReadiness(plan:UiQuickPlan) {
   return renderScoreLanes("quick",quickScoreChecks(plan))+(gap?'<label class="choice"><input type="checkbox" data-qc-inspect '+(plan.inspectionOnly?'checked':'')+'>Inspect answers without a quality verdict</label>':'');
 }
 function quickLaunchLabel() {
+  if(workflows.quick.repeat)return "Run comparison again";
   const plan=quickGradePlan();
   return plan?.inspectionOnly && quickCoverageIssue(plan)?"Run answer inspection":"Run evaluation";
 }
@@ -280,6 +281,7 @@ function quickGradeSummary() {
   return {workload,coverage};
 }
 function quickSetupCounts(coverage:string) {
+  if(workflows.quick.repeat?.pins)coverage=workflows.quick.repeat.pins.graders.length+" pinned grader versions";
   const count=selectedModels().length;
   return [count+" "+(count===1?"model":"models")+" selected",coverage].filter(Boolean).join(" · ");
 }
