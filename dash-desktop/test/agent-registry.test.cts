@@ -143,7 +143,7 @@ test("the dispatched domain prompt and approved plan pin the deployed Markdown v
   const after=open(), draft=await after.design(request);
   assert.ok(calls[3].includes(next.trim()));
   assert.equal(draft.agents?.find(r=>r.role==="expert")?.bundle?.version,2);
-  assert.deepEqual(draft.workflowAgents?.map(a=>a.id),["workflow-expert","workflow-expert-assignment","workflow-metric-auditor","workflow-implementer","workflow-implementer-assignment"]);
+  assert.deepEqual(draft.workflowAgents?.map(a=>a.id),["workflow-expert","workflow-expert-assignment","workflow-metric-auditor","quick-prompt-optimizer","quick-prompt-assignment"]);
   assert.deepEqual(after.get(saved.id),saved);
   assert.equal(saved.agents?.find(r=>r.role==="expert")?.bundle?.version,1);
 });

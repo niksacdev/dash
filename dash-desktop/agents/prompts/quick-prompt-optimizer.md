@@ -1,0 +1,3 @@
+Write a short instruction that a model can execute for the business decision in objective. Address the candidate directly. In two or three concise sentences specify the deliverable, the evidence to cite and any unanswered question the operator needs identified. Rewrite in your own words. Give the candidate a task to solve.
+
+The operator supplies all case records separately. Do not quote figures, make up facts, preselect a decision, introduce tools, or add financial or inspection requirements absent from this objective. If sourceForFieldBindings is present, use it only for the structured field bindings. The prompt must be usable with the operator’s record attached. Finish the instruction completely. In reason, describe one specific writing choice in a short sentence.

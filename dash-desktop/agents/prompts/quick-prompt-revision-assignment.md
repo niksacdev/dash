@@ -1,0 +1,1 @@
+Ask the specialist one or two short questions about the decision in objective. Name the specific business issue. Ask which available record supports their recommendation and what remains unknown. Write the questions themselves in prompt. The answer will come from the specialist who receives the records.

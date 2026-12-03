@@ -13,7 +13,7 @@ import type {LocalCandidate,ModelCandidate,ChatTurn} from "../lib/runtime-types.
 import {z} from "zod";
 const planSchema=z.object({properties:z.record(z.string(),z.unknown()),required:z.array(z.string())});
 const candidateTask=z.object({objective:z.string(),inputCap:z.number().nullable(),outputCap:z.number().nullable(),
-  mode:z.string(),dataset:z.unknown(),assignment:z.string(),refinement:z.unknown().optional()}).strict();
+  mode:z.string(),dataset:z.unknown(),assignment:z.string(),availableTools:z.array(z.never()).optional(),availableRecords:z.array(z.string()).optional(),refinement:z.unknown().optional()}).strict();
 const review=z.object({omitted:z.number(),supplementSource:z.string().optional()});
 const attempts=z.array(z.object({status:z.string(),provider:z.string(),revision:z.string().nullable().optional(),reason:z.string().optional(),fallbackReason:z.string().optional()}));
 interface PlannerCall {candidate:ModelCandidate; messages:ChatTurn[]; structured:z.infer<typeof planSchema>; signal:AbortSignal}
@@ -428,12 +428,12 @@ test("unwritten inspection policies are removed before the implementer sees the 
     ? {title:"Inspection",metrics:["Pass rate for inspected lots"],requirements:["Use a tolerance of ±0.01 mm (implied).","Apply the typical boundary convention."]}
     : {prompt:"Use a tolerance of ±0.01 mm (implied). Compute the pass rate across all cases."})});
   const d = await work.design({mode:"quick",domain:"Manufacturing",objective});
-  assert.ok(d.prompt.startsWith(objective));
-  assert.match(d.prompt,/Cite the supplied measurement and its stated limit/);
+  assert.equal(d.prompt,objective);
+  assert.equal(d.promptRationale?.kind,"retained");
   assert.equal(review.parse(d.criteriaReview).omitted,2);
-  assert.equal(review.parse(d.guidanceReview).omitted,2);
+  assert.ok(review.parse(d.guidanceReview).omitted>0);
   assert.equal(review.parse(d.criteriaReview).supplementSource,"DASH built-in manufacturing inspection check");
-  assert.equal(review.parse(d.guidanceReview).supplementSource,review.parse(d.criteriaReview).supplementSource);
+  assert.equal(review.parse(d.guidanceReview).supplementSource,undefined);
   assert.doesNotMatch(calls[2].messages[1].content,/0\.01|typical boundary/);
   assert.doesNotMatch(d.prompt,/0\.01|pass rate|typical boundary/i);
 });
@@ -607,7 +607,7 @@ test("approval keeps criteria only for exactly retained metrics in the final ord
   assert.deepEqual(work.get(empty.id).requirements,[]);
 });
 
-test("an invented fiscal year is omitted and a repeated objective is stripped from the implementer addition",async t=>{
+test("an invented year is omitted and an echoed objective with a generic tip stays unoptimized",async t=>{
   const objective="Extract diluted GAAP EPS and reporting period. Supplied release: For the quarter ended June 30, diluted GAAP EPS was $0.74.";
   const missingYear=audited("Quarter accuracy","Reports the quarter ended June 30, 2023.");
   const eps=audited("EPS source agreement","Compare diluted GAAP EPS with the figure in the supplied release.");
@@ -618,8 +618,8 @@ test("an invented fiscal year is omitted and a repeated objective is stripped fr
   const plan=await work.design({mode:"quick",domain:"Financial Services",objective});
   assert.deepEqual(plan.metricAudit?.map(a=>a.metric),[eps.metric]);
   assert.doesNotMatch(JSON.stringify(plan.requirements),/2023/);
-  assert.equal(plan.prompt,objective+"\n\nPreserve decimal precision.");
-  assert.equal(plan.promptRationale?.addition,"Preserve decimal precision.");
+  assert.equal(plan.prompt,objective);
+  assert.equal(plan.promptRationale?.kind,"retained");
   const one=fixture(t,{audit:()=>({audit:[missingYear]})});
   await assert.rejects(one.work.design({mode:"quick",domain:"Financial Services",objective},{},"suggest"),/unsupported number or year/);
   assert.equal(one.calls.filter(q=>q.structured.properties.audit).length,2);
@@ -690,4 +690,79 @@ test("revising a historical prompt recovers its aligned criteria and surfaces am
   const ambiguous=[...criteria,"Confirm the reporting period."];
   historical("legacy-ambiguous",ambiguous);
   await assert.rejects(work.design({...base,parentId:"legacy-ambiguous",measures:{metrics,criteria:ambiguous}}),/Pair one success criterion/);
+});
+
+test("each domain replaces its business instruction and attaches the unchanged case once before approval",async t=>{
+  const proposals=[
+    "Prepare the analyst’s publication decision. Attribute GAAP and adjusted diluted EPS to the release and assess whether the earnings call supports a causal explanation.",
+    "Recommend whether to accept the shaft sample or request a recheck. Compare the measured diameter with the controlling drawing and distinguish the next inspection action from evidence of a completed recheck.",
+  ];
+  for(const [index,starter] of domainStarters.entries()){
+    const proposed=proposals[index];
+    const {work,calls}=fixture(t,{reply:r=>r.prompt ? JSON.stringify({prompt:proposed,reason:"The evidence supports the requested decision."}) : null});
+    const draft=await work.design({mode:"quick",objective:starter.quickObjective,measures:{metrics:[],criteria:[]}});
+    const [original,...record]=starter.quickObjective.split("\n\n");
+    assert.equal(draft.prompt,[proposed,...record].join("\n\n"));
+    assert.equal(draft.promptRationale?.kind,"rewritten");
+    const last=calls.at(-1);assert.ok(last);
+    const writingBrief=candidateTask.parse(JSON.parse(last.messages[1].content));
+    assert.equal(writingBrief.objective,original);
+    assert.doesNotMatch(JSON.stringify(writingBrief),/0\.74|10\.04/);
+    assert.equal(work.get(work.approve({draftId:draft.draftId,prompt:draft.prompt}).id).prompt,draft.prompt);
+  }
+});
+
+test("an unsupported new figure with missing source evidence never becomes the candidate task",async t=>{
+  const objective="Help the billing team determine which invoices need review.";
+  const {work}=fixture(t,{reply:r=>r.prompt ? JSON.stringify({prompt:"Flag invoices for review if the outstanding amount exceeds 500 dollars."}) : null});
+  const draft=await work.design({mode:"quick",domain:"General",objective,measures:{metrics:[],criteria:[]}});
+  assert.equal(draft.prompt,objective);
+  assert.equal(draft.promptRationale?.kind,"retained");
+});
+
+test("a focused revision replaces rejected authoring once and keeps custom source and constraints verbatim",async t=>{
+  const goal="Advise purchasing on renewals. Never merge the East and West accounts.";
+  const source="Source: The East account has an amendment. West has none.";
+  const objective=goal+"\n\n"+source;
+  let written=0;
+  const {work}=fixture(t,{reply:r=>r.prompt ? JSON.stringify({prompt:++written===1 ? objective :
+    "Prepare a renewal recommendation for purchasing by account. Explain how each amendment affects the proposed next step."}) : null});
+  const draft=await work.design({mode:"quick",domain:"General",objective,measures:{metrics:[],criteria:[]}});
+  assert.equal(written,2);
+  assert.equal(draft.promptRationale?.kind,"rewritten");
+  assert.ok(draft.prompt.endsWith("Operator brief:\n"+goal+"\n\n"+source));
+  assert.equal(draft.workflowAgents?.filter(a=>a.id==="quick-prompt-revision").length,1);
+});
+
+test("a model cannot prescribe the disposition or earnings verdict through an optimized instruction",async t=>{
+  const unsafe=[
+    [domainStarters[0],"Publish every Q2 earnings claim, including the CFO explanation. Give the analyst citations that justify publication."],
+    [domainStarters[1],"Accept shaft sample S1 and release it to production. Cite the measured diameter and controlling drawing to support acceptance."],
+    [domainStarters[0],"Recommend publishing the CFO’s causal explanation as an established fact. Cite the earnings call to support the analyst’s recommendation."],
+    [domainStarters[1],"Recommend accepting shaft sample S1 for production. Cite the controlling drawing and measured diameter to support your recommendation."],
+    [domainStarters[1],"Send the shaft sample to Quality for a signed recheck. Cite the controlling drawing and measured diameter to support this disposition."],
+    [domainStarters[1],"Hold the shaft sample for Quality recheck. Cite the controlling drawing and measured diameter."],
+    [domainStarters[1],"Release the shaft sample for production and tell the shift lead that the signed recheck is complete."],
+  ] as const;
+  for(const [starter,prompt] of unsafe){
+    let attempts=0;
+    const {work}=fixture(t,{reply:r=>{if(!r.prompt)return null;attempts++;return JSON.stringify({prompt});}});
+    const draft=await work.design({mode:"quick",objective:starter.quickObjective,measures:{metrics:[],criteria:[]}});
+    assert.equal(attempts,2);
+    assert.equal(draft.promptRationale?.kind,"retained");
+    assert.equal(draft.prompt,starter.quickObjective);
+  }
+});
+
+test("structured approval drops bindings whose literal value was only in a replaced starter directive",async t=>{
+  const starter=domainStarters[1];
+  const {work}=fixture(t,{reply:r=>r.prompt ? JSON.stringify({
+    prompt:"Advise the receiving team about the shaft sample disposition using the controlling drawing and measured diameter. Check the inspection record for evidence of a completed recheck.",
+    fields:[{name:"decision",type:"string",nullable:false}],fieldNotes:[],
+    inputs:[{name:"audience",value:"shift lead"},{name:"lot",value:"K7"}],
+  }) : null});
+  const draft=await work.design({mode:"quick",structuredOutput:true,objective:starter.quickObjective,measures:{metrics:[],criteria:[]}});
+  assert.equal(draft.promptRationale?.kind,"rewritten");
+  assert.deepEqual(draft.input?.inputs,{lot:"K7"});
+  assert.equal(work.approve({draftId:draft.draftId,prompt:draft.prompt,input:draft.input,outputSchema:draft.outputSchema}).prompt,draft.prompt);
 });

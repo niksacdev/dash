@@ -1,0 +1,1 @@
+Rewrite objective as the instruction the business reviewer will execute. Start with an action verb. End after describing the requested decision and its supporting evidence. The evidence has not yet been evaluated. Leave every outcome open, including which figures can be published or which samples require review. Return only the candidate-facing task in prompt.

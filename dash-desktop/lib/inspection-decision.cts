@@ -1,5 +1,5 @@
 import {isRecord,jsonText,duplicateKey} from "./run-types.cjs";
-import {inspectionHandoffObjectiveV1,starterInspectionV1} from "./domain-starters.cjs";
+import {inspectionDecisionObjective,inspectionHandoffObjectiveV1,starterInspectionV1} from "./domain-starters.cjs";
 import {quickSchemaInstruction,decodeQuickOutputSchema} from "./quick-structure.cjs";
 import type {GraderEvidence} from "./grader-types.cjs";
 
@@ -46,7 +46,7 @@ export function inspectionReference(raw:unknown):Decision|undefined {
 }
 
 export function hasInspectionSource(input:unknown,objective?:string):boolean {
-  const original=inspectionHandoffObjectiveV1;
+  const original=objective===inspectionDecisionObjective ? inspectionDecisionObjective : inspectionHandoffObjectiveV1;
   if(objective!==original || !Array.isArray(input) || input.length<1 || input.length>2)return false;
   if(input.length===2){
     const system:unknown=input[0];
