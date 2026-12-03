@@ -88,6 +88,58 @@ function requestedItemEvidence(receipt:UiCompletenessReceipt|undefined):string {
   }).join("");
   return '<details class="er-evidence"><summary>Requested items · '+esc(counts.join(" · "))+'</summary><ul>'+rows+'</ul></details>';
 }
+const startGroupLabels:Record<UiStartGroup,string> = {
+  warm:"Warm · already loaded", cold:"Cold · runtime loaded weights",
+  unloaded:"Cold at check · on disk", unknown:"Start unknown",
+};
+const validTiming = (ms:unknown):ms is number => typeof ms==="number" && Number.isFinite(ms) && ms>=0;
+function timingDuration(ms:number):string {
+  return ms<1000 ? ms.toLocaleString(undefined,{maximumFractionDigits:1})+" ms" :
+    (ms/1000).toLocaleString(undefined,{maximumFractionDigits:2})+" s";
+}
+function responseTimings(t:UiTelemetry|undefined|null) {
+  const total=t?.latency_ms, first=t?.first_token_ms;
+  const title=startGroupLabels[startGroup(t?.start_evidence)];
+  const entries=(rows:[string,unknown][])=>rows.flatMap(([label,ms])=>validTiming(ms)
+    ? ['<div><dt>'+esc(label)+'</dt><dd>'+esc(timingDuration(ms))+'</dd></div>'] : []).join("");
+  const prep=entries([["Capacity check",t?.guardrail_ms],["Residency lookup",t?.residency_check_ms],["Template recheck",t?.template_check_ms]]);
+  const visible=validTiming(first) && (!validTiming(total) || first<=total) ? first : undefined;
+  const ns=(n:unknown)=>validTiming(n)?n/1e6:undefined;
+  const provider=entries([["Model load",validTiming(t?.load_ms)?t.load_ms:ns(t?.load_ns)],["Prompt processing",ns(t?.prompt_ns)],
+    ["Generation",ns(t?.generation_ns)],["Runtime first token",t?.provider_first_token_ms]]);
+  const sections=(label:string, values:string)=>values?'<h5>'+label+'</h5><dl>'+values+'</dl>':'';
+  return '<details class="response-timing"><summary><span>'+esc(title)+'</span><strong>'+
+    (validTiming(total)?esc(timingDuration(total))+' request':'Request time unavailable')+'</strong></summary>'+
+    sections("Before dispatch",prep)+sections("DASH request clock",entries([["Until first visible output",visible],
+      ["First visible output to completion",validTiming(total) && validTiming(visible)?total-visible:undefined],["Request to completion",total]]))+
+    (!validTiming(visible)?'<p>First visible output was not measured.</p>':'')+
+    sections("Runtime measurements · may overlap the request clock",provider)+
+    (t?.start_evidence==="inventory-unloaded"?'<p>The local runtime showed the model on disk immediately before dispatch. Load duration is shown when reported.</p>':'')+
+    '</details>';
+}
+
+function racerHeader(run:UiRunDetail,c:UiReportCandidate,candidates:UiReportCandidate[],caseId:string,result:UiResult|undefined) {
+  const lane=run.manifest.candidates.findIndex(model=>model.id===c.id);
+  const model=run.manifest.candidates[lane];
+  const runtime=model?.provider==="lmstudio"?"LM Studio":model?.provider==="ollama"?"Ollama":model?.section ?? model?.provider;
+  const report=run.report;
+  const score=report?.scorecard?.lanes.find(l=>l.candidateId===c.id)?.cases.find(row=>row.caseId===caseId)?.score;
+  const gateFailed=report?.scorecard?.lanes.find(l=>l.candidateId===c.id)?.failed.some(g=>g.caseId===caseId);
+  const grades=(report?.metrics ?? []).filter(metric=>!metric.informational)
+    .map(metric=>metric.caseScores?.find(row=>row.caseId===caseId)?.values.find(value=>value.candidateId===c.id));
+  const missing=grades.filter(g=>g?.pass==null).length;
+  let resultLabel="No business score";
+  if (result?.dispatchState) resultLabel="Final response unconfirmed";
+  else if (result?.error) resultLabel="Candidate error";
+  else if (!result) resultLabel="No saved response";
+  else if (typeof score==="number" && Number.isFinite(score)) resultLabel=scorePercent(score)+" weighted score"+(gateFailed?" · mandatory check failed":"");
+  else if (grades.length) resultLabel=grades.filter(g=>g?.pass===true).length+" / "+grades.length+" checks passed"+(missing?" · "+missing+" unscored":"");
+  const name=reportCandidateLabel(c,candidates);
+  return '<header class="racer-header" data-livery="'+(lane===1?'teal':'scarlet')+'"><div class="racer-identity">'+
+    '<span class="racer-lane">'+(lane<0?'Candidate':'Lane '+String(lane+1).padStart(2,"0"))+(runtime?' · '+esc(runtime):'')+'</span>'+
+    '<h3>'+esc(name)+'</h3><p>This case · <strong>'+esc(resultLabel)+'</strong></p></div></header>';
+}
+
 function responseComparison(run:UiRunDetail) {
   const report=run.report,ids=run.manifest.caseIds;
   const candidates=report?.candidates ?? run.manifest.candidates.map(c=>({id:c.id,label:c.model}));
@@ -142,10 +194,11 @@ function responseComparison(run:UiRunDetail) {
         '<small>'+esc(r.source+' · '+r.status)+'</small>'+
         (receipt?.reason?'<p>'+esc(gradingExplanation(receipt.reason))+'</p>':'')+requestedItemEvidence(receipt?.completeness)+'</li>';
     }).join("");
-    return '<article class="er-response-card"><h3>'+esc(reportCandidateLabel(c,candidates))+'</h3>'+
+    return '<article class="er-response-card">'+racerHeader(run,c,candidates,caseId,result)+
       (partial?'<p><strong>'+esc(observed || "Final response unconfirmed")+'</strong> · Only the observed output is available.</p>':'')+
       (result?.output?'<pre tabindex="0" aria-label="'+outputLabel+'">'+esc(result.output)+'</pre>':'<p>No final answer was saved.</p>')+
       (result?.error?'<p>'+esc(result.error)+'</p>':'')+
+      (!run.manifest.fixture ? responseTimings(result?.telemetry) : "")+
       (responseIndex>=0?link("Open response and trace","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex,"link"):'')+
       (checks?'<h4>Original grader results</h4><ul>'+checks+'</ul>':report?'<p>No business grader was pinned.</p>':'<p>Scores are unavailable for this saved response.</p>')+
       (later?'<h4>Saved-answer review</h4><ul>'+later+'</ul>':'')+'</article>';

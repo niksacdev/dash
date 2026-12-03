@@ -1285,6 +1285,8 @@ async function smoke() {
   assert.equal(await js("Array.from(document.querySelectorAll('.er-metric-section')).find(s=>s.querySelector('h3')?.textContent==='Response diagnostics')?.querySelectorAll('.er-equal').length"),2);
 
   assert.equal(await js("document.querySelectorAll('.er-response-card>a').length"),2);
+  assert.deepEqual(await js("Array.from(document.querySelectorAll('.racer-header'),h=>h.dataset.livery)"),["scarlet","teal"]);
+  assert.ok(await js("Array.from(document.querySelectorAll('.er-response-card')).every(c=>c.querySelector('.racer-header h3')?.textContent && c.querySelector('.response-timing')?.textContent.includes('Request to completion'))"));
   assert.deepEqual(await js("Array.from(document.querySelectorAll("+q(comparison+" tbody tr")+")).map(row=>Array.from(row.querySelectorAll('td')).slice(1).map(cell=>cell.innerText))"),
     [["0 / 1\nBelow threshold","1 / 1\nPassed"],["1 / 1\nPassed","0 / 1\nBelow threshold"]]);
   const businessMetric=quickRecords.report.metrics.findIndex(m=>m.method==="opik-judge");
@@ -2609,10 +2611,13 @@ async function smoke() {
     await route(page+"/"+multiCase);
     await wait(()=>exists("[data-response-pager]"),"Dataset case navigation on "+page);
     await fill("[data-response-pager] [name=caseNumber]","1");await click("[data-response-pager] button[type=submit]");
+    const liveries=await js("Array.from(document.querySelectorAll('.racer-header'),h=>[h.dataset.livery,h.querySelector('h3').textContent])");
+    assert.ok(Array.isArray(liveries) && liveries.length>0);
     const firstCase=await text("document.querySelector('[data-response-case]').dataset.responseCase");
     await click("[data-case-step='1']");
     await wait(()=>js("document.querySelector('[data-response-case]')?.dataset.caseIndex==='1'"),"Show the second saved case");
     assert.notEqual(await text("document.querySelector('[data-response-case]').dataset.responseCase"),firstCase);
+    assert.deepEqual(await js("Array.from(document.querySelectorAll('.racer-header'),h=>[h.dataset.livery,h.querySelector('h3').textContent])"),liveries);
     assert.ok(await js("document.querySelector('[data-response-case]').dataset.responseCase===current.manifest.caseIds[1]"));
     if(await exists("[data-open-challenge]")){
       await click("[data-open-challenge]");

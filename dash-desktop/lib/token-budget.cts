@@ -12,7 +12,7 @@ interface CheckedInput { model: ModelHandle; fingerprint: string; disableThinkin
 type CallOptions = Pick<InvokeOptions, "structured" | "onText" | "signal" | "onPlanningProgress" | "onCandidateUsage"> & { maxTokens: number };
 interface PredictionOptions {
   limit: AbortSignal; maxTokens: number; structured?: OutputSchema | null; onText?: (text: string) => void;
-  disableThinking?: boolean; expectedTokens?: number; progress?: () => void; onPlanningProgress?: InvokeOptions["onPlanningProgress"]; onCandidateUsage?: InvokeOptions["onCandidateUsage"];
+  templateCheckMs?: number; disableThinking?: boolean; expectedTokens?: number; progress?: () => void; onPlanningProgress?: InvokeOptions["onPlanningProgress"]; onCandidateUsage?: InvokeOptions["onCandidateUsage"];
 }
 class InputCapError extends ProviderPreflightError {
   constructor(message: string, readonly inputTokens: number, readonly contextTokens?: number) { super(message); }
@@ -123,6 +123,7 @@ export function createTokenBudget(listLoaded: () => Promise<ModelHandle[]>) {
     checkPreparationSignal(limit);
     const { model } = checked;
     const templateLimit = AbortSignal.any([limit, AbortSignal.timeout(15000)]);
+    const checkStarted = performance.now();
     const rendered = await sdkCall(()=>model.applyPromptTemplate(messages), templateLimit, "LM Studio could not recheck the model template before inference.");
     if (digest(rendered) !== checked.fingerprint)
       throw new ProviderPreflightError("The case input or model template changed after the token check. Run the input check again.");
@@ -133,7 +134,7 @@ export function createTokenBudget(listLoaded: () => Promise<ModelHandle[]>) {
     const stall = setTimeout(() => idle.abort(Error("LM Studio stopped reporting prediction progress for three minutes.")), 180000);
     try {
       return await predict(model, candidate, messages, {
-        limit, maxTokens, structured, onText, onCandidateUsage, disableThinking: checked.disableThinking, expectedTokens: inputBudget.tokens, progress: () => stall.refresh(),
+        limit, maxTokens, structured, onText, onCandidateUsage, templateCheckMs: Math.round(performance.now()-checkStarted), disableThinking: checked.disableThinking, expectedTokens: inputBudget.tokens, progress: () => stall.refresh(),
       });
     } finally {
       clearTimeout(stall);
@@ -149,7 +150,7 @@ export function createTokenBudget(listLoaded: () => Promise<ModelHandle[]>) {
     return predict(model, candidate, messages, { limit: signal, maxTokens, structured, disableThinking:candidate.reasoningOff === true, onPlanningProgress });
   }
 
-  async function predict(model: ModelHandle, candidate: Candidate, messages: ChatTurn[], { limit, maxTokens, structured, onText, disableThinking = false, expectedTokens, progress, onPlanningProgress, onCandidateUsage }: PredictionOptions): Promise<InferenceResult> {
+  async function predict(model: ModelHandle, candidate: Candidate, messages: ChatTurn[], { limit, maxTokens, structured, onText, disableThinking = false, expectedTokens, templateCheckMs, progress, onPlanningProgress, onCandidateUsage }: PredictionOptions): Promise<InferenceResult> {
     checkPreparationSignal(limit);
     const start = performance.now();
     let output = "", firstTokenMs: number | null = null;
@@ -228,6 +229,7 @@ export function createTokenBudget(listLoaded: () => Promise<ModelHandle[]>) {
       finishReason: ["maxPredictedTokensReached", "contextLengthReached"].includes(stats.stopReason) ? "length" : "stop",
       telemetry: {
         latency_ms: Math.round(performance.now() - start),
+        ...(templateCheckMs !== undefined && {start_evidence:"loaded-instance" as const, template_check_ms:templateCheckMs}),
         first_token_ms: firstTokenMs,
         provider_first_token_ms: stats.timeToFirstTokenSec !== undefined && Number.isFinite(stats.timeToFirstTokenSec) ? stats.timeToFirstTokenSec * 1000 : null,
         input_tokens: inputTokens,

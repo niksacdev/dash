@@ -12,6 +12,14 @@ Open **Run history** and select the run. **Responses and grader results** puts e
 
 The **Traceability and Observability** slide uses a GAAP-versus-adjusted EPS mismatch as an example. Inspect the grader reason locally or [sync the run to Opik OSS](opik.md) to follow a case trace with latency, available token counts and grader scores.
 
+## Read the finish and the timing
+
+Open a finished Quick compare or Dataset run, or open it from **Run history**. Each lane keeps its model name, runtime and team colors as you switch cases. **This case** shows the recorded weighted score when available, or the business checks that passed. Expand the checks under the answer for individual grades. The run verdict applies to the full set of cases and its mandatory checks.
+
+Expand the timing directly under an answer. **Request to completion** runs from the candidate prediction call until DASH has the completed response. For streaming responses, **Until first visible output** and **First visible output to completion** split that interval. Prep checks are timed separately before dispatch. Load, prompt processing, generation and runtime first-token times appear when supplied by the provider and can overlap the request clock. Grading runs after inference.
+
+A downloaded model can give a different first-case time than its later cases. **Warm** means a matching model was resident at the check. **Cold at check** means the local inventory showed it unloaded immediately before dispatch. **Cold · runtime loaded weights** means LM Studio reported loading the model for this request. **Start unknown** covers unavailable evidence, including older runs and hosted endpoints. Performance groups medians by start state and shows the number of timed requests. Compare two warm groups to study recurring latency. Use the cold group for the operator's first wait. [LM Studio response fields](https://lmstudio.ai/docs/developer/rest/chat)
+
 ## Follow a running evaluation
 
 In **Evaluation in progress**, each selected model has a labeled lane. **Waiting for response** means DASH has dispatched the request. **Generating** appears when that candidate returns output. **Scoring** names the active grader. One model can finish while another is still generating.
@@ -80,7 +88,7 @@ Run history’s per-candidate energy averages use cases with a request-level mea
 
 | Question | Where to look |
 | --- | --- |
-| How quickly does each candidate answer? | **Run history → Performance → Response latency** shows median and 95th percentile per response, alongside the measured count. |
+| How quickly does each candidate answer? | **Run history → Performance → Response latency by start** shows median and 95th percentile per response, alongside the measured count. |
 | How long did one call take? | **Open run details → Telemetry** shows request latency and time to first visible output when available. On a shared runtime, these times can include waiting for capacity. Two overlapping latencies cannot be added to calculate run duration. For an isolated timing baseline, repeat the same Dataset snapshot with one candidate per run. **Developer → Case telemetry** provides additional detail. |
 | How much work did the model do? | The report shows input and output tokens when supplied. Power reflects the whole DASH host during the call on supported devices. |
 | How long did preflight, all inference, judges and reporting take together? | DASH currently has no end-to-end elapsed-time chart or separate duration for each stage. Per-response latency alone cannot answer this question. |

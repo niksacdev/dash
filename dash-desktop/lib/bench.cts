@@ -805,7 +805,8 @@ export class Bench {
       status("running");
       job.revision++;
       // Complete all lane/case checks before generating the first candidate response.
-      const decisions = new Map<string,Map<string,GuardrailDecision>>();
+      type TimedDecision = GuardrailDecision & { checkMs:number };
+      const decisions = new Map<string,Map<string,TimedDecision>>();
       const nativePolicies=new Set<string>();
       for (const grader of m.graders) {
         if(grader.type!=="decision" || grader.decision.provider!=="local")continue;
@@ -818,17 +819,18 @@ export class Bench {
       }
       if (!m.fixture) {
         for (const candidate of m.candidates) {
-          const cases = new Map<string,GuardrailDecision>();
+          const cases = new Map<string,TimedDecision>();
           decisions.set(candidate.id, cases);
           for (const row of rows) {
             signal.throwIfAborted();
             try {
+              const checkStarted = performance.now();
               const decision = await assessCase({
                 candidate, messages: candidateMessages(m, row), serializedCaseInput: !!m.pack && m.pack.kind !== "reference" && !row.prompt && !row.messages,
                 mode: m.mode, structured: m.pack?.outputSchema ?? m.approvedPrompt?.outputSchema, budget: m.tokenBudget,
                 defaultOutput: m.parameters.maxTokens ?? providers.settings.maxTokens, checkInputBudget: this.adapters.checkInputBudget, signal,
               });
-              cases.set(row.case_id, decision);
+              cases.set(row.case_id, {...decision, checkMs:Math.round(performance.now()-checkStarted)});
             } catch (error) {
               if (error instanceof GuardrailError)
                 m.guardrailFailure = { ...error.guardrail, candidateId: candidate.id, caseId: row.case_id };
@@ -893,6 +895,7 @@ export class Bench {
                 rec.dispatchState = "pending";
                 saveResult(rec);
                 const response = await this.adapters.invoke(c, messages, {
+                  observeStart: true,
                   signal: AbortSignal.any([signal, checkpointAbort.signal]),
                   apiKey: this.endpoints.keys.get(c.id),
                   ...(m.pack && m.pack.kind !== "reference" && m.effectiveSystem && {sharedScenarioSystem:m.effectiveSystem}),
@@ -933,7 +936,7 @@ export class Bench {
                 observedOutput=true;
                 rec.finishReason=response.finishReason ?? null;
                 rec.reportedFinishReason=response.reportedFinishReason === undefined ? rec.finishReason : response.reportedFinishReason;
-                rec.telemetry=response.telemetry && {...response.telemetry};
+                rec.telemetry=response.telemetry && {...response.telemetry, guardrail_ms:decision.checkMs};
                 if(m.executionMode==="parallel-lanes" && rec.telemetry)delete rec.telemetry.device_power;
                 if (m.tokenBudget.inputCap != null && (response.telemetry?.input_tokens ?? 0) > m.tokenBudget.inputCap)
                   rec.error??="The runtime reported input usage above the approved cap.";

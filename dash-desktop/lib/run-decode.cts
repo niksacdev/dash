@@ -3,7 +3,7 @@ import {policySchema} from "./scorecard.cjs";
 import {pinnedMeasure} from "./measure-graders.cjs";
 import {jsonText,isScenarioPack} from "./run-types.cjs";
 import type {RunManifest,RunResult,ScenarioPack} from "./run-types.cjs";
-import {cachedInputTokenCount,isCandidate,type Candidate} from "./runtime-types.cjs";
+import {startEvidenceValues,cachedInputTokenCount,isCandidate,type Candidate} from "./runtime-types.cjs";
 import {decodeGraderSpec} from "./graders.cjs";
 import {decodeApprovedPrompt} from "./outcome-workflow.cjs";
 
@@ -42,7 +42,9 @@ const manifest=z.object({executionMode:z.enum(["single-lane","parallel-lanes"]).
 }).passthrough();
 const power=z.object({source:nullable,scope:str,interval_ms:num.optional(),samples:z.union([num,z.array(z.object({ms:num,watts:n}))]),
   average_w:n,peak_w:n.optional(),sampled_seconds:num.optional().catch(undefined),estimated_energy_j:n.optional().catch(undefined)});
+const duration = num.nonnegative().finite().optional().catch(undefined);
 const telemetry=z.object({
+  start_evidence:z.enum(startEvidenceValues).optional().catch(undefined), guardrail_ms:duration, residency_check_ms:duration, template_check_ms:duration,
   latency_ms:num.optional(),first_token_ms:n.optional(),input_tokens:n.optional(),output_tokens:n.optional(),provider_first_token_ms:n.optional(),
   reasoning_tokens:n.optional(),tokens_per_second:n.optional(),load_ms:n.optional(),model_instance_id:nullable.optional(),load_ns:n.optional(),
   prompt_ns:n.optional(),generation_ns:n.optional(),runtime_stop_reason:str.optional(),reasoning_control:str.optional(),reasoning_content_present:z.boolean().optional(),

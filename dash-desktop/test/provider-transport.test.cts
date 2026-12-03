@@ -31,6 +31,58 @@ function heldResponse(parts:(Uint8Array|string)[],status=200) {
   return {response,canceled:()=>cancellations,dispose:()=>clearTimeout(deadline)};
 }
 
+test("each LM Studio candidate request records fresh residency or a stronger native load receipt",async t=>{
+  const local:LocalCandidate={kind:"model",id:"lmstudio/example",provider:"lmstudio",model:"example",nativeChat:true,loaded:false};
+  let inventories=0, predictions=0;
+  const states:unknown[]=[[],[{id:"example"}],[{id:"example"}],null,[]];
+  t.mock.method(globalThis,"fetch",async(url:unknown)=>{
+    if(String(url).endsWith("/api/v1/models")) return Response.json({models:[{key:"example",type:"llm",loaded_instances:states[inventories++]}]});
+    assert.ok(String(url).endsWith("/api/v1/chat"));
+    predictions++;
+    return Response.json({output:[{type:"message",content:"ready"}],stats:{time_to_first_token_seconds:.05,
+      ...(predictions===3 && {model_load_time_seconds:1.25}), ...(predictions===5 && {model_load_time_seconds:0})}});
+  });
+  for(const state of ["inventory-unloaded","inventory-loaded","runtime-load",undefined,"runtime-load"]){
+    const {telemetry}=await invoke(local,[{role:"system",content:"Return JSON."},...prompt],{...options(),observeStart:true,structured:{type:"object"}});
+    assert.equal(telemetry.start_evidence,state);
+    assert.equal(telemetry.first_token_ms,null);
+    assert.equal(telemetry.provider_first_token_ms,50);
+    assert.ok((telemetry.residency_check_ms ?? -1)>=0);
+  }
+  assert.equal(inventories,5);assert.equal(predictions,5);
+});
+
+test("a lost residency lookup preserves one prediction and a canceled probe submits none",async t=>{
+  const local:LocalCandidate={kind:"model",id:"lmstudio/example",provider:"lmstudio",model:"example",loaded:true};
+  const cancel=new AbortController();
+  let lookups=0,predictions=0;
+  t.mock.method(globalThis,"fetch",async(url:unknown)=>{
+    if(String(url).endsWith("/api/v1/models")){
+      if(++lookups===2)cancel.abort();
+      throw Error("inventory unavailable");
+    }
+    predictions++;
+    return new Response('data: {"choices":[{"delta":{"content":"ready"}}]}\n\ndata: [DONE]\n\n');
+  });
+  const completed=await invoke(local,[...prompt],{...options(),observeStart:true});
+  assert.equal(completed.telemetry.start_evidence,undefined);
+  assert.equal(typeof completed.telemetry.first_token_ms,"number");
+  await assert.rejects(invoke(local,[...prompt],{observeStart:true,signal:cancel.signal}),ProviderPreflightError);
+  assert.equal(predictions,1);
+});
+
+test("Ollama's load duration does not override a resident instance",async t=>{
+  let reads=0,posts=0;
+  t.mock.method(globalThis,"fetch",async(url:unknown)=>{
+    if(String(url).endsWith("/api/ps")) {reads++; return Response.json({models:[{name:ollama.model}]});}
+    posts++;
+    return Response.json({done:true,message:{content:"ready"},load_duration:7_000_000,prompt_eval_duration:4_000_000,eval_duration:9_000_000});
+  });
+  const {telemetry}=await invoke(ollama,[...prompt],{...options(),observeStart:true});
+  assert.equal(reads,1);assert.equal(posts,1);
+  assert.equal(telemetry.start_evidence,"inventory-loaded");assert.equal(telemetry.load_ns,7_000_000);
+});
+
 test("compatible completion consumes usage before DONE and releases an open stream",async t=>{
   const held=heldResponse(['data: {"choices":[{"delta":{"con','tent":"ready"}}]}\n',
     'data: {"choices":[{"finish_reason":"stop"}]}\ndata: {"usage":{"prompt_tokens":6}}\ndata: {"usage":{"completion_tokens":1}}\n',

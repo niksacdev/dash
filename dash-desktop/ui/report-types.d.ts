@@ -118,6 +118,7 @@ interface UiPerformance {
   }[];
 }
 
+type UiStartGroup = "warm"|"cold"|"unloaded"|"unknown";
 interface UiCandidateMetrics {
   id: string;
   model: string;
@@ -127,6 +128,7 @@ interface UiCandidateMetrics {
   scored: number;
   passed: number;
   review: number;
+  starts?:{state:UiStartGroup; count:number; median:number; p95:number}[];
   timed: number;
   p50: number | null;
   p95: number | null;
