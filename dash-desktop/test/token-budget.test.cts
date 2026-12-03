@@ -91,6 +91,8 @@ test("dispatches the original messages once through the checked model with the e
   assert.equal(result.telemetry.input_tokens, inputBudget.tokens);
   assert.equal(result.telemetry.cached_input_tokens, null);
   assert.equal(result.telemetry.output_tokens, 4);
+  assert.equal(result.telemetry.start_evidence,"loaded-instance");
+  assert.ok((result.telemetry.template_check_ms ?? -1)>=0);
   assert.equal(result.output, "WO-402");
   assert.equal(result.finishReason, "length");
 });

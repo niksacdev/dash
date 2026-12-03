@@ -9,7 +9,7 @@ async function runPerformance(id: string, loadedRun?: UiRunDetail): Promise<UiPe
   } else readError="Reopen DASH to load performance history for this session.";
   const run = loadedRun || await api.detail(id), m = run.manifest;
   const records = run.results.map(r => ({candidate:r.candidateId, error:r.dispatchState ? null : r.error, pass:r.score?.pass,
-    review:r.score?.review, latency:r.telemetry?.latency_ms, input:r.telemetry?.input_tokens,
+    review:r.score?.review, latency:r.telemetry?.latency_ms, startEvidence:r.telemetry?.start_evidence, input:r.telemetry?.input_tokens,
     output:r.telemetry?.output_tokens, watts:r.telemetry?.device_power?.average_w, energy:r.telemetry?.device_power}));
   return {id,readError,packKind:m.pack?.kind, title:m.title,created:m.created,status:run.status,fixture:m.fixture,mode:m.mode,
     datasetId:m.datasetId,version:m.datasetVersion,split:m.split,perCandidate:m.caseIds.length,
@@ -18,6 +18,7 @@ async function runPerformance(id: string, loadedRun?: UiRunDetail): Promise<UiPe
 const runKind = (r: { fixture: boolean | number; mode: string }) => r.fixture ? "Grader test" : r.mode === "quick" ? "Quick compare" : "Live evaluation";
 const metricNumber = (n: number) => n.toLocaleString(undefined, {maximumFractionDigits: 1});
 interface HistoryChartRow {
+  lane?: number;
   label: string;
   value: number | null;
   note: string;
@@ -31,7 +32,7 @@ function chartPanel(title: string, notes: string, rows: HistoryChartRow[], unit:
   const scaleLabel = values.length ? '<small class="chart-scale">Scale · 0–'+esc(measuredNumber(scale))+(unit==="%"?"":" ")+esc(unit)+'</small>' : "";
   return '<section class="panel metric-chart"><h3>'+esc(title)+'</h3><p>'+esc(notes)+'</p>'+
     rows.map((r,lane) => '<div class="chart-line"><div class="chart-heading"><span>'+esc(r.label)+'</span><strong>'+esc(r.display)+'</strong></div>'+
-      comparisonTrack(r.label+' · '+title,r.value,scale,r.display,lane)+
+      comparisonTrack(r.label+' · '+title,r.value,scale,r.display,r.lane ?? lane)+
       '<small>'+esc(r.note)+'</small></div>').join("")+scaleLabel+'</section>';
 }
 function performanceCharts(s: UiPerformance & {readError?:string}) {
@@ -51,7 +52,13 @@ function performanceCharts(s: UiPerformance & {readError?:string}) {
     }
   }
   if (!s.fixture) {
-    cards.push(chartPanel("Response latency","Time per recorded response. A shorter time is faster.",s.candidates.map(c=>({
+    const grouped=s.candidates.flatMap<HistoryChartRow>((c,lane)=>!c.starts?.length ?
+      [{lane,label:candidateLabel(c),value:null,display:"Unmeasured",note:"No recorded timings"}] : c.starts.map(group=>({
+      lane,label:candidateLabel(c)+" · "+startGroupLabels[group.state], value:group.median/1000,
+      display:timingDuration(group.median)+" median", note:group.count+" measured "+(group.count===1?"request":"requests")+" · 95th percentile "+timingDuration(group.p95),
+    })));
+    if (s.candidates.some(c=>c.starts!==undefined)) cards.push(chartPanel("Response latency by start","Request to completion, grouped by the runtime evidence for each case.",grouped,"s"));
+    else cards.push(chartPanel("Response latency","Request to completion. Start state is unavailable.",s.candidates.map(c=>({
       label:candidateLabel(c),value:c.p50===null?null:c.p50/1000,display:c.p50===null?"Unmeasured":measuredNumber(c.p50/1000)+" s median",
       note:c.timed && c.p95 !== null ? "95th percentile "+measuredNumber(c.p95/1000)+" s · "+c.timed+" measured" : "No recorded timings"
     })),"s"));

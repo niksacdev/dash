@@ -2,7 +2,7 @@ import {loadSdkModel,type LoadedHandle} from "./lmstudio-load.cjs";
 import { checkInputBudget, invokeBudgeted, invokeJudge, invokePlanner } from "./token-budget.cjs";
 import { readProviderJson, parseProviderObject, providerChunks } from "./provider-response.cjs";
 import {httpGuidance, reportsTemplateFailure, templateAdvice} from "./provider-errors.cjs";
-import { ProviderFailure, ProviderPreflightError, ProviderRejectedError, isRecord, finite, errorText, isPositiveInteger, cachedInputTokenCount, reportedTokenCount, supportsScenarioCache, type LocalProvider, type LocalCandidate, type RuntimeInstance,
+import { ProviderFailure, ProviderPreflightError, ProviderRejectedError, isRecord, finite, errorText, isPositiveInteger, cachedInputTokenCount, reportedTokenCount, supportsScenarioCache, type StartEvidence, type LocalProvider, type LocalCandidate, type RuntimeInstance,
   type RuntimeInventory, type ModelLoadReceipt, type ModelCandidate, type InvokeOptions, type ChatTurn, type InferenceResult, type InferenceTelemetry } from "./runtime-types.cjs";
 export { checkInputBudget };
 
@@ -76,9 +76,9 @@ function nativeModel(raw: Record<string,unknown>): NativeModel {
       context:isRecord(i.config) ? tokens(i.config.context_length) : null })),
   };
 }
-async function nativeInventory():Promise<NativeModel[]> {
-  const response=await request("lmstudio","/api/v1/models",{signal:AbortSignal.timeout(3000)});
-  const rows=entries((await readProviderJson(response,4_000_000)).models);
+async function nativeInventory(signal = AbortSignal.timeout(3000)):Promise<NativeModel[]> {
+  const response=await request("lmstudio","/api/v1/models",{signal});
+  const rows=entries((await readProviderJson(response,4_000_000,signal)).models);
   return rows.map(nativeModel);
 }
 
@@ -245,7 +245,40 @@ async function nativeDataset(candidate: ModelCandidate, messages: ChatTurn[], si
     },
   };
 }
-export async function invoke(candidate: ModelCandidate, messages: ChatTurn[], { signal, structured, strictSchema, onText, onCandidateUsage, apiKey, sharedScenarioSystem, inputBudget, planning, onPlanningProgress, judging, maxTokens = settings.maxTokens }: InvokeOptions): Promise<InferenceResult> {
+async function residencyAtDispatch(candidate:LocalCandidate, signal:AbortSignal):Promise<StartEvidence|undefined> {
+  if (candidate.provider === "lmstudio") {
+    const rows = (await nativeInventory(signal)).filter(row =>
+      row.key === candidate.model || row.instances.some(instance => instance.id === candidate.model));
+    if (rows.length !== 1 || rows[0].remote || rows[0].type !== "llm") return;
+    if (candidate.nativeKey && rows[0].key !== candidate.nativeKey) return;
+    return rows[0].instances.length ? "inventory-loaded" : "inventory-unloaded";
+  }
+  const response = await request("ollama", "/api/ps", {signal});
+  const rows = entries((await readProviderJson(response, 4_000_000, signal)).models);
+  const names = rows.map(row => modelId(row.name ?? row.model));
+  return names.includes(candidate.model) ? "inventory-loaded" : "inventory-unloaded";
+}
+
+export async function invoke(candidate:ModelCandidate, messages:ChatTurn[], options:InvokeOptions):Promise<InferenceResult> {
+  if (!options.observeStart || candidate.provider === "compatible" || options.inputBudget || options.planning || options.judging)
+    return invokeRequest(candidate, messages, options);
+  const started = performance.now();
+  const deadline = AbortSignal.any([options.signal, AbortSignal.timeout(500)]);
+  let evidence:StartEvidence|undefined;
+  try { evidence = await residencyAtDispatch(candidate, deadline); }
+  catch { /* Older or busy runtimes can still accept the prediction. */ }
+  if (options.signal.aborted) throw new ProviderPreflightError("Prediction canceled before dispatch during the runtime check.");
+  const lookup = Math.round(performance.now() - started);
+  const result = await invokeRequest(candidate, messages, options);
+  result.telemetry.residency_check_ms = lookup;
+  // LM Studio's native chat receipt reports model_load_time_seconds for a load during this request.
+  if (candidate.provider === "lmstudio" && typeof result.telemetry.load_ms === "number" &&
+      Number.isFinite(result.telemetry.load_ms) && result.telemetry.load_ms >= 0) evidence = "runtime-load";
+  if (evidence) result.telemetry.start_evidence = evidence;
+  return result;
+}
+
+async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { signal, structured, strictSchema, onText, onCandidateUsage, apiKey, sharedScenarioSystem, inputBudget, planning, onPlanningProgress, judging, maxTokens = settings.maxTokens }: InvokeOptions): Promise<InferenceResult> {
   const explicitCache = candidate.provider === "compatible" && candidate.cacheScenarioInstructions === true;
   if (explicitCache && !supportsScenarioCache(candidate.endpoint, candidate.model))
     throw new ProviderPreflightError("Shared-instruction caching requires a supported Anthropic Claude model on the OpenRouter API.");

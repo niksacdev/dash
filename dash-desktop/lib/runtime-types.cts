@@ -80,6 +80,7 @@ export type PlanningProgress =
   | {phase:"processing-prompt";percent:number;inputTokens?:number;cachedInputTokens?:number|null}
   | {phase:"generating";approximateOutputTokens:number|null};
 export interface InvokeOptions {
+  observeStart?: boolean;
   onPlanningProgress?: (progress:PlanningProgress) => void;
   onCandidateUsage?: (usage:CandidateUsage) => void;
   strictSchema?:boolean;
@@ -94,7 +95,13 @@ export interface InvokeOptions {
   judging?: boolean;
   maxTokens?: number;
 }
+export const startEvidenceValues = ["inventory-loaded", "inventory-unloaded", "loaded-instance", "runtime-load"] as const satisfies readonly UiStartEvidence[];
+export type StartEvidence = typeof startEvidenceValues[number];
 export interface InferenceTelemetry {
+  start_evidence?: StartEvidence;
+  residency_check_ms?: number;
+  guardrail_ms?: number;
+  template_check_ms?: number;
   latency_ms: number;
   first_token_ms: number | null;
   input_tokens: number | null;
