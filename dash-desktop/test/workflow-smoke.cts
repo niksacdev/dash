@@ -705,7 +705,21 @@ async function smoke() {
         await route("compare");await fill("#wf-objective","Review the receiving decision for lot R.");await click("#wf-design");
         await fill("#wf-prompt",reviewed);await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
         await wait(()=>exists("[data-open-run-draft]"),"Prepared Quick prompt saved");
-        await route("new");await fill('#dataset-run-form [name=outputCap]',"345");
+        const previous=Bench.prototype.datasetGraderOptions;
+        let release=()=>{};
+        const gate=new Promise<void>(resolve=>{release=resolve;});
+        const held=mock.method(Bench.prototype,"datasetGraderOptions",function(this:Bench,id:string){
+          const options=previous.call(this,id);
+          return gate.then(()=>options);
+        });
+        try{
+          await route("new");
+          await wait(()=>exists("[data-pending-dataset-graders]"),"First dataset setup explains the pending grader check");
+          assert.equal(await exists("#dataset-run-form"),false,"A new draft cannot accept edits before its baseline exists");
+        }finally{release();held.mock.restore();}
+        const cap='#dataset-run-form [name=outputCap]';
+        await reveal(cap);await js("document.querySelector("+q(cap)+").focus()");await fill(cap,"345");
+        assert.equal(await js("mountedIsDirty('dataset')"),true,"The first token-limit edit is protected on departure");
         await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
         await wait(()=>js("document.querySelectorAll('[data-open-run-draft]').length===2"),"Second run setup saved before process exit");
       }else{
