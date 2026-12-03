@@ -149,6 +149,62 @@ function navigateAfterDecision(hash:string) {
   allowedHash="#"+hash;location.hash=hash;
 }
 let rollingBack=false;
+async function startFreshRun(mode:UiMode) {
+  if(!state){message("The workspace is loading. Choose New run again when it opens.");return;}
+  const origin=currentDraftMode();
+  const resetScopes=new Set([cardScope(mode)]);
+  const nativeSnapshot=mode==="dataset"?dataset():undefined;
+  if(nativeSnapshot)resetScopes.add("dataset:"+nativeSnapshot.id);
+  const pendingScopes=new Set(resetScopes);
+  if(origin)pendingScopes.add(cardScope(origin));
+  const gradingPending=[...pendingScopes].some(scope=>graderDesignDrafts.get("run/"+scope)?.busy);
+  if(gradingPending || workflows[mode].busy || mountedDrafts.get(mode)?.saving ||
+      (origin && (workflows[origin].busy || mountedDrafts.get(origin)?.saving))){
+    message("Wait for the current setup operation to finish, then choose New run.");
+    return;
+  }
+  const stillHere=currentVisit();
+  const active=origin && mountedIsDirty(origin) ? origin : null;
+  const pendingPlan=[...resetScopes].some(scope=>graderDesignDrafts.get("run/"+scope)?.hasPlan);
+  const loss=[navigationLoss(),pendingPlan?"the unconfirmed grader plan":""].filter(Boolean).join(" and ");
+  if(!await confirmNavigationLoss(loss,"Discard and start a new run",active) || !stillHere())return;
+  // The menu can replace the current route, where no hashchange guard would run.
+  if(mode!==origin && mountedIsDirty(mode) &&
+      (!await confirmNavigationLoss("","Start a new run",mode) || !stillHere()))return;
+  for(const scope of resetScopes){
+    graderDesignDrafts.delete("run/"+scope);
+    cardSuggestions.delete(scope);
+  }
+  detachWorkbenchDraft(mode);
+  workflows[mode]=plannerState(mode);
+  resetModelSelection(mode);
+  if(mode==="quick"){
+    leaveQuickSetup();
+  }else{
+    resetDatasetSetupReceipt();
+    readDatasetSetup=true;
+    const snapshot=dataset();
+    if(snapshot){
+      datasetScorerChoices.delete(snapshot.id);
+      const scope=activeDatasetGraderScope();
+      datasetGradeSelections.delete(scope);
+      writeGraderAttachment(scope,[]);
+      installScorecardDraft("dataset",scope,null);
+    }
+  }
+  const target=modeRoute(mode);
+  if(visibleHash==="#"+target){
+    forgetNavigationEdits(document.body);
+    finishWorkspaceNavigation();
+  }else navigateAfterDecision(target);
+}
+document.addEventListener("click",async event=>{
+  const choice=event.target instanceof Element?event.target.closest<HTMLButtonElement>("button[data-new-run]"):null;
+  if(!choice || !isRunMode(choice.dataset.newRun))return;
+  document.getElementById("new-run-choices")?.hidePopover();
+  try{await startFreshRun(choice.dataset.newRun);}
+  catch(error){message(errorText(error));}
+});
 function navDiscardLabel(hash:string) {
   return ((hash==="#compare" && runLibraryRoute()?.mode==="quick") || (hash==="#new" && runLibraryRoute()?.mode==="dataset")) ? "Discard and return to setup" : "Discard and leave";
 }

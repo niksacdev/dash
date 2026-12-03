@@ -41,7 +41,7 @@ interface UiSuggestion extends UiReviewEvidence {id:string;domainSource?:string;
 interface UiWorkflow {
   mode:UiMode; objective:string; metrics:string; domain:string; inputCap:string; outputCap:string;
   datasetId:string; parentId:string|null; sourceRunId:string|null; draft:UiDraft|null; approved:UiApproved|null;
-  structuredOutput?:boolean;reviewInput?:string;reviewSchema?:string;
+  viewedStep?:0|1; structuredOutput?:boolean;reviewInput?:string;reviewSchema?:string;
   reviewPrompt:string; reviewMetrics:string; suggestion:UiSuggestion|null; chosenMetrics:string|null; criteria:string;
   busy:string; error:string; activity?:{requestId:string; startedAt?:number; calls:UiPlanningAttempt[]}; variant?:boolean; caseJudgeId?:string;
 }

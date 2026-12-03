@@ -311,6 +311,13 @@ async function smoke() {
       await click(panel+"[data-gd-action=design]");
       await wait(()=>calls.slice(callsBefore).some(c=>c.stage==="grader-plan"),"Grader design dispatched");
       assert.equal(await js("document.querySelector("+launch+").disabled"),true,"A pending grader plan blocks launch");
+      const mode=scope.startsWith("dataset:")?"dataset":"quick";
+      const originalHash=await text("location.hash");
+      await chooseNewRun(mode);
+      assert.equal(await text("location.hash"),originalHash);
+      assert.ok(await js("document.querySelector('#msg').textContent.includes('Wait for the current setup operation')"));
+      assert.equal(await exists("dialog.navigation-decision"),false);
+      assert.ok(await exists(form+" "+panel.trim()),"The grader request keeps its original setup");
       await js("document.querySelector("+q(form)+").requestSubmit(); window.dash.list().then(()=>true)");
       assert.equal(count(),runsBefore,"Submitting while the design is pending cannot create a run");
     } finally {release();graderDesignGate=undefined;}
@@ -379,6 +386,27 @@ async function smoke() {
     // General workflow tests preserve a setup when deliberately switching tasks. Explicit navigation tests drive each choice below.
     await js("new Promise(resolve=>setTimeout(resolve,0)).then(()=>{document.querySelector('.navigation-decision button[value=save]')?.click()})");
   };
+  async function inspectReachedSteps(mode:"quick"|"dataset",stage:"review"|"setup"){
+    const before=await js("JSON.stringify(captureRunDraft("+q(mode)+"))");
+    const callCount=calls.length;
+    const step=(index:number)=>'.wf-steps [data-wf-step="'+index+'"]';
+    const panel=".wf-past-step";
+    await click(step(0));await wait(()=>exists(panel+" .wf-objective"),"Reopen Business outcome from "+stage);
+    assert.ok(await js("document.querySelector('.wf-objective').textContent.trim().length>0"));
+    if(stage==="review")assert.equal(await exists(step(2)),false,"Approval still gates setup");
+    await click(step(1));
+    if(stage==="setup"){
+      await wait(()=>exists(panel+" pre"),"Inspect the approved prompt");
+      await click(step(2));await wait(()=>exists("#setup"),"Return to the original setup");
+    }else await wait(()=>exists("#wf-approval-form"),"Return to the prepared prompt");
+    assert.equal(await js("JSON.stringify(captureRunDraft("+q(mode)+"))"),before);
+    assert.equal(calls.length,callCount,"Step navigation never calls a model");
+  }
+  async function chooseNewRun(mode:"quick"|"dataset"){
+    await click("#new-run-trigger");
+    assert.ok(await js("document.querySelector('#new-run-choices').matches(':popover-open')"));
+    await click('[data-new-run="'+mode+'"]');
+  }
   async function checkWorkbenchDrafts(){
     await route("compare");await fill("#wf-objective","Grade the receiving inspection handoff.");
     await click('#work a[href="#drafts"]');
@@ -459,6 +487,7 @@ async function smoke() {
     assert.equal(await text("document.querySelector('#wf-objective').value"),"Grade the receiving inspection handoff.");
     await click("#wf-structured");await click("#wf-design");
     await fill("#wf-json-schema",JSON.stringify({type:"object",properties:{disposition:{type:"string"}},required:["disposition"],additionalProperties:false}));
+    await inspectReachedSteps("quick","review");
     await click("#wf-approve");await wait(()=>exists("#quick-models"),"Approved structured inspection fixture");
     await click("[data-run-choose-graders]");await click(catalogVersion(inspectionRuleId)+" [data-quick-attach]");
     await click(catalogVersion(inspectionRuleId)+" [data-quick-confirm]");
@@ -466,6 +495,7 @@ async function smoke() {
     const privateSample="synthetic-private-sample-74";
     await fill("[data-case-key=quick] [data-key-part=disposition]","review");
     await fill("[data-case-key=quick] [data-key-part=sample]",privateSample);
+    await inspectReachedSteps("quick","setup");
     assert.ok((await text("document.querySelector('#qc-inspection-key').value")).includes(privateSample));
     await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
     await wait(()=>exists('[data-open-run-draft="'+key+'"]'),"Saved quick setup with confirmed inspection grader");
@@ -475,6 +505,20 @@ async function smoke() {
     assert.equal(await text("document.querySelector('#qc-inspection-key').value"),"");
     assert.ok(await js("document.querySelector('[data-draft-key]').checkVisibility()"));
     assert.ok(await js("document.querySelector('#setup .go-button').disabled"));
+    await inspectReachedSteps("quick","setup");
+    await chooseNewRun("quick");await wait(()=>exists("#wf-objective"),"Same-mode New run starts a fresh Quick setup");
+    assert.equal(await text("document.querySelector('#wf-objective').value"),"");
+    await fill("#wf-objective","A separate synthetic draft.");
+    await chooseNewRun("dataset");await click('dialog button[value=stay]');
+    assert.equal(await text("document.querySelector('#wf-objective').value"),"A separate synthetic draft.");
+    await chooseNewRun("dataset");await click('dialog button[value=save]');
+    await wait(()=>exists("#dataset-run-form"),"New Dataset run opens the dataset's instructions");
+    await fill("#dataset-run-form [name=outputCap]","72");
+    await chooseNewRun("dataset");await click('dialog button[value=leave]');
+    await wait(()=>js("document.querySelector('#dataset-run-form [name=outputCap]')?.value===''"),"A fresh Dataset run clears the old budget");
+    assert.equal(await text("location.hash"),"#new");
+    await route("drafts");await click('[data-open-run-draft="'+key+'"]');
+    await wait(()=>exists("#qc-inspection-key"),"The original named Quick setup is independently resumable");
   }
   const records = () => db.prepare("SELECT spec FROM outcome_prompts ORDER BY rowid").all().map(row => decodeApprovedPrompt(JSON.parse(z.string().parse(row.spec))));
   async function completedRun(count:number) {
@@ -1348,6 +1392,7 @@ async function smoke() {
   assert.match(await text("document.querySelector('#wf-measure-fields').textContent"), /AI expert.*Review and edit them before drafting/);
   await click("#wf-design");
   await wait(() => exists("#wf-prompt"), "Dataset prompt review");
+  await inspectReachedSteps("dataset","review");
   const proposalCalls = calls.slice(start);
   assert.deepEqual(proposalCalls.map(c => c.stage), ["expert", "audit", "implementer"]);
   for (const call of proposalCalls) {
@@ -1365,6 +1410,7 @@ async function smoke() {
   await click("#wf-approve");
   const selected = '#dataset-models [data-model="ollama/' + models.ollama + '"]';
   await click(selected);
+  await inspectReachedSteps("dataset","setup");
   const variantId=records().at(-1)?.id;
   assert.ok(variantId);
   const variantRoute=await openDatasetGraderCatalogue(scenario);
