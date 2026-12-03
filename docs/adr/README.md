@@ -89,6 +89,7 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-03 | [0049 · Save a local evaluation draft](0049-workbench-drafts.md) | Proposed | Preserve independent setups and generated prompts on explicit Save. Guard departures from the two shared run workflows. | [Scenario and review](../reviews/workbench-drafts.md) |
 | 2026-12-03 | [0049 · Save a local evaluation draft](0049-workbench-drafts.md) | Accepted | Nik’s requested departure choices and Drafts destination shipped on `main` at `52e8a91`. | [Merged PR #54](https://github.com/niksacdev/dash/pull/54) |
 | 2026-12-03 | [0050 · Run step navigation](0050-run-step-navigation.md) | Proposed | Open reached steps and offer both run types in New run. | [Review](../reviews/workbench-drafts.md#revisit-a-step-or-start-another-run) |
+| 2026-12-03 | [0050 · Run step navigation](0050-run-step-navigation.md) | Accepted | Verified both reached-step navigation and the two-choice New run menu on main at `ad5fcd4`. | [Merged PR #56](https://github.com/niksacdev/dash/pull/56) |
 
 ## Maintaining the history
 
