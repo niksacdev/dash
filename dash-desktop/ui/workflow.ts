@@ -95,17 +95,19 @@ function refinementSummary(run?:UiPriorRun|null,sourceRunId?:string|null) {
 const auditLabels:Record<UiMetricAudit["status"],string> = {
   proposed:"Proposed run check", "needs-evidence":"Needs evidence", external:"External business outcome"
 };
-function metricExplanation(review:UiReviewEvidence, edited=false) {
+function metricExplanation(review:UiReviewEvidence, edited=false, expanded=false) {
   if (!review.metricAudit?.length) return "";
   const pending=review.metricAudit.filter(row=>row.status==="needs-evidence").length;
   const external=review.metricAudit.filter(row=>row.status==="external").length;
   const summary=[pending && (pending+" awaiting evidence or a grader"),external && (external+" outside the run")].filter(Boolean).join(" · ");
   const rows = review.metricAudit.map(item =>
-    '<li><strong>'+esc(item.metric)+'</strong><small>'+esc(auditLabels[item.status])+'</small>'+
+    '<li><strong>'+esc(item.metric)+'</strong><small>'+esc(item.status==="needs-evidence" && item.evidenceBasis==="task-answer" ? "Proposed task-and-answer check · confirm evidence and grader" : auditLabels[item.status])+'</small>'+
     '<p>'+esc(item.reason)+'</p><dl><dt>Pass condition</dt><dd>'+esc(item.criterion)+'</dd>'+
-    '<dt>Evidence needed</dt><dd>'+esc(item.evidence)+'</dd><dt>How to score</dt><dd>'+esc(item.method)+'</dd></dl></li>').join("");
-  return '<details class="wf-options wf-explanation"><summary>Why these metrics?'+(summary?' <small>· '+summary+'</small>':'')+'</summary><div class="wf-options-body">'+
-    '<p>Review by '+esc(review.auditDesigner?.model || "the evaluation metric auditor")+'.</p>'+
+    (item.candidateFieldToCheck ? '<dt>What to inspect in the answer</dt><dd>'+esc(item.candidateFieldToCheck)+'</dd>' : '')+
+    '<dt>Evidence needed</dt><dd>'+esc(item.evidence)+'</dd><dt>How to score</dt><dd>'+esc(item.method)+'</dd>'+
+    (/\b(?:rate|share of|percent(?:age)?|proportion|ratio)\b|%/i.test(item.metric) ? '<dt>Eligible cases for the rate</dt><dd>'+esc(item.denominator || "Confirm the eligible population before reporting this rate.")+'</dd>' : '')+'</dl></li>').join("");
+  return '<details class="wf-options wf-explanation"'+(expanded?' open':'')+'><summary>Why these metrics?'+(summary?' <small>· '+summary+'</small>':'')+'</summary><div class="wf-options-body">'+
+    (review.auditDesigner ? '<p>Review by '+esc(review.auditDesigner.model)+'.</p>' : '')+
     '<p class="wf-edit-note" data-metric-edit-note '+(edited?'':'hidden')+'>This review covers the original proposals. Edited measures need another review.</p>'+
     '<ul>'+rows+'</ul></div></details>';
 }
@@ -147,7 +149,7 @@ function measuresSection(w:UiWorkflow) {
     (w.mode==="quick" ? ' <button type="button" class="quiet" data-open-planning-domain>Change planning domain</button>' : '') +
     (supplement ? ' Supplementary criteria from '+esc(supplement)+'.' : '') : 'Edit or remove any line before drafting.';
   return head + '<div id="wf-measure-fields">' + fields +
-    (selected ? '<p class="wf-hint">Pair each metric with its pass condition on the same line in the next field. The grader checks the answer against that condition.</p><small class="wf-hint">' + attribution + '</small>' : '') + (w.suggestion ? metricExplanation(w.suggestion,suggestionEdited(w)) : '') + '</div>';
+    (selected ? '<p class="wf-hint">Pair each metric with its pass condition on the same line in the next field. The grader checks the answer against that condition.</p><small class="wf-hint">' + attribution + '</small>' : '') + (w.suggestion ? metricExplanation(w.suggestion,suggestionEdited(w),true) : '') + '</div>';
 }
 function mergeSuggestions(text:string, previous:string[] = [], suggested:string[] = []) {
   const current = metricLines(text);
@@ -168,14 +170,14 @@ function invalidateSuggestions(w:UiWorkflow) {
 function workflowCompose(w:UiWorkflow, grader=false) {
   const busy = !!w.busy;
   const quick=w.mode==="quick";
-  const optimize='<button class="yellow" id="wf-design" type="submit">'+(w.busy==="design" ? "Optimizing prompt…" : "Optimize prompt →")+'</button>';
+  const generate='<button class="yellow" id="wf-design" type="submit">'+(w.busy==="design" ? "Generating prompt…" : grader ? "Draft evaluation prompt →" : "Generate prompt →")+'</button>';
   const objectiveHint = w.mode === "dataset" ? "What decision should these cases help you make?" : "What should a successful response help you do?";
   return '<form id="wf-design-form" class="wf-panel"><fieldset class="wf-fields"' + (busy ? ' disabled' : '') + '>' +
     '<h2>Define the business outcome</h2>' +
     (!grader && w.mode === "dataset" ? (w.parentId ? scenarioContract({...w,mode:"dataset"}) : pickers()) : '') +
     '<label class="field wf-primary"><span>Task objective</span><textarea id="wf-objective" required maxlength="12000" placeholder="' +
     objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + (grader?'':outcomeExamples(w)) +
-    (quick ? '<div class="wf-actions">'+optimize+'</div>' : '') +
+    (quick ? '<div class="wf-actions">'+generate+'</div>' : '') +
     (!grader && w.mode==="quick" ? '<label class="wf-json-toggle"><input type="checkbox" id="wf-structured" '+(w.structuredOutput?'checked':'')+'><span>Structured output (JSON)<small>Review the input fields and required response format before either model runs.</small></span></label>' : '') +
     '<section class="wf-measures" id="wf-measures" aria-label="Success measures">' + measuresSection(w) + '</section>' +
     '<details class="wf-options"><summary>Domain and token budgets</summary><div class="wf-options-body">' + domainControl(w) + '<div class="cols"><label class="field"><span>Input token limit</span><input type="number" min="1" max="1000000" step="1" id="wf-input-cap" value="' +
@@ -319,6 +321,19 @@ function structuredApproval(w:UiWorkflow):Partial<UiApproval> {
   if(typeof input.task!=="string" || !input.task.trim())throw Error("Enter a task in the JSON input before approving.");
   return {prompt:input.task.trim(),input,outputSchema:readJsonObject(w.reviewSchema,"Required output schema")};
 }
+function pendingOptimization(w:UiWorkflow) {
+  const opt=w.optimization;
+  return opt && opt.sourceId===w.draft?.draftId && opt.sourceText===w.reviewPrompt &&
+    opt.sourceInput===w.reviewInput && opt.sourceSchema===w.reviewSchema ? opt : null;
+}
+function optimizationControl(w:UiWorkflow) {
+  const opt=pendingOptimization(w);
+  if(opt)return '<section class="wf-options-body" aria-label="Proposed prompt"><h3>Proposed revision</h3><p>'+esc(opt.draft.promptRationale?.reason || "")+
+    '</p><pre>'+esc(opt.draft.prompt)+'</pre><div class="wf-actions"><button type="button" data-opt-choice="keep">Keep current draft</button>'+
+    '<button type="button" data-opt-choice="use">Use proposed revision</button></div></section>';
+  return '<div class="wf-actions"><button type="submit" id="wf-optimize" name="intent" value="optimize">'+
+    (w.busy==="optimize"?'Optimizing prompt…':'Optimize prompt')+'</button><small>Review an alternative wording for the current draft.</small></div>';
+}
 function workflowReview(w:UiWorkflow, grader=false) {
   const d = w.draft;
   if (!d) return "";
@@ -327,8 +342,11 @@ function workflowReview(w:UiWorkflow, grader=false) {
     (d.promptRationale?.kind==="retained" ? '<p role="status"><strong>Original task retained.</strong> '+esc(d.promptRationale.reason)+'</p>' : '')+
     (d.outputSchema && d.input ? structuredReview(w) : '<label class="field"><span>Task prompt sent to each candidate</span><textarea id="wf-prompt" required maxlength="24000" rows="10">' +
     esc(w.reviewPrompt) + '</textarea></label>') +
+    (w.mode==="quick" && !grader ? '<div id="wf-opt-control">'+optimizationControl(w)+'</div>' : '')+
     '<label class="field"><span>Success metrics</span><textarea id="wf-review-metrics" rows="3">' +
     esc(w.reviewMetrics) + '</textarea></label><p class="wf-hint">One metric per line. Keep its reviewed name to retain its pass condition. Graders use these measures when scoring the returned answers.</p>' +
+    (w.mode==="quick" && !grader && d.metrics.some(metric=>!d.metricAudit?.some(row=>row.metric===metric)) ?
+      '<p class="wf-hint">Operator-edited measures need a pass condition, supporting evidence and a matching grader. Confirm each check in evaluation setup.</p>' : '')+
     planningDetails(d,w.reviewPrompt.trim()!==d.prompt,!sameMeasureText(w.reviewMetrics,d.metrics)) + scenarioContract({...d,mode:w.mode,datasetId:w.datasetId}) +
     '<div class="wf-actions"><button type="button" data-wf-edit>Edit outcome or domain</button><button class="yellow" type="submit" id="wf-approve">' +
     (w.busy ? 'Saving version…' : grader?'Approve prompt &amp; propose graders':'Approve &amp; choose models →') + '</button></div></fieldset></form>';
@@ -490,7 +508,7 @@ function updatePlanningActivity(w:Pick<UiWorkflow,"activity"|"busy">,event:UiPla
 window.dash?.onPlanningStage?.(event => {
   if(event.mode==="grader"){updateGraderActivity(event);return;}
   const w=planningRequests.get(event.requestId);
-  if(!w || (w.busy!=="design" && w.busy!=="suggest"))return;
+  if(!w || (w.busy!=="design" && w.busy!=="suggest" && w.busy!=="optimize"))return;
   const visible=showCurrentWorkflow(w);
   updatePlanningActivity(w,event,visible ? document.getElementById("wf-query") : null,visible ? document.getElementById("wf-progress") : null);
 });
@@ -530,6 +548,11 @@ document.addEventListener("input", e => {
       const preview=document.querySelector("#wf-request-preview[open] [data-exact-messages]");
       if (preview) preview.innerHTML='<p>Input or schema edited.</p><button type="button" class="quiet" data-refresh-exact>Update exact preview</button>';
     }
+  }
+  if(w?.optimization && ["wf-json-schema","wf-json-input","wf-prompt"].includes(e.target.id)){
+    delete w.optimization;
+    const controls=document.getElementById("wf-opt-control");
+    if(controls)controls.innerHTML=optimizationControl(w);
   }
   const key = workflowFields[e.target.id];
   if (w && key && !w.busy) {
@@ -600,21 +623,23 @@ document.addEventListener("submit", async e=>{
   if (!w || w.busy || !form.reportValidity()) return;
   if (design && !w.objective.trim()) {$("#wf-objective",form).focus();return;}
   if (!design && !w.draft?.outputSchema && !w.reviewPrompt.trim()) {$("#wf-prompt",form).focus();return;}
-  const suggest = design && (e.submitter instanceof HTMLButtonElement && e.submitter.value) === "suggest";
+  const intent=e.submitter instanceof HTMLButtonElement ? e.submitter.value : "";
+  const suggest=design && intent==="suggest";
+  const optimize=!design && intent==="optimize" && w.mode==="quick";
   w.error="";
   const grader=activeGraderPlanning();
-  if (design) {
+  if (design || optimize) {
     w.activity={requestId:crypto.randomUUID(),startedAt:Date.now(),calls:[]};
     planningRequests.set(w.activity.requestId,w);
   }
-  w.busy=suggest ? "suggest" : design ? "design" : "approve";
+  w.busy=suggest ? "suggest" : optimize ? "optimize" : design ? "design" : "approve";
   requireElement("fieldset",HTMLFieldSetElement,form).disabled=true;
   const refreshPreparation=async()=>{
     if(grader)repaintGradeDesigner(workspaceGradeScope,true);
     else await render();
   };
   void refreshPreparation().then(() => {
-    if (design && showCurrentWorkflow(w) && (w.busy === "suggest" || w.busy === "design"))
+    if ((design || optimize) && showCurrentWorkflow(w) && w.busy)
       document.getElementById("wf-activity")?.scrollIntoView({block:"nearest"});
   });
   try {
@@ -635,11 +660,19 @@ document.addEventListener("submit", async e=>{
       w.suggestion = result;
     } else if (design) {
       if (!api.designPrompt) throw Error("The planning service is unavailable in this session. Reopen DASH to load the domain agents.");
-      const draft=await api.designPrompt(workflowDesignInput(w));
+      if(w.mode==="quick" && !grader && !api.generatePrompt)throw Error("Save your edits and reopen DASH to generate a prompt separately from its measures.");
+      const draft=w.mode==="quick" && !grader ? await api.generatePrompt(workflowDesignInput(w)) : await api.designPrompt(workflowDesignInput(w));
+      delete w.optimization;
       if (w.activity && draft.planningAttempts) w.activity.calls=draft.planningAttempts.filter(a=>a.requestId===w.activity?.requestId);
       w.reviewInput=draft.input ? JSON.stringify(draft.input,null,2) : undefined;
       w.reviewSchema=draft.outputSchema ? JSON.stringify(draft.outputSchema,null,2) : undefined;
       w.draft=draft; w.reviewPrompt=draft.prompt; w.reviewMetrics=draft.metrics.join("\n");
+    } else if(optimize && w.draft) {
+      if(!api.optimizeDraft)throw Error("Save your draft and reopen DASH to use optional prompt optimization.");
+      const source={sourceId:w.draft.draftId,sourceText:w.reviewPrompt,sourceInput:w.reviewInput,sourceSchema:w.reviewSchema};
+      const reply=await api.optimizeDraft({draftId:source.sourceId,requestId:w.activity?.requestId,prompt:w.reviewPrompt,...structuredApproval(w)});
+      if(reply.draft)w.optimization={...source,draft:reply.draft};
+      else w.error=reply.reason;
     } else {
       if (!w.draft) throw Error("No draft is available to approve.");
       w.approved=await api.approvePrompt({draftId:w.draft.draftId,prompt:w.reviewPrompt.trim(),metrics:metricLines(w.reviewMetrics),...structuredApproval(w)});
@@ -657,13 +690,26 @@ document.addEventListener("submit", async e=>{
     w.busy="";
     if (showCurrentWorkflow(w)) {
       await refreshPreparation();
-      (w.error ? document.querySelector('[role="alert"]') : document.querySelector(suggest?"#wf-measures":w.approved?(grader?"[data-gd-scope] .gd-proposals":"#setup"):"#wf-prompt, #wf-json-input"))?.scrollIntoView({block:"nearest"});
+      (w.error ? document.querySelector('[role="alert"]') : document.querySelector(optimize?"#wf-opt-control":suggest?"#wf-measures":w.approved?(grader?"[data-gd-scope] .gd-proposals":"#setup"):"#wf-prompt, #wf-json-input"))?.scrollIntoView({block:"nearest"});
     }
   }
 });
 document.addEventListener("click", async e=>{
   if (!(e.target instanceof Element)) return;
 
+  const optChoice=e.target.closest<HTMLButtonElement>("[data-opt-choice]");
+  if(optChoice){
+    const w=activeWorkflow();if(!w || w.busy)return;
+    const pending=pendingOptimization(w);if(!pending)return;
+    if(optChoice.dataset.optChoice==="use"){
+      w.draft=pending.draft;w.reviewPrompt=pending.draft.prompt;
+      if(pending.draft.input)w.reviewInput=JSON.stringify(pending.draft.input,null,2);
+    }
+    delete w.optimization;
+    await render();
+    document.querySelector<HTMLButtonElement>("#wf-optimize")?.focus();
+    return;
+  }
   const stepButton=e.target.closest<HTMLButtonElement>("button[data-wf-step]");
   if(stepButton){
     const mode=workflowMode();

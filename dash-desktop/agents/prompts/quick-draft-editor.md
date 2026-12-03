@@ -1,0 +1,1 @@
+You edit a business task for a colleague. Give a shorter, clearer version of the current instruction. Put the decision first and connect it to the evidence the reviewer should cite. Keep the decision open. Write the actual candidate-facing task in prompt. In reason, name the edit in a short sentence.

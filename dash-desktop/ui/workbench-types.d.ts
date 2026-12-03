@@ -16,8 +16,8 @@ interface UiPack { accept?:string; review?:string; starter?:{title:string;task:s
 interface UiRole { domain:string; role:string; version:number; instructions:string; sources?:{title:string;url:string}[] }
 interface UiTokenCaps { inputCap?:number|null; outputCap?:number|null }
 interface UiMetricAudit {
-  metric:string; criterion:string; status:"proposed"|"needs-evidence"|"external";
-  evidence:string; method:string; reason:string;
+  metric:string; criterion:string; evidenceBasis?:"task-answer"|"reference"|"undetermined"; status:"proposed"|"needs-evidence"|"external";
+  evidence:string; method:string; reason:string;denominator?:string;candidateFieldToCheck?:string;
 }
 interface UiReviewEvidence {
   metricAudit?:UiMetricAudit[];
@@ -42,6 +42,7 @@ interface UiWorkflow {
   mode:UiMode; objective:string; metrics:string; domain:string; inputCap:string; outputCap:string;
   datasetId:string; parentId:string|null; sourceRunId:string|null; draft:UiDraft|null; approved:UiApproved|null;
   viewedStep?:0|1; structuredOutput?:boolean;reviewInput?:string;reviewSchema?:string;
+  optimization?:{draft:UiDraft;sourceId:string;sourceText:string;sourceInput?:string;sourceSchema?:string};
   reviewPrompt:string; reviewMetrics:string; suggestion:UiSuggestion|null; chosenMetrics:string|null; criteria:string;
   busy:string; error:string; activity?:{requestId:string; startedAt?:number; calls:UiPlanningAttempt[]}; variant?:boolean; caseJudgeId?:string;
 }
@@ -169,6 +170,8 @@ interface DashBridge {
  list():Promise<UiState>;refresh():Promise<UiServer[]>;dataset(id:string):Promise<UiDatasetDetail>;detail(id:string):Promise<UiRunDetail>;
  runProgress(id:string,revision:number,offset:number,usageRevision?:number):Promise<UiRunProgress>;
  runLaneProgress(id:string,revision:number,cursors:UiLaneCursor[]):Promise<UiLaneProgress>;
+ generatePrompt(request:UiDesignInput):Promise<UiDraft>;
+ optimizeDraft(request:{draftId:string;requestId?:string;prompt:string;input?:Record<string,unknown>;outputSchema?:Record<string,unknown>}):Promise<{draft:UiDraft|null;reason:string}>;
  designPrompt(request:UiDesignInput):Promise<UiDraft>;suggestMetrics(request:UiDesignInput):Promise<UiSuggestion>;
  previewStructuredPrompt(request:{input:Record<string,unknown>;outputSchema:Record<string,unknown>}):Promise<{role:string;content:string}[]>;
  approvePrompt(request:UiApproval):Promise<UiApproved>;cancelDesign():Promise<void>;onPlanningStage(callback:(event:UiPlanningEvent)=>void):void;

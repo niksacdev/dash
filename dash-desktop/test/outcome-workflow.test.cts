@@ -766,3 +766,83 @@ test("structured approval drops bindings whose literal value was only in a repla
   assert.deepEqual(draft.input?.inputs,{lot:"K7"});
   assert.equal(work.approve({draftId:draft.draftId,prompt:draft.prompt,input:draft.input,outputSchema:draft.outputSchema}).prompt,draft.prompt);
 });
+
+
+test("Quick Generate leaves metrics optional; Optimize uses the edited task, preserves the selected measure and keeps drafts independently approvable",async t=>{
+  const objective="Help a buyer review a supplier invoice. Source: Delivered quantity is twelve crates.";
+  const initial="Prepare an invoice review for the buyer using the supplied delivery evidence.";
+  const alternative="Advise the buyer on the invoice discrepancy and cite the delivery record.";
+  let editing=false;
+  const {work,calls}=fixture(t,{reply:r=>r.prompt ? JSON.stringify({prompt:editing ? alternative : initial,reason:"The buyer needs a decision and a delivery citation."}) : null});
+  const req={mode:"quick",domain:"General",objective};
+  const first=await work.design(req,{},"generate");
+  assert.deepEqual(first.metrics,[]);
+  assert.equal(calls.length,1);
+  assert.ok(calls[0].structured.properties.prompt);
+  assert.equal(work.approve({draftId:first.draftId,prompt:first.prompt}).prompt,first.prompt);
+  const metric="Invoice quantity agreement",criterion="Verify against our independent PRIVATE_REFERENCE.";
+  const d=await work.design({...req,measures:{metrics:[metric],criteria:[criterion]}},{},"generate");
+  assert.deepEqual(d.metrics,[metric]);assert.deepEqual(d.requirements,[criterion]);assert.deepEqual(d.metricAudit,[]);
+  editing=true;
+  const current=d.prompt.replace(initial,"Report the invoice discrepancy for the buyer using the delivery record.");
+  assert.notEqual(current,d.prompt);
+  const result=await work.optimizeDraft({draftId:d.draftId,prompt:current});
+  assert.ok(result.draft);
+  assert.equal(calls.length,3);
+  const last=calls.at(-1);assert.ok(last);
+  assert.match(last.messages[1].content,/Report the invoice discrepancy/);
+  assert.doesNotMatch(last.messages[1].content,/PRIVATE_REFERENCE|Invoice quantity agreement/);
+  assert.ok(result.draft.prompt.startsWith(alternative));
+  assert.ok(result.draft.prompt.includes("Report the invoice discrepancy for the buyer using the delivery record."));
+  assert.equal(result.draft.prompt.split("Operator brief:").length,2);
+  assert.equal(result.draft.prompt.split("Delivered quantity").length,2);
+  assert.deepEqual(result.draft.metrics,[metric]);assert.deepEqual(result.draft.requirements,[criterion]);
+  assert.equal(work.preparedForSave(d.draftId).prompt,d.prompt);
+  const saved=work.approve({draftId:result.draft.draftId,prompt:result.draft.prompt});
+  assert.deepEqual(work.get(saved.id).metricCriteria,[{metric,criterion}]);
+  assert.equal(work.approve({draftId:d.draftId,prompt:current}).prompt,current);
+});
+
+test("Quick Generate keeps an external KPI visible and outside the run score",async t=>{
+  const {work,calls}=fixture(t);
+  const draft=await work.design({mode:"quick",domain:"General",objective:"Review the invoice for payment.",metrics:"Analyst time saved"},{},"generate");
+  assert.deepEqual(draft.metrics,[]);
+  assert.equal(draft.metricAudit?.[0]?.status,"external");
+  const criterion="Reduce analyst time by one hour.";
+  const edited=await work.design({mode:"quick",domain:"General",objective:"Review the invoice for payment.",measures:{metrics:["Reviewer efficiency"],criteria:[criterion]}},{},"generate");
+  assert.deepEqual(edited.metrics,[]);
+  assert.equal(edited.metricAudit?.[0]?.status,"external");
+  assert.equal(edited.metricAudit?.[0]?.criterion,criterion);
+  assert.equal(calls.length,2);
+});
+
+
+test("Quick metric design receives record labels and carries the audited answer observation and denominator",async t=>{
+  const metric="Disposition agreement rate",criterion="The candidate disposition matches the independently derived inspection decision.";
+  const row={metric,criterion,status:"needs-evidence",evidenceBasis:"reference",candidateFieldToCheck:"The disposition returned by the candidate.",
+    evidence:"The signed inspection record and its receiving rule.",method:"Compare the stated disposition against the verified rule result.",
+    reason:"The returned decision must agree with the inspection evidence.",denominator:"Eligible inspections with a verified disposition and a scored response."};
+  let audits=0;
+  const {work,calls}=fixture(t,{audit:()=>({audit:[++audits===1 ? {...row,candidateFieldToCheck:"Not provided in candidate response"} : row]})});
+  const request={mode:"quick",objective:"Assess the inspection disposition under the receiving rule.\n\nSynthetic inspection record: HELD_OUT_RECORD_VALUE"};
+  const suggestion=await work.design(request,{},"suggest");
+  assert.equal(calls.length,4,"Auto-routing and the expert precede two audit attempts");
+  for(const call of calls){assert.doesNotMatch(call.messages[1].content,/HELD_OUT_RECORD_VALUE/);assert.match(call.messages[1].content,/Synthetic inspection record/);}
+  const draft=await work.design({...request,suggestionId:suggestion.id},{},"generate");
+  const approved=work.approve({draftId:draft.draftId,prompt:draft.prompt});
+  assert.deepEqual(approved.metricAudit,[row]);
+  const before=calls.length;
+  await work.design({mode:"quick",parentId:approved.id,objective:"Revisit the inspection decision."},{},"suggest");
+  for(const call of calls.slice(before))assert.doesNotMatch(call.messages[1].content,/HELD_OUT_RECORD_VALUE/);
+});
+
+
+test("an EPS extraction audit rejects the substitution of net income for a per-share value",async t=>{
+  const metric="GAAP diluted EPS agreement",criterion="The answer reports the release’s GAAP diluted EPS for the same period.";
+  const row={metric,criterion,status:"needs-evidence",candidateFieldToCheck:"GAAP diluted EPS returned for the period",evidence:"The same-basis per-share field in the release.",method:"Compare the answer value with the reported GAAP diluted EPS.",reason:"This verifies the reported per-share figure."};
+  let audits=0;
+  const {work}=fixture(t,{audit:()=>({audit:[++audits===1 ? {...row,method:"Compare reported net income to adjusted EPS."} : row]})});
+  const suggested=await work.design({mode:"quick",domain:"Financial Services",objective:"Extract GAAP diluted EPS from the release."},{},"suggest");
+  assert.equal(audits,2);
+  assert.deepEqual(suggested.metricAudit,[row]);
+});

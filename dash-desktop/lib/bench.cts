@@ -188,15 +188,12 @@ export class Bench {
     if(!Array.isArray(rows)||!rows.length||!rows.every(isCaseRow)||!meta)throw Error("Invalid saved dataset snapshot.");
     return {id:stringValue(d.id),pack:stringValue(d.pack),name:stringValue(d.name),metadata:meta,rows};
   }
-  designPrompt(raw:unknown,onStage?:DesignContext["onStage"],purpose?:"draft"):Promise<PromptDraft>;
+  designPrompt(raw:unknown,onStage?:DesignContext["onStage"],purpose?:"draft"|"generate"):Promise<PromptDraft>;
   designPrompt(raw:unknown,onStage:DesignContext["onStage"],purpose:"suggest"):Promise<MetricSuggestion>;
   designPrompt(raw:unknown,onStage:DesignContext["onStage"],purpose:PlanningPurpose):Promise<PromptDraft|MetricSuggestion>;
   async designPrompt(raw:unknown, onStage?:DesignContext["onStage"], purpose:PlanningPurpose = "draft") {
-    if (this.modelLoading) throw Error("Wait for the LM Studio model load to finish before preparing a prompt.");
     const request=decodeRequest(raw);
-    if (this.active || this.designing) throw Error("Wait for the current run or prompt preparation to finish.");
-    this.designing = true;
-    try {
+    return this.withPromptPlanning(async()=>{
       let context:DesignContext = {};
       if (request?.mode === "dataset") {
         const snapshot = this.dataset(stringValue(request.datasetId,"dataset ID"));
@@ -214,10 +211,17 @@ export class Bench {
       }
       if (request?.sourceRunId)
         context.priorRun = this.refinementEvidence(request.sourceRunId, request.parentId);
-      return await this.workflow.design(request, { ...context, onStage }, purpose);
-    } finally {
-      this.designing = false;
-    }
+      return this.workflow.design(request, { ...context, onStage }, purpose);
+    });
+  }
+  optimizeDraft(raw:unknown,onStage?:DesignContext["onStage"]) {
+    return this.withPromptPlanning(()=>this.workflow.optimizeDraft(raw,onStage));
+  }
+  private async withPromptPlanning<T>(operation:()=>Promise<T>):Promise<T> {
+    if(this.modelLoading)throw Error("Wait for the LM Studio model load to finish before preparing a prompt.");
+    if(this.active || this.designing)throw Error("Wait for the current run or prompt preparation to finish.");
+    this.designing=true;
+    try {return await operation();} finally {this.designing=false;}
   }
   refinementEvidence(id:string, approvedPromptId:string|null|undefined) {
     const saved = this.db.prepare("SELECT status,manifest FROM runs WHERE id=?").get(id);

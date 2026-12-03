@@ -7,7 +7,7 @@ import type {PlanningAttempt,PlannerIdentity} from "./planner-routing.cjs";
 import {persistedAudit,rationaleSchema,type MetricAudit,type PromptRationale} from "./metric-audit.cjs";
 const planningDomainSource=z.enum(["dataset","user","starter","inferred"]);
 export type PlanningDomainSource = z.infer<typeof planningDomainSource>;
-export type PlanningPurpose = "draft" | "suggest";
+export type PlanningPurpose = "draft" | "generate" | "suggest";
 export type RunMode = "quick"|"dataset";
 export interface DesignRequest {
   mode:RunMode; structuredOutput?:boolean; requestId?:string; objective:string; metrics?:string; domain?:string; inputCap?:number|null; outputCap?:number|null;
