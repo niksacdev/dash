@@ -1,3 +1,8 @@
+type UiWeights={key:string;weight:number;mandatory:boolean}[];
+interface UiScorecard {
+  policy:{version:1;id:string;rows:UiWeights};
+  lanes:{candidateId:string;score:number|null;scoredCases:number;failed:{caseId:string;key:string}[];missing:{caseId:string;key:string}[];cases:{caseId:string;score:number|null}[]}[];
+}
 interface UiReportCandidate {
   id: string;
   label: string;
@@ -26,6 +31,7 @@ interface UiReportCaseScore extends UiReportScore {
 }
 
 interface UiReportMetric {
+  builtIn?:boolean;
   id: string;
   label: string;
   method: "deterministic" | "llm-judge" | "opik-judge" | "opik-metric" | "decision-model";
@@ -48,6 +54,8 @@ interface UiReportStage {
 }
 
 interface UiReport {
+  caseCount:number;
+  scorecard?:UiScorecard;
   cacheIssue?: string;
   verdict: "winner" | "tie" | "mixed" | "ungraded" | "incomplete" | "single" | "unsafe";
   winnerId: string | null;

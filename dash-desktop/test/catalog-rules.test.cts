@@ -7,6 +7,18 @@ import { loadPacks, packField } from "../lib/packs.cjs";
 import { isRecord } from "../lib/run-types.cjs";
 import type { GraderEvidence } from "../lib/grader-types.cjs";
 
+test("inspection evidence coverage gives partial credit and identifies a missing source separately",async()=>{
+  const {evidence,answer,pack,row}=fixture("manufacturing","pin-at-upper-limit");
+  const check=(fields:Record<string,unknown>)=>scoreCatalogRule("inspection-fact-coverage",{...evidence,output:JSON.stringify(fields)});
+  assert.equal((await check(answer)).value,1);
+  const omitted={...answer};delete omitted.upper_mm;
+  const partial=await check(omitted);
+  assert.equal(partial.value,.75);assert.match(partial.reason,/upper_mm/);
+  assert.equal((await check({})).value,0);
+  const gold={...row.gold};delete gold.upper_mm;
+  assert.equal((await scoreCatalogRule("inspection-fact-coverage",{...evidence,caseContext:{pack,row:{...row,gold}}})).value,null);
+});
+
 const bundles=loadPacks();
 const standalone:GraderEvidence={input:"Test",reference:null,output:""};
 function fixture(id:string,caseId:string) {
@@ -42,9 +54,9 @@ test("catalog diagnostics use installed Opik metrics, an explicit JSON contract 
   assert.equal((await scoreCatalogRule("operator-js",standalone)).value,null);
 });
 
-test("the eight industry rules pass the gold records and isolate the two bundled replay mistakes",async()=>{
+test("the scenario catalogue rules pass the gold records and isolate the two bundled replay mistakes",async()=>{
   const operations=catalogRules.filter(g=>g.scope==="industry" && g.scenario);
-  assert.equal(operations.length,8);
+  assert.equal(operations.length,10);
   const failing:string[]=[];
   let eligible=0;
   for (const bundle of bundles) {
@@ -60,7 +72,7 @@ test("the eight industry rules pass the gold records and isolate the two bundled
       }
     }
   }
-  assert.equal(eligible,52);
+  assert.equal(eligible,65);
   assert.deepEqual(failing.sort(),[
     "earnings-amount/eps-gaap","earnings-citation/eps-gaap","earnings-fact/eps-gaap",
     "inspection-disposition/shaft-superseded-revision","inspection-drawing/shaft-superseded-revision",

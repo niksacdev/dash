@@ -1,5 +1,11 @@
 # Read scores and timings
 
+## Read a weighted result
+
+The **Approved scorecard** shows each candidate’s points out of 100, the contribution from each criterion, and failures by case. Expand **Points by case** to inspect individual totals. Each case has equal weight. An eligible candidate must pass every mandatory check across the run. Missing required scores prevent a winner.
+
+To ask whether different priorities would change the outcome, open **Reweight saved scores**, change points or gates and select **Save weighted comparison**. The original verdict stays visible alongside the separate local comparison. This operation reads the original grader receipts and makes zero model calls. Changing a grader’s rubric or judge requires grading the saved answers again.
+
 Open **Run history** and select the run. **Responses and grader results** puts each saved answer beside the checks used on that case. Read the expected criterion, the score and the judge’s stated reason together. **Performance** follows the answers. The detailed correctness breakdown and response diagnostics come next.
 
 The **Traceability and Observability** slide uses a GAAP-versus-adjusted EPS mismatch as an example. Inspect the grader reason locally or [sync the run to Opik OSS](opik.md) to follow a case trace with latency, available token counts and grader scores.

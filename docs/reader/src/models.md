@@ -1,5 +1,7 @@
 # Choose and connect models
 
+Quick compare supports the same [weighted scenario rubric](graders.md#weight-a-scenario-rubric) as Dataset run. Map each approved measure to a grader before allocating points.
+
 Use **Quick compare** when you are still shaping the task. Use **Dataset run** when you have cases to repeat across candidate models or versions. The two workflows share the **Starting line**, **Model roster** and **Graders** panel. **Selected graders** shows the saved versions that will assess the answers. Use **Choose graders** to browse them without leaving your evaluation draft. Select a model card to add it to a lane. An outlined card with a checkmark shows your selection. When both lanes are full, remove a model to free a lane before choosing its replacement.
 
 ## Connect a candidate

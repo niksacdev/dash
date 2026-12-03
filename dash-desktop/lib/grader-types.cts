@@ -105,7 +105,9 @@ const datasetCaseSource = z.object({
   scenarioId:z.string(),scenarioVersion:z.string(),contractHash:z.string(),
 });
 export type DatasetCaseSource = z.infer<typeof datasetCaseSource>;
+export const calibrationTarget=z.number().min(0).max(1).nullable().optional();
 export const storedAssessment = z.object({
+  calibrationTarget,
   datasetCase:datasetCaseSource.optional(),judgeConflict:z.literal(true).optional(),
   graderId:z.string(),name:z.string(),version:z.number(),category:z.string(),engine:graderType,threshold:z.number(),
   judge:z.string().nullable(),value:z.number().min(0).max(1).nullable(),pass:z.boolean().nullable(),reason:z.string(),

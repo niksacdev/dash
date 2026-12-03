@@ -28,6 +28,8 @@ import {Endpoints} from "./endpoints.cjs";
 import {PlannerSettings} from "./planner-settings.cjs";
 import {startPower} from "./power.cjs";
 import {assessCase,lengthFailure,reasoningPolicy,autoOutputTarget,GuardrailError,type GuardrailDecision} from "./guardrail.cjs";
+import {calibrationTarget} from "./grader-types.cjs";
+import {pinScorecard} from "./scorecard.cjs";
 import {decodeManifest,decodeResult,decodeRunSummary,decodeDatasetSummary} from "./run-decode.cjs";
 import {errorMessage,isCaseRow,jsonText,stringValue,statusValue} from "./run-types.cjs";
 import type {CaseRow,DatasetCase,DatasetSnapshot,PackBundle,ScoredPack,RunPartial,RunCandidatePartial,RunLaneCursor,RunLaneProgress,RunData,RunDetail,RunManifest,CurrentManifest,StartRun,RunResult,RunStatus,ScenarioPack} from "./run-types.cjs";
@@ -36,6 +38,7 @@ import type {Candidate,RuntimeAdapters,RuntimeInventory,FixtureCandidate,ModelLo
 import {decodeFieldAnswer,quickGradingReference,graderRequiredEvidence,parseFieldRule,requireAssessmentEvidence} from "./grader-types.cjs";
 import {AssessmentStorageError} from "./grading-errors.cjs";
 const datasetCaseTest = z.strictObject({
+  calibrationTarget,
   grader:z.string().min(1).max(200),datasetId:z.string().min(1).max(200),
   caseId:z.string().min(1).max(200),output:z.string().min(1).max(100000),
 });
@@ -311,7 +314,7 @@ export class Bench {
       caseId,scenarioId:pack.id,scenarioVersion:pack.version,contractHash:contractHash(pack)};
     const evidence={input:row.input,reference:row.gold,output,caseContext:{pack,row}};
     requireAssessmentEvidence(grader,evidence);
-    return this.graders.record(grader,evidence,{caseId,datasetCase},this.adapters,AbortSignal.timeout(190000));
+    return this.graders.record(grader,evidence,{caseId,datasetCase,calibrationTarget:request.data.calibrationTarget},this.adapters,AbortSignal.timeout(190000));
   }
   datasetGraderOptions(datasetId:string,approvedPromptId?:string) {
     const approved=approvedPromptId ? this.workflow.get(approvedPromptId) : null;
@@ -431,6 +434,7 @@ export class Bench {
       completenessPreset,
       generalGraderDefaults:this.configuredGeneralGraders().map(g=>g.id),
       opikLibraryTemplates,
+      scorecardVersion:1 as const,
       opikReady: sdkEnabled(),
       active: this.active?.id ?? null,
       device: os.platform() + " / " + os.arch(),
@@ -452,6 +456,7 @@ export class Bench {
     allowHostedDecision = false,
     outcomeRubric,
     measureGraders,
+    scorecard,
     inspectionOnly,
     expectedAnswer,
     animation = true,
@@ -681,6 +686,12 @@ export class Bench {
       if (mode==="quick" && !inspectionOnly && approved) {
         const issue=quickVerdictIssue(approved,manifest.graders,manifest.measureGraders,!!outcomeRubric);
         if (issue) throw Error(issue);
+      }
+      if(original && scorecard)throw Error("A case rerun uses its original scorecard.");
+      if(original?.scorecard)manifest.scorecard=original.scorecard;
+      else if(scorecard){
+        manifest.scorecard=pinScorecard(scorecard,manifest);
+        manifest.policyHash=hash([manifest.policyHash,manifest.scorecard.id]);
       }
       this.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(id, manifest.created, "queued", JSON.stringify(manifest));
     };
@@ -1126,7 +1137,7 @@ export class Bench {
     } : {};
     const reviewGraders=terminal && report ? [...this.graders.list(),...manifest.graders] : [];
     const conflictingReviewGraderIds=reviewGraders.length ? Object.keys(judgeConflictMap(reviewGraders,this.servers.flatMap(s=>s.models),manifest.candidates).judgeCandidateConflicts) : undefined;
-    return {...detail,...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!this.db.prepare("SELECT 1 FROM quick_expected_answers WHERE run=?").get(id)}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
+    return {...detail,...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!this.db.prepare("SELECT 1 FROM quick_expected_answers WHERE run=?").get(id)}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
   }
   exportRun(id:string) {
     const detail=this.detail(id);

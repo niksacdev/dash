@@ -38,6 +38,12 @@ const diagnostics = [
   general("json-valid", "Valid JSON", "Check whether the answer parses as JSON when the scenario explicitly requires a JSON response."),
 ];
 const operations = [
+  industry("manufacturing","inspection-fact-coverage","Inspection evidence coverage",
+    "Award one of four points for each verified fact: active revision, lower limit, upper limit and measured dimension. Report missing or incorrect facts separately from the disposition.",
+    ["revision","lower_mm","upper_mm","measured_mm"]),
+  industry("earnings","earnings-context-coverage","Earnings context coverage",
+    "Award one of three points for each correct context field: requested field, fiscal period and accounting basis. Grade the reported value separately.",
+    ["field","period","basis"]),
   industry("earnings","earnings-fact","Requested financial fact",
     "Match the requested field, fiscal period, accounting basis and normalized value. Verify the labeled release excerpt so an adjusted or year-to-date figure cannot pass under the requested label.",
     ["field","period","basis","value","evidence"]),
@@ -127,6 +133,12 @@ function scoreIndustry(rule:ScenarioRule, context:GraderEvidence["caseContext"],
       return unscored("The labeled quotation for " + key + " is absent from the supplied source.");
     }
     checks.push(check);
+  }
+  if(rule.key==="inspection-fact-coverage" || rule.key==="earnings-context-coverage"){
+    const missing=checks.filter(check=>!grade({...pack,checks:[check],quotes:[]},row,output).pass).map(check=>check.key);
+    const earned=checks.length-missing.length;
+    return {value:earned/checks.length,reason:earned+" of "+checks.length+" verified fields matched."+
+      (missing.length?" Missing or incorrect: "+missing.join(", ")+".":""),evaluator};
   }
   const result=grade({...pack,checks,quotes},row,output);
   return {value:Number(result.pass),reason:result.pass ? rule.name+" matched the labeled case." : result.reasons.join(". "),evaluator};

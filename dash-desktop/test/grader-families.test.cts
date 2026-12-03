@@ -30,7 +30,7 @@ test("initializing the library repeatedly preserves shipped revisions and separa
   assert.deepEqual(again.automatic(false).map(g=>g.id).sort(),["dash/completion/v1","dash/response-present/v1"]);
   assert.deepEqual(again.automatic(true).map(g=>g.id).sort(),["dash/completion/v1","dash/json-valid/v1","dash/response-present/v1"]);
   const selection=graders.forDataset("Financial Services","earnings");
-  assert.equal(selection.length,4);
+  assert.equal(selection.length,5);
   assert(selection.every(g=>g.library?.scenario==="earnings" && g.library.scope==="industry"));
   assert.deepEqual(graders.forDataset("Financial Services","other"),[]);
   assert.deepEqual(graders.quickOptions(approved,[]).available,[]);

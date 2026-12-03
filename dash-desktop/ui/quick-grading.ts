@@ -93,6 +93,7 @@ async function loadQuickGrading(approved:UiApproved|null) {
       const recovered=saved===undefined && row.generated ? restoredRubric(approved.id,index) : undefined;
       plan.measures.set(row.metric,{
         choice:recovered?"rubric":saved===undefined?defaults.choice:saved===null?"skip":"saved:"+saved,
+        binary:recovered?.binary,
         judgeId:recovered?.judge ?? defaults.judgeId,judgeEdited:!!recovered && recovered.judgeEdited!==false,threshold:recovered ? String(recovered.cutoff ?? "") : String(row.generated?.threshold ?? 1),
         criteria:recovered?.customText ? "" : row.generated?.criteria || "",
         evidence:recovered?.evidence ?? (row.generated?.requiredEvidence?.includes("reference") ? "reference":"task-answer"),edited:!!recovered || saved!==undefined
@@ -186,7 +187,7 @@ function quickGradePayload(plan?:UiQuickPlan):Pick<UiStartRun,"inspectionOnly"|"
   const measureGraders=plan.options.measures.map(({metric}):UiMeasureAssignment=>{
     const editor=plan.measures.get(metric);
     if (editor?.choice==="rubric") return {metric,kind:"rubric",judgeId:editor.judgeId,
-      criteria:editor.criteria.trim(),threshold:Number(editor.threshold),evidence:editor.evidence};
+      criteria:editor.criteria.trim(),threshold:Number(editor.threshold),...(editor.binary && {scoreScale:"binary" as const}),evidence:editor.evidence};
     if (editor?.choice.startsWith("saved:")) {
       const graderId=editor.choice.slice(6);
       ids.add(graderId); // Also include mapped hosted graders in the existing destination consent.
@@ -286,6 +287,7 @@ function quickMeasureRow(row:UiQuickMeasure,index:number,plan:UiQuickPlan,option
       '<details class="qc-rubric-options"><summary>Edit rubric and judge</summary>'+
       formField("Scoring rubric",'<textarea data-qc-field="criteria" maxlength="6000">'+esc(editor.criteria)+'</textarea>')+
       '<div class="qc-judge-fields">'+formField("Judge model",'<select data-qc-field="judgeId">'+opt("","Choose a local judge",editor.judgeId)+options.judges.map(j=>gradingOption(j.id,j.model+" · "+j.provider,editor.judgeId,judgeOverlap("quick",options.modelCandidateConflicts,j.id))).join("")+'</select>')+
+      (legacy?"":formField("Scoring scale",'<select data-qc-field="scale">'+opt("anchored","Rubric anchors · partial credit",editor.binary?"binary":"anchored")+opt("binary","Pass or fail only",editor.binary?"binary":"anchored")+'</select>'))+
       formField("Pass threshold (0–1)",'<input data-qc-field="threshold" type="number" min="0" max="1" step="any" value="'+esc(editor.threshold)+'">')+
       (legacy?"":formField("Evidence",'<select data-qc-field="evidence">'+opt("task-answer","Task and candidate answer",editor.evidence)+opt("reference","Expected answer or verified facts",editor.evidence)+'</select>'))+'</div></details>';
   } else if (selected) {
@@ -325,6 +327,7 @@ function quickGradePicker() {
   return runGraderPanel("quick",scope,quickSelectedVersions(plan),controls,options.automatic);
 }
 function updateQuickGradingControls() {
+  refreshScorecard("quick");
   const text=document.getElementById("qc-grade-status"),go=dashElement(".qc-launch .go-button",HTMLButtonElement);
   const status=document.getElementById("qc-launch-state");
   const summary=quickGradeSummary();
@@ -410,6 +413,7 @@ function handleQuickGradingField(e:Event) {
     if(field==="judgeId")editor.judgeEdited=true;
     if (field==="judgeId" || field==="criteria" || field==="threshold") editor[field]=target.value;
     else if (field==="evidence" && (target.value==="reference" || target.value==="task-answer")) editor.evidence=target.value;
+    else if(field==="scale")editor.binary=target.value==="binary";
     else if (field==="choice") changeQuickGrader(plan,editor,target.value);
     if (e.type==="change") {
       if (field==="choice") rememberQuickGraders(plan);

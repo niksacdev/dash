@@ -425,7 +425,12 @@ document.addEventListener("click", async e=>{
       if (selected && retainedGraderIds(selected,definitions).length+definitions.length>8)
         throw Error("A run supports up to eight graders. Deselect existing graders or exclude checks before saving.");
       const ids=await api.confirmGraders({draftId:d.draftId,choices});
-      if(!workspace) attachDesignedGraders(scope,ids,definitions);
+      if(!workspace){
+        attachDesignedGraders(scope,ids,definitions);
+        const hints=cardSuggestions.get(scope) ?? new Map<string,{priority:number;reason:string}>();
+        definitions.forEach((def,i)=>{if(def.priority && ids[i])hints.set(ids[i],{priority:def.priority,reason:def.reason});});
+        cardSuggestions.set(scope,hints);
+      }
       d.saved=ids.map((id,i)=>({id,label:definitions[i].name}));d.hasPlan=false;d.checks=[];
       if(workspace)recordWorkspaceSave(d.saved,scope);
       if (document.querySelector<HTMLElement>("[data-gd-scope]")?.dataset.gdScope===scope) {

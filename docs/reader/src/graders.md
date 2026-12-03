@@ -1,5 +1,17 @@
 # Choose a grader for a run
 
+## Weight a scenario rubric
+
+In Quick compare or Dataset run, select business graders and turn on **Weighted scenario rubric**. Allocate 100 points across criteria. Set **Mandatory** for a requirement that every case must pass, even when its point allocation is zero. Automatic diagnostics such as valid JSON stay visible separately.
+
+For an incoming inspection you could assign 50 points to the disposition, 30 to inspection evidence and 20 to the handoff. The **Inspection evidence coverage** grader checks the drawing revision, lower limit, upper limit and measured dimension. Three correct facts earn 22.5 of its 30 points. A false release still disqualifies the candidate. In Financial Services, **Earnings context coverage** gives one point each for the requested field, period and reporting basis.
+
+Use **Design graders** to propose checks. When the designer supplies priorities, **Why these weights** shows its reasons. You can edit the allocations before GO. Read each criterion’s scoring rule to avoid counting the same fact twice. For a Quick compare G-Eval rubric, expand **Edit rubric and judge**. Choose **Rubric anchors** to allow partial credit, or **Pass or fail only** for a single exact requirement.
+
+To calibrate a grader, open **Test** and enter the SME’s expected score under **Calibration target (optional)**. Test a known pass, a near miss and missing source evidence. DASH records the target separately from the judge input and shows expected and observed scores together. A correct answer can earn partial credit when its evidence is incomplete. A missing reference can leave a case unscored.
+
+[Read a weighted result](results.md#read-a-weighted-result)
+
 The **AI Industry Graders** step in the Overview uses versions from **Workspace → Graders**. Choose an existing industry check or review a proposal from the grader designer. Start with the evidence a domain expert needs to decide whether the answer is correct.
 
 ## Find an industry grader

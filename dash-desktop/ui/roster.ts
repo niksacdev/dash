@@ -128,7 +128,7 @@ function quickLaunchIssue() {
   if (models.length!==2) return models.length ? "Choose a second model." : "Choose two models from the roster.";
   const blocked=rosterModels().find(c=>models.includes(c.id) && laneBudgetState(c,approved).status==="blocked");
   if (blocked) return "Resolve the token limit for "+displayModel(blocked.model)+" or choose another model.";
-  return quickGradeIssue(quickGradePlan());
+  return quickGradeIssue(quickGradePlan()) || scorecardIssue("quick");
 }
 function canStartQuick() {return !quickLaunchIssue();}
 function lineSlots(mode:UiMode){
@@ -160,7 +160,7 @@ function rosterGroups(mode:UiMode){
   }).join("");
 }
 function canStartDataset() {
-  return !state.active && !workflows.dataset.busy && !gradeDesignerDraft(activeDatasetGraderScope()).busy && selectedModels("dataset").length > 0 && selectedModels("dataset").every(id=>rosterModels().some(m=>m.id===id && !m.needsKey)) && !referenceScoringIssue();
+  return !state.active && !workflows.dataset.busy && !gradeDesignerDraft(activeDatasetGraderScope()).busy && selectedModels("dataset").length > 0 && selectedModels("dataset").every(id=>rosterModels().some(m=>m.id===id && !m.needsKey)) && !referenceScoringIssue() && !scorecardIssue("dataset");
 }
 function modelPicker(mode:UiMode) {
   const selection=modelSelections[mode],available=rosterModels();
@@ -180,14 +180,14 @@ function datasetCaseCount() {
 function datasetLaunchStatus() {
   const count=selectedModels("dataset").length;
   if(selectedModels("dataset").some(id=>!rosterModels().some(m=>m.id===id && !m.needsKey)))return "Reconnect or remove the unavailable model.";
-  return referenceScoringIssue() || (count ? "Ready to evaluate "+datasetCaseCount()+"." : "Choose one or two models.");
+  return referenceScoringIssue() || scorecardIssue("dataset") || (count ? "Ready to evaluate "+datasetCaseCount()+"." : "Choose one or two models.");
 }
 function runSetupControls(mode:UiMode) {
   const quick=mode==="quick";
   const message=quick ? quickLaunchIssue() || "Ready to evaluate both answers." : datasetLaunchStatus();
   const count=quick ? quickSetupCounts(quickGradeSummary().coverage) : datasetCaseCount();
   return '<div class="qc-setup-columns">'+modelPicker(mode)+'<div class="qc-grader-column">'+
-    (quick?quickGradePicker():graderPicker())+'</div></div>'+
+    (quick?quickGradePicker():graderPicker())+launchScorecard(mode)+'</div></div>'+
     '<div class="qc-launch"><div><strong id="qc-launch-state" role="status">'+esc(message)+'</strong>'+
     '<p id="qc-setup-counts">'+esc(count)+'</p></div><button type="submit" class="go-button" data-picker-submit="'+mode+'" aria-describedby="qc-launch-state" '+
     ((quick?canStartQuick():canStartDataset())?'':'disabled')+'>'+esc(quick?quickLaunchLabel():"Run evaluation")+' <b aria-hidden="true">❯</b></button></div>';

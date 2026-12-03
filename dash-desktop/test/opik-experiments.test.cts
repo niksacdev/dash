@@ -10,6 +10,7 @@ import * as path from "node:path";
 import { z } from "zod";
 import { logger, setLoggerLevel } from "opik";
 import { buildReport } from "../lib/run-report.cjs";
+import { pinScorecard } from "../lib/scorecard.cjs";
 import { OpikExperiments } from "../lib/opik-experiments.cjs";
 import type { GraderSpec } from "../lib/grader-types.cjs";
 import type { Checkpoint, NativeOpik, SavedRun, SyncReceipt, SyncStore } from "../lib/opik-types.cjs";
@@ -469,15 +470,22 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   // Another saved run of the same snapshot shares the dataset/version, with independent experiments.
   const second: TestRun={...saved,manifest:{...saved.manifest,id:"next-saved-run",executionMode:"parallel-lanes",sharedDevicePower:{scope:"Whole device",source:"Synthetic",samples:2,average_w:12,peak_w:12,sampled_seconds:1,estimated_energy_j:12},datasetMetadata:{...saved.manifest.datasetMetadata,family:"INCOMING INSPECTION"}},
     results:saved.results.map(r=>({...r,telemetry:{...r.telemetry,device_power:undefined},dispatchedMessages:[{role:"user",content:"Actual saved adapter payload"}]}))};
+  second.manifest.scorecard=pinScorecard([{key:"@scenario",weight:100,mandatory:true}],second.manifest);
+  const composite="DASH scorecard "+second.manifest.scorecard.id;
   let next=await new OpikExperiments(bench(db,second),{env}).sync(second.manifest.id);
   assert.equal(next.datasetId,receipt.datasetId);assert.equal(next.versionId,receipt.versionId);
   assert.equal(datasets.size,1);assert.equal(experiments.size,4);
   assert.equal(next.datasetName,receipt.datasetName);
   for(const experiment of next.experiments){
     const meta=present(experiments.get(experiment.id)).metadata;
+    assert.deepEqual(meta.dash_scorecard,second.manifest.scorecard);
+    const wire=present(experiments.get(experiment.id)).experiment_scores ?? [];
+    assert.ok(wire.some(s=>z.object({name:z.literal(composite),value:z.number()}).safeParse(s).success));
+    assert.ok(wire.some(s=>z.object({name:z.literal(composite+" mandatory checks passed"),value:z.number()}).safeParse(s).success));
     assert.equal(meta.dash_execution_mode,"parallel-lanes");
     assert.equal(meta.sharedDevicePower,undefined);
   }
+  assert.deepEqual([...scores.values()].filter(s=>s.name===composite).map(s=>s.value).sort(),[0,1]);
   assert.equal(lastTrace().input.messages[0].content,"Actual saved adapter payload");
   assert.equal(lastTrace().metadata.input_provenance,"Recorded adapter request");
   const nextRows=[{...saved.cases[0],dataset_version:"3",reference:"NEW",sme_rationale:null},
@@ -648,7 +656,7 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   assert.equal(itemGrade.requested_item_coverage.items[0].probability_yes,.9);
   assert.doesNotMatch(JSON.stringify(lastTrace().metadata),/SYNTHETIC_PRIVATE_ITEM_TEXT|dash-synthetic-private|Local item rationale/);
 
-  const copied={type:"exact",judge:null,id:"9".repeat(64),name:"PRIVATE_CUSTOMER_CATALOG inspection policy",version:2,threshold:1,
+  const copied={type:"exact",judge:null,id:"PRIVATE_CUSTOMER_CATALOG/older-revision",name:"PRIVATE_CUSTOMER_CATALOG inspection policy",version:2,threshold:1,
     category:"Quality",industry:"Manufacturing",criteria:"PRIVATE_CUSTOMER_CATALOG rubric",
     library:{scope:"customer",familyId:"/Users/PRIVATE_CUSTOMER_CATALOG/rubrics",parentRevisionId:"8".repeat(64)}} satisfies GraderSpec;
   const diag={...copied,name:"Completion observed",id:"7".repeat(64),type:"catalog",ruleKey:"completion",ruleVersion:1,
@@ -660,12 +668,13 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
       candidate:result.candidateId,caseId:result.caseId,threshold:1,engine:g.type,judge:null,
       value:pass===null?null:Number(pass),pass,reason:"PRIVATE_CUSTOMER_CATALOG reference and rationale"};
   }));
+  catalog.manifest.scorecard=pinScorecard([{key:copied.id,weight:100,mandatory:false}],catalog.manifest);
   catalog.report=buildReport({...catalog,partial:null});
   const synchronized=await new OpikExperiments(bench(db,catalog),{env}).sync(catalog.manifest.id);
   for (const [i,experiment] of synchronized.experiments.entries()) {
     const {metadata}=present(experiments.get(experiment.id));
     const pins=z.array(z.record(str,z.unknown())).parse(metadata.dash_grader_revisions);
-    const child=present(pins.find(p=>p.revision_id===copied.id)),baseline=present(pins.find(p=>p.revision_id===diag.id));
+    const child=present(pins.find(p=>p.scope==="customer")),baseline=present(pins.find(p=>p.revision_id===diag.id));
     assert.match(z.string().parse(child.family_id),/^[0-9a-f]{64}$/);
     assert.deepEqual([child.scope,child.parent_revision_id,child.version,child.purpose],["customer",copied.library.parentRevisionId,2,"quality"]);
     assert.deepEqual([baseline.scope,baseline.family_id,baseline.purpose],["general",diag.library.familyId,"diagnostic"]);
@@ -673,7 +682,9 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
     const judgments=z.array(z.record(str,z.unknown())).parse(trace.metadata.dash_grades);
     assert.deepEqual(judgments,[{...child,pass:i===0,score:i===0?1:0,status:i===0?"passed":"failed"},{...baseline,pass:null,score:null,status:"unscored"}]);
     const native=[...scores.values()].filter(s=>s.id===trace.id);
-    assert.deepEqual(native.map(s=>[s.name,s.value]),[["Customer grader ["+copied.id+"]",i===0?1:0]]);
+    assert.deepEqual(metadata.dash_scorecard,{...catalog.manifest.scorecard,rows:[{key:child.revision_id,weight:100,mandatory:false}]});
+    assert.match(z.string().parse(child.revision_id),/^[0-9a-f]{64}$/);
+    assert.deepEqual(native.map(s=>[s.name,s.value]),[["DASH scorecard "+catalog.manifest.scorecard.id,i===0?1:0],["Customer grader ["+child.revision_id+"]",i===0?1:0]]);
   }
 
   // Even an old stored domain-rule reason containing held-out facts cannot leave via native SDK feedback.

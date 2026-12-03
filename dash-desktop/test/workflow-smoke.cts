@@ -971,6 +971,7 @@ async function smoke() {
   await reveal("[data-restore-quick-rubric]");await click("[data-restore-quick-rubric]");
   await wait(()=>js("document.querySelector('#setup .go-button')?.disabled===false"),"Ready after restoring approved scoring rubric");
   assert.deepEqual(await js("window.dash.runProgress('previous-session',0,0)"),{kind:"refresh"},"Prior preload argument count");
+  await click("#setup [data-weight-toggle]");
   streamedCache.armed=true;streamedQuick.armed=true;
   await click("#setup .go-button");
   const studioId="lmstudio/"+models.lmstudio,ollamaId="ollama/"+models.ollama;
@@ -1011,6 +1012,7 @@ async function smoke() {
   assert.equal(await visibleText(liveField),expectedContent.slice(0,8),"Structural refresh restores the active candidate's partial text");
   sendPart(2);
   const quick = await completedRun(1);
+  assert.ok(quick.scorecard?.rows.length,"Quick launch pinned the weighted criteria");
   assert.equal(quick.mode, "quick");
   const developerFacts=await text("developerPage("+q(quick.id)+").then(html=>new DOMParser().parseFromString(html,'text/html').body.textContent)");
   assert.match(developerFacts,/Live inference/);
@@ -1059,10 +1061,23 @@ async function smoke() {
   assert.equal(quickRecords.report.assistance.reporter.status,"verified");
   const markerScores=quickRecords.assessments.filter(a=>a.graderId===markerGrader);
   assert.deepEqual(markerScores.map(a=>a.value).sort(),[0,1]);
-  assert.equal(quickRecords.report.verdict,"mixed");
+  assert.equal(quickRecords.report.verdict,"tie");
   assert.equal(quickRecords.report.winnerId,null);
   assert.ok(quickRecords.report.metrics.some(m=>m.method==="opik-judge"));
-  await wait(() => exists('.er-report[data-verdict="mixed"]'), "Different answers lead on different measures");
+  await wait(() => exists('.er-report[data-verdict="tie"]'), "Different measures add up to equal weighted totals");
+  const scoreBreakdown=await js(`(() => {
+    const report=structuredClone(current.report),metric=report.metrics.find(m=>!m.informational),key=metric.builtIn?'@scenario':metric.id;
+    const first=metric.caseScores[0];metric.caseScores=[{...first,caseId:'one',values:first.values.map(v=>({...v,score:0}))},{...first,caseId:'two',values:first.values.map((v,i)=>({...v,score:i?null:1}))}];
+    report.caseCount=2;const card=structuredClone(report.scorecard);card.policy.rows=[{key,weight:100,mandatory:false}];
+    card.lanes[0].score=.5;card.lanes[1].score=null;card.lanes[1].missing=[{key,caseId:'two'}];
+    const house=document.createElement('div');house.innerHTML=cardBreakdown(card,report);return [...house.querySelectorAll('tbody tr:first-child td:nth-child(2)')].map(c=>c.textContent);
+  })()`);
+  assert.ok(Array.isArray(scoreBreakdown) && scoreBreakdown.includes("50 / 100") && scoreBreakdown.includes("Unscored · 1 / 2 cases"));
+  const callsBeforeReweight=calls.length;
+  await js(`(() => {const f=document.querySelector('[data-reweight-run]');const points=f.querySelectorAll('[data-points]');points[0].value='80';points[1].value='20';f.requestSubmit()})()`);
+  await wait(()=>js("Array.from(document.querySelectorAll('.er-policy summary')).some(s=>s.textContent.includes('Weighted comparison'))"),"Separate comparison from saved scores");
+  assert.equal(calls.length,callsBeforeReweight,"Reweighting never dispatches a model");
+  assert.ok(await exists('.er-report[data-verdict="tie"]'));
   const comparison=".er-measure-comparison";
   assert.deepEqual(await js("Array.from(document.querySelectorAll('.er-measure-comparison [role=meter]'),m=>m.getAttribute('aria-valuenow'))"),["0","1","1","0"]);
   assert.equal(await js("Array.from(document.querySelectorAll('.er-metric-section')).find(s=>s.querySelector('h3')?.textContent==='Response diagnostics')?.querySelectorAll('.er-equal').length"),2);
@@ -1141,8 +1156,10 @@ async function smoke() {
   assert.equal(await js("document.querySelector('#dataset-models [data-model^=lmstudio]').disabled"), true);
   await checkRosterColors();
   await verifyDatasetGradingRecovery();
+  await click("#dataset-run-form [data-weight-toggle]");
   await click(datasetGo);
   const native = await completedRun(2);
+  assert.ok(native.scorecard?.rows.some(row=>row.key==="@scenario"),"Dataset launch pinned the shared scorecard");
   assert.equal(native.datasetId, scenario);
   assert.equal(native.candidates.length, 2);
   assert.equal(native.approvedPromptId, null);
@@ -1687,6 +1704,8 @@ async function smoke() {
       const item=pick(provider);
       if(await js("document.querySelector("+q(item)+").getAttribute('aria-pressed')")!=="true")await click(item);
     }
+    assert.ok(await js("document.querySelector('#setup .go-button').disabled"),"Changed grader selection requires a new 100-point allocation");
+    await click("#setup [data-weight-reset]");
     const beforeHostedRun=runCount();
     await click("#setup .go-button");
     assert.match(await text("window.consentPrompts.at(-1)"),/Quick comparison/);
@@ -1700,6 +1719,7 @@ async function smoke() {
     await click(hostedDatasetCard+" [data-quick-attach]");
     await click(hostedDatasetCard+" [data-quick-confirm]");
     await wait(()=>exists(selectedGrader(hostedId)),"The dataset setup shows the explicitly attached hosted grader");
+    if(await exists("#dataset-run-form [data-weight-reset]"))await click("#dataset-run-form [data-weight-reset]");
     const localCandidate='#dataset-models [data-model="ollama/'+models.ollama+'"]';
     await wait(()=>exists(localCandidate),"Dataset model selection");
     for(const id of z.array(z.string()).parse(await js("Array.from(document.querySelectorAll('#dataset-models [data-remove]'),e=>e.dataset.remove)")))
@@ -2400,7 +2420,7 @@ async function smoke() {
     decision:{provider:"local",model:primary,fallbackModel:models.ollama,protocol:"systemone",failAt:.2}};
   const privacyFixture=new DatabaseSync(path.join(profile,"dash.sqlite"));
   try {
-    const manifest={...quick,id:privateId,graders:[...quick.graders,decisionGrader]};
+    const manifest={...quick,scorecard:undefined,id:privateId,graders:[...quick.graders,decisionGrader]};
     privacyFixture.prepare("INSERT INTO runs SELECT ?,created,status,? FROM runs WHERE id=?").run(privateId,JSON.stringify(manifest),quick.id);
     privacyFixture.prepare("INSERT INTO results SELECT ?,candidate,case_id,CASE WHEN candidate=? THEN json_set(record,'$.output',NULL,'$.error',?) ELSE record END FROM results WHERE run=?")
       .run(privateId,failedModel,"Model endpoint returned HTTP 403: "+marker+" RESULT",quick.id);
@@ -2426,7 +2446,7 @@ async function smoke() {
     }
     assert.ok(privacyFixture.prepare("SELECT id FROM assessments WHERE run=? AND instr(record,?)>0").get(privateId,marker),"Preserve the original stored receipt.");
     const partialId="historical-partial-answers";
-    privacyFixture.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(partialId,quick.created,"interrupted",JSON.stringify({...quick,id:partialId,graders:[],measureGraders:[]}));
+    privacyFixture.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(partialId,quick.created,"interrupted",JSON.stringify({...quick,scorecard:undefined,id:partialId,graders:[],measureGraders:[]}));
     for(const [i,c] of quick.candidates.entries()){
       const dispatch=i===0?"canceled":"interrupted";
       privacyFixture.prepare("INSERT INTO results SELECT ?,candidate,case_id,json_set(record,'$.output',?,'$.error',?,'$.dispatchState',?,'$.score',NULL) FROM results WHERE run=? AND candidate=?")

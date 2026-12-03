@@ -10,6 +10,7 @@ import {isInformationalRule} from "./grader-catalog.cjs";
 import {completenessReceipt,coverageValue,isCompleteness} from "./semantic-completeness.cjs";
 import {hash} from "./packs.cjs";
 import {observationSchema} from "./decision-model.cjs";
+import {calculateScorecard,criterionKey,makePolicy,scorecardResult,scorecardVerdict,type Weights} from "./scorecard.cjs";
 import {assistReport} from "./report-agents.cjs";
 export const reportCandidate = z.object({id:z.string(),label:z.string()});
 const decisionPolicy = observationSchema.pick({provider:true,requestedModel:true,failAt:true,passAt:true})
@@ -42,7 +43,7 @@ const assistanceSchema = z.object({analyzer:stage,reporter:stage,reason:z.string
 export type Assistance = z.infer<typeof assistanceSchema>;
 export const reportSchema = z.object({version:z.literal(1),analyzer:attribution,reporter:attribution,decisionRule:z.string(),
   caseCount:z.number(),candidates:z.array(reportCandidate),metrics:z.array(reportMetric),targets:z.array(z.string()),summary:z.string(),
-  winnerId:z.string().nullable(),verdict,assistance:assistanceSchema.optional(),cacheIssue:z.string().optional(),
+  winnerId:z.string().nullable(),verdict,assistance:assistanceSchema.optional(),cacheIssue:z.string().optional(),scorecard:scorecardResult.optional(),
   observedOutcomes:z.array(z.object({label:z.string(),field:z.enum(["ready","falseAccept","review"]).optional(),
     values:z.array(z.object({candidateId:z.string(),count:z.number(),total:z.number(),caseIds:z.array(z.string()).optional()}))})),
 }).passthrough();
@@ -139,7 +140,7 @@ function gradeDecision(grader:DecisionGrader, a:RecordedAssessment,checklistHash
       decision:{...evidence,status:"unscored"}};
   return {score:a.value,pass:expected,reason:a.reason,decision:{...evidence,status:expected?"passed":"failed"}};
 }
-function gradeAt(result:RunResult|undefined, assessment:RecordedAssessment|undefined, builtIn:boolean, grader:GraderSpec|undefined,checklistHash?:string):Omit<z.infer<typeof scoreValue>,"candidateId"> {
+function gradeAt(result:RunResult|undefined, assessment:RecordedAssessment|undefined, builtIn:boolean, grader:GraderSpec|undefined,checklistHash?:string,verifyThreshold=false):Omit<z.infer<typeof scoreValue>,"candidateId"> {
   const missing = (reason:string) => ({ score: null, pass: null, reason });
   if (!result) return missing("No response was recorded.");
   if (grader?.type!=="catalog" || !isInformationalRule(grader.ruleKey)) {
@@ -164,15 +165,17 @@ function gradeAt(result:RunResult|undefined, assessment:RecordedAssessment|undef
         assessment.pass!==(assessment.value>=grader.threshold)) return missing("The native Opik metric receipt does not match the pinned grader.");
     return {score:assessment.value,pass:assessment.pass,reason:assessment.reason,opikMetric:native};
   }
+  if(verifyThreshold && grader && (grader.threshold!==assessment.threshold || assessment.pass!==(assessment.value>=grader.threshold)))
+    return missing("The recorded score and verdict disagree with the pinned pass threshold.");
   return { score: assessment.value, pass: assessment.pass, reason: assessment.reason || "" };
 }
 
-function analyzeMetric(spec:MetricSpec, cases:string[], candidates:Candidate[], byCase:Results, judgments:Judgments|undefined, grader:GraderSpec|undefined,checklistHashes?:Record<string,string>):Metric {
+function analyzeMetric(spec:MetricSpec, cases:string[], candidates:Candidate[], byCase:Results, judgments:Judgments|undefined, grader:GraderSpec|undefined,checklistHashes?:Record<string,string>,verifyThreshold=false):Metric {
   const caseScores = cases.map(caseId => ({
     caseId,
     values: candidates.map(c => {
       const key = coordinate(c.id, caseId);
-      return { candidateId: c.id, ...gradeAt(byCase.get(key), judgments?.get(key), spec.builtIn, grader,checklistHashes?.[caseId]) };
+      return { candidateId: c.id, ...gradeAt(byCase.get(key), judgments?.get(key), spec.builtIn, grader,checklistHashes?.[caseId],verifyThreshold) };
     }),
   }));
   // Model aliases can resolve to different served revisions during a run.
@@ -209,7 +212,7 @@ function domainOutcomes(pack:ScenarioPack|null, cases:string[], candidates:Candi
 }
 
 // Work only with the case IDs, output records and grader revisions pinned to this run.
-export function analyzeOutputs({ manifest, results, assessments }:Pick<RunData,"manifest"|"results"|"assessments">) {
+export function analyzeOutputs({ manifest, results, assessments }:Pick<RunData,"manifest"|"results"|"assessments">,verifyThreshold=!!manifest.scorecard) {
   const candidates = (manifest.candidates || []).map(c => ({ id: c.id, label: c.model || c.id }));
   const cases = [...new Set(manifest.caseIds || [])];
   const byCase = new Map(results.map(r => [coordinate(r.candidateId, r.caseId), r]));
@@ -236,7 +239,7 @@ export function analyzeOutputs({ manifest, results, assessments }:Pick<RunData,"
     // A later manual re-grade has a separate identity and never replaces the original verdict.
     if (map && !map.has(key)) map.set(key, a);
   }
-  const metrics = specs.map(spec => analyzeMetric(spec, cases, candidates, byCase, judgments.get(spec.id), pinned.get(spec.id),manifest.deliverableChecklistHashes));
+  const metrics = specs.map(spec => analyzeMetric(spec, cases, candidates, byCase, judgments.get(spec.id), pinned.get(spec.id),manifest.deliverableChecklistHashes,verifyThreshold));
   return {
     analyzer: { name: "Output Analyzer", method: "deterministic" },
     caseCount: cases.length, candidates, metrics, targets: manifest.approvedPrompt?.metrics || [],
@@ -275,6 +278,17 @@ export function buildReport(run:RunData):RunReport|null {
   const analysis = analyzeOutputs(run);
   const currentPolicy=!!run.manifest.graders?.some(g=>g.type==="catalog" && g.library?.automatic && isInformationalRule(g.ruleKey));
   const policy=currentPolicy ? "Compare the mean score on each business rubric, with equal weight for every case. A winner requires a completed two-candidate run with every business grade present, at least one lead, and no losses. Response diagnostics are informational. In a scored domain scenario the leading candidate must have zero false accepts across all cases." : decisionRule;
+  if(run.manifest.scorecard){
+    let card;
+    try { card=calculateScorecard(run.manifest.scorecard,analysis); }
+    catch {
+      return {version:1,reporter:{name:"Report agent",method:"deterministic"},...analysis,winnerId:null,verdict:"incomplete",
+        summary:"The recorded scoring policy could not be verified against the pinned graders. Inspect the original case grades.",
+        decisionRule:"A weighted verdict requires the exact policy and grader revisions approved for this run."};
+    }
+    return {version:1,reporter:{name:"Report agent",method:"deterministic"},winnerId:null,...analysis,scorecard:card,
+      ...scorecardVerdict(card,analysis,run.status),decisionRule:"Each case earns the sum of its criterion points. Cases have equal weight. A mandatory failure on any case disqualifies that candidate. Missing required grades prevent a winner."};
+  }
   return { version: 1, reporter: { name: "Report agent", method: "deterministic" },
     winnerId: null, ...(run.manifest.inspectionOnly && run.status==="completed"
       ? {verdict:"ungraded" as const,summary:"Answer inspection was selected before GO. The saved answers and any individual checks are available below."}
@@ -283,7 +297,29 @@ export function buildReport(run:RunData):RunReport|null {
 
 export class RunReports {
   constructor(readonly db:DatabaseSync) {
+    db.exec("CREATE TABLE IF NOT EXISTS scorecard_reviews(run TEXT NOT NULL, policy TEXT NOT NULL, created TEXT NOT NULL, receipt TEXT NOT NULL, PRIMARY KEY(run,policy))");
     db.exec("CREATE TABLE IF NOT EXISTS run_reports(run TEXT PRIMARY KEY, signature TEXT NOT NULL, report TEXT NOT NULL)");
+  }
+  reweight(run:RunData,weights:Weights):void {
+    if(run.status!=="completed" || run.manifest.inspectionOnly || run.manifest.measureGraders?.some(m=>!m.graderId))
+      throw Error("Choose a completed scored run with all approved measures mapped.");
+    const analysis=analyzeOutputs(run,true);
+    const policy=makePolicy(weights,analysis.metrics.filter(m=>!m.informational).map(criterionKey));
+    if(policy.id===run.manifest.scorecard?.id)throw Error("Change a weight or mandatory check to save a different policy.");
+    const card=calculateScorecard(policy,analysis);
+    const decision=scorecardVerdict(card,analysis,run.status);
+    const receipt={card,summary:decision.summary,...("winnerId" in decision && {winnerId:decision.winnerId})};
+    this.db.prepare("INSERT OR IGNORE INTO scorecard_reviews VALUES(?,?,?,?)").run(run.manifest.id,policy.id,new Date().toISOString(),JSON.stringify(receipt));
+  }
+  reviews(id:string){
+    const receipt=z.object({card:scorecardResult,summary:z.string(),winnerId:z.string().optional()});
+    const scorecardReviews:(z.infer<typeof receipt> & {created:string})[]=[];
+    let skipped=0;
+    for(const r of this.db.prepare("SELECT receipt,created FROM scorecard_reviews WHERE run=? ORDER BY created DESC").iterate(id)){
+      try{scorecardReviews.push({...receipt.parse(jsonText(r.receipt)),created:z.string().parse(r.created)});}
+      catch{skipped++;}
+    }
+    return {scorecardReviews,...(skipped>0 && {scorecardReviewIssue:skipped+" saved weighted comparison(s) could not be read."})};
   }
   signature(run:RunData) {
     // Subsequent rescoring is independent of the first assessment used for each pinned rubric.
@@ -295,7 +331,7 @@ export class RunReports {
       const key = JSON.stringify([a.graderId, a.candidate, a.caseId]);
       if (!ids.has(key)) ids.set(key, a.id);
     }
-    return createHash("sha256").update(JSON.stringify([2, run.status, run.results.length, [...ids.values()]])).digest("hex");
+    return createHash("sha256").update(JSON.stringify([2, run.status, run.results.length, [...ids.values()],...(run.manifest.scorecard?[run.manifest.scorecard.id]:[])])).digest("hex");
   }
   save(run:RunData, report:RunReport|null, signature = this.signature(run)) {
     try {

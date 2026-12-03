@@ -1,5 +1,7 @@
 # Sync a run to Opik
 
+When you sync a weighted run, open the candidate experiment to see its aggregate score and mandatory checks. Each trace carries its case score alongside the individual grader feedback. The experiment metadata pins the original points and gates. Additional what-if comparisons live in the DASH report on your device.
+
 Use this when you want a saved DASH evaluation in the self-hosted Opik dashboard. DASH can run models, apply supported native Opik metrics with a local judge, and show the scores locally before you sync anything.
 
 ## Start the local service

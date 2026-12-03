@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "opik";
 import { buildReport, RunReports, reportSchema } from "../lib/run-report.cjs";
+import { pinScorecard } from "../lib/scorecard.cjs";
 import { assistReport } from "../lib/report-agents.cjs";
 import {domainStarters} from "../lib/domain-starters.cjs";
 import {inspectionRuleId} from "../lib/inspection-decision.cjs";
@@ -63,6 +64,44 @@ test("two-stage report uses paired case scores, transparent rubric means and dis
   assert.equal(report.metrics[1].caseScores[1].values[1].reason, "Judged using inspection evidence.");
   assert.deepEqual(report.targets, ["Fewer line stoppages"]);
   assert.equal(report.observedOutcomes[1].values[1].count, 2);
+});
+
+test("weighted policy retains fractional points, protects case gates and reproduces a separate reweighting",()=>{
+  const input=run([.75,.75,1,1]);
+  const handoff={...judge,id:"handoff/1",name:"Handoff",version:1};
+  input.manifest.graders.push(handoff);
+  input.assessments.push(...input.assessments.map(a=>({...a,id:a.id+"-handoff",graderId:handoff.id,name:handoff.name,version:1,value:1,pass:true})));
+  const weights=[{key:"@scenario",weight:50,mandatory:true},{key:judge.id,weight:30,mandatory:false},{key:handoff.id,weight:20,mandatory:false}];
+  input.manifest.scorecard=pinScorecard(weights,input.manifest);
+  const original=present(buildReport(input)),lanes=present(original.scorecard).lanes;
+  assert.deepEqual(lanes.map(l=>l.score),[.925,.5]);
+  assert.equal(original.winnerId,"a");assert.equal(lanes[1].failed.length,4);
+  assert.deepEqual(new Set(lanes[1].failed.map(f=>f.key)),new Set(["@scenario","@false-accept"]));
+  assert.throws(()=>pinScorecard(weights.slice(1),input.manifest),/100/);
+  assert.throws(()=>pinScorecard(weights.map(w=>({...w,key:judge.id})),input.manifest),/distinct/);
+  const db=new DatabaseSync(":memory:");
+  try{
+    const reports=new RunReports(db);
+    const alternative=weights.map(w=>({...w,weight:w.key===judge.id?100:0,mandatory:false}));
+    reports.reweight(input,alternative);reports.reweight(input,alternative);
+    const {scorecardReviews:saved}=reports.reviews(input.manifest.id);assert.equal(saved.length,1);
+    assert.deepEqual(saved[0].card.lanes.map(l=>l.score),[.75,1]);
+    assert.equal(saved[0].winnerId,"a","An unsafe release cannot win through reweighting");
+    db.prepare("INSERT INTO scorecard_reviews VALUES(?,?,?,?)").run(input.manifest.id,"damaged","unknown","{");
+    assert.match(reports.reviews(input.manifest.id).scorecardReviewIssue ?? "",/could not be read/);
+    assert.equal(reports.reviews(input.manifest.id).scorecardReviews.length,1);
+    assert.deepEqual(buildReport(input),original);
+  }finally{db.close();}
+  const forged=structuredClone(input);forged.assessments[0].value=0;forged.assessments[0].pass=true;
+  assert.equal(present(buildReport(forged)).verdict,"incomplete");
+  const mismatched=structuredClone(input);
+  present(mismatched.manifest.scorecard).rows[0].key="unrelated";
+  assert.equal(present(buildReport(mismatched)).verdict,"incomplete");
+  assert.equal(present(buildReport(mismatched)).metrics.length,3);
+  input.assessments.shift();
+  const incomplete=present(buildReport(input));assert.equal(incomplete.verdict,"incomplete");
+  assert.deepEqual(present(incomplete.scorecard).lanes[0].missing,[{caseId:"lot-1",key:judge.id}]);
+  assert.equal(present(incomplete.scorecard).lanes[0].score,null);
 });
 
 const diagnostic = { id:"diag/completion",name:"Generation completed",industry:"General",category:"Response",criteria:"Check the runtime stop reason.",
