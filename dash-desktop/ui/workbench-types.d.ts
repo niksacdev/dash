@@ -12,7 +12,7 @@ interface UiServer { provider:string; online:boolean; checkedAt:string; address:
 interface UiDataset { id:string; name:string; pack:string; metadata:UiDatasetMetadata; version:string; split:string; origin:string; count:number; casesWithoutReference:number;casesWithRubric:number }
 interface UiCase { case_id:string; messages?:unknown[]; prompt?:string; reference?:unknown; gold?:unknown; input?:unknown; rubric?:unknown; sme_rationale?:string; source_locator?:unknown }
 interface UiDatasetDetail { id:string; name:string; pack:string; metadata:UiDatasetMetadata; rows: UiCase[] }
-interface UiPack { starter?:{title:string;task:string;quickObjective:string}; id:string; title:string; system:string; outputSchema:unknown; scorer?:string; description:string; metrics:string[]; kind?:string; version?:string }
+interface UiPack { accept?:string; review?:string; starter?:{title:string;task:string;quickObjective:string}; id:string; title:string; system:string; outputSchema:unknown; scorer?:string; description:string; metrics:string[]; kind?:string; version?:string }
 interface UiRole { domain:string; role:string; version:number; instructions:string; sources?:{title:string;url:string}[] }
 interface UiTokenCaps { inputCap?:number|null; outputCap?:number|null }
 interface UiMetricAudit {
@@ -100,6 +100,7 @@ interface UiResult {dispatchedMessages?:{role:string;content:string}[];structure
   trace?:unknown;guardrail?:UiGuardrail|null;inputBudget?:{tokens:number;cap:number|null;source:string}|null}
 interface UiRunSummary {id:string;mode:UiMode;status:string;title:string;created:string;fixture:boolean|number;industry?:string|null;datasetId?:string|null}
 interface UiManifest {
+  datasetScorer?: "scenario"|"selected-graders"|"exact-reference"|null;
   inspectionOnly?:true;
   executionMode?:"parallel-lanes"|"single-lane";
   sharedDevicePower?:(UiDeviceEnergy & {samples:number;average_w:number|null;peak_w:number|null})|null;
@@ -186,6 +187,7 @@ interface DashBridge {
  assess(request:UiGradeRequest):Promise<UiAssessment>;diagnostics(id:string):Promise<UiDiagnostic>;
  opikExperimentStatus(id:string):Promise<UiOpikStatus>;syncOpikExperiment(id:string):Promise<UiOpikReceipt>;openOpikDashboard():Promise<void>;
  runSeriesCandidates(id:string):Promise<{id:string;model:string}[]>;
+ historyMemberships(ids:string[]):Promise<UiHistoryMembership[]>;
  listRunSeries(runId?:string):Promise<UiSeriesSummary[]>;openRunSeries(id:string,page?:number):Promise<UiRunSeries>;saveRunSeries(value:UiSeriesAction):Promise<string>;
  performance(id:string):Promise<UiPerformance>;start(request:UiStartRun):Promise<string>;stop(id:string):Promise<void>;
  import(pack:string):Promise<UiImportDraft|null>;commitImport(token:string,metadata:UiCommitImport):Promise<string>;export(id:string):Promise<boolean>;

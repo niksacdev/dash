@@ -68,9 +68,26 @@ async function checkMeasuredTracks(window:BrowserWindow, js:RendererEval) {
         metric("response","Response present",[1,1],true)];
       const host=document.createElement("section");
       host.id="measured-tracks-test";host.className="panel history-report";
-      host.innerHTML=reportMetricGroups(metrics.map((metric,index)=>({metric,index})),{candidates,metrics},"example",true)+
-        chartPanel("Response latency","Time per response.",[{label:"Candidate A",value:.125,display:"0.125 s median",note:"2 measured"},
-          {label:"Candidate B",value:.25,display:"0.25 s median",note:"2 measured"}],"s");
+      const manifest={id:"synthetic",mode:"dataset",caseIds:["one","two","three","four"],pack:{scorer:"synthetic"},candidates:candidates.map(c=>({...c,model:c.label,provider:"local"}))};
+      const run={manifest,results:manifest.caseIds.flatMap((caseId,i)=>candidates.map((c,lane)=>({
+        candidateId:c.id,caseId,telemetry:{latency_ms:lane?250:125,start_evidence:i===2 && lane?"inventory-unloaded":"inventory-loaded"},
+        score:i===3&&lane?null:{pass:false,reasons:lane?["Response is invalid JSON","Expected a JSON object"]:["Mismatch in reading"],...(lane?{}:{review:true})}
+      }))),report:null};
+      const parsed=new DOMParser().parseFromString(scenarioResults(run),"text/html");
+      if(!parsed.body.textContent.includes("0 passed · 3 failed · 1 unscored") ||
+        !parsed.body.textContent.includes("Unmeasured") || !parsed.querySelector('a[href="#run/synthetic/1"]'))throw Error("Missing failure evidence or coverage");
+      const support={...run,manifest:{...manifest,pack:{accept:"route",review:"clarify",metrics:["Correct auto-routes","Incorrect auto-routes","Clarification rate"]}},results:[
+        {caseId:"one",candidateId:"a",score:{pass:true,review:true,reasons:[]}},
+        {caseId:"two",candidateId:"a",score:{pass:false,review:true,falseAccept:true,reasons:["Mismatch in queue"]}},
+        {caseId:"three",candidateId:"a",score:{pass:true,reasons:[]}}]};
+      const routing=new DOMParser().parseFromString(scenarioResults(support),"text/html").querySelector(".routing-summary").textContent;
+      if(!routing.includes("Clarification rate") || !routing.includes("100% (2 / 2)") || !routing.includes("correct clarify decision"))throw Error("Incorrect interpretation of the scenario’s routing policy");
+      const history=historyTrend({candidates:manifest.candidates,history:[{id:"older",created:"2026-01-01",scores:[]},
+        {id:"newer",created:"2026-01-02",scores:[{candidate:"a",scored:0,passed:null}]}]});
+      if(!history.includes("No saved result") || !history.includes("Unscored"))throw Error("Missing historical evidence must remain distinguishable");
+      const summary={fixture:false,candidates:manifest.candidates.map(c=>({...c,starts:[{state:"warm",median:125,p95:250,count:2}],input:5,inputCount:2,output:8,outputCount:2}))};
+      host.innerHTML=qualityLatencyPanel(run)+performanceCharts(summary)+
+        reportMetricGroups(metrics.map((metric,index)=>({metric,index})),{candidates,metrics},"example",true);
       document.querySelector("#screen").prepend(host);
       host.scrollIntoView();
     })()`);
@@ -92,18 +109,22 @@ async function checkMeasuredTracks(window:BrowserWindow, js:RendererEval) {
           unavailable:root.querySelectorAll(".er-score-line strong").length-meters.filter(m=>m.closest(".er-score-line")).length,
           equal:root.querySelector(".er-equal").textContent,
           animation:meters.every(m=>getComputedStyle(m.querySelector(".timing-marker")).animationName==="none"),
-          latencyScale:root.querySelector(".chart-scale").textContent,
+          matched:root.querySelector(".tradeoff p").textContent,
+          points:root.querySelectorAll(".tradeoff svg title").length,
+          resource:root.querySelector("details.usage-table").open,
           visible:meters.every(m=>m.querySelector(".timing-marker").getBoundingClientRect().height>5)};
       })()`);
       const reading=z.object({positions:z.array(z.string()),labels:z.array(z.string()),unavailable:z.number(),
-        equal:z.string(),animation:z.boolean(),latencyScale:z.string(),visible:z.boolean()}).parse(facts);
-      assert.deepEqual(reading.positions,["0%","50%","100%","100%","50%","100%"]);
-      assert.deepEqual(reading.labels,["0%","50%","100%","100%","0.125 s median","0.25 s median"]);
+        equal:z.string(),animation:z.boolean(),matched:z.string(),points:z.number(),resource:z.boolean(),visible:z.boolean()}).parse(facts);
+      assert.deepEqual(reading.positions,["0%","50%","100%","100%"]);
+      assert.deepEqual(reading.labels,["0%","50%","100%","100%"]);
       assert.equal(reading.unavailable,2);
       assert.equal(await js("Array.from(document.querySelectorAll('#measured-tracks-test .er-score-line')).filter(row=>row.querySelector('strong').textContent==='Unscored').every(row=>row.textContent.includes('No case grades recorded') && !row.textContent.includes('passed'))"),true);
       assert.equal(reading.equal,"Equal scores on this measure");
       assert.ok(reading.animation && reading.visible);
-      assert.equal(reading.latencyScale,"Scale · 0–0.25 s");
+      assert.match(reading.matched,/2 of 4 cases/);
+      assert.equal(reading.points,2);
+      assert.equal(reading.resource,false);
       await captureScreenshot(client,"measured-tracks-"+mode+".png");
     }
   } finally {
@@ -190,7 +211,7 @@ async function checkReadRecovery(js:RendererEval,wait:(source:string)=>Promise<v
   try{
     await js("location.hash="+JSON.stringify("history/"+id));
     await wait("document.querySelector('[data-read-error]')?.textContent.includes('saved experiment receipt')");
-    assert.equal(await js("!!document.querySelector('#history-run') && document.querySelectorAll('.metric-chart').length>0"),true);
+    assert.equal(await js("!!document.querySelector('#history-run') && document.querySelectorAll('.scenario-outcomes,.metric-chart').length>0"),true);
     assert.doesNotMatch(z.string().parse(await js("document.querySelector('[data-read-error]').textContent")),/Error invoking remote method/);
     assert.equal(await js("!!document.querySelector('#screen [data-status=interrupted]')"),true);
     assert.equal(await js("document.querySelector('#screen').innerText.includes('1 without a confirmed final response')"),true);

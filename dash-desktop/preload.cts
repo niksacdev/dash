@@ -111,6 +111,7 @@ const bridge:DashBridge = {
   syncOpikExperiment: (id) => invoke("syncOpikExperiment", id),
   openOpikDashboard: () => invoke("openOpikDashboard"),
   runSeriesCandidates:id=>invoke("runSeriesCandidates",id),
+  historyMemberships:ids=>invoke("historyMemberships",ids),
   listRunSeries:id=>invoke("listRunSeries",id),
   openRunSeries:(id,page)=>invoke("openRunSeries",id,page),
   saveRunSeries:value=>invoke("saveRunSeries",value),

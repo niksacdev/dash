@@ -92,6 +92,14 @@ export class RunSeries {
     if(!row)throw Error("Choose a saved run.");
     return z.array(z.object({id,model:text})).parse(JSON.parse(text.parse(row.roster)));
   }
+  historyMemberships(raw:unknown):UiHistoryMembership[] {
+    const ids=z.array(id).max(100).parse(raw);
+    const entry=z.object({runId:id,seriesId:z.uuid(),name:text});
+    const rows=this.db.prepare(`SELECT DISTINCT m.run AS runId,s.id AS seriesId,s.name
+      FROM run_series_members m JOIN run_series s ON s.id=m.series
+      WHERE m.run IN (SELECT value FROM json_each(?)) ORDER BY s.name COLLATE NOCASE,s.id,m.run`).all(JSON.stringify(ids));
+    return rows.map(row=>entry.parse(row));
+  }
   list(runId?:unknown):UiSeriesSummary[] {
     const filter=runId===undefined?"":" WHERE s.id IN (SELECT series FROM run_series_members WHERE run=?)";
     const params=runId===undefined?[]:[id.parse(runId)];

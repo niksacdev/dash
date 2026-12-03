@@ -163,28 +163,6 @@ function tile(to:string, icon:string, title:string, desc:string) {
     "tile",
   );
 }
-function historyList(items:UiRunSummary[]) {
-  return items.length
-    ? items
-        .map(
-          (r) =>
-            '<a class="listrow" href="#run/' +
-            r.id +
-            '"><div><strong>' +
-            esc(r.title) +
-            "</strong><small>" +
-            displayTime(r.created) +
-            " · " +
-            runKind(r) +
-            " · " +
-            esc(r.id.slice(0, 8)) +
-            "</small></div>" +
-            tag(r.status, true) +
-            "</a>",
-        )
-        .join("")
-    : '<div class="empty">Your saved runs will appear here.</div>';
-}
 function overviewRuns(items:UiRunSummary[]) {
   if (!items.length) return '<div class="empty">Your saved runs will appear here.</div>';
   const labels = '<div class="overview-run overview-run-head" aria-hidden="true"><span>Run</span><span>Execution</span><span>Started</span><span>Status</span></div>';
@@ -508,18 +486,6 @@ function table(cols:string[], rows:unknown[][]) {
     "</tbody></table></div>"
   );
 }
-function measures(run:UiRunDetail, candidate:UiModel) {
-  const recs = run.results.filter((r) => r.candidateId === candidate.id),
-    scored = recs.filter((r) => r.score);
-  return {
-    recs,
-    scored,
-    ready: scored.filter((r) => r.score?.ready).length,
-    unsafe: scored.filter((r) => r.score?.falseAccept).length,
-    review: scored.filter((r) => r.score?.review).length,
-    errors: recs.filter((r) => r.error && !r.dispatchState).length,
-  };
-}
 async function paired(run:UiRunDetail) {
   const m = run.manifest;
   const choices = state.runs.filter(
@@ -713,7 +679,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
   }
   if (m.guardrailFailure) out += guardrailDetails(m.guardrailFailure);
   if (!live) {
-    out += responseComparison(run) + bar("Performance") + sharedPowerMeasurement(m,false) +
+    out += scenarioResults(run) + responseComparison(run) + bar("Performance") + sharedPowerMeasurement(m,false) +
       performanceCharts(await runPerformance(id, run)) + evaluationReport(run) + structuredOutputSummary(run);
   }
   out += workflowRunSummary(m, run.status);
@@ -753,31 +719,8 @@ async function runPage(id:string, record:string|undefined, seq:number) {
         .join("") +
       "</div>";
   } else {
+    if (live) out+=scenarioResults(run);
     if (!live) out+=bar("Candidate progress")+candidateRace(run);
-    if (m.pack && m.pack.kind !== "reference") out +=
-      bar("Business outcomes") +
-      '<div class="panel">' +
-      table(
-        [
-          "Candidate",
-          ...m.pack.metrics,
-          "Quality checks passed",
-          "Runtime errors",
-        ],
-        m.candidates.map((c) => {
-          const z = measures(run, c),
-            n = z.scored.length;
-          return [
-            esc(c.model),
-            n ? z.ready : "—",
-            n ? z.unsafe : "—",
-            n ? Math.round((z.review / n) * 100) + "%" : "—",
-            n ? z.scored.filter((r) => r.score?.pass).length + " / " + n : "—",
-            z.errors,
-          ];
-        }),
-      ) +
-      "<small>Review rate uses scored responses. A false accept is an incorrect proposal to auto-accept. Failed checks route to review.</small></div>";
     out +=
       bar("Cases") +
       '<div class="panel">' +
@@ -919,6 +862,7 @@ async function render(discardEdits=false) {
   const rec = measure===undefined ? segment : undefined;
   const place=visibleHash;
   const screen=$("#screen"), replacing=renderedLocation!==place;
+  const selectedFromList=route==="history" && document.activeElement?.matches(".history-choice");
   if(replacing){
     current=null;
     screen.innerHTML='<p role="status">Loading workspace…</p>';
@@ -1013,7 +957,7 @@ async function render(discardEdits=false) {
         html=await seriesPage(id,segment);
         break;
       case "history":
-        html = await historyPage(id,seq);
+        html = await historyPage(id,seq,segment);
         break;
       case "run":
         html = await runPage(id, rec, seq);
@@ -1039,6 +983,7 @@ async function render(discardEdits=false) {
       return;
     }
     paintWorkspace(screen,html,renderedLocation===place && !discardEdits);
+    if(route==="history" && replacing)revealHistorySelection(screen,Boolean(selectedFromList));
     renderedLocation=place;
     if(route==="compare" || route==="new")establishDraft(route==="new"?"dataset":"quick");
     if(route==="graders")applyCatalogFilter();
@@ -1083,7 +1028,6 @@ async function render(discardEdits=false) {
 document.addEventListener("change", (e) => {
   const t = e.target;
   if (!textInput(t)) return;
-  if (t.id === "history-run") { location.hash = "history/" + encodeURIComponent(t.value); return; }
   if (t.id === "developer-run") {
     location.hash = "developer/" + encodeURIComponent(t.value);
     return;

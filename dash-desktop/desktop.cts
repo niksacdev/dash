@@ -174,6 +174,7 @@ function initialize():void {
   bind("diagnostics",value=>diagnostics(operatorRunDetail(bench.detail(identifier(value)))));
   const series=new RunSeries(bench.db,id=>bench.detail(id));
   bind("runSeriesCandidates",id=>series.candidates(id));
+  bind("historyMemberships",ids=>series.historyMemberships(ids));
   bind("listRunSeries",id=>series.list(id),0);
   bind("openRunSeries",(id,page)=>series.get(id,page),1);
   bind("saveRunSeries",value=>series.save(value));
