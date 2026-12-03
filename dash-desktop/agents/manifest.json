@@ -114,8 +114,8 @@
     },
     {
       "id": "grader-designer",
-      "version": 8,
-      "path": "prompts/grader-designer-v7.md",
+      "version": 9,
+      "path": "prompts/grader-designer-v9.md",
       "guidance": "prompts/grading-evidence-v2.md"
     },
     {

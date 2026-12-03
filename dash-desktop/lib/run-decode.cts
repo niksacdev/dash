@@ -1,4 +1,5 @@
 import {z} from "opik";
+import {policySchema} from "./scorecard.cjs";
 import {pinnedMeasure} from "./measure-graders.cjs";
 import {jsonText,isScenarioPack} from "./run-types.cjs";
 import type {RunManifest,RunResult,ScenarioPack} from "./run-types.cjs";
@@ -29,7 +30,7 @@ const manifest=z.object({executionMode:z.enum(["single-lane","parallel-lanes"]).
   candidates:z.array(candidate),caseIds:z.array(str),pack:z.custom<ScenarioPack>(isScenarioPack).nullable(),
   graders:z.array(z.unknown().transform(decodeGraderSpec)).default([]),approvedPrompt:z.unknown().transform(v=>v==null?v:decodeApprovedPrompt(v)).optional(),
   deliverableChecklistHashes:z.record(z.string(),z.string().regex(/^[a-f0-9]{64}$/)).optional(),
-  inspectionOnly:z.literal(true).optional(),measureGraders:z.array(pinnedMeasure).max(8).optional(),taskAnswerDecisionGraderIds:z.array(z.string().min(1)).optional(),
+  scorecard:policySchema.optional(),inspectionOnly:z.literal(true).optional(),measureGraders:z.array(pinnedMeasure).max(8).optional(),taskAnswerDecisionGraderIds:z.array(z.string().min(1)).optional(),
   approvedPromptId:nullable.optional(),datasetScorer:z.enum(["scenario","selected-graders","exact-reference"]).nullable().optional(),
   prompt:nullable,effectiveSystem:nullable.optional(),objective:nullable.optional(),promptSource:str.optional(),tokenBudget:budget.optional(),
   datasetId:nullable,datasetMetadata:savedMetadata.partial({industry:true}).nullable().optional(),datasetVersion:nullable,split:nullable,industry:nullable.optional(),

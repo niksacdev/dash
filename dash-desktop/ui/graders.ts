@@ -167,6 +167,21 @@ function gradingExplanation(reason:string) {
     return "No expected answer was supplied for this assessment. The grader needed the correct answer or verified facts to compare with the model’s response. Use Test one output with that evidence to score the saved response.";
   return reason;
 }
+function calibrationField(){
+  return formField("Calibration target (optional)",'<input name="calibrationTarget" placeholder="0–1 or unscored" maxlength="16"><small>Enter the SME’s expected score before testing. Only the local comparison receives this label.</small>');
+}
+function calibrationInput(form:HTMLFormElement):{calibrationTarget?:number|null}{
+  const raw=formText(form,"calibrationTarget").trim().toLowerCase();
+  if(!raw)return {};
+  if(raw==="unscored")return {calibrationTarget:null};
+  if(!/^(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)$/.test(raw))throw Error("Use a score from 0 to 1, or enter unscored.");
+  return {calibrationTarget:Number(raw)};
+}
+function calibrationResult(r:UiAssessment){
+  if(r.calibrationTarget===undefined)return "";
+  const expected=r.calibrationTarget,matched=expected===null?r.value===null:r.value!==null && Math.abs(expected-r.value)<1e-9;
+  return '<small class="block">'+esc("Calibration · expected "+(expected ?? "unscored")+", observed "+(r.value ?? "unscored")+" · "+(matched?"matches label":"differs from label"))+'</small>';
+}
 function scoreRows(rows:UiAssessment[]){
   return rows.length?table(["Grader","Candidate / case","Score","Decision","Evidence"],rows.map(r=>{
     const d=r.decision;
@@ -180,7 +195,7 @@ function scoreRows(rows:UiAssessment[]){
     const native=r.opikMetric?'<small class="block">Opik '+(r.opikMetric.direction==="higher-is-risk"?"raw risk":"native score")+' · '+esc(r.opikMetric.nativeScore)+'</small>':"";
     const outcome=r.pass==null ? d ? "Abstained · unscored" : "Unscored" : r.pass ? "Passed" : (d || r.engine==="decision") ? "Failed" : "Review";
     return [esc(r.name+" v"+r.version)+model+requested+usedFallback,esc(r.datasetCase ? [r.datasetCase.datasetName,r.datasetCase.datasetVersion,r.datasetCase.caseId].join(" · ") : [r.candidate,r.caseId].filter(Boolean).join(" / ") || "Provided output"),
-      r.value==null?"—":esc(metricNumber(r.value)),esc(outcome),esc(r.pass==null?gradingExplanation(r.reason):r.reason)+probability+native+requestedItemEvidence(r.completeness)];
+      (r.value==null?"—":esc(metricNumber(r.value)))+calibrationResult(r),esc(outcome),esc(r.pass==null?gradingExplanation(r.reason):r.reason)+probability+native+requestedItemEvidence(r.completeness)];
   })):"";
 }
 let gradeFilter="",graderDraft:UiGrader|null=null,graderTemplate:UiOpikLibraryTemplate|null=null;
@@ -728,7 +743,7 @@ async function gradersPage(){
     formField("Expected answer or verified facts",'<textarea name="reference" rows="3" aria-describedby="expected-answer-help" '+(wantsAnswer?'required':'')+'>'+esc(draft?.reference)+'</textarea>')+
     '<p id="expected-answer-help" class="wf-hint">'+esc(expectedAnswerHelp(selected))+'</p>'+
     formField("Agent steps in order (JSON array)",'<textarea name="trajectory" '+(wantsSteps?'required':'')+' placeholder=\'[{"tool":"search"},{"tool":"summarize"}]\'>'+esc(draft?.trajectory)+'</textarea>')+'</details>'+
-    '<button class="yellow spacer" type="submit" '+(pendingSample || !state.graders.length?'disabled':'')+'>'+(pendingSample?'Scoring…':'Score this output')+'</button></fieldset><div data-sample-recovery>'+sampleRecovery()+'</div></form>'+
+    calibrationField()+'<button class="yellow spacer" type="submit" '+(pendingSample || !state.graders.length?'disabled':'')+'>'+(pendingSample?'Scoring…':'Score this output')+'</button></fieldset><div data-sample-recovery>'+sampleRecovery()+'</div></form>'+
     '<div id="grade-sample-scores" tabindex="-1">'+history+'</div></details>';
   return heading("Workspace","Graders","A grader scores a model or agent answer against your success criteria. Create one or use a saved version below.")+
     gradeCreate()+workspaceGraderReceipt()+bar("Grader library",'<div class="gc-jumps"><button type="button" data-catalog-jump="customer">My Graders ↓</button><button type="button" data-catalog-jump="general">General ↓</button></div>')+
@@ -973,11 +988,12 @@ async function scoreSample(form:HTMLFormElement) {
       try{trajectory=JSON.parse(draft.trajectory);}catch{throw Error("Enter observed agent steps as a valid JSON array.");}
       if(!Array.isArray(trajectory))throw Error("Agent steps must be a JSON array.");
     }
+    const calibration=calibrationInput(form);
     const consent=graderConsentById([draft.grader],"this provided output");
     if(!consent)return;
     retrySample=null;$("[data-sample-recovery]",form).replaceChildren();
     pendingSample=draft;updateSampleLock();
-    const result=await api.assess({grader:draft.grader,...consent,evidence:{input:draft.input,output:draft.output,reference,
+    const result=await api.assess({grader:draft.grader,...consent,...calibration,evidence:{input:draft.input,output:draft.output,reference,
       ...(Array.isArray(trajectory) && {trajectory})}});
     forgetNavigationEdits(form);
     if(trail()[0]!=="graders")return;

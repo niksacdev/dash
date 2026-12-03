@@ -28,7 +28,7 @@ async function openIndustryTest(button:HTMLButtonElement,host:HTMLElement,grader
     formField("Dataset case",'<select name="caseId" required disabled></select>')+
     '<div data-case-source></div>'+
     formField("Model or agent output",'<textarea name="output" required rows="4" maxlength="100000" placeholder="Paste the response JSON"></textarea>')+
-    '<div class="gc-actions"><button type="submit" disabled>Score this output</button>'+
+    calibrationField()+'<div class="gc-actions"><button type="submit" disabled>Score this output</button>'+
     '<button type="button" class="gc-secondary" data-close-test>Close test</button></div></fieldset>'+
     '<div data-case-result role="status" aria-live="polite"></div>';
   target.hidden=false;target.replaceChildren(form);form.focus();
@@ -86,6 +86,7 @@ async function openIndustryTest(button:HTMLButtonElement,host:HTMLElement,grader
       const verdict=saved.pass==null?"Unscored":saved.pass?"Passed":"Failed";
       result.innerHTML='<strong>'+esc(verdict)+(saved.value==null?"":" · "+esc(metricNumber(saved.value)))+'</strong>'+
         '<p>'+esc(saved.reason)+'</p><small>'+esc([saved.name+" v"+saved.version,evidence && evidence.datasetName,evidence && evidence.datasetVersion,evidence?.caseId ?? attempt.input.caseId].filter(Boolean).join(" · "))+'</small>';
+      result.insertAdjacentHTML('beforeend',calibrationResult(saved));
       alreadyScored=true;
       void refreshSampleHistory();
     }catch(error){if(present())result.textContent=errorText(error);}
@@ -100,7 +101,9 @@ async function openIndustryTest(button:HTMLButtonElement,host:HTMLElement,grader
   form.onsubmit=e=>{
     e.preventDefault();if(score.disabled || !form.reportValidity())return;
     if(industryTestAttempt?.pending){result.textContent="A case test is being saved. Try again when it finishes.";return;}
-    const input={grader:grader.id,datasetId:snapshots.value,caseId:cases.value,output:output.value};
+    let calibration;
+    try{calibration=calibrationInput(form);}catch(error){result.textContent=errorText(error);return;}
+    const input={grader:grader.id,datasetId:snapshots.value,caseId:cases.value,output:output.value,...calibration};
     forgetNavigationEdits(form);
     industryTestAttempt={input,result:api.assess(input),pending:true};void showAssessment(industryTestAttempt);
   };

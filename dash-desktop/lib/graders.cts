@@ -458,8 +458,9 @@ export class Graders {
         if(!judge)throw Error("Choose an available local judge for this measure.");
         const origin:RubricOrigin={kind:"approved-outcome",promptId:approved.id,promptFamilyId:approved.familyId,promptVersion:approved.version,measure:option.metric};
         const criteria=choice.criteria ?? option.generated.criteria;
-        const id=this.save({...option.generated,judgeId:judge.id,threshold:choice.threshold,criteria,
-          ...(criteria===option.generated.criteria && {scoreScale:"binary"}),
+        const id=this.save({...option.generated,judgeId:judge.id,threshold:choice.threshold,
+          criteria:choice.scoreScale==="binary"?criteria+"\nThis is a pass/fail requirement. Award only 0 or 10.":criteria,
+          ...(choice.scoreScale==="binary" && {scoreScale:"binary"}),
           ...(choice.evidence!==undefined && {requiredEvidence:choice.evidence==="reference" ? ["reference"] : []})},[pinnedJudge(judge)],origin);
         grader=this.get(id);
       }
@@ -580,11 +581,11 @@ export class Graders {
         ...(err instanceof DecisionDispatchError && {decisionAttempt:err.attempt})};
     }
   }
-  async record(g:GraderSpec,e:GraderEvidence,where:{run?:string;candidate?:string;caseId?:string;datasetCase?:DatasetCaseSource},adapters:RuntimeAdapters,signal:AbortSignal,allowHostedDecision=false,comparison?:JudgeComparison){
+  async record(g:GraderSpec,e:GraderEvidence,where:{run?:string;candidate?:string;caseId?:string;datasetCase?:DatasetCaseSource;calibrationTarget?:number|null},adapters:RuntimeAdapters,signal:AbortSignal,allowHostedDecision=false,comparison?:JudgeComparison){
     const verdict=await this.assess(g,e,adapters,signal,allowHostedDecision,comparison), id=randomUUID(),created=new Date().toISOString();
     // A catalog test can recover its source labels from the saved snapshot.
     const sample=where.datasetCase ? {datasetCase:where.datasetCase,evidence:{output:e.output}} : {evidence:disclosedEvidence(e)};
-    const item={...verdict,id,created,...(where.run?{}:sample)};
+    const item={...verdict,id,created,...(where.run?{}:{...sample,calibrationTarget:where.calibrationTarget})};
     try {
       this.db.prepare("INSERT INTO assessments VALUES(?,?,?,?,?,?)").run(id,where.run||null,where.candidate||null,where.caseId||null,created,JSON.stringify(item));
     } catch (error) {throw new AssessmentStorageError(error);}

@@ -538,10 +538,10 @@ test("Dataset recovery aligns reviewed pairs across cases and keeps every comple
   assert.equal(judges.length,16);assert.equal(candidateCalls.length,8);
 });
 
-test("generated pass/fail rubrics reject an off-anchor judge score and preserve the rubric on both lanes",async t=>{
+test("Quick uses anchored grades by default and rejects an off-anchor score for a binary requirement",async t=>{
   const {bench,models,approved,start}=await setup(t,true);
   const options=bench.quickGraderOptions(approved.id);
-  const id=start({measureGraders:options.measures.map(m=>({metric:m.metric,kind:"rubric",judgeId:models[2].id,threshold:1}))});
+  const id=start({measureGraders:options.measures.map(m=>({metric:m.metric,kind:"rubric",judgeId:models[2].id,threshold:1,...(m.metric===epsMetric && {scoreScale:"binary" as const})}))});
   await present(bench.active).done;
   const pin=bench.detail(id).manifest.graders.find(g=>g.origin?.measure===epsMetric);
   assert.ok(pin?.type==="opik" && pin.scoreScale==="binary");
@@ -552,6 +552,14 @@ test("generated pass/fail rubrics reject an off-anchor judge score and preserve 
   },new AbortController().signal);
   assert.equal(result.value,null);
   assert.match(result.reason,/partial credit for a pass\/fail rubric/);
+  const approvedCoverage={...approved,metrics:["Coverage of the reporting period and basis"],metricCriteria:[{metric:"Coverage of the reporting period and basis",criterion:"Check the period and basis independently. One correct fact earns half credit."}]};
+  const [coverage]=bench.graders.resolveMeasureGraders(approvedCoverage,[],[{kind:"rubric",metric:approvedCoverage.metrics[0],judgeId:models[2].id,threshold:.8}],models).graders;
+  assert.ok(coverage.type==="opik" && coverage.scoreScale===undefined);
+  const seen:unknown[]=[];
+  const grade=await bench.graders.record(coverage,{input:"Name the reporting period and basis.",reference:"June, GAAP",output:"June."},{calibrationTarget:.5},{...bench.adapters,invoke:async(_model,turns)=>{
+    seen.push(turns);return opikJudgeRequest(turns)?.stage==="geval-steps"?reply("Check period and basis separately."):reply(JSON.stringify({score:5,reason:"Only the reporting period was present."}));
+  }},new AbortController().signal);
+  assert.equal(grade.value,.5);assert.equal(grade.pass,false);assert.equal(grade.calibrationTarget,.5);assert.doesNotMatch(JSON.stringify(seen),/calibrationTarget/);
 });
 
 test("Quick setup pins only the grounded inspection checks supported by the approved task and schema before inference",async t=>{

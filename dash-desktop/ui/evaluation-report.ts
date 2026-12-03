@@ -77,7 +77,7 @@ function requestedItemEvidence(receipt:UiCompletenessReceipt|undefined):string {
   const present=receipt.items.filter(item=>item.pass===true).length;
   const absent=receipt.items.filter(item=>item.pass===false).length;
   const unresolved=receipt.items.length-present-absent;
-  const counts=[present+" present",absent+" absent",...(unresolved?[unresolved+" unresolved"]:[])];
+  const counts=[present+" / "+receipt.items.length+" present",absent+" absent",...(unresolved?[unresolved+" unresolved"]:[])];
   const rows=receipt.items.map(item=>{
     const observed=item.decision;
     const status=item.pass===true?"Present":item.pass===false?"Absent":observed?"Uncertain":"Unscored";
@@ -350,13 +350,13 @@ function evaluationReport(run: UiRunDetail) {
   const summary=r.verdict==="incomplete" && run.status==="completed" && gaps.length ?
     gaps.map(m=>m.label+" has comparable scores for "+m.pairedCases+" of "+m.totalCases+" cases.").join(" ") : r.summary;
   const headline=({
-    winner:name ? name+" wins" : "Winner recorded", tie:"Equal scores from the original graders", mixed:"The models lead on different measures",
+    winner:name ? name+" wins" : "Winner recorded", tie:r.scorecard?"Equal weighted totals":"Equal scores from the original graders", mixed:"The models lead on different measures",
     unsafe:"Quality winner withheld", ungraded:"No quality verdict", incomplete:"Incomplete comparison", single:"Single-candidate result"
   })[r.verdict] || "Evaluation report";
   return '<section class="er-report" aria-labelledby="er-title" data-verdict="'+esc(r.verdict)+'">'+
     '<div class="er-intro"><small class="er-kicker">Evaluation report</small><h2 id="er-title">'+esc(headline)+'</h2><p>'+esc(summary)+'</p></div>'+
     (r.cacheIssue ? '<p class="note">'+esc(r.cacheIssue)+'</p>' : "")+
-    reportRecovery(run)+quickMeasureScores(run,r)+
+    scorecardReport(run,r)+reportRecovery(run)+quickMeasureScores(run,r)+
     reportMetricGroups(remaining,r,run.manifest.id)+
     outcomeBenchmarks(r)+reportAssistance(r)+
     '<details class="er-policy"><summary>How DASH reached the verdict</summary><p>'+esc(r.decisionRule)+'</p>'+

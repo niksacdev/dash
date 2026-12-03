@@ -106,6 +106,7 @@ function datasetScoreReadiness() {
   return renderScoreLanes("dataset",checks);
 }
 function updateDatasetGradingControls() {
+  refreshScorecard("dataset");
   const picker=dashElement("[name=caseJudgeId]",HTMLSelectElement);
   if(picker)picker.innerHTML=caseJudgeOptions(workflows.dataset);
   const preview=document.getElementById("dataset-score-readiness");
@@ -221,7 +222,7 @@ document.addEventListener("submit",async e=>{
     }
     const consent=graderConsentById(config.graderIds,"this dataset run of "+d.count+" cases across "+ids.length+" candidates");
     if(!consent)return;
-    const run=await api.start({...config,...consent});
+    const run=await api.start({...config,...consent,...launchWeights("dataset")});
     if(workflows.dataset===workflow)resetDatasetSetupReceipt();
     workflow.error=""; if(stillHere() && workflows.dataset===workflow){baseline="";location.hash="run/"+run;}
   } catch (err) {

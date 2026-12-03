@@ -30,7 +30,8 @@ const designRequest=z.strictObject({requestId:z.string().uuid().optional(),promp
   target:z.enum(["response","agent"]).optional()}).refine(r=>[r.promptId,r.datasetId,r.domainId].filter(Boolean).length<=1,"Choose a single prompt, dataset, or domain.");
 const methodSchema=z.enum(["contains","exact","judge","field","trajectory"]);
 type Method=z.infer<typeof methodSchema>;
-const baseAssignment={choice:z.string(),reason:z.string()};
+const priority=z.number().int().min(1).max(5).optional();
+const baseAssignment={priority,choice:z.string(),reason:z.string()};
 const anchorText=z.string().trim().min(1).max(600);
 const anchorSchema=z.strictObject({full:anchorText,partial:anchorText,zero:anchorText,evidence:z.enum(["response","reference","trajectory","reference-and-trajectory"])});
 const assignmentSchema=z.union([
@@ -39,7 +40,7 @@ const assignmentSchema=z.union([
 ]);
 const sourceSchema=z.object({id:textId,name:z.string(),version:z.number().int().positive(),scope:z.enum(["general","industry","customer"]),
   criteria:z.string(),requiredEvidence:z.array(z.enum(["reference","trajectory"])).optional(),threshold:z.number().optional(),hosted:z.boolean(),model:z.string().nullable()});
-const proposedSchema=z.object({scoreScale:z.literal("binary").optional(),measures:z.array(z.string()).max(8).optional(),name:z.string(),category:z.string(),industry:z.string(),criteria:z.string(),threshold:z.number().gt(0).lte(1),
+const proposedSchema=z.object({priority,scoreScale:z.literal("binary").optional(),measures:z.array(z.string()).max(8).optional(),name:z.string(),category:z.string(),industry:z.string(),criteria:z.string(),threshold:z.number().gt(0).lte(1),
   type:z.enum(["contains","exact","field","trajectory","judge","opik","decision","catalog","opik-metric"]),reason:z.string(),
   evidenceView:rubricEvidenceView.optional(),requiredEvidence:z.array(z.enum(["reference","trajectory"])).optional(),action:z.enum(["reuse","derive","create"]),source:sourceSchema.nullable()});
 type Proposed=z.infer<typeof proposedSchema>;
@@ -225,7 +226,8 @@ export async function designGraderPlan(bench:DesignerBench,raw:unknown,onStage?:
         ...defaults.filter(d=>(!d.diagnostic || d.name.toLowerCase()===metric.toLowerCase()) &&
           (!needsApprovedReference(metric) || graderRequiredEvidence(defaultSource.get(d.option)).includes("reference"))).map(d=>d.option)];
       const comment={type:"string",minLength:1,maxLength:400};
-      const writeFields={reason:comment,name:{type:"string",minLength:1,maxLength:100},criteria:{type:"string",minLength:1,maxLength:1900},
+      const rank={type:"integer",minimum:1,maximum:5};
+      const writeFields={priority:rank,reason:comment,name:{type:"string",minLength:1,maxLength:100},criteria:{type:"string",minLength:1,maxLength:1900},
         threshold:{type:"number",exclusiveMinimum:0,maximum:1}};
       const anchor={type:"string",minLength:1,maxLength:600};
       const evidence=["response",...(brief.canSupplyReference?["reference"]:[]),...(brief.target==="agent"?["trajectory"]:[]),
@@ -235,7 +237,7 @@ export async function designGraderPlan(bench:DesignerBench,raw:unknown,onStage?:
         const mechanical=methods.filter(m=>m!=="judge" && (!needsReference || m==="field")).map(m=>"NEW:"+m);
         const admittedEvidence=evidence.filter(kind=>!needsReference || kind.includes("reference"));
         return {anyOf:[
-        ...(!answerContent || needsApprovedReference(metric) || catalogOptions.length?[{type:"object",additionalProperties:false,required:["choice","reason"],properties:{choice:{type:"string",enum:answerContent && !needsApprovedReference(metric)?catalogOptions:simple(metric)},reason:comment}}]:[]),
+        ...(!answerContent || needsApprovedReference(metric) || catalogOptions.length?[{type:"object",additionalProperties:false,required:["choice","reason"],properties:{choice:{type:"string",enum:answerContent && !needsApprovedReference(metric)?catalogOptions:simple(metric)},priority:rank,reason:comment}}]:[]),
         ...(mechanical.length?[{type:"object",additionalProperties:false,required:["choice","reason","name","criteria","threshold"],
           properties:{choice:{type:"string",enum:mechanical},...writeFields}}]:[]),
         ...(admittedEvidence.length?[{type:"object",additionalProperties:false,required:["choice","reason","name","criteria","threshold","anchors"],properties:{
@@ -323,7 +325,7 @@ export async function designGraderPlan(bench:DesignerBench,raw:unknown,onStage?:
             if(requiredEvidence.includes("reference") && !brief.canSupplyReference || requiredEvidence.includes("trajectory") && brief.target!=="agent")
               throw Error("The proposed semantic rubric depends on unavailable evidence. Use an observable criterion or skip it.");
             // A share counts whether each response qualifies. Partial membership cannot contribute to that numerator.
-            binaryCount=answerContent && /^(?:the\s+)?(?:share|percent(?:age)?|proportion|fraction|number|count)\s+of\b/i.test(metric);
+            binaryCount=answerContent && /^(?:the\s+)?(?:share|percent(?:age)?|proportion|fraction|number|count)\s+of\b/i.test(metric) && !/\b(?:fields|elements|facts|deliverables|items)\b.*\b(?:per|within|in each)\b/i.test(metric);
             const instructions=binaryCount?["Count this answer once if it meets every stated condition in the measure.",
               criteria,"Full credit (10): "+(requiredEvidence.length?anchors.full:"the candidate answer explicitly includes every element required by this measure."),"Partial credit (5): unavailable for this binary count.",
               "Zero credit (0): "+(requiredEvidence.length?anchors.zero:"one or more required conditions are absent.")+" Use only 0 or 10."]:
@@ -335,6 +337,7 @@ export async function designGraderPlan(bench:DesignerBench,raw:unknown,onStage?:
           check={action:editing?"derive":"create",source:source?reviewedSource(source):null,name,category:metric.slice(0,100),
             industry:brief.industry,type:method==="judge"?"opik":method,criteria,threshold:pick.threshold,reason:rationale,...(binaryCount && {scoreScale:"binary"}),...(method==="judge" && {evidenceView:answerContent && !requiredEvidence?.length?"answer-only":"case"}),...(requiredEvidence?.length && {requiredEvidence})};
         }
+        if(pick.priority!==undefined)check.priority=pick.priority;
         if(check.type==="field")check.requiredEvidence=["reference"];
         if(check.type==="trajectory")check.requiredEvidence=["trajectory"];
         if(source){

@@ -1127,7 +1127,7 @@ document.addEventListener("submit", async (e) => {
     if(!consent)return;
     const id = await api.start({
       ...consent, mode: runMode, datasetId: approved.datasetId || null, approvedPromptId: approved.id,
-      ...grading, candidateIds,
+      ...grading,...launchWeights(runMode), candidateIds,
       animation: !matchMedia("(prefers-reduced-motion: reduce)").matches,
     });
     baseline = "";

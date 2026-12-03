@@ -6,6 +6,7 @@ import {localOpikEnvironment} from "./local-opik-config.cjs";
 import {catalogRules} from "./grader-catalog.cjs";
 import {getOpikTemplate} from "./opik-library.cjs";
 import type {GraderSpec} from "./grader-types.cjs";
+import {calculateScorecard} from "./scorecard.cjs";
 import {analyzeOutputs,type RunReport} from "./run-report.cjs";
 import {caseMessages} from "./evaluation-cases.cjs";
 import {prepareInput} from "./guardrail.cjs";
@@ -292,8 +293,11 @@ export class OpikExperiments {
     const storedMetrics = saved.report?.metrics || [];
     const pins=m.graders || [];
     const auditedIds=new Set(pins.filter(g=>g.library || g.type==="decision" || g.type==="opik-metric").map(g=>g.id));
-    const audited=auditedIds.size ? analyzeOutputs(saved).metrics.filter(metric=>auditedIds.has(metric.id)) : [];
+    const analysis=(auditedIds.size || m.scorecard) ? analyzeOutputs(saved) : null;
+    const audited=analysis?.metrics.filter(metric=>auditedIds.has(metric.id)) ?? [];
     const metrics=[...storedMetrics.filter(metric=>!auditedIds.has(metric.id) && metric.method!=="decision-model"),...audited];
+    const card=m.scorecard && analysis ? calculateScorecard(m.scorecard,analysis) : null;
+    const cardName=card ? "DASH scorecard "+card.policy.id : "";
     const publishedPins=metrics.map(graderPin);
     const pinnedGraders=new Map(pins.map(g=>[g.id,g]));
     const privacy=decisionPrivacy(saved);
@@ -340,13 +344,18 @@ export class OpikExperiments {
         const v=metric.values.find(v=>v.candidateId===candidate.id);
         return typeof v?.score==="number" && Number.isFinite(v.score)?[{name:privacy.label(nativeScoreName(metric,pinnedGraders.get(metric.id))),value:v.score}]:[];
       });
+      const lane=card?.lanes.find(l=>l.candidateId===candidate.id);
+      if(lane?.score!=null)experimentScores.push({name:cardName,value:lane.score});
+      const casePoints=new Map(lane?.cases.map(c=>[c.caseId,c.score]));
+      const safety=analysis?.observedOutcomes.find(o=>o.field==="falseAccept")?.values.find(v=>v.candidateId===candidate.id);
+      if(lane && lane.score!==null && (!safety || safety.total===analysis?.caseCount))experimentScores.push({name:cardName+" mandatory checks passed",value:Number(!lane.failed.length)});
       await step(prefix+"/create",z.null(),async()=>{
         const e=await ensure(()=>api.experiments.getExperimentById(eid,{},options),
           ()=>api.experiments.createExperiment({id:eid,name,projectName,datasetName,datasetVersionId:version.id,status:"running",
             ...(promptVersion && {promptVersions:[{id:promptVersion.id}]}),
             metadata:privacy.metadata({dash_run_id:m.id,candidate_id:candidate.id,model:candidate.model,revision:candidate.revision,industry:m.industry,
               fixture:m.fixture,dataset_id:m.datasetId,dataset_version:m.datasetVersion,dataset_family:metadata?.family,pinned_dataset_metadata:metadata,case_set_hash:m.caseSetHash,approved_prompt_id:m.approvedPromptId,policy_hash:m.policyHash,
-              token_budget:m.tokenBudget,run_status:saved.status,...(m.executionMode && {dash_execution_mode:m.executionMode}),...(publishedPins.length && {dash_grader_revisions:publishedPins})}),tags:["DASH",...(m.fixture?["fixture"]:[])]},options));
+              ...(card && {dash_scorecard:{...card.policy,rows:card.policy.rows.map(r=>({...r,key:r.key==="@scenario"?r.key:opaqueId(r.key)}))}}),token_budget:m.tokenBudget,run_status:saved.status,...(m.executionMode && {dash_execution_mode:m.executionMode}),...(publishedPins.length && {dash_grader_revisions:publishedPins})}),tags:["DASH",...(m.fixture?["fixture"]:[])]},options));
         if(e.name!==name || (e.datasetId && e.datasetId!==datasetId))throw problem("An experiment ID did not match this candidate and dataset.");
         return null;
       });
@@ -405,6 +414,8 @@ export class OpikExperiments {
             ...("cost_usd" in tel && typeof tel.cost_usd==="number" && Number.isFinite(tel.cost_usd) && {totalEstimatedCost:tel.cost_usd})});
         }
         links.push({id:this.stableId(key+"/item"),experimentId:eid,datasetItemId:version.caseIds[result.caseId],traceId,projectName});
+        const points=casePoints.get(result.caseId);
+        if(points!=null)scores.push({id:traceId,projectName,name:cardName,value:points,source:"sdk",categoryName:"scorecard"});
         for(const {metric,grade:evidence} of caseEvidence){
           if(typeof evidence.score==="number" && Number.isFinite(evidence.score)) scores.push({id:traceId,projectName,name:privacy.label(nativeScoreName(metric,pinnedGraders.get(metric.id))),value:evidence.score,
             source:"sdk",reason:metric.builtIn ? privacy.label(evidence.reason) : (evidence.pass?"Passed pinned threshold.":"Below pinned threshold."),

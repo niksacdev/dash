@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 import * as os from "node:os";
 import { z } from "zod";
 import {previewStructuredMessages} from "./lib/quick-structure.cjs";
+import {calibrationTarget} from "./lib/grader-types.cjs";
+import {weightsSchema} from "./lib/scorecard.cjs";
 import {measureGraderRequest} from "./lib/measure-graders.cjs";
 import {operatorRunDetail} from "./lib/export-diagnostics.cjs";
 import { desktopFailure } from "./lib/desktop-errors.cjs";
@@ -52,12 +54,12 @@ const startRequest=z.object({
   datasetScorer:z.enum(["scenario","selected-graders","exact-reference"]).nullish(),
   inspectionOnly:z.literal(true).optional(),
   expectedAnswer:z.string().trim().min(1).max(12000).optional(),
-  measureGraders:measureGraderRequest.optional(),
+  scorecard:weightsSchema.optional(),measureGraders:measureGraderRequest.optional(),
   outcomeRubric:z.object({type:z.enum(["opik","judge"]).optional(),judgeId:modelId,
     criteria:z.string().min(1).max(6000).optional(),threshold:z.number().positive().max(1).optional()}).nullish(),
 });
 const caseAssessment=z.strictObject({allowHostedDecision:z.boolean().optional(),grader:idSchema,run:idSchema,index:z.number().int().nonnegative()});
-const sampleAssessment=z.strictObject({allowHostedDecision:z.boolean().optional(),grader:idSchema,evidence:z.object({
+const sampleAssessment=z.strictObject({calibrationTarget,allowHostedDecision:z.boolean().optional(),grader:idSchema,evidence:z.object({
   output:z.string().min(1).max(100000),input:z.unknown().optional(),reference:z.unknown().optional(),trajectory:z.array(z.unknown()).optional(),
   rubric:z.string().optional(),sme_rationale:z.string().optional()
 })});
@@ -117,13 +119,17 @@ function initialize():void {
   bind("quickGraderOptions",value=>bench.quickGraderOptions(identifier(value)));
   bind("previewQuickBudget",(value,candidates)=>bench.previewQuickBudget(identifier(value),z.array(modelId).max(2).parse(candidates)));
   bind("graderSamples",()=>bench.graders.recent());
+  bind("reweightScorecard",raw=>{
+    const {run,weights}=z.strictObject({run:idSchema,weights:weightsSchema}).parse(raw);
+    bench.reports.reweight(bench.detail(run),weights);
+  });
   bind("reviewSavedCase",value=>bench.reviewSavedCase(value));
   bind("assess",async value=>{
     if(isRecord(value) && "datasetId" in value)return bench.testGraderOnDatasetCase(value);
     const saved=caseAssessment.safeParse(value);
     let evidence:GraderEvidence, graderId:string, comparison:JudgeComparison|undefined;
     let allowHostedDecision = false;
-    let where:{run?:string;candidate?:string;caseId?:string}={};
+    let where:{run?:string;candidate?:string;caseId?:string;calibrationTarget?:number|null}={};
     if (saved.success) {
       const {grader,run,index}=saved.data;
       allowHostedDecision = saved.data.allowHostedDecision === true;
@@ -140,6 +146,7 @@ function initialize():void {
       const sample=sampleAssessment.safeParse(value);
       if (!sample.success) throw Error("Provide an output and an optional JSON array of agent steps.");
       allowHostedDecision = sample.data.allowHostedDecision === true;
+      where.calibrationTarget=sample.data.calibrationTarget;
       const data=sample.data.evidence;
       if (JSON.stringify(data).length>240000) throw Error("Grading evidence exceeds the size limit.");
       graderId=sample.data.grader;

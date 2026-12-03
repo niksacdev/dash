@@ -3,7 +3,7 @@ import type {ApprovedPrompt} from "./outcome-workflow.cjs";
 import type {GraderDefinition,GraderSpec} from "./grader-types.cjs";
 import {isExternalOutcomeMetric} from "./metric-audit.cjs";
 
-export const rubricEvidenceInstruction = "For a factual decision, establish the expected result from the supplied case facts or verified reference. Only the candidate output establishes what the candidate said or did. Do not credit a fact found only in the task, reference or rubric. In the reason, state the expected detail and quote the decisive words or value from the candidate, or name the missing detail.";
+export const rubricEvidenceInstruction = "For a factual decision, establish the expected result from the supplied case facts or verified reference. Only the candidate output establishes what the candidate said or did. Award each point only for positive evidence in the candidate answer. An unrelated or contradictory action earns zero for that requirement. Do not credit a fact found only in the task, reference or rubric. In the reason, state the expected detail and quote the decisive words or value from the candidate, or name the missing detail.";
 
 const metricText=z.string().min(1).max(2000);
 export const measureGraderRequest=z.array(z.discriminatedUnion("kind",[
@@ -11,7 +11,7 @@ export const measureGraderRequest=z.array(z.discriminatedUnion("kind",[
   z.strictObject({metric:metricText,kind:z.literal("saved"),graderId:z.string().min(1).max(200)}),
   z.strictObject({metric:metricText,kind:z.literal("rubric"),judgeId:z.string().min(1).max(400),
     threshold:z.number().gt(0).max(1),criteria:z.string().trim().min(1).max(6000).optional(),
-    evidence:z.enum(["task-answer","reference"]).optional()}),
+    scoreScale:z.literal("binary").optional(),evidence:z.enum(["task-answer","reference"]).optional()}),
 ])).max(8);
 export type MeasureGraderRequest=z.infer<typeof measureGraderRequest>;
 export const pinnedMeasure=z.object({
@@ -40,7 +40,7 @@ export function measureOptions(approved:ApprovedMeasures,preferredJudge:string|n
       ...(audit?.evidenceBasis!=="task-answer" && {requiredEvidence:["reference"]}),
       criteria:["Success measure: "+metric,"Per-answer success criterion: "+criterion,
         rubricEvidenceInstruction,
-        "Score this measure alone. Full credit (10) requires every requested element to be present and correct. Zero credit (0) if any required element is missing, contradicted or wrong. A correct field elsewhere cannot offset a wrong decision. Use only 0 or 10."].join("\n"),
+        "Score this measure alone against the approved criterion. For an exact fact, a prescribed decision or membership in a pass-rate numerator, award 10 for meeting it and 0 otherwise. For several separately verifiable deliverables, award credit in proportion to those correctly addressed. Name the matched and missing requirements. For a qualitative measure award 10 when fully supported, 5 for a substantively correct but incomplete answer, and 0 when absent or contradicted. A wrong required decision earns zero for decision correctness."].join("\n"),
     };
     const option={metric,criterion,generated,reason:null};
     return {...option,canMapRequestedItems:matchesCompletenessMeasure(option,approved)};
