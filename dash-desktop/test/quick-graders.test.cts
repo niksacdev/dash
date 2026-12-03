@@ -64,7 +64,7 @@ async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=
   await bench.refresh();
   const draft = await bench.designPrompt({mode:"quick",domain:"Financial Services",objective:paired ? "Extract GAAP EPS and cite the reporting period. The release states June GAAP EPS 1.24 and adjusted EPS 1.80." : "Extract GAAP EPS from the earnings release."});
   const approved = bench.workflow.approve({draftId:draft.draftId,prompt:draft.prompt});
-  const start = (extra:Pick<StartRun,"graderIds"|"outcomeRubric"|"measureGraders"|"expectedAnswer"|"inspectionOnly">) => bench.start({mode:"quick",approvedPromptId:approved.id,candidateIds:models.slice(0,2).map(m=>m.id),...extra});
+  const start = (extra:Pick<StartRun,"graderIds"|"outcomeRubric"|"measureGraders"|"expectedAnswer"|"caseAnswerKey"|"inspectionOnly">) => bench.start({mode:"quick",approvedPromptId:approved.id,candidateIds:models.slice(0,2).map(m=>m.id),...extra});
   function save(name:string, change:Partial<GraderDefinition> = {}) {
     return bench.graders.save({name,type:"contains",category:"Extraction",threshold:1,criteria:"GAAP",industry:"Financial Services",...change},models);
   }
@@ -641,6 +641,58 @@ test("Quick setup pins only the grounded inspection checks supported by the appr
   }
   const grades=local.assessments.filter(g=>g.graderId===inspectionRuleId);
   assert.deepEqual(candidates.map(c=>grades.find(g=>g.candidate===c)?.value),[1,0],"Masking the expected answer preserves real scores for both lanes");
+  assert.equal(options.caseAnswerKeyVersion,1);
+  const semantic=bench.graders.save({name:"Receiving handoff evidence",industry:"Manufacturing",category:"Quality",type:"opik",
+    threshold:.5,criteria:"Check the verified handoff status.",judgeId:models[2].id,requiredEvidence:["reference"]},models);
+  const mixed=(caseAnswerKey:NonNullable<StartRun["caseAnswerKey"]>,approvedPromptId="unverified-inspection")=>bench.start({
+    mode:"quick",approvedPromptId,candidateIds:candidates,graderIds:[semantic,inspectionRuleId,inspectionRangeId],caseAnswerKey});
+  const inspection=JSON.stringify(privateReference),facts="Supervisor handoff status QA-PRIVATE-7722";
+  const calls=candidateCalls.length;
+  assert.throws(()=>mixed({inspection}),/expected answer or verified facts/);
+  assert.throws(()=>mixed({facts}),/approved JSON disposition/i);
+  assert.throws(()=>mixed({facts,inspection:"[]"}),/approved JSON disposition/i);
+  assert.throws(()=>mixed({facts,inspection},"approved-inspection"),/disagrees with the approved inspection source/);
+  assert.throws(()=>bench.start({mode:"quick",approvedPromptId:"unverified-inspection",candidateIds:candidates,
+    graderIds:[inspectionRuleId],caseAnswerKey:{facts,inspection}}),/do not use an expected answer/);
+  assert.equal(candidateCalls.length,calls);
+  const mixedRun=mixed({facts,inspection});
+  await present(bench.active?.done);
+  const result=bench.detail(mixedRun);
+  assert.equal(result.status,"completed");
+  assert.equal(result.hasQuickExpectedAnswer,true);
+  assert.equal(result.hasInspectionRangeReference,true);
+  assert.equal(bench.quickExpectedAnswer(mixedRun,bench.graders.get(semantic)),facts);
+  assert.equal(bench.quickExpectedAnswer(mixedRun,bench.graders.get(inspectionRuleId)),inspection);
+  assert.deepEqual(judgeCalls.slice(-2).map(c=>c.reference),[facts,facts]);
+  assert.doesNotMatch(JSON.stringify(result.results.map(r=>r.dispatchedMessages)),/QA-PRIVATE|HIDDEN_REV824/);
+  assert.doesNotMatch(JSON.stringify(bench.exportRun(mixedRun)),/QA-PRIVATE|HIDDEN_REV824/);
+  const sourced=mixed({facts},"approved-inspection");
+  await present(bench.active?.done);
+  assert.equal(bench.quickExpectedAnswer(sourced,bench.graders.get(inspectionRuleId)),null);
+  assert.equal(bench.detail(sourced).hasSourcedInspectionDecision,true);
+  assert.deepEqual(judgeCalls.slice(-2).map(c=>c.reference),[facts,facts]);
   save("different-measures",starter.quickObjective,properties,[{metric:"Report the sample identifier",criterion:"State the lot ID."}]);
   assert.ok(bench.quickGraderOptions("different-measures").measures.every(row=>!("defaultGraderId" in row)));
+});
+
+test("supplemental reviews use the fact section and preserve legacy answers resembling a key",async t=>{
+  const {bench,models,start,save}=await setup(t,true);
+  const facts='{"reported":{"eps":0}}';
+  const mapping:NonNullable<StartRun["measureGraders"]>=[
+    {metric:epsMetric,kind:"rubric",judgeId:models[2].id,threshold:1,evidence:"reference"},{metric:periodMetric,kind:"skip"}];
+  const run=start({inspectionOnly:true,caseAnswerKey:{facts},measureGraders:mapping});
+  await present(bench.active?.done);
+  const field=save("Verified EPS",{type:"field",criteria:JSON.stringify({outputField:"eps",referenceField:"reported.eps"})});
+  assert.ok(bench.detail(run).quickFieldGraderIds?.includes(field));
+  assert.equal(bench.detail(run).hasInspectionReference,false);
+  const request={run,caseId:"prompt",grader:field};
+  await assert.rejects(bench.reviewSavedCase({...request,expectedAnswer:'{"reported":{"eps":1}}'}),/evidence already saved/);
+  await bench.reviewSavedCase(request);
+  assert.equal(bench.detail(run).savedReviews?.at(-1)?.source,"saved run");
+  const legacy=JSON.stringify({facts,inspection:"opaque historical content"});
+  const legacyRun=start({inspectionOnly:true,measureGraders:mapping,expectedAnswer:legacy});
+  await present(bench.active?.done);
+  assert.equal(bench.quickExpectedAnswer(legacyRun),legacy);
+  assert.ok(!bench.detail(legacyRun).quickFieldGraderIds?.includes(field));
+  assert.throws(()=>start({expectedAnswer:legacy,caseAnswerKey:{facts},measureGraders:mapping}),/one case answer key/);
 });

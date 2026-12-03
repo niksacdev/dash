@@ -40,7 +40,6 @@ body:has(.compare-console) #setup {padding:0}
 .composer-actions {display:flex;align-items:flex-start;gap:12px;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border)}
 .composer-actions .grader-picker {flex:1;border:0;border-radius:0;margin:0;background:transparent;padding:5px 0;min-width:0}
 .composer-actions .grader-picker summary {font-size:13px;min-height:26px}
-body:has(.compare-console) .hosting-key {margin-top:14px}
 @media(max-width:890px){
   .compare-workarea {grid-template-columns:1fr}
   .compare-roster #roster-groups {max-height:177px;overflow:auto;padding-right:4px}
@@ -54,3 +53,4 @@ body:has(.compare-console) .hosting-key {margin-top:14px}
   .compare-workarea {gap:12px;margin-top:10px;padding-top:10px}
   .compare-roster .roster-group {grid-template-columns:70px 1fr}
 }
+.case-key-fields{border:0;margin:0;padding:0;min-inline-size:0}

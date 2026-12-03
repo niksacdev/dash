@@ -84,6 +84,9 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 
 | 2026-12-03 | [0047 · Weighted scenario rubrics](0047-weighted-scenario-rubrics.md) | Accepted | Nik approved weighted scenario grading with native Opik constructs where applicable. | [Scoring and calibration](../reader/src/graders.md#weight-a-scenario-rubric) |
 
+| 2026-12-03 | [0048 · Case answer keys and model hosting](0048-case-answer-keys-and-model-hosting-guide.md) | Proposed | Show which graders need each case fact and relocate hosting guidance. | [Review](../reviews/case-answer-keys.md) |
+| 2026-12-03 | [0048 · Case answer keys and model hosting](0048-case-answer-keys-and-model-hosting-guide.md) | Accepted | Nik requested editable references without hand-authored JSON and the hosting legend in the carousel. | [Answer keys](../reader/src/graders.md#supply-a-case-answer-key) |
+
 ## Maintaining the history
 
 Use the next unused four-digit identifier. Start a new ADR as **Proposed**. Include context, alternatives, the decision, consequences, evidence and its relationship to earlier records. Add a table row in the same PR and link the review. When an identified maintainer accepts or rejects the proposal, append the corresponding event and update the ADR’s status. The merged PR can serve as acceptance evidence when it adopts the decision on the default branch. Check the actual merge destination.

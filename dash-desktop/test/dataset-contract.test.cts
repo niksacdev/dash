@@ -160,6 +160,10 @@ test("an explicit grader requires expected answers for each selected case before
   const trajectory=bench.graders.save({...common,name:"Disposition steps",requiredEvidence:["trajectory"]},[judge]);
   const start=(datasetId:string,id:string)=>bench.start({mode:"dataset",datasetId,candidateIds:[model.id],graderIds:[id]});
   assert.equal(bench.datasetGraderOptions(mixed).expectedAnswerCount,1);
+  const options=bench.datasetGraderOptions(mixed);
+  assert.deepEqual(options.missingEvidenceCases.reference,["missing"]);
+  assert.deepEqual(options.missingEvidenceCases.literal,["missing"]);
+  assert.deepEqual(options.missingEvidenceCases.guidance,["missing"]);
   assert.throws(()=>start(plain,reference),/0 of 1 have one/);
   assert.throws(()=>start(mixed,reference),/1 of 2 have one/);
   assert.throws(()=>start(mixed,trajectory),/recorded agent actions/);

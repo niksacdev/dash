@@ -16,8 +16,9 @@
 | **4. Grade each answer against your rubric** | Choose reusable **AI Industry Graders** or review a grader drafted from your criteria. Quick compare and Dataset run use the same Starting line, Model roster and grader picker. Allocate 100 points across criteria, set mandatory checks, and reweight saved scores without rerunning models. [Choose graders](https://niksacdev.github.io/dash/graders.html) · [Run a dataset](https://niksacdev.github.io/dash/dataset-runs.html) |
 | **5. Traceability and Observability** | Inspect why an answer passed or failed. DASH includes per-case tracing through Opik OSS. Sync a saved run to review its traces, response latency, input and output tokens, reported prompt-cache reads and grader scores. [Read case evidence](https://niksacdev.github.io/dash/results.html) · [Inspect a run in Opik](https://niksacdev.github.io/dash/opik.html) |
 | **6. Hardware in the Loop · FUTURES** | The planned test connects a physical controller to a simulated motor. Drive commands go to the simulator and speed feedback returns to the controller. |
+| **7. Where models run** | Identify where a selected model receives the task. DASH distinguishes models running on your device, at a closed API provider, and on private infrastructure. |
 
-[Preview all six slides](docs/design/overview-capabilities.png) · [Read the DASH Operator Guide](https://niksacdev.github.io/dash/)
+[Preview the first six slides](docs/design/overview-capabilities.png) · [Read the DASH Operator Guide](https://niksacdev.github.io/dash/)
 
 ## Run it locally
 

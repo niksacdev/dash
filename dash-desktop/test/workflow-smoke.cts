@@ -250,6 +250,11 @@ async function smoke() {
     await js("document.querySelector(" + q(selector) + ").click(); true");
   }
   const datasetGo='[data-picker-submit="dataset"]';
+  async function verifyRosterDestinations() {
+    assert.ok(await exists("#endpoint-form"), "Connect a model endpoint remains available during setup");
+    assert.ok(await exists("[data-model]"), "The model roster remains available during setup");
+    assert.equal(await js("Array.from(document.querySelectorAll('#screen h2')).some(el=>el.textContent==='Where models run')"),false);
+  }
   const selectedGrader=(id:string)=>'[data-selected-graders] [data-run-remove="'+id+'"]';
   const catalogVersion=(id:string)=>'[data-grade-version="'+id+'"] [data-use-version="'+id+'"]';
   async function openDatasetGraderCatalogue(snapshotId:string) {
@@ -561,7 +566,7 @@ async function smoke() {
   const caption = () => text("document.querySelector('.capability-frame h2').textContent");
   const previous = '[data-carousel="previous"]', next = '[data-carousel="next"]', playback = '[data-carousel="playback"]';
   const slideCount = await js("Number(document.querySelector('.capability-position').textContent.split('/')[1])");
-  assert.equal(slideCount, 6);
+  assert.equal(slideCount, 7);
   const isPlaying = () => js("document.querySelector('.capability-reel').dataset.playing === 'true'");
   const bannerHeight = await js("document.querySelector('.hero').offsetHeight");
   assert.equal(await scene(), "0");
@@ -577,17 +582,21 @@ async function smoke() {
   assert.equal(await js("document.querySelector('.hero').offsetHeight"), bannerHeight);
   await click(previous);
   assert.equal(await scene(), String(slideCount - 1));
+  assert.equal(await caption(), "Where models run");
+  assert.match(await text("document.querySelector('.capability-announcement').textContent"), /Slide 7 of 7.*Where models run/);
+  await click(previous);
   assert.equal(await caption(), "Hardware in the Loop");
   assert.equal(await js("document.querySelector('.capability-context').textContent"), "FUTURES");
   assert.deepEqual(await js("Array.from(document.querySelectorAll('.flow-diagram text'), t => t.textContent)"),
     ["PHYSICAL", "Controller", "SIMULATED", "Motor", "Drive command", "Speed feedback"]);
   assert.equal(await isPlaying(), false);
   await click(next);
+  await click(next);
   assert.equal(await scene(), "0");
   await click(playback);
   assert.equal(await isPlaying(), true);
   await js("document.querySelector('.capability-frame').getAnimations()[0].updatePlaybackRate(20)");
-  for (const index of ["1", "2", "3", "4", "5", "0", "1", "2"])
+  for (const index of ["1", "2", "3", "4", "5", "6", "0", "1", "2"])
     await wait(async () => await scene() === index, "Automatic slide " + index);
   await click(playback);
   assert.equal(await isPlaying(), false);
@@ -614,6 +623,8 @@ async function smoke() {
   assert.equal(await js("document.querySelector('.capability-context').textContent"), "Traceability and Observability");
   await click(next);
   await click(next);
+  assert.equal(await caption(), "Where models run");
+  await click(next);
   assert.equal(await caption(), "Run domain-specific use cases");
   win.setMinimumSize(320,480);
   win.setContentSize(390,720);
@@ -628,7 +639,7 @@ async function smoke() {
       await js("document.querySelector('#appearance input[value=" + theme + "]').closest('label').click()");
       assert.ok(await js("Array.from(document.querySelectorAll('.industry-examples figcaption')).every(c => c.checkVisibility({visibilityProperty:true}) && c.scrollWidth <= c.clientWidth + 1)"));
       // Start and end on the approved industry slide. Inspect the actual visible art at each step.
-      for (const visual of ["industries", "objective", "race", "grading", "report", "hardware"]) {
+      for (const visual of ["industries", "objective", "race", "grading", "report", "hardware", "hosting"]) {
         assert.equal(await js("document.querySelector('.capability-reel').dataset.visual"), visual);
         const background = await text("getComputedStyle(document.querySelector('.capability-reel'), '::before').backgroundImage");
         assert.equal(background.includes("scarlet-circuit.jpg"), visual === "race");
@@ -637,7 +648,17 @@ async function smoke() {
           assert.deepEqual(await js("Array.from(document.querySelectorAll('.flow-diagram .diagram-value'), t => t.textContent)"),
             ["Flag out-of-spec", "bearings", "Defects caught (%)", "Good parts flagged (%)"]);
         }
-        const diagram = visual !== "race" && visual !== "industries";
+        assert.equal(await js("document.querySelector('.hosting-view').checkVisibility({visibilityProperty:true})"), visual === "hosting");
+        if (visual === "hosting") {
+          assert.deepEqual(await js("Array.from(document.querySelectorAll('.hosting-view strong'), el=>el.textContent)"),
+            ["Local", "Frontier closed API", "Private hosted"]);
+          assert.ok(await js(`Promise.all(Array.from(document.querySelectorAll('.hosting-view figure'), async figure => {
+            const img=figure.querySelector('img'), caption=figure.querySelector('figcaption');
+            await img.decode();
+            return img.naturalWidth > 0 && img.getBoundingClientRect().width > 0 && caption.scrollWidth <= caption.clientWidth + 1;
+          })).then(values=>values.length===3 && values.every(Boolean))`));
+        }
+        const diagram = visual !== "race" && visual !== "industries" && visual !== "hosting";
         assert.equal(await exists(".capability-illustration .flow-diagram[role=img][aria-label]"), diagram);
         assert.equal(await js("document.querySelector('.hero').offsetHeight"), height);
         if (diagram) assert.ok(await js(`Array.from(document.querySelectorAll('.flow-diagram text')).every(t => {
@@ -764,6 +785,7 @@ async function smoke() {
   assert.equal(await js("document.querySelector('[data-prompt-edit-note]').hidden"),false);
   await click("#wf-approve");
   await wait(() => records().length === 1 && exists("[data-model]"), "Saved Quick prompt and model roster");
+  await verifyRosterDestinations();
   assert.ok(await js("document.documentElement.scrollWidth <= innerWidth + 1"), "The starting grid should fit a phone viewport");
   win.setContentSize(1280, 850);
   const first = records()[0];
@@ -787,7 +809,7 @@ async function smoke() {
   await wait(() => exists(controls(rowA,"criteria")), "Grader for each approved measure");
   assert.equal(await text("document.querySelector("+q(controls(rowA,"choice"))+").value"),"rubric");
   assert.ok(await js("document.querySelector('#qc-expected-answer').checkVisibility()"));
-  assert.match(await text("document.querySelector('#qc-grade-status').textContent"),/Add the expected answer/);
+  assert.match(await text("document.querySelector('#qc-grade-status').textContent"),/Enter the verified answer in your own words/);
   const removeA=rowA+" [data-qc-toggle]",removeB=rowB+" [data-qc-toggle]";
   assert.equal(await js("document.querySelector("+q(removeA)+").checkVisibility() && document.querySelector("+q(removeA)+").getBoundingClientRect().height >= 44"),true);
   await click(removeA);await click(removeB);
@@ -1132,6 +1154,7 @@ async function smoke() {
   await fill("#ds", scenario);
   const directChoice = '#dataset-models [data-model="ollama/' + models.ollama + '"]';
   await wait(() => exists(directChoice), "Dataset starting line");
+  await verifyRosterDestinations();
   assert.equal(await js("document.querySelector('[data-picker-submit=dataset]').disabled"), true);
   assert.equal(await js("document.querySelectorAll('#dataset-models [aria-pressed=true]').length"), 0);
   await fill("#model-search", models.ollama);
@@ -1214,6 +1237,7 @@ async function smoke() {
   win.webContents.reload();await variantReloaded;
   await wait(()=>exists(".qc-return a"),"Approved-variant grader catalogue survives reload");
   await click(".qc-return a");await wait(()=>exists(datasetGo),"Return to the approved dataset variant");
+  await verifyRosterDestinations();
   assert.deepEqual(await js("Array.from(document.querySelectorAll('#dataset-models [data-remove]'),el=>el.dataset.remove)"),["ollama/"+models.ollama]);
   await verifyDatasetGradingRecovery();
   await click(datasetGo);
@@ -1313,6 +1337,11 @@ async function smoke() {
     assert.ok(await js("Array.from(document.querySelectorAll('.gc-shelf-head use')).every(u=>document.getElementById(u.getAttribute('href').slice(1)) && u.getBoundingClientRect().width>0)"),"Industry icons render in the catalogue");
     assert.ok(await js("document.querySelector('.gc-section').dataset.catalogScope==='industry' && !!document.querySelector('.gc-section[data-catalog-scope=customer]')"),"Industry catalogue and personal versions are separate");
     assert.ok(await js("!!(document.querySelector('#grader-authoring').compareDocumentPosition(document.querySelector('.gc-section')) & Node.DOCUMENT_POSITION_FOLLOWING)"),"Create a grader stays above the catalogue");
+    for(const name of ["Inspection evidence coverage","Earnings context coverage"]) {
+      const cardScoring=await text("Array.from(document.querySelectorAll('.gc-industry .gc-card')).find(c=>c.querySelector('.gc-revision-head strong').textContent==="+q(name)+").querySelector('.gc-detail-body').textContent");
+      assert.match(cardScoring,/fraction of verified fields matched.*Partial matches earn partial credit/);
+      assert.doesNotMatch(cardScoring,/1 when the check passes, 0 when it fails/);
+    }
     const firstCard=".gc-industry .grader-row";
     assert.deepEqual(await js("Array.from(document.querySelector("+q(firstCard)+").querySelectorAll('.gc-use > button'),b=>b.textContent)"),["Create Version","Test","Use in Run"]);
     assert.ok(await js("Array.from(document.querySelector("+q(firstCard)+").querySelectorAll('.gc-use > button')).every(b=>b.getBoundingClientRect().height>=44)"),"Compact catalogue actions are touch sized");
@@ -1322,14 +1351,30 @@ async function smoke() {
     const keyboard=(key:string)=>js("document.querySelector("+q(detailsButton)+").dispatchEvent(new KeyboardEvent('keydown',{key:"+q(key)+",bubbles:true}));true");
     wc.debugger.attach("1.3");
     try{
+      for(const width of [1280,390]) {
+        win.setContentSize(width,720);
+        await wait(()=>js("innerWidth==="+width),"Catalogue width "+width);
+        await wc.debugger.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",x:0,y:0});
+        const button=firstCard+" [data-grade-run]";
+        const position=()=>js("(() => {const r=document.querySelector("+q(button)+").getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()");
+        await js("document.querySelector("+q(button)+").scrollIntoView({block:'center'});true");
+        const before=z.object({x:z.number(),y:z.number()}).parse(await position());
+        await wc.debugger.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",...before});
+        assert.deepEqual(await position(),before,"Hover keeps the catalogue action at its original coordinates");
+        assert.ok(await js("document.elementFromPoint("+before.x+","+before.y+")?.closest('[data-grade-run]')===document.querySelector("+q(button)+")"),
+          "Use in Run remains clickable at "+width+" px");
+        assert.equal(await expanded(),false);
+      }
       await wc.debugger.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",...await detailsPoint()});
-      await wait(expanded,"Hover reveals the saved criterion");
+      assert.equal(await expanded(),false);
+      assert.ok(await js("document.querySelector("+q(detailsButton)+").title.length>0"));
+      await wc.debugger.sendCommand("Emulation.setFocusEmulationEnabled",{enabled:true});
       await js("document.querySelector("+q(detailsButton)+").focus();true");
+      assert.equal(await expanded(),false,"Focusing the disclosure leaves the catalogue in place");
+      for(const type of ["keyDown","keyUp"]) await wc.debugger.sendCommand("Input.dispatchKeyEvent",{type,key:"Enter",code:"Enter",windowsVirtualKeyCode:13,...(type==="keyDown" ? {text:"\r"} : {})});
+      await wait(expanded,"Enter reveals the full scoring rubric");
       await keyboard("Escape");await wait(async()=>!(await expanded()),"Keyboard dismisses grader details");
-      await wc.debugger.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",x:0,y:0});
-      await js("document.activeElement.blur();document.querySelector("+q(detailsButton)+").focus();true");
-      await wait(expanded,"Keyboard focus reveals the same criterion");
-      await keyboard("Escape");await js("document.activeElement.blur();true");
+      await js("document.activeElement.blur();true");
       await wc.debugger.sendCommand("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:1});
       try{
         await wc.debugger.sendCommand("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[await detailsPoint()]});
@@ -1562,7 +1607,7 @@ async function smoke() {
       await fill("#grade-sample [name=grader]",id);
       await fill("#grade-sample [name=input]",input);
       await fill("#grade-sample [name=output]",output);
-      await reveal("#grade-sample [name=reference]");await fill("#grade-sample [name=reference]",reference);
+      if(await exists("#grade-sample [name=reference]")){await reveal("#grade-sample [name=reference]");await fill("#grade-sample [name=reference]",reference);}
       await click("#grade-sample button");
     }
     const manualStart=manualCount();
@@ -2115,11 +2160,32 @@ async function smoke() {
     assert.equal(calls.length,originalCalls);
     assert.equal(manualCount(),beforeCaseTest);
     await fill("#grade-sample [name=grader]",fieldGrader);
-    await fill("#grade-sample [name=reference]",JSON.stringify({adjusted:0.85}));
     await click("#grade-sample [type=submit]");
-    await wait(()=>js("document.querySelector('#grade-sample [data-action-error]')?.textContent.includes('reported.eps')"),"A missing JSON path prompts for that field in the existing test");
+    await wait(()=>js("document.querySelector('#grade-sample [data-action-error]')?.textContent.includes('reported.eps')"),"The missing field is named before grading");
     assert.equal(manualCount(),beforeCaseTest);
-    await click("[data-sample-clear]");
+    await js(`(() => {const host=document.createElement('div');document.body.append(host);try{
+      const initial={disposition:'review',sample:'S1',unit:'in',recheck_complete:false};host.innerHTML=guidedKey('review',[{type:'catalog',ruleKey:'inspection-sample-decision'}],JSON.stringify(initial),true);
+      const c=host.querySelector('[data-key-part=recheck_complete]');c.value='true';c.dispatchEvent(new Event('change',{bubbles:true}));const result=JSON.parse(host.querySelector('[data-key-source]').value);
+      if(result.unit!=='in'||result.sample!=='S1'||result.recheck_complete!==true)throw Error('An unchanged inspection fact was lost');
+    }finally{host.remove()}})()`);
+    const caseSource="#grade-sample [data-key-source]";
+    await js("document.querySelector("+q(caseSource)+").closest('details').open=true");
+    await fill(caseSource,'{"reported":{"eps":0.850}}');
+    assert.ok(await js("document.querySelector('#grade-sample [data-key-part=value]').matches(':disabled')"));
+    assert.equal(await text("document.querySelector('#grade-sample [name=reference]').value"),'{"reported":{"eps":0.850}}');
+    await fill(caseSource,JSON.stringify({reported:{basis:"GAAP",eps:0},period:"Q2"}));
+    assert.ok(await js("!document.querySelector('#grade-sample [data-key-part=value]').matches(':disabled')"));
+    await fill("#grade-sample [data-key-part=kind]","text");
+    await fill("#grade-sample [data-key-part=value]"," LOT ");
+    assert.deepEqual(JSON.parse(await text("document.querySelector('#grade-sample [name=reference]').value")),{reported:{basis:"GAAP",eps:" LOT "},period:"Q2"});
+    await fill(caseSource,"");
+    await fill("#grade-sample [data-key-part=value]","0012");
+    assert.equal(await text("document.querySelector('#grade-sample [name=reference]').value"),JSON.stringify({reported:{eps:"0012"}}));
+    await fill("#grade-sample [data-key-part=kind]","number");
+    await fill("#grade-sample [data-key-part=value]","0.85");
+    assert.equal(await text("document.querySelector('#grade-sample [name=reference]').value"),JSON.stringify({reported:{eps:.85}}));
+    await click("#grade-sample [type=submit]");
+    await wait(()=>manualCount()===beforeCaseTest+1,"A named numeric value is graded without typing JSON");
     await route("run/"+native.id+"/0");
     await wait(()=>exists("#grade-case"),"Case with existing scenario evidence ready");
     await fill("#grade-case [name=grader]",fieldGrader);

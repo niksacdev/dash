@@ -43,6 +43,7 @@ function datasetScoringMethod(d:UiDataset) {
   if (!d.casesWithRubric && datasetGradingChoices?.literalAnswerCount===d.count) return "exact-reference";
   return "selected-graders";
 }
+function missingCaseExamples(ids:string[]|undefined){return ids?.length?" Missing in "+ids.join(", ")+".":"";}
 function datasetGraderEvidenceIssue(grader:UiGrader,options:UiGraderOptions|null,total:number) {
   const setup=options?.setupIssues?.[grader.id] || savedJudgeIssue("dataset",options,grader);
   if(setup)return setup;
@@ -51,7 +52,7 @@ function datasetGraderEvidenceIssue(grader:UiGrader,options:UiGraderOptions|null
   if(inspectionDecisionRule(grader)){
     const count=grader.ruleKey==="inspection-active-range" ? options?.inspectionRangeCount : options?.inspectionCaseCount;
     if(count===undefined)return "Restart DASH to verify the inspection facts for this grader.";
-    return count<total ? grader.name+" has verified inspection facts for "+count+" of "+total+" cases. "+expectedAnswerHelp(grader) : "";
+    return count<total ? grader.name+" has verified inspection facts for "+count+" of "+total+" cases. "+expectedAnswerHelp(grader)+missingCaseExamples(grader.ruleKey==="inspection-active-range"?options?.missingEvidenceCases?.range:options?.missingEvidenceCases?.inspection) : "";
   }
   if (!needsGraderReference(grader)) return "";
   const field=referenceFieldFor(grader);
@@ -59,9 +60,10 @@ function datasetGraderEvidenceIssue(grader:UiGrader,options:UiGraderOptions|null
   const count=field ? (options?.fieldCoverage && Object.hasOwn(options.fieldCoverage,field) ? options.fieldCoverage[field] : 0) : options?.expectedAnswerCount;
   if (count===undefined && options?.hasReferences!==false)
     return "Restart DASH to verify how many cases have expected answers for this grader.";
-  const requirement=field ? "an expected JSON answer containing the field "+field : "an expected answer";
+  const requirement=field ? "a verified value for "+field : "an expected answer";
+  const missing=options?.missingEvidenceCases;
   if ((count ?? 0)<total) return grader.name+" needs "+requirement+" for every case. "+(count ?? 0)+" of "+total+
-    " have one. Add the missing answers in a new dataset version, remove the grader, or disable its automatic use in Graders.";
+    " have one."+missingCaseExamples(field?missing?.fields[field]:missing?.reference)+" Add the missing answers in a new dataset version, remove the grader, or disable its automatic use in Graders.";
   return "";
 }
 function referenceScoringIssue() {
@@ -142,7 +144,7 @@ function datasetRunPage(w:UiWorkflow) {
     '<label class="field"><span>Max input tokens</span><input name="inputCap" type="number" min="1" max="1000000" value="'+esc(w.inputCap)+'" placeholder="Automatic"></label>'+
     '<label class="field"><span>Max output tokens</span><input name="outputCap" type="number" min="1" max="1000000" value="'+esc(w.outputCap)+'" placeholder="Automatic"></label></div></details>'+
     (!rosterModels().some(m=>!m.needsKey)?'<p class="wf-hint">Connect a candidate in '+link("Local runtimes","providers","link")+' or use Connect a model endpoint below to start this run.</p>':"")+
-    '</div>'+runSetupControls("dataset")+'</form>'+endpointForm()+hostingLegend()+
+    '</div>'+runSetupControls("dataset")+'</form>'+endpointForm()+
     (reference ? '' : '<div class="wf-actions"><button id="wf-variant" type="button">Test a prompt variant</button><small>Draft an alternate instruction for the same saved cases.</small></div>')+
     fixtureControl(w)+'</section>';
 }

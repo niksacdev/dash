@@ -193,7 +193,7 @@ function runSetupControls(mode:UiMode) {
     ((quick?canStartQuick():canStartDataset())?'':'disabled')+'>'+esc(quick?quickLaunchLabel():"Run evaluation")+' <b aria-hidden="true">❯</b></button></div>';
 }
 function setupQuick() {
-  return '<form id="setup" class="compare-console qc-workbench">'+runSetupControls("quick")+'</form>'+endpointForm()+hostingLegend();
+  return '<form id="setup" class="compare-console qc-workbench">'+runSetupControls("quick")+'</form>'+endpointForm();
 }
 function updateGrid(picker:HTMLElement) {
   const mode = picker?.dataset.pickerMode;

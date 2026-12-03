@@ -4,7 +4,7 @@ Use **Weighted scenario rubric** in the shared grader controls to allocate point
 
 Choose this workflow when you want to ask the same questions again after changing a model, prompt or grader. One run can use one or two candidates.
 
-When a grader needs an expected answer, setup checks coverage across the selected snapshot. Each row supplies its own verified answer or facts. Complete missing rows in a new dataset version, or select a grader whose rule can be applied to the task and response alone. Review **Verdict coverage** to see which check applies to each selected candidate. DASH verifies native decision-server availability before candidate inference.
+When a grader needs an expected answer, setup checks coverage across the selected snapshot. Each row supplies its own verified answer or facts. Setup names examples of missing cases so you can correct those rows in a new dataset version. [How case answer keys work](graders.md#supply-a-case-answer-key) Complete missing rows in a new dataset version, or select a grader whose rule can be applied to the task and response alone. Review **Verdict coverage** to see which check applies to each selected candidate. DASH verifies native decision-server availability before candidate inference.
 
 ## Run a bundled scenario
 

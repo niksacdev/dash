@@ -62,7 +62,7 @@ function restoredRubric(id:string,index:number) {
   return quickSession.lineups.find(l=>l.promptId===id)?.rubrics.find(r=>r.index===index);
 }
 function leaveQuickSetup() {
-  for (const plan of quickGradingPlans.values()) plan.expectedAnswer="";
+  for (const plan of quickGradingPlans.values()){plan.expectedAnswer="";plan.inspectionDraft="";}
   resumedQuickId=null;pendingQuickLineup=null;
   quickSession.active=null;persistQuickSession();
 }
