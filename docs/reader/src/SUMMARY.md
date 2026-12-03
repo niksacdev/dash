@@ -12,5 +12,5 @@
 # Grade and understand results
 
 - [Choose a grader for a run](graders.md)
-- [Read scores and timings](results.md)
+- [Run history, series, scores and timings](results.md)
 - [Sync a run to Opik](opik.md)

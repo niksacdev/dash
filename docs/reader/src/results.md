@@ -2,6 +2,16 @@
 
 When you review saved answers, the selected grader can reuse the case’s verified evidence. If a value is missing, enter the value for that case using the same controls as a grader test. [Supply a case answer key](graders.md#supply-a-case-answer-key)
 
+## Track improvement across runs
+
+Open **Workbench → Run history** in the left sidebar and choose **Run to inspect**. **Run ID** identifies that evaluation. Choose **Add to run series**, name the series and select the candidate you want as the baseline. For example, start *Bearing inspection revisions* with your deployed reviewer v1. For a two-candidate run, leave **Include the other candidate from this run** checked to compare both immediately. If the provider does not report a revision, you can record an optional deployment label.
+
+After testing v2, open **Workbench → Run series**, choose the same series and add the saved run and candidate. The series has a permanent **Correlation ID**. The original Run history page also links back to its series. Its timeline links each entry to the original report, including failed attempts. **Pin as baseline** changes which entry the timeline compares against. **Remove from series** removes membership and preserves the saved run.
+
+**Progress across runs** compares each recorded iteration to the pinned baseline. **Models on the same task** compares other candidates that share its prompt, case evidence and grading policy. The **What changed** column identifies other differences, including input or inference settings that could not be verified. Read each original measure with its case coverage. A change of **+10 pp** means the mean grade rose from, for example, 70% to 80% on the same fully scored cases under the same grading conditions. Revisions to a Dataset prompt can be compared on a fixed snapshot. A changed Quick input, reference answer, grader or weight can change what the test measures. The series still shows those entries and gives the reason it withheld a delta. An optional deployment label is your own annotation. A model or agent version is verified only to the extent the original endpoint recorded it.
+
+Grouping and re-pinning use saved scores locally. Select **Open original report** to inspect its per-case grades, timings and Opik synchronization details.
+
 ## Read a weighted result
 
 The **Approved scorecard** shows each candidate’s points out of 100, the contribution from each criterion, and failures by case. Expand **Points by case** to inspect individual totals. Each case has equal weight. An eligible candidate must pass every mandatory check across the run. Missing required scores prevent a winner.

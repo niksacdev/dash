@@ -8,6 +8,7 @@ import { pinScorecard } from "../lib/scorecard.cjs";
 import { assistReport } from "../lib/report-agents.cjs";
 import {domainStarters} from "../lib/domain-starters.cjs";
 import {inspectionRuleId} from "../lib/inspection-decision.cjs";
+import {RunSeries} from "../lib/run-series.cjs";
 import { Bench } from "../lib/bench.cjs";
 import { loadPacks } from "../lib/packs.cjs";
 import { referencePack } from "../lib/evaluation-cases.cjs";
@@ -50,6 +51,57 @@ function run(scores = [.9, .7, .6, .4]): RunData {
     })),
   };
 }
+
+test("a persistent series pins a candidate, measures matching cases, and explains changes to the yardstick",()=>{
+  const bench=new Bench(":memory:");
+  const seriesId="0222b34f-cc99-4b6c-9b63-67079c533372", samples=new Map<string,RunData>();
+  function saved(id:string,scores:number[],day:number){
+    const data=run(scores);
+    data.manifest={...data.manifest,id,created:"2026-01-0"+day+"T00:00:00Z"};
+    samples.set(id,data);
+    bench.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(id,data.manifest.created,data.status,JSON.stringify(data.manifest));
+    return data;
+  }
+  try{
+    const read=(id:string)=>{const data=present(samples.get(id));return {...data,report:buildReport(data),liveRevision:null};};
+    const store=new RunSeries(bench.db,read);
+    saved("baseline",[.5,.5,.9,.9],2);
+    saved("earlier",[.3,.3,.4,.4],1);
+    const revised=saved("revised",[.9,.9,.4,.4],3);revised.manifest.promptHash="prompt-v2";
+    const changed=saved("new-judge",[1,1,.5,.5],4);changed.manifest.graders=[{...judge,version:4}];
+    const incomplete=saved("failed",[1,1,.5,.5],5);incomplete.status="failed";
+    const q=saved("quick",[1,1,1,1],6);q.manifest.mode="quick";q.manifest.datasetId=null;
+    const q2=saved("quick-two",[1,1,1,1],7);q2.manifest={...q.manifest,id:"quick-two",created:q2.manifest.created};
+    bench.db.prepare("INSERT INTO quick_expected_answers VALUES(?,?)").run("quick-two","synthetic private expected answer");
+    const pin={id:seriesId,runId:"baseline",candidateId:"a",label:"Inspection v1",name:"Bearing inspection",action:"create"};
+    store.save(pin);store.save(pin);
+    for(const [runId,candidateId] of [["earlier","a"],["revised","a"],["new-judge","a"],["failed","b"],["quick","a"],["quick-two","a"]]){
+      store.save({action:"attach",id:seriesId,runId,candidateId,label:""});
+    }
+    const reopened=new RunSeries(bench.db,read);
+    assert.equal(reopened.list()[0].members,7);
+    const entries=reopened.get(seriesId).entries;
+    assert.equal(entries[0].runId,"earlier");assert.equal(entries[1].baseline,true);
+    const graded=entries[2].marks.find(m=>m.key===judge.id);
+    assert.equal(graded?.change,40);assert.equal(graded?.scored,2);
+    assert.match(entries[3].comparison,/scoring policy changed/);assert.equal(entries[3].marks.some(m=>m.change!==undefined),false);
+    assert.match(entries[4].comparison,/did not complete/);
+    reopened.save({action:"baseline",id:seriesId,runId:"quick",candidateId:"a"});
+    const now=reopened.get(seriesId);
+    assert.match(present(now.entries.find(e=>e.runId==="quick-two")).comparison,/input evidence/);
+    assert.equal(JSON.stringify(now).includes("synthetic private expected answer"),false);
+    assert.throws(()=>reopened.save({action:"remove",id:seriesId,runId:"quick",candidateId:"a"}),/Pin another/);
+    reopened.save({action:"remove",id:seriesId,runId:"revised",candidateId:"a"});
+    assert.equal(reopened.list()[0].members,6);
+    const unknown=saved("legacy",[1,1,1,1],8);unknown.manifest.policyHash=null;
+    reopened.save({action:"attach",id:seriesId,runId:"legacy",candidateId:"a",label:"",includePeers:true});
+    reopened.save({action:"baseline",id:seriesId,runId:"legacy",candidateId:"a"});
+    const peer=present(reopened.get(seriesId).entries.find(e=>e.runId==="legacy" && e.candidateId==="b"));
+    assert.equal(peer.modelComparison,false);assert.ok(peer.marks.every(m=>m.change===undefined));
+    assert.equal(peer.gates,2);assert.match(peer.comparison,/could not be verified/);
+    assert.equal(bench.db.prepare("SELECT count(*) AS n FROM runs").get()?.n,8);
+  }finally{bench.db.close();}
+});
 
 test("two-stage report uses paired case scores, transparent rubric means and distinct judge provenance", () => {
   const report = present(buildReport(run()));

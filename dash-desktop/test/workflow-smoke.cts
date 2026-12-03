@@ -22,11 +22,12 @@ const restartPhase=process.argv.includes("--workbench-restart-write")?"write":pr
 const profile = restartPhase?z.string().min(1).parse(process.env.DASH_DRAFT_SMOKE_PROFILE):mkdtempSync(path.join(os.tmpdir(), "dash-workflow-smoke-"));
 app.setPath("userData", profile);
 let pausedSave:{channel:string;gate:Promise<void>;received:number}|null=null;
-let failWorkbenchSave=false;
+let failWorkbenchSave=false,failSeriesSave=false;
 const register=ipcMain.handle.bind(ipcMain);
 mock.method(ipcMain,"handle",(channel:string,handler:Parameters<typeof ipcMain.handle>[1])=>{
   register(channel,async(event,...args)=>{
     if(channel==="dash:saveWorkbenchDraft" && failWorkbenchSave)throw Error("Synthetic draft save unavailable");
+    if(channel==="dash:saveRunSeries" && failSeriesSave)throw Error("Synthetic series save unavailable");
     if (pausedSave?.channel===channel) {pausedSave.received++;await pausedSave.gate;}
     return handler(event,...args);
   });
@@ -1289,6 +1290,40 @@ async function smoke() {
   assert.ok(await js("Array.from(document.querySelectorAll('.er-response-card')).every(c=>c.querySelector('.racer-header h3')?.textContent && c.querySelector('.response-timing')?.textContent.includes('Request to completion'))"));
   assert.deepEqual(await js("Array.from(document.querySelectorAll("+q(comparison+" tbody tr")+")).map(row=>Array.from(row.querySelectorAll('td')).slice(1).map(cell=>cell.innerText))"),
     [["0 / 1\nBelow threshold","1 / 1\nPassed"],["1 / 1\nPassed","0 / 1\nBelow threshold"]]);
+  await route("history/"+quick.id);
+  await wait(()=>exists('a[href="#series/add/'+quick.id+'"]'),"Saved result links to Run series");
+  await click('a[href="#series/add/'+quick.id+'"]');
+  await wait(()=>exists("[data-series-form]"),"Choose the baseline candidate");
+  await fill("[name=seriesName]","Synthetic bearing revisions");
+  failSeriesSave=true;
+  await click("[data-series-form] button[type=submit]");
+  await wait(()=>js("document.querySelector('[data-series-form] [role=status]').textContent.includes('Synthetic series save')"),"Failed save preserves series name and choices");
+  assert.equal(await text("document.querySelector('[name=seriesName]').value"),"Synthetic bearing revisions");
+  failSeriesSave=false;
+  let releaseSeries=()=>{};
+  const pendingSeries={channel:"dash:saveRunSeries",received:0,gate:new Promise<void>(resolve=>{releaseSeries=resolve;})};
+  pausedSave=pendingSeries;
+  try{
+    await click("[data-series-form] button[type=submit]");
+    await wait(()=>pendingSeries.received===1,"Series save pending");
+    assert.ok(await js("Array.from(document.querySelectorAll('[data-series-form] input,[data-series-form] select,[data-series-form] button')).every(c=>c.disabled)"));
+    await js("document.querySelector('[data-series-form]').requestSubmit()");
+    assert.equal(pendingSeries.received,1);
+  }finally{pausedSave=null;releaseSeries();}
+  await wait(()=>exists(".series-entry"),"Series shows the pinned baseline");
+  assert.equal(await js("document.querySelectorAll('.series-entry').length"),2);
+  assert.ok(await js("document.querySelector('.series-overview').textContent.includes('Models on the same task')"));
+  const seriesRoute=await text("location.hash");
+  assert.ok(seriesRoute.startsWith("#series/"));assert.ok(await exists('#work a[href="#series"]'));
+  await js("(() => {const select=document.querySelector('[name=seriesRun]');select.value="+q(quick.id)+";select.dispatchEvent(new Event('change',{bubbles:true}));})()");
+  await wait(()=>js("document.querySelector('[name=seriesCandidate]')?.options.length===2"),"Two saved candidates available");
+  const nextCandidate=await text("document.querySelector('[name=seriesCandidate]').options[1].value");
+  await js("document.querySelector('[name=seriesCandidate]').value="+q(nextCandidate));
+  await click("[data-series-form] button[type=submit]");
+  await wait(()=>js("document.querySelectorAll('.series-entry').length===2"),"Two distinct saved lanes in series");
+  await click("[data-series-action=baseline]");
+  await wait(()=>js("document.querySelector('[data-series-action=remove]')?.dataset.memberCandidate!=="+q(nextCandidate)),"Repin the baseline");
+  await route("history/"+quick.id);
   const businessMetric=quickRecords.report.metrics.findIndex(m=>m.method==="opik-judge");
   const evidenceSelector='.er-evidence[data-metric-index="'+businessMetric+'"]';
   await route("history/"+quick.id);

@@ -103,6 +103,8 @@ function historyTrend(s: UiPerformance) {
 let historyIndustry="All industries";
 const runIndustry=(r: UiRunSummary)=>r.industry || state.datasets.find(d=>d.id===r.datasetId)?.metadata?.industry || "Unclassified";
 async function historyPage(key:string|undefined, seq:number) {
+  const linked=state.runs.find(r=>r.id===key);
+  if(linked && historyIndustry!=="All industries" && runIndustry(linked)!==historyIndustry) historyIndustry="All industries";
   const selector='<label class="field"><span>Industry</span><select id="history-industry">'+industryOptions(historyIndustry,true)+'</select></label>';
   const runs=state.runs.filter(r=>historyIndustry==="All industries" || runIndustry(r)===historyIndustry);
   if(!runs.length)return heading("Workbench","Run history")+selector+'<div class="panel">'+historyList(runs)+'</div>';
@@ -110,7 +112,8 @@ async function historyPage(key:string|undefined, seq:number) {
   let saved:UiRunDetail;
   try {saved=await api.detail(selectedRun.id);}
   catch(error){return heading("Workbench","Run history")+selector+readFailure("Couldn’t open the selected run",error,"Retry run details")+bar("Saved runs")+'<div class="panel">'+historyList(runs)+'</div>';}
-  const s=await runPerformance(selectedRun.id,saved);
+  const [s,memberships]=await Promise.all([runPerformance(selectedRun.id,saved),
+    typeof api.listRunSeries==="function"?api.listRunSeries(selectedRun.id).catch(()=>null):Promise.resolve(null)]);
   if (seq!==token) return "";
   current=saved;
   const report = saved.report;
@@ -123,7 +126,10 @@ async function historyPage(key:string|undefined, seq:number) {
     '<section class="panel"><label class="field"><span>Run to inspect</span><select id="history-run">'+runs.map(r=>
       opt(r.id,r.title+" · "+runKind(r)+" · "+displayTime(r.created)+" · "+r.id.slice(0,6),s.id)).join("")+'</select></label>'+
     '<div class="bar"><div class="row">'+tag(runKind(s))+(s.mode==="quick" && !selectedRun.industry ? "" : tag(runIndustry(selectedRun)))+tag(saved.status, true)+(ds?tag((ds.metadata?.family || ds.name)+" · "+s.version+" · "+s.split):"")+'</div>'+
-    link("Open run details →","run/"+s.id,"link")+'</div>'+
+    link("Open run details →","run/"+encodeURIComponent(s.id),"link")+
+    (["running","queued"].includes(saved.status)?"":link("Add to run series","series/add/"+encodeURIComponent(s.id),"link"))+'</div>'+
+    '<p>Run ID <code>'+esc(s.id)+'</code></p>'+
+    (memberships?.length?'<p>Run series · '+memberships.map(group=>link(esc(group.name)+' · '+esc(group.id.slice(0,8)),'series/'+encodeURIComponent(group.id),'link')).join(' · ')+'</p>':'')+
     '<p>'+records+' of '+(s.perCandidate*s.candidates.length)+' cases recorded'+
       (unconfirmed?' · '+unconfirmed+' without a confirmed final response':'')+
       ' · '+errors+' runtime '+(errors===1?"error":"errors")+'</p>'+
@@ -135,4 +141,4 @@ async function historyPage(key:string|undefined, seq:number) {
     (isReportChallenge(saved)?reportRecovery(saved):"")+(await opikExperimentPanel(saved))+historyTrend(s)+bar("Saved runs")+'<div class="panel">'+historyList(runs)+'</div>';
 }
 
-document.addEventListener("change", e=>{if(e.target instanceof HTMLSelectElement && e.target.id==="history-industry"){historyIndustry=e.target.value; render();}});
+document.addEventListener("change", e=>{if(e.target instanceof HTMLSelectElement && e.target.id==="history-industry"){historyIndustry=e.target.value; if(trail()[1])location.hash="history";else render();}});

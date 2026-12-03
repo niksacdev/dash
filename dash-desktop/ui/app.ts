@@ -56,6 +56,7 @@ const nav = [
   ["compare", "Quick compare", "compare"],
   ["new", "Dataset run", "runs"],
   ["history", "Run history", "case"],
+  ["series", "Run series", "runs"],
   ["drafts", "Drafts", "case"],
   ["datasets", "Datasets", "database"],
   ["prompts", "Prompt catalog", "case"],
@@ -945,8 +946,8 @@ async function render(discardEdits=false) {
         esc(label) +
         "</a>",
     );
-    $("#work").innerHTML = items.slice(0, 5).join("");
-    $("#env").innerHTML = items.slice(5).join("");
+    $("#work").innerHTML = items.slice(0, 6).join("");
+    $("#env").innerHTML = items.slice(6).join("");
     $("#crumb").textContent =
       route === "run"
         ? rec === undefined
@@ -1007,6 +1008,9 @@ async function render(discardEdits=false) {
         break;
       case "providers":
         html = providersPage();
+        break;
+      case "series":
+        html=await seriesPage(id,segment);
         break;
       case "history":
         html = await historyPage(id,seq);

@@ -1,0 +1,145 @@
+"use strict";
+function seriesDelta(value:number) {
+  return Math.abs(value)<1e-9?"0 pp":(value>0?"+":"")+value.toLocaleString(undefined,{maximumSignificantDigits:3})+" pp";
+}
+function seriesDirection(e:UiSeriesEntry) {
+  if(e.baseline)return "Baseline";
+  const values=e.marks.flatMap(m=>m.change===undefined?[]:[m.change]);
+  if(!values.length)return e.comparison;
+  if(e.gates)return "Required checks failed";
+  if(values.length<e.marks.length)return "Partial coverage";
+  const up=values.some(n=>n>1e-9),down=values.some(n=>n< -1e-9);
+  return up && down?"Mixed scores":up?"Scores improved":down?"Scores declined":"Scores unchanged";
+}
+let displayedSeries:UiRunSeries|undefined;
+function seriesScoreSummary(series:UiRunSeries,selected?:string) {
+  displayedSeries=series;
+  const base=series.baselineEntry;
+  const metricKeys=[...new Map([base,...series.entries].flatMap(e=>e.marks.map(m=>[m.key,m.name] as const))).entries()];
+  if(!metricKeys.length)return "";
+  const [measure,name]=metricKeys.find(([key])=>key===selected) ?? metricKeys[0];
+  const rows=(entries:UiSeriesEntry[])=>entries.map(e=>{
+    const m=e.marks.find(grade=>grade.key===measure);
+    return [link(esc(e.model),"history/"+encodeURIComponent(e.runId),"link")+'<small>'+esc(displayTime(e.created))+(e.label?' · '+esc(e.label):'')+'</small>',
+      esc(seriesDirection(e))+(e.gates?'<small>'+esc(e.gates)+' required or safety check failures</small>':''),
+      m?'<strong>'+esc(scorePercent(m.score))+'</strong>'+comparisonTrack(e.model+' · '+name,m.score,1,scorePercent(m.score),e.baseline?0:1)+
+        '<small>'+esc(m.scored+' / '+m.total+' cases')+'</small>':'Unscored',
+      m?.change===undefined?'—':esc(seriesDelta(m.change)),
+      esc(e.baseline?"Reference":e.factors.join(" · ") || "Same recorded configuration")];
+  });
+  const grid=(entries:UiSeriesEntry[])=>table(["Candidate","Across measures",name,"Change","What changed"],rows(entries));
+  const alternatives=series.entries.filter(e=>e.modelComparison);
+  const progression=series.entries.filter(e=>e.runId!==base.runId);
+  const scope=series.pages>1?' · Page '+series.page+' of '+series.pages:'';
+  return '<section class="panel series-overview"><label class="field">Measure<select data-series-measure>'+metricKeys.map(([key,label])=>opt(key,label,measure)).join("")+'</select></label>'+
+    '<h3>Progress across runs'+scope+'</h3>'+
+    (progression.length?grid([base,...progression]):'<p>Add another saved run to see whether its scores rose, held, or fell.</p>')+
+    '<h3>Models on the same task'+scope+'</h3>'+
+    (alternatives.length?grid([base,...alternatives]):'<p>Add another candidate evaluated with the baseline prompt, case evidence and grading rules to compare models here.</p>')+'</section>';
+}
+function seriesMarks(entry:UiSeriesEntry) {
+  if(!entry.marks.length)return '<p>No business grades were recorded.</p>';
+  return table(["Original measure","Score","Coverage","Change from baseline"],entry.marks.map(m=>{
+    const change=m.change===undefined ? "—" : seriesDelta(m.change);
+    return [esc(m.name),esc(scorePercent(m.score)),esc(m.scored+" / "+m.total+" cases"),esc(change)];
+  }));
+}
+function seriesEntry(entry:UiSeriesEntry,id:string) {
+  const actions=' data-series-id="'+esc(id)+'" data-member-run="'+esc(entry.runId)+'" data-member-candidate="'+esc(entry.candidateId)+'"';
+  return '<article class="panel series-entry"><div class="bar"><div><small>'+esc(displayTime(entry.created))+' · '+esc(entry.status)+'</small>'+
+    '<h3>'+esc(entry.model)+'</h3></div>'+tag(entry.baseline?"Baseline":entry.mode==="quick"?"Quick compare":"Dataset run")+'</div>'+
+    '<p>'+esc([entry.label,entry.provider,entry.revision?"Recorded revision "+entry.revision:"Revision unreported"].filter(Boolean).join(" · "))+'</p>'+
+    '<p>'+esc(entry.dataset)+' · '+esc(entry.prompt)+' · <code>'+esc(entry.promptHash.slice(0,10))+'</code></p>'+
+    '<p><strong>'+esc(entry.comparison)+'</strong></p>'+seriesMarks(entry)+
+    '<div class="row">'+link("Open original report","history/"+encodeURIComponent(entry.runId),"link")+
+    (entry.baseline?"":'<button class="link" type="button" data-series-action="baseline"'+actions+'>Pin as baseline</button>'+
+      '<button class="link" type="button" data-series-action="remove"'+actions+'>Remove from series</button>')+'</div></article>';
+}
+async function seriesPage(key?:string,fromRun?:string) {
+  const title=heading("Workbench","Run series","Follow a model or deployment across saved evaluations. Pin a baseline to see which scores changed.");
+  if(typeof api.listRunSeries!=="function")return title+'<p>Save your work, quit DASH, and reopen the updated app to use Run series.</p>';
+  const series=await api.listRunSeries();
+  const currentSeries=key && key!=="add" ? await api.openRunSeries(key,fromRun?Number(fromRun):1) : null;
+  const runs=state.runs.filter(r=>r.status!=="running" && r.status!=="queued");
+  const selected=runs.find(r=>r.id===fromRun) ?? runs[0];
+  const candidates=selected ? await api.runSeriesCandidates(selected.id) : [];
+  const links=series.map(s=>link(esc(s.name)+" · "+s.members+" · "+esc(s.id.slice(0,8)),"series/"+encodeURIComponent(s.id),"link")).join(" ");
+  const roster=candidates.map(c=>opt(c.id,c.model+" · "+c.id,null)).join("");
+  const target=currentSeries?'<input type="hidden" name="series" value="'+esc(currentSeries.id)+'">':
+    '<label class="field">Series<select name="series">'+opt("","Create a new series","")+series.map(s=>opt(s.id,s.name,null)).join("")+'</select></label>';
+  const form=selected?'<form class="panel series-form" data-series-form data-request="'+crypto.randomUUID()+'"><h3>'+
+    (currentSeries?"Add a saved candidate":"Choose a baseline or add a saved candidate")+'</h3>'+target+
+    (!currentSeries?'<label class="field" data-series-name>New series name<input name="seriesName" maxlength="100" required placeholder="Bearing inspection revisions"></label>':'')+
+    '<label class="field">Saved run<select name="seriesRun">'+runs.map(r=>opt(r.id,r.title+" · "+displayTime(r.created)+" · "+r.id.slice(0,8),selected.id)).join("")+'</select></label>'+
+    '<label class="field">Candidate<select name="seriesCandidate" required>'+roster+'</select></label>'+
+    '<label data-series-peer '+(candidates.length>1?"":"hidden")+'><input type="checkbox" name="includePeers" checked> Include the other candidate from this run</label>'+
+    '<label class="field">Deployment label (optional)<input name="versionLabel" maxlength="100" placeholder="Inspection agent v2"></label>'+
+    '<button type="submit">'+(currentSeries?"Add to series":"Create series with baseline")+'</button><p role="status"></p></form>':
+    '<p>Finish a Quick compare or Dataset run, then choose a saved candidate here.</p>';
+  return title+(links?'<nav class="row" aria-label="Saved run series">'+links+(currentSeries?link("New series","series/add","link"):"")+'</nav>':'')+
+    (currentSeries?'<div class="bar"><h2>'+esc(currentSeries.name)+'</h2></div><p>Correlation ID <code>'+esc(currentSeries.id)+'</code></p>'+
+      '<p>Baseline · '+link(esc(currentSeries.baselineEntry.model),"history/"+encodeURIComponent(currentSeries.baselineEntry.runId),"link")+'</p>'+
+      seriesScoreSummary(currentSeries)+bar("Original run receipts")+
+      currentSeries.entries.map(entry=>seriesEntry(entry,currentSeries.id)).join("")+
+      (currentSeries.pages>1?'<nav class="row" aria-label="Series pages">'+
+        (currentSeries.page>1?link("Previous","series/"+currentSeries.id+"/"+(currentSeries.page-1),"link"):"")+
+        ' Page '+currentSeries.page+' of '+currentSeries.pages+' '+
+        (currentSeries.page<currentSeries.pages?link("Next","series/"+currentSeries.id+"/"+(currentSeries.page+1),"link"):"")+'</nav>':""):"")+form;
+}
+document.addEventListener("change",async event=>{
+  const field=event.target;
+  if(!(field instanceof HTMLSelectElement))return;
+  if(field.matches("[data-series-measure]") && displayedSeries){
+    const host=field.closest(".series-overview");
+    if(host){host.outerHTML=seriesScoreSummary(displayedSeries,field.value);document.querySelector<HTMLSelectElement>("[data-series-measure]")?.focus();}
+    return;
+  }
+  const form=field.form;
+  if(!form?.matches("[data-series-form]") || form.dataset.saving)return;
+  const submit=requireElement("button[type=submit]",HTMLButtonElement,form);
+  if(field.name==="series"){
+    const name=requireElement("input[name=seriesName]",HTMLInputElement,form);
+    name.required=!field.value;
+    requireElement("[data-series-name]",HTMLLabelElement,form).hidden=!!field.value;
+    submit.textContent=field.value?"Add to series":"Create series with baseline";
+  }
+  if(field.name!=="seriesRun")return;
+  const runId=field.value,candidates=requireElement("select[name=seriesCandidate]",HTMLSelectElement,form);
+  candidates.replaceChildren();submit.disabled=true;
+  try {
+    const options=await api.runSeriesCandidates(runId);
+    if(form.isConnected && field.value===runId){
+      candidates.innerHTML=options.map(c=>opt(c.id,c.model+" · "+c.id,null)).join("");
+      requireElement("[data-series-peer]",HTMLLabelElement,form).hidden=options.length<2;
+      submit.disabled=!options.length;
+    }
+  } catch(error){if(form.isConnected && field.value===runId)message(errorText(error));}
+});
+document.addEventListener("submit",async event=>{
+  const f=event.target;
+  if(!(f instanceof HTMLFormElement) || !f.matches("[data-series-form]"))return;
+  event.preventDefault();
+  if(f.dataset.saving || !f.reportValidity())return;
+  const field=(name:string)=>formText(f,name);
+  const peers=requireElement("input[name=includePeers]",HTMLInputElement,f);
+  const id=field("series"), common={includePeers:peers.checked && !peers.closest("label")?.hidden,runId:field("seriesRun"),candidateId:field("seriesCandidate"),label:field("versionLabel")};
+  const action:UiSeriesAction=id?{action:"attach",id,...common}:{action:"create",id:f.dataset.request ?? "",name:field("seriesName"),...common};
+  const controls=Array.from(f.querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLButtonElement>("input:enabled,select:enabled,button:enabled"));
+  f.dataset.saving="true";
+  for(const control of controls)control.disabled=true;
+  try{
+    const saved=await api.saveRunSeries(action);
+    if(!f.isConnected)return;
+    const destination="#series/"+encodeURIComponent(saved);
+    if(location.hash===destination) await render();else location.hash=destination;
+  }catch(error){if(f.isConnected){delete f.dataset.saving;for(const control of controls)control.disabled=false;requireElement("[role=status]",HTMLParagraphElement,f).textContent=errorText(error);}}
+});
+document.addEventListener("click",async event=>{
+  const el=event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-series-action]"):null;
+  if(!el)return;
+  const {seriesAction:action,seriesId:id,memberRun:runId,memberCandidate:candidateId}=el.dataset;
+  if(!id || !runId || !candidateId || (action!=="baseline" && action!=="remove"))return;
+  el.disabled=true;
+  try{await api.saveRunSeries({action,id,runId,candidateId});if(el.isConnected)await render();}
+  catch(error){if(el.isConnected){el.disabled=false;message(errorText(error));}}
+});
