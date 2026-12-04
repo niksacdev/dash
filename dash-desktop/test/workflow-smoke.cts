@@ -49,7 +49,7 @@ const request = z.looseObject({
   options: z.looseObject({num_predict:z.number().optional()}).optional(),
   max_tokens: z.number().optional(),
 });
-type Stage = "grader-plan" | "audit" | "native-relevance" | "expert" | "implementer" | "route" | "analyzer" | "reporter" | "candidate" | "geval-score" | "geval-steps";
+type Stage = "grader-plan" | "audit" | "native-relevance" | "expert" | "implementer" | "route" | "analyzer" | "reporter" | "expert-log" | "candidate" | "geval-score" | "geval-steps";
 let inlineDesignerFixture=false;
 let graderDesignGate:Promise<void>|undefined;
 let holdDiscovery:(()=>Promise<void>)|undefined;
@@ -115,6 +115,7 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
       ...(typeof brief.formatInstructions==="string" && {fields:Array.isArray(brief.requestedOutputKeys) ? {decision:{type:"string",nullable:false}} : [{name:"decision",type:"string",nullable:false}],
         inputs:[{name:"lot",value:"K7"}],fieldNotes:[]}) };
   }
+  if (stage === "expert-log") return {findings:[{id:0,option:0,variation:"source",comparison:"reference",citations:["grade","response"],investigation:"Compare independently labeled answers across a pair of otherwise identical cases."}]};
   if (stage === "analyzer") {
     const brief = z.object({evidence:z.array(z.object({id:z.string()})).min(1)}).parse(raw);
     return {evidence:[brief.evidence[0].id]};
@@ -185,7 +186,7 @@ globalThis.fetch = async (url, options = {}) => {
   const schema = body.format ?? body.response_format?.json_schema?.schema;
   const props = schema?.properties ?? {};
   const evaluation = opikJudgeRequest(body.messages);
-  const stage = evaluation?.stage ?? (props.M1 ? "grader-plan" : props.answer_relevance_score ? "native-relevance" : props.highlights ? "reporter" : props.evidence?.type === "array" ? "analyzer" :
+  const stage = evaluation?.stage ?? (props.M1 ? "grader-plan" : props.answer_relevance_score ? "native-relevance" : props.findings ? "expert-log" : props.highlights ? "reporter" : props.evidence?.type === "array" ? "analyzer" :
     props.audit ? "audit" : props.check ? "route" : props.requirements ? "expert" : props.prompt ? "implementer" : "candidate");
   const brief:unknown = evaluation ? evaluation.evidence : stage === "candidate" || stage === "native-relevance" ? null : JSON.parse(body.messages[body.messages.length - 1].content);
   calls.push({ stage, body, brief });
@@ -1378,7 +1379,7 @@ async function smoke() {
   assert.deepEqual(await js("Array.from(document.querySelectorAll('.er-measure-comparison [role=meter]'),m=>m.getAttribute('aria-valuenow'))"),["0","1","1","0"]);
   assert.equal(await js("Array.from(document.querySelectorAll('.er-metric-section')).find(s=>s.querySelector('h3')?.textContent==='Response diagnostics')?.querySelectorAll('.er-equal').length"),2);
 
-  assert.equal(await js("document.querySelectorAll('.er-response-card>a').length"),2);
+  assert.equal(await js("document.querySelectorAll('.er-response-card>a[href^=\"#run/\"]').length"),2);
   assert.deepEqual(await js("Array.from(document.querySelectorAll('.racer-header'),h=>h.dataset.livery)"),["scarlet","teal"]);
   assert.ok(await js("Array.from(document.querySelectorAll('.er-response-card')).every(c=>c.querySelector('.racer-header h3')?.textContent && c.querySelector('.response-timing')?.textContent.includes('Request to completion'))"));
   assert.deepEqual(await js("Array.from(document.querySelectorAll("+q(comparison+" tbody tr")+")).map(row=>Array.from(row.querySelectorAll('td')).slice(1).map(cell=>cell.innerText))"),
@@ -1517,7 +1518,7 @@ async function smoke() {
   assert.equal(native.promptSource, "dataset");
   assert.equal(records().length, 2, "A direct dataset run needs no new prompt catalogue revision");
   const nativeCalls = calls.slice(directStart);
-  assert.deepEqual(nativeCalls.map(c=>c.stage), [...native.candidates.flatMap(()=>native.caseIds.map(()=>"candidate")), "analyzer", "reporter"],
+  assert.deepEqual(nativeCalls.filter(c=>c.stage!=="expert-log").map(c=>c.stage), [...native.candidates.flatMap(()=>native.caseIds.map(()=>"candidate")), "analyzer", "reporter"],
     "A native dataset sends its cases directly before both agents review the scores");
   for (const {body} of nativeCalls.filter(c=>c.stage==="candidate")) {
     assert.ok(body.format ?? body.response_format?.json_schema?.schema);

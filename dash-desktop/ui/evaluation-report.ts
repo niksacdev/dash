@@ -218,6 +218,7 @@ function responseComparison(run:UiRunDetail) {
       (result?.error?'<p>'+esc(result.error)+'</p>':'')+
       (!run.manifest.fixture ? responseTimings(result?.telemetry) : "")+
       (responseIndex>=0?link("Open response and trace","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex,"link"):'')+
+      (expertTraceLink(result,rows.some(({metric,values})=>!metric.informational && values?.some(v=>v.candidateId===c.id && v.pass===false && typeof v.score==="number" && v.score<metric.threshold)),run.manifest.fixture))+
       (checks?'<h4>Original grader results</h4><ul>'+checks+'</ul>':report?'<p>No business grader was pinned.</p>':'<p>Scores are unavailable for this saved response.</p>')+
       (later?'<h4>Saved-answer review</h4><ul>'+later+'</ul>':'')+'</article>';
   }).join("");

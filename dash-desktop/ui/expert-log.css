@@ -1,0 +1,13 @@
+.expert-log {display:grid;gap:1rem;max-width:78rem;margin-inline:auto}
+.expert-tools,.expert-card-heading,.expert-pager {display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+.expert-tools nav {display:flex;gap:.25rem;flex-wrap:wrap}
+.expert-tools nav a {text-decoration:none;padding:.65rem .85rem;border-bottom:2px solid transparent;color:var(--muted)}
+.expert-tools nav a[aria-current] {color:var(--ink);border-color:currentColor;font-weight:700}
+.expert-card-heading h2 {margin:.6rem 0 .2rem}
+.expert-card form {display:grid;gap:.7rem;margin-top:1rem}
+.expert-card form label,.expert-tools label {display:grid;gap:.25rem}
+.expert-card textarea {width:100%}
+.expert-source {overflow-wrap:anywhere}
+.expert-card [data-expert-error]:empty {display:none}
+
+.expert-card-heading>div {min-width:0;overflow-wrap:anywhere}

@@ -1,3 +1,4 @@
+import {checkExpertLog} from "./expert-log-smoke.cjs";
 import {app, BrowserWindow, shell} from "electron";
 import {once} from "node:events";
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from "node:fs";
@@ -471,6 +472,7 @@ app
     await checkReadRecovery(js,wait);
     await checkLocalRuntime(window,js,wait);
     await checkOverview(window, js, wait);
+    await checkExpertLog(path.join(temporary,"dash.sqlite"),js,wait);
     console.log("Light/dark Overview previews: "+temporary);
     console.log(
       "Desktop smoke passed: home, new dataset run, failed EPS case, rerun and history. Screenshot: " +
