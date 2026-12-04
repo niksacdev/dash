@@ -1,3 +1,4 @@
+import {savedSampling} from "./candidate-sampling.cjs";
 import {posix,win32} from "node:path";
 import {publicProviderError} from "./export-diagnostics.cjs";
 import {createHash,randomUUID} from "node:crypto";
@@ -353,7 +354,7 @@ export class OpikExperiments {
         const e=await ensure(()=>api.experiments.getExperimentById(eid,{},options),
           ()=>api.experiments.createExperiment({id:eid,name,projectName,datasetName,datasetVersionId:version.id,status:"running",
             ...(promptVersion && {promptVersions:[{id:promptVersion.id}]}),
-            metadata:privacy.metadata({dash_run_id:m.id,candidate_id:candidate.id,model:candidate.model,revision:candidate.revision,industry:m.industry,
+            metadata:privacy.metadata({dash_run_id:m.id,...(!m.fixture && {candidate_sampling:savedSampling(m.parameters)}),candidate_id:candidate.id,model:candidate.model,revision:candidate.revision,industry:m.industry,
               fixture:m.fixture,dataset_id:m.datasetId,dataset_version:m.datasetVersion,dataset_family:metadata?.family,pinned_dataset_metadata:metadata,case_set_hash:m.caseSetHash,approved_prompt_id:m.approvedPromptId,policy_hash:m.policyHash,
               ...(card && {dash_scorecard:{...card.policy,rows:card.policy.rows.map(r=>({...r,key:r.key==="@scenario"?r.key:opaqueId(r.key)}))}}),token_budget:m.tokenBudget,run_status:saved.status,...(m.executionMode && {dash_execution_mode:m.executionMode}),...(publishedPins.length && {dash_grader_revisions:publishedPins})}),tags:["DASH",...(m.fixture?["fixture"]:[])]},options));
         if(e.name!==name || (e.datasetId && e.datasetId!==datasetId))throw problem("An experiment ID did not match this candidate and dataset.");
@@ -394,7 +395,7 @@ export class OpikExperiments {
                 fail_at:item.decision.failAt,pass_at:item.decision.passAt,usage:item.decision.usage})}))}}),
           ...(grade.opikMetric && {native_metric:grade.opikMetric})}));
         const trace:NativeTrace={id:traceId,projectName,name:result.caseId,startTime,endTime,input,output,source:"experiment",
-          metadata:privacy.metadata({dash_trace_id:result.trace?.id,dash_steps:result.trace?.steps,case_id:result.caseId,candidate_id:candidate.id,
+          metadata:privacy.metadata({dash_trace_id:result.trace?.id,...(!m.fixture && result.dispatchedMessages && {candidate_sampling:savedSampling(m.parameters)}),dash_steps:result.trace?.steps,case_id:result.caseId,candidate_id:candidate.id,
             actual_usage:tel,guardrail:result.guardrail,finish_reason:result.finishReason,fixture:m.fixture,
             ...(result.structuredOutputCheck && {dash_json_contract_valid:result.structuredOutputCheck.valid}),
             input_provenance:provenance,dispatch_state:result.dispatchState,

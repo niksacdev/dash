@@ -181,7 +181,7 @@ async function openNextDatasetVersion(id:string) {
   }
   const read=await fetchDatasetGrading(d.id,m.approvedPrompt?.id ?? null);
   if(!stillHere() || workflows.dataset!==prior)return;
-  if(!read.options){message(read.restart?read.message:read.message+" Choose Prepare next dataset version to retry.");return;}
+  if(!read.options){message(read.restart?read.message:read.message+" Choose Start next iteration to retry.");return;}
   const active=mountedIsDirty("dataset");
   const allowed=active?await confirmNavigationLoss("the current dataset setup","Open dataset version","dataset"):
     await allowPageReplacement("Open dataset version",unapprovedWorkflowLoss(prior));
@@ -190,7 +190,7 @@ async function openNextDatasetVersion(id:string) {
     if(!useWorkflowPrompt(m.approvedPrompt,false,id))return;
   } else workflows.dataset=plannerState("dataset");
   const w=workflows.dataset;
-  packId=d.pack;datasetId=d.id;w.datasetId=d.id;w.lineageParentId=id;
+  packId=d.pack;datasetId=d.id;w.datasetId=d.id;w.lineageParentId=id;w.sampling=samplingFromRun(m.parameters);
   readDatasetSetup=true;missingDatasetSetup=false;
   w.inputCap=m.tokenBudget?.inputCap?.toString() ?? "";w.outputCap=m.tokenBudget?.outputCap?.toString() ?? "";
   modelSelections.dataset={...emptySelection(),lanes:[m.candidates[0]?.id ?? null,m.candidates[1]?.id ?? null]};
@@ -270,7 +270,7 @@ document.addEventListener("submit",async e=>{
     }
     const consent=graderConsentById(config.graderIds,"this dataset run of "+d.count+" cases across "+ids.length+" candidates");
     if(!consent)return;
-    const run=await api.start({...config,...consent,...launchWeights("dataset"),...versionLaunch(workflow)});
+    const run=await api.start({...config,...consent,...samplingLaunch("dataset"),...launchWeights("dataset"),...versionLaunch(workflow)});
     acknowledgeDatasetLaunch(workflow,run);
     workflow.error=""; detachWorkbenchDraft("dataset");if(stillHere() && workflows.dataset===workflow){baseline="";navigateAfterDecision("run/"+run);}
   } catch (err) {

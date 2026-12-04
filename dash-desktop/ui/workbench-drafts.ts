@@ -11,7 +11,7 @@ function captureRunDraft(mode:UiMode):WorkbenchDraftBody{
   const w=workflows[mode],q=mode==="quick"?quickGradePlan():undefined,d=mode==="dataset"?dataset():null;
   const criteria=scoreCriteria(mode);
   const scorer=d?(pack()?.kind==="reference"?datasetScoringMethod(d):"scenario"):null;
-  return {mode,launchRequestId:w.launchRequestId,...(w.lineageParentId && {lineageParentId:w.lineageParentId}),...(w.repeat && {repeat:{sourceId:w.repeat.sourceId,requestId:w.repeat.requestId}}),datasetId:d?.id ?? "",approvedId:w.approved?.id ?? null,preparedId:w.approved?null:w.draft?.draftId ?? null,parentId:w.parentId,sourceRunId:w.sourceRunId,
+  return {mode,...(w.sampling && {sampling:{...w.sampling}}),launchRequestId:w.launchRequestId,...(w.lineageParentId && {lineageParentId:w.lineageParentId}),...(w.repeat && {repeat:{sourceId:w.repeat.sourceId,requestId:w.repeat.requestId}}),datasetId:d?.id ?? "",approvedId:w.approved?.id ?? null,preparedId:w.approved?null:w.draft?.draftId ?? null,parentId:w.parentId,sourceRunId:w.sourceRunId,
     objective:w.objective,metrics:w.metrics,domain:w.domain,chosenMetrics:w.chosenMetrics,criteria:w.criteria,inputCap:w.inputCap,outputCap:w.outputCap,
     ...(w.quickStep!==undefined && {quickStep:w.quickStep}),...(w.inlineMarks && {inlineMarks:w.inlineMarks.map(mark=>({...mark}))}),
     ...(w.sourceOffset!==undefined && {sourceOffset:w.sourceOffset}),...(w.reviewBindings!==undefined && {reviewBindings:w.reviewBindings}),
@@ -65,6 +65,7 @@ function installDraft(body:WorkbenchDraftBody,prepared:UiDraft|null){
   if(body.launchRequestId)w.launchRequestId=body.launchRequestId;
   if(body.lineageParentId)w.lineageParentId=body.lineageParentId;
   if(body.repeat)w.repeat={...body.repeat};
+  if(body.sampling)w.sampling={...body.sampling};
   if(body.approvedId && !approved)throw Error("The saved prompt version is unavailable.");
   if(snapshot){packId=snapshot.pack;datasetId=snapshot.id;readDatasetSetup=true;missingDatasetSetup=false;}
   Object.assign(w,{objective:body.objective,metrics:body.metrics,domain:body.domain,chosenMetrics:body.chosenMetrics,criteria:body.criteria,inputCap:body.inputCap,outputCap:body.outputCap,

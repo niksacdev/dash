@@ -1,4 +1,5 @@
 interface WorkbenchDraftBody extends UiQuickEditState {
+  sampling?:UiSamplingForm;
   launchRequestId?:string; lineageParentId?:string;
   repeat?:{sourceId:string;requestId:string};
   mode:UiMode; datasetId:string; approvedId:string|null; preparedId:string|null; parentId:string|null; sourceRunId:string|null;

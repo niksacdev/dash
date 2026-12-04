@@ -1,8 +1,12 @@
 /** Local renderer DTOs shared by the classic scripts and the isolated preload. */
 type UiMode = "quick" | "dataset";
 type UiGradeType = "contains" | "exact" | "field" | "trajectory" | "judge" | "opik" | "decision" | "catalog" | "opik-metric";
+type UiSamplingKey="temperature"|"topP"|"topK";
+type UiSampling=Partial<Record<UiSamplingKey,number>>;
+type UiSamplingForm=Partial<Record<UiSamplingKey,string>>;
 interface UiModelIdentity { model:string; provider:string; revision?:string|null }
 interface UiModel extends UiModelIdentity {
+  samplingControls?:UiSamplingKey[];
   nativeKey?:string; id: string; revision?: string | null; quantization?: string | null; loaded?: boolean | null;
   contextTokens?: number | null; maxContextTokens?: number | null; maxOutputTokens?: number | null;
   section?: string; endpoint?: string; needsKey?: boolean; cacheScenarioInstructions?:boolean;
@@ -55,6 +59,7 @@ interface UiRepeatSetup {
   pins?:{graders:UiGrader[]; measures:UiPinnedMeasure[]; weights:UiWeights; hasKey:boolean; inspection:boolean; seriesId?:string};
 }
 interface UiWorkflow extends UiQuickEditState {
+  sampling?:UiSamplingForm;
   launchRequestId?:string; lineageParentId?:string;
   repeat?:UiRepeatSetup;
   mode:UiMode; objective:string; metrics:string; domain:string; inputCap:string; outputCap:string;
@@ -122,6 +127,7 @@ interface UiResult {dispatchedMessages?:{role:string;content:string}[];structure
   trace?:unknown;guardrail?:UiGuardrail|null;inputBudget?:{tokens:number;cap:number|null;source:string}|null}
 interface UiRunSummary {lineage?:UiRunLineage;id:string;mode:UiMode;status:string;title:string;created:string;fixture:boolean|number;industry?:string|null;datasetId?:string|null}
 interface UiManifest {
+  parameters?:(UiSampling & {maxTokens?:number});
   repeatSeriesId?:string; scorecard?:{rows:UiWeights};
   datasetScorer?: "scenario"|"selected-graders"|"exact-reference"|null;
   inspectionOnly?:true;
@@ -164,6 +170,7 @@ interface UiState {rubricCheckpointVersion?:1;runLineageVersion?:1;graderInstruc
   scenarioCacheSupport?:{baseUrl:string;models:readonly string[];guideUrl:string}; endpoints:UiModel[];graders:UiGrader[];scorecardVersion?:1;opikReady:boolean;active:string|null;device:string;fixtureId:string}
 interface UiLaneBudget {candidateId?:string;status:"pending"|"verified"|"blocked"|"unverified";message?:string;inputTokens?:number|null;contextTokens?:number|null;outputReserve?:number|null}
 interface UiStartRun extends UiTokenCaps {
+ sampling?:UiSampling;
  lineageParentId?:string;launchRequestId?:string;workbenchDraftId?:string;
  repeatOf?:string; repeatRequestId?:string;
  scorecard?:UiWeights;

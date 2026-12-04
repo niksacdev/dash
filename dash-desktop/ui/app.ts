@@ -699,6 +699,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
       performanceCharts(await runPerformance(id, run)) + evaluationReport(run) + structuredOutputSummary(run);
   }
   out += workflowRunSummary(m, run.status);
+  if(!m.fixture && m.parameters)out+='<p class="run-version-context"><strong>Candidate inference settings</strong> · '+esc(formatSampling(m.parameters))+'</p>';
   if (m.fixture) out += '<p class="muted">These results show how the grader handled saved answers. Choose models in Dataset run to evaluate the saved cases live.</p>';
   if (m.mode === "quick") {
     out +=
@@ -1113,7 +1114,7 @@ document.addEventListener("submit", async (e) => {
     if(!consent)return;
     const id = await api.start({
       ...consent, mode: runMode, datasetId: approved.datasetId || null, approvedPromptId: approved.id,
-      ...grading,...(!repeat && launchWeights(runMode)),...versionLaunch(w), candidateIds,
+      ...grading,...samplingLaunch(runMode),...(!repeat && launchWeights(runMode)),...versionLaunch(w), candidateIds,
       animation: !matchMedia("(prefers-reduced-motion: reduce)").matches,
     });
     baseline = "";

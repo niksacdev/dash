@@ -1,3 +1,4 @@
+import {samplingSchema, savedSampling, checkSampling} from "./candidate-sampling.cjs";
 import {domainStarters} from "./domain-starters.cjs";
 import {exportDiagnostics,publicProviderError} from "./export-diagnostics.cjs";
 import {DatabaseSync} from "node:sqlite";
@@ -555,6 +556,7 @@ export class Bench {
     inspectionOnly,
     expectedAnswer,
     caseAnswerKey,
+    sampling,
     animation = true,
   }:StartRun,preview:boolean,checked?:CheckedJudges):CurrentManifest|string {
     if((repeatOf!==undefined || repeatRequestId!==undefined) && (!repeatOf || !z.uuid().safeParse(repeatRequestId).success))
@@ -567,9 +569,12 @@ export class Bench {
       (lineageParentId && (!z.uuid().safeParse(lineageParentId).success || parentId && parentId!==lineageParentId)))
       throw Error("This setup names conflicting source runs or launch requests. Reopen the source report.");
     const dispatchRequest=repeatRequestId ?? launchRequestId;
-    const fingerprint=repeatOf?hash([repeatOf,approvedPromptId,candidateIds,allowHostedDecision,animation]):
+    const parsedSampling=samplingSchema.optional().safeParse(sampling);
+    if(!parsedSampling.success)throw Error("Check candidate inference settings. Temperature must be 0–1, top-p greater than 0 and at most 1, and top-k a positive 32-bit integer.");
+    const samplingFingerprint=parsedSampling.data===undefined ? [] : [parsedSampling.data];
+    const fingerprint=repeatOf?hash([repeatOf,approvedPromptId,candidateIds,allowHostedDecision,animation,...samplingFingerprint]):
       hash([mode,datasetId,candidateIds,approvedPromptId,datasetScorer,caseJudgeId,inputCap,outputCap,caseId,parentId,lineageParentId,
-        graderIds,allowHostedDecision,outcomeRubric,measureGraders,scorecard,inspectionOnly,expectedAnswer,caseAnswerKey,animation]);
+        graderIds,allowHostedDecision,outcomeRubric,measureGraders,scorecard,inspectionOnly,expectedAnswer,caseAnswerKey,animation,...samplingFingerprint]);
     if(workbenchDraftId && (!z.uuid().safeParse(workbenchDraftId).success || !dispatchRequest))throw Error("A saved draft needs its original draft and launch IDs.");
     const acceptedRequest=()=>{
       if(!dispatchRequest)return;
@@ -643,6 +648,15 @@ export class Bench {
         throw Error("A case rerun uses its original approved prompt.");
       approvedPromptId = original.approvedPromptId;
     }
+    if(fixture && sampling!==undefined)throw Error("Fixture replay uses recorded answers and has no candidate inference settings.");
+    if(parentId && sampling!==undefined)throw Error("A single-case rerun uses its source settings. Start the next dataset iteration to change them.");
+    const inherited=original ? savedSampling(original.parameters) : {};
+    const requestedSampling=parsedSampling.data ?? inherited;
+    // Every existing chat adapter sends temperature zero when the operator leaves it at the DASH default.
+    // Carry that historical default across a repeat without requiring a new override capability.
+    const checkedSampling={...requestedSampling};
+    if(parsedSampling.data===undefined && checkedSampling.temperature===0)delete checkedSampling.temperature;
+    checkSampling(candidates,checkedSampling);
     if (fixture && approvedPromptId) throw Error("A recorded replay uses its original saved responses.");
     if (mode === "quick" && !approvedPromptId && !original)
       throw Error("Approve a prompt before choosing models and starting the run.");
@@ -791,7 +805,7 @@ export class Bench {
         }),
       })),
       outputPolicy: fixture ? null : {mode:caps.outputCap == null ? "automatic" : "explicit", automaticTarget:autoOutputTarget, providerFallback:providers.settings.maxTokens},
-      parameters: fixture ? {} : { ...providers.settings, maxTokens: caps.outputCap ?? original?.parameters?.maxTokens ?? providers.settings.maxTokens },
+      parameters: fixture ? {} : { ...providers.settings, ...requestedSampling, maxTokens: caps.outputCap ?? original?.parameters?.maxTokens ?? providers.settings.maxTokens },
       device: {
         platform: os.platform(),
         arch: os.arch(),
@@ -1050,6 +1064,7 @@ export class Bench {
                 saveResult(rec);
                 const response = await this.adapters.invoke(c, messages, {
                   observeStart: true,
+                  sampling:savedSampling(m.parameters),
                   signal: AbortSignal.any([signal, checkpointAbort.signal]),
                   apiKey: this.endpoints.keys.get(c.id),
                   ...(m.pack && m.pack.kind !== "reference" && m.effectiveSystem && {sharedScenarioSystem:m.effectiveSystem}),

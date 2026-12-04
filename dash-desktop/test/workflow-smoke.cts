@@ -784,8 +784,19 @@ async function smoke() {
           await fill('[data-qc-measure="'+i+'"] [data-qc-field=judgeId]',"ollama/"+independentJudge);
         if(await js("document.querySelector('#qc-expected-answer')?.required"))
           await fill("#qc-expected-answer","Only the verified current drawing and the signed recheck status establish disposition.");
+        for(const width of [390,1280]){
+          win.setMinimumSize(320,480);win.setContentSize(width,850);
+          await wait(()=>js("innerWidth==="+width),"Candidate setup viewport "+width);
+          assert.ok(await js("Array.from(document.querySelectorAll('[data-sampling]')).length===3 && Array.from(document.querySelectorAll('[data-sampling]')).every(el=>{const box=el.getBoundingClientRect();return box.width>0 && box.left>=0 && box.right<=innerWidth+1 && !el.disabled})"),"All three sampling fields fit at "+width);
+        }
+        const setupCalls=calls.length;
+        await fill("[data-sampling=topK]","2147483648");
+        assert.match(await text("document.getElementById('qc-launch-state').textContent"),/2,147,483,647/);
+        await fill("[data-sampling=topK]","8");
+        assert.equal(calls.length,setupCalls,"Setting candidate parameters does not dispatch an agent call");
         const dispatch=calls.length;
         await click("#setup .go-button");const run=await completedRun(1);
+        assert.equal(run.parameters.topK,8);
         const candidates=modelCalls(dispatch,"candidate");assert.equal(candidates.length,2);
         for(const call of candidates)assert.ok(call.body.messages.some(turn=>turn.role==="user" && turn.content===submitted));
         assert.deepEqual(run.measureGraders?.map(r=>[r.metric,r.criterion]).flat(),checks);
@@ -934,6 +945,9 @@ async function smoke() {
         const cap='#dataset-run-form [name=outputCap]';
         await reveal(cap);await js("document.querySelector("+q(cap)+").focus()");await fill(cap,"345");
         assert.equal(await js("mountedIsDirty('dataset')"),true,"The first token-limit edit is protected on departure");
+        await click('#dataset-models [data-model="ollama/'+models.ollama+'"]');
+        assert.equal(await js("document.querySelector('[data-sampling=topP]').disabled"),false);
+        await fill("[data-sampling=topP]","0.78");
         await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
         await wait(()=>js("document.querySelectorAll('[data-open-run-draft]').length===2"),"Second run setup saved before process exit");
       }else{
@@ -945,6 +959,7 @@ async function smoke() {
           if(mode==="dataset"){
             await wait(()=>exists("#dataset-run-form"),"Dataset restored in new process");
             assert.equal(await text("document.querySelector('#dataset-run-form [name=outputCap]').value"),"345");
+            assert.equal(await text("document.querySelector('[data-sampling=topP]').value"),"0.78","Sampling restores after full process restart");
             await route("drafts");await wait(()=>exists("[data-open-run-draft]"),"Reopen saved Quick setup");
           }else{
             await wait(()=>exists("#wf-approve"),"Criteria review restored in new process");
@@ -1707,13 +1722,22 @@ async function smoke() {
   await route("run/"+native.id);
   const nextDataset='[data-dataset-next="'+native.id+'"]';
   await wait(()=>exists(nextDataset),"Open a new version from the completed native Dataset report");
+  assert.equal((await visibleText(nextDataset)).trim(),"Start next iteration");
   const beforeDatasetVersion=calls.length;
   await click(nextDataset);
   await wait(()=>exists("#dataset-run-form"),"Continue the original dataset in shared setup");
   assert.deepEqual(await js("selectedModels('dataset')"),native.candidates.map(c=>c.id));
-  assert.match(await visibleText(".run-version-context"),/from v2/,"The earlier blocked attempt stays the baseline when the operator fixes the setup and launches again");
+  assert.match(await visibleText(".run-version-context"),/from Iteration · v2/,"The earlier blocked attempt stays the baseline when the operator fixes the setup and launches again");
   assert.equal(await js("workflows.dataset.lineageParentId"),native.id);
   assert.equal(await js("draftCard('dataset').enabled"),true);
+  assert.equal(await js("document.querySelector('[data-sampling=topK]').disabled"),true,"The hosted lane has unverified overrides");
+  await click('#dataset-models [data-remove^="compatible/"]');
+  assert.equal(await js("document.querySelector('[data-sampling=topK]').disabled"),false);
+  await fill("[data-sampling=topK]","12");await click(hosted);
+  assert.match(await visibleText("#qc-launch-state"),/Top-k is unavailable/);
+  assert.equal(await js("document.querySelector('[data-picker-submit=dataset]').disabled"),true);
+  await click("[data-sampling-reset]");
+  assert.equal(await js("document.querySelector('[data-picker-submit=dataset]').disabled"),false);
   assert.equal(calls.length,beforeDatasetVersion,"Opening next dataset version dispatches no inference");
   await click("#wf-variant");await fill("#wf-objective","Temporary variant before returning to case instructions.");
   await click("#dataset-native");await click("dialog button[value=leave]");
@@ -1754,7 +1778,9 @@ async function smoke() {
   }
   await click("#wf-approve");
   const selected = '#dataset-models [data-model="ollama/' + models.ollama + '"]';
-  await click(selected);
+  await wait(()=>exists(selected),"Approved variant uses the shared roster");
+  assert.deepEqual(await js("selectedModels('dataset')"),native.candidates.map(c=>c.id),"Revising an iteration's prompt preserves its source candidates");
+  await click('#dataset-models [data-remove^="compatible/"]');
   await inspectReachedSteps("dataset","setup");
   const variantId=records().at(-1)?.id;
   assert.ok(variantId);
@@ -3094,6 +3120,13 @@ async function smoke() {
   assert.match(await visibleText("#qc-launch-state"),/independent judge/i);
   await click('[data-remove="ollama/'+independentJudge+'"]');
   await click('[data-model="'+studioId+'"]');
+  assert.equal(await js("document.querySelector('[data-sampling=temperature]').disabled"),false);
+  await fill("[data-sampling=temperature]","2");
+  assert.match(await visibleText("#qc-launch-state"),/temperature from 0 to 1/);
+  await fill("[data-sampling=temperature]","0.45");
+  await fill("[data-sampling=topP]","0.85");
+  await fill("[data-sampling=topK]","16");
+  const beforeSampledCalls=calls.length;
   // Starting a repeat is a deliberate second action, and can survive a saved draft.
   const beforeRepeat=Number(db.prepare("SELECT count(*) n FROM runs").get()?.n);
   await click('[data-save-run-draft="quick"]');
@@ -3103,10 +3136,21 @@ async function smoke() {
   await wait(()=>exists("[data-open-run-draft]"),"Repeat in Drafts");
   await click("[data-open-run-draft]");
   await wait(()=>exists("#qc-grading [data-repeat-customize]"),"Resume repeat at the starting line");
+  assert.equal(await text("document.querySelector('[data-sampling=topK]').value"),"16");
+  assert.equal(calls.length,beforeSampledCalls,"Editing and restoring sampling makes no inference call");
   assert.equal(Number(db.prepare("SELECT count(*) n FROM runs").get()?.n),beforeRepeat);
   await click('[data-picker-submit="quick"]');
   await wait(()=>db.prepare("SELECT 1 FROM runs WHERE json_extract(manifest,'$.parentId')=? AND status='completed'").get(quick.id),"Repeat finished with its original prompt and scoring");
   const repeatChild=z.string().parse(db.prepare("SELECT id FROM runs WHERE json_extract(manifest,'$.parentId')=? AND status='completed' ORDER BY rowid DESC LIMIT 1").get(quick.id)?.id);
+  const sampleVariant=decodeManifest(db.prepare("SELECT manifest FROM runs WHERE id=?").get(repeatChild)?.manifest);
+  assert.deepEqual([sampleVariant.parameters.temperature,sampleVariant.parameters.topP,sampleVariant.parameters.topK],[.45,.85,16]);
+  const sampledCalls=calls.slice(beforeSampledCalls);
+  assert.equal(sampledCalls.filter(c=>c.stage==="candidate").length,2);
+  for(const {body,stage} of sampledCalls){
+    const params=body.options ?? body;
+    if(stage==="candidate")assert.deepEqual([params.temperature,params.top_p,params.top_k],[.45,.85,16]);
+    else assert.equal(params.top_k,undefined,"Candidate sampling is isolated from every judging and reporting call");
+  }
   const savedContinuation=await js("window.dash.openWorkbenchDraft("+q(savedRepeatId)+").then(d=>d.body)");
   assert.equal(z.object({lineageParentId:z.string(),repeat:z.object({sourceId:z.literal(repeatChild)})}).parse(savedContinuation).lineageParentId,repeatChild);
   const versionHistory='a[href$="/'+baselineId+'"][href^="#history/"]';
@@ -3116,7 +3160,21 @@ async function smoke() {
   await wait(()=>exists('.run-version-receipts[data-version="2"] .series-entry'),"Both runs visible in automatic version history");
   assert.equal(await js("document.querySelectorAll("+q('.run-version-receipts[data-version="1"] .series-entry')+").length"),2);
   assert.ok(!(await exists('[data-series-action], [data-series-form]')),"Automatic baseline is immutable");
+  assert.match(await visibleText('.run-version-receipts[data-version="2"]'),/Iteration · v2/);
+  assert.match(await visibleText('.run-version-receipts[data-version="2"]'),/Temperature 0.45.*Top-p 0.85.*Top-k 16/);
+  assert.doesNotMatch(await visibleText('.run-version-receipts[data-version="1"]'),/Temperature 0.45/);
   assert.match(await visibleText("#screen"),/Score reference candidate/);
+  await route("run/"+repeatChild);
+  const nextIteration='[data-repeat-run="'+repeatChild+'"]';
+  await wait(()=>exists(nextIteration),"Iteration opens from completed v2");
+  assert.equal((await visibleText(nextIteration)).trim(),"Start next iteration");
+  const beforePrepare=calls.length;
+  await click(nextIteration);await wait(()=>exists("[data-sampling=temperature]"),"Sampling inherited from v2");
+  assert.deepEqual(await js("Array.from(document.querySelectorAll('[data-sampling]'),el=>el.value)"),["0.45","0.85","16"]);
+  assert.match(await visibleText(".run-version-context"),/Iteration · v2.*Baseline · v1/);
+  await click("[data-sampling-reset]");
+  assert.deepEqual(await js("samplingLaunch('quick')"),{sampling:{}},"An explicit reset clears every inherited override");
+  assert.equal(calls.length,beforePrepare,"Preparing another iteration never dispatches inference");
   db.close();
 }
 

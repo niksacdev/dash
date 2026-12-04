@@ -1,3 +1,4 @@
+import type {CandidateSampling} from "./candidate-sampling.cjs";
 import type { StructuredOutputCheck } from "./quick-structure.cjs";
 import type { Candidate, ChatTurn, InferenceTelemetry } from "./runtime-types.cjs";
 import type { Guardrail } from "./guardrail.cjs";
@@ -65,7 +66,7 @@ export interface RunManifest {
   policyHash:string|null; promptHash:string; caseSetHash:string;
   invocations?:{candidateId:string;adapter:string;template?:string|null;reasoning?:string}[];
   outputPolicy?:{mode:string;automaticTarget:number;providerFallback:number}|null;
-  parameters:{temperature?:number;maxTokens?:number}; device:{platform:string;arch:string;release:string};
+  parameters:CandidateSampling & {maxTokens?:number}; device:{platform:string;arch:string;release:string};
   parentId?:string|null; repeatSeriesId?:string; replayHash?:string|null; animation:boolean; error?:string;
   guardrailFailure?:StoredGuardrail & {candidateId:string;caseId:string};
 }
@@ -73,6 +74,7 @@ export type CurrentManifest = RunManifest & {tokenBudget:{inputCap:number|null;o
 export interface RunData {status:RunStatus;manifest:RunManifest;results:RunResult[];assessments:RecordedAssessment[];partial:RunPartial|null}
 export interface RunDetail extends RunData {lineage?:import("./run-lineage.cjs").RunLineage;repeatSeriesId?:string;scorecardReviews?:ReturnType<import("./run-report.cjs").RunReports["reviews"]>["scorecardReviews"];scorecardReviewIssue?:string;conflictingReviewGraderIds?:string[];hasSourcedInspectionDecision?:boolean;hasInspectionReference?:boolean;hasInspectionRangeReference?:boolean;liveLaneProgressVersion?:1;candidatePartials?:RunCandidatePartial[];decisionReviewTargets?:Record<string,import("./saved-score-review.cjs").DecisionReviewTarget>;savedReviews?:import('./saved-score-review.cjs').SavedReview[];reviewedVerdict?:import('./saved-score-review.cjs').ReviewSummary;quickFieldGraderIds?:string[];hasPrivateQuickEvidence?:boolean;hasQuickExpectedAnswer?:boolean;liveUsageVersion?:1;report:RunReport|null;liveRevision:number|null}
 export interface StartRun {
+  sampling?:CandidateSampling;
   lineageParentId?:string; launchRequestId?:string; workbenchDraftId?:string;
   mode:RunMode; candidateIds:string[]; datasetId?:string; caseId?:string; parentId?:string; repeatOf?:string; repeatRequestId?:string;
   approvedPromptId?:string|null; datasetScorer?:DatasetScorer|null; caseJudgeId?:string; graderIds?:string[]; allowHostedDecision?:boolean;

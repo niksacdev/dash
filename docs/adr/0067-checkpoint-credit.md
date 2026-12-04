@@ -1,6 +1,8 @@
 # 0067. Award credit for independent facts
 
-**Status** Proposed
+**Status** Accepted
+
+Adopted on main in [PR #79](https://github.com/niksacdev/dash/pull/79) at `ee5ceb2`.
 
 Extends [weighted scenario rubrics](0047-weighted-scenario-rubrics.md) and [reviewable G-Eval instructions](0059-geval-instructions.md). A receiving inspector's answer identified the governing drawing but misstated its limit. The saved judge awarded zero while its explanation acknowledged the correct revision. The existing generic rubric described both binary and proportional grading without fixing the units of credit.
 

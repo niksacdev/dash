@@ -472,3 +472,30 @@ for (const settlement of ["fulfill","reject"] as const) {
     assert.equal(run.assessments.length,0);
   });
 }
+
+test("Dataset sampling applies to both model lanes and every snapshot row; a single-case rerun inherits its source",async t=>{
+  const models:LocalCandidate[]=["model-a","model-b"].map(model=>({id:"ollama/"+model,model,provider:"ollama",kind:"model",loaded:true}));
+  const sent:{id:string;sampling:StartRun["sampling"]}[]=[];
+  const b=new Bench(":memory:",{
+    discover:async()=>[inventory(models)],
+    invoke:async(c,_messages,request)=>{sent.push({id:c.id,sampling:request.sampling});return reply("hold");},
+  },withoutPower);
+  t.after(()=>b.db.close());
+  await b.refresh();
+  const datasetId=b.import("reference","Receiving",["A","B"].map(case_id=>JSON.stringify({
+    case_id,dataset_version:"1",split:"development",prompt:"What should receiving do?",reference:"hold",
+  })).join("\n"),{industry:"Manufacturing",family:"Intake",category:"Inspection"});
+  const candidateIds=models.map(m=>m.id),sampling={temperature:.4,topP:.9,topK:5};
+  const config:StartRun={mode:"dataset",datasetId,candidateIds,datasetScorer:"exact-reference",sampling};
+  const run=await finish(b,config);
+  assert.equal(run.status,"completed");
+  assert.deepEqual(sent.map(row=>row.id).sort(),[models[0].id,models[0].id,models[1].id,models[1].id]);
+  for(const row of sent)assert.deepEqual(row.sampling,sampling);
+  const rerun:StartRun={mode:"dataset",datasetId,candidateIds,parentId:run.manifest.id,caseId:"A"};
+  assert.throws(()=>b.start({...rerun,sampling:{}}),/source settings/i);
+  sent.length=0;
+  const replayed=await finish(b,rerun);
+  assert.deepEqual(replayed.manifest.parameters,run.manifest.parameters);
+  assert.equal(sent.length,2);
+  for(const row of sent)assert.deepEqual(row.sampling,sampling);
+});

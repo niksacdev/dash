@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Bench } from "../lib/bench.cjs";
+import { Bench, replayCandidate } from "../lib/bench.cjs";
 import { configuration } from "../lib/opik-experiments.cjs";
 import { performance as runPerformance } from "../lib/performance.cjs";
 import { PlanningRoute } from "../lib/planner-routing.cjs";
@@ -30,6 +30,55 @@ function heldResponse(parts:(Uint8Array|string)[],status=200) {
   const deadline=setTimeout(()=>{if (!cancellations) close();},1_000);
   return {response,canceled:()=>cancellations,dispose:()=>clearTimeout(deadline)};
 }
+
+test("native LM Studio, local chat completions and Ollama serialize candidate sampling at their own wire boundary",async t=>{
+  const lm:LocalCandidate={kind:"model",id:"lmstudio/example",provider:"lmstudio",model:"example",nativeChat:true};
+  const messages=[{role:"system" as const,content:"Return the status."},...prompt];
+  const sent:{path:string;body:Record<string,unknown>}[]=[];
+  t.mock.method(globalThis,"fetch",async(url:unknown,init:RequestInit)=>{
+    const path=new URL(String(url)).pathname;
+    assert.equal(typeof init.body,"string");
+    const body:unknown=JSON.parse(String(init.body));
+    assert.ok(isRecord(body));
+    sent.push({path,body});
+    if(path==="/api/v1/chat")return Response.json({output:[{type:"message",content:"ok"}],stats:{}});
+    if(path==="/api/chat")return new Response(JSON.stringify({done:true,message:{content:"ok"}})+"\n");
+    return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n');
+  });
+  for(const settings of [{temperature:.35,topP:.82,topK:17},{}]){
+    const opts={...options(),maxTokens:31,sampling:settings};
+    await invoke(lm,messages,{...opts,structured:{type:"object"}});
+    await invoke(lm,messages,opts);
+    await invoke(ollama,messages,opts);
+  }
+  assert.deepEqual(sent.map(r=>r.path),["/api/v1/chat","/v1/chat/completions","/api/chat","/api/v1/chat","/v1/chat/completions","/api/chat"]);
+  for(const [i,req] of sent.entries()){
+    const native=req.path==="/api/chat";
+    const config=native?req.body.options:req.body;
+    assert.ok(isRecord(config));
+    assert.equal(config.temperature,i<3?.35:0);
+    assert.equal(Object.hasOwn(config,"top_p"),i<3);
+    assert.equal(Object.hasOwn(config,"top_k"),i<3);
+    if(i<3){assert.equal(config.top_p,.82);assert.equal(config.top_k,17);}
+    if(native)assert.ok(!Object.hasOwn(req.body,"temperature") && !Object.hasOwn(req.body,"top_p") && !Object.hasOwn(req.body,"top_k"));
+    assert.equal(config[native?"num_predict":req.path==="/api/v1/chat"?"max_output_tokens":"max_tokens"],31);
+  }
+});
+
+test("dataset launch rejects unverified sampler overrides before candidate dispatch or run creation",async t=>{
+  let calls=0;
+  const b=new Bench(":memory:",{discover:async()=>[],invoke:async()=>{calls++;return reply("unused");}},withoutPower);
+  t.after(()=>b.db.close());
+  const datasetId=present(b.list().datasets.find(d=>d.pack==="earnings")).id;
+  const remote=b.endpoints.save({section:"Hosted",model:"generic",baseUrl:"https://example.invalid/v1",key:""});
+  for(const id of [remote,replayCandidate.id]){
+    for(const sampling of [{temperature:0},{topK:12},{topP:.7}]){
+      assert.throws(()=>b.start({mode:"dataset",datasetId,candidateIds:[id],sampling}),/recorded answers|no verified support/i);
+    }
+  }
+  assert.equal(calls,0);
+  assert.equal(b.list().runs.length,0);
+});
 
 test("each LM Studio candidate request records fresh residency or a stronger native load receipt",async t=>{
   const local:LocalCandidate={kind:"model",id:"lmstudio/example",provider:"lmstudio",model:"example",nativeChat:true,loaded:false};

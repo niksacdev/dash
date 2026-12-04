@@ -1,3 +1,5 @@
+import {samplingKeys, type CandidateSampling, type SamplingKey} from "./candidate-sampling.cjs";
+
 /** Carries only an operator-facing diagnostic constructed by DASH. */
 export class ProviderFailure extends Error {}
 /** No prediction was submitted. An explicitly configured alternative may be used. */
@@ -11,6 +13,7 @@ export interface ChatTurn { role: "system" | "user" | "assistant"; content: stri
 export type OutputSchema = Record<string, unknown>;
 
 interface CandidateIdentity {
+  samplingControls?:SamplingKey[];
   id: string;
   model: string;
   revision?: string | null;
@@ -80,6 +83,7 @@ export type PlanningProgress =
   | {phase:"processing-prompt";percent:number;inputTokens?:number;cachedInputTokens?:number|null}
   | {phase:"generating";approximateOutputTokens:number|null};
 export interface InvokeOptions {
+  sampling?: CandidateSampling;
   observeStart?: boolean;
   onPlanningProgress?: (progress:PlanningProgress) => void;
   onCandidateUsage?: (usage:CandidateUsage) => void;
@@ -198,6 +202,7 @@ export function isCandidate(value: unknown): value is Candidate {
   for (const field of ["contextTokens", "maxContextTokens", "maxOutputTokens"]) {
     if (value[field] != null && !isPositiveInteger(value[field])) return false;
   }
+  if(value.samplingControls!==undefined && (!Array.isArray(value.samplingControls) || !value.samplingControls.every(k=>samplingKeys.some(key=>key===k))))return false;
   if (value.provider === "fixture") return value.kind === "fixture";
   if (value.kind !== "model") return false;
   if (value.provider === "lmstudio" || value.provider === "ollama") return true;

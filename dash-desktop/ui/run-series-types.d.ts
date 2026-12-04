@@ -3,6 +3,7 @@ interface UiHistoryMembership {runId:string; seriesId:string; name:string; linea
 interface UiSeriesSummary {automatic?:true; versionCount?:number; pendingReceipts?:number; id:string; name:string; members:number}
 interface UiSeriesMark {key:string; name:string; score:number|null; scored:number; total:number; change?:number}
 interface UiSeriesEntry {
+  sampling?:UiSampling;
   lineage?:UiRunLineage;
   runId:string; candidateId:string; model:string; provider:string; revision:string|null; label:string; created:string;
   title:string; status:string; mode:string; prompt:string; promptHash:string; dataset:string; marks:UiSeriesMark[]; baseline:boolean; comparison:string; gates:number; factors:string[]; modelComparison:boolean;

@@ -128,6 +128,8 @@ function quickLaunchIssue() {
   if (models.length!==2) return models.length ? "Choose a second model." : "Choose two models from the roster.";
   const blocked=rosterModels().find(c=>models.includes(c.id) && laneBudgetState(c,approved).status==="blocked");
   if (blocked) return "Resolve the token limit for "+displayModel(blocked.model)+" or choose another model.";
+  const issue=candidateSamplingIssue("quick");
+  if(issue)return issue;
   if(workflows.quick.repeat){
     if(state.quickRepeatVersion!==1)return "Save your draft, quit DASH, and reopen the updated app to repeat this run.";
     const {pins,readiness}=workflows.quick.repeat;
@@ -171,7 +173,7 @@ function rosterGroups(mode:UiMode){
   }).join("");
 }
 function canStartDataset() {
-  return !state.active && !workflows.dataset.busy && !gradeDesignerDraft(activeDatasetGraderScope()).busy && selectedModels("dataset").length > 0 && selectedModels("dataset").every(id=>rosterModels().some(m=>m.id===id && !m.needsKey)) && !referenceScoringIssue() && !scorecardIssue("dataset");
+  return !state.active && !workflows.dataset.busy && !gradeDesignerDraft(activeDatasetGraderScope()).busy && selectedModels("dataset").length > 0 && selectedModels("dataset").every(id=>rosterModels().some(m=>m.id===id && !m.needsKey)) && !candidateSamplingIssue("dataset") && !referenceScoringIssue() && !scorecardIssue("dataset");
 }
 function modelPicker(mode:UiMode) {
   const selection=modelSelections[mode],available=rosterModels();
@@ -182,7 +184,7 @@ function modelPicker(mode:UiMode) {
     '<button class="qc-grade-jump" type="button" data-qc-grade-jump>Review graders ↓</button>'+
     '<section class="compare-roster" aria-labelledby="roster-heading"><div class="picker-heading"><h2 id="roster-heading">Model roster</h2>'+btn("Refresh","refresh","quiet")+'</div>'+
     '<label class="field"><span class="visually-hidden">Search models</span><input type="search" id="model-search" value="'+esc(selection.search)+'" placeholder="Find a model or runtime"></label>'+
-    '<div id="roster-groups">'+rosterGroups(mode)+'</div></section></section>';
+    '<div id="roster-groups">'+rosterGroups(mode)+'</div></section>'+samplingControls(mode)+'</section>';
 }
 function datasetCaseCount() {
   const count=dataset()?.count ?? 0;
@@ -191,7 +193,7 @@ function datasetCaseCount() {
 function datasetLaunchStatus() {
   const count=selectedModels("dataset").length;
   if(selectedModels("dataset").some(id=>!rosterModels().some(m=>m.id===id && !m.needsKey)))return "Reconnect or remove the unavailable model.";
-  return referenceScoringIssue() || scorecardIssue("dataset") || (count ? "Ready to evaluate "+datasetCaseCount()+"." : "Choose one or two models.");
+  return candidateSamplingIssue("dataset") || referenceScoringIssue() || scorecardIssue("dataset") || (count ? "Ready to evaluate "+datasetCaseCount()+"." : "Choose one or two models.");
 }
 function runSetupControls(mode:UiMode) {
   const quick=mode==="quick";
@@ -211,6 +213,8 @@ function updateGrid(picker:HTMLElement) {
   if (!picker || !isRunMode(mode)) return;
   const focus = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.model : undefined;
   $(".starting-grid",picker).innerHTML = lineSlots(mode);
+  const settings=picker.querySelector("[data-sampling-panel]");
+  if(settings)settings.outerHTML=samplingControls(mode);
   $("#roster-groups",picker).innerHTML = rosterGroups(mode);
   $("#pick-count",picker).textContent = selectedModels(mode).length + " / 2 selected";
   if (mode === "quick") {

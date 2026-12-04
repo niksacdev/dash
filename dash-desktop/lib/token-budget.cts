@@ -9,8 +9,9 @@ type ModelHandle = Pick<LLM, "identifier" | "applyPromptTemplate" | "countTokens
 const loadedModels = async (): Promise<ModelHandle[]> => (await lmClient()).llm.listLoaded();
 
 interface CheckedInput { model: ModelHandle; fingerprint: string; disableThinking: boolean }
-type CallOptions = Pick<InvokeOptions, "structured" | "onText" | "signal" | "onPlanningProgress" | "onCandidateUsage"> & { maxTokens: number };
+type CallOptions = Pick<InvokeOptions, "structured" | "onText" | "signal" | "onPlanningProgress" | "onCandidateUsage" | "sampling"> & { maxTokens: number };
 interface PredictionOptions {
+  sampling?: InvokeOptions["sampling"];
   limit: AbortSignal; maxTokens: number; structured?: OutputSchema | null; onText?: (text: string) => void;
   templateCheckMs?: number; disableThinking?: boolean; expectedTokens?: number; progress?: () => void; onPlanningProgress?: InvokeOptions["onPlanningProgress"]; onCandidateUsage?: InvokeOptions["onCandidateUsage"];
 }
@@ -113,7 +114,7 @@ export function createTokenBudget(listLoaded: () => Promise<ModelHandle[]>) {
     return receipt;
   }
 
-  async function invokeBudgeted(candidate: Candidate, messages: ChatTurn[], { inputBudget, maxTokens, signal, structured, onText, onCandidateUsage }: CallOptions & { inputBudget: TokenReceipt }): Promise<InferenceResult> {
+  async function invokeBudgeted(candidate: Candidate, messages: ChatTurn[], { inputBudget, maxTokens, signal, structured, onText, onCandidateUsage, sampling }: CallOptions & { inputBudget: TokenReceipt }): Promise<InferenceResult> {
     const checked = receipts.get(inputBudget);
     if (!checked || candidate.provider !== "lmstudio" || checked.model.identifier !== candidate.model)
       throw new ProviderPreflightError("The token check does not match this model. Run the input check again.");
@@ -134,7 +135,7 @@ export function createTokenBudget(listLoaded: () => Promise<ModelHandle[]>) {
     const stall = setTimeout(() => idle.abort(Error("LM Studio stopped reporting prediction progress for three minutes.")), 180000);
     try {
       return await predict(model, candidate, messages, {
-        limit, maxTokens, structured, onText, onCandidateUsage, templateCheckMs: Math.round(performance.now()-checkStarted), disableThinking: checked.disableThinking, expectedTokens: inputBudget.tokens, progress: () => stall.refresh(),
+        limit, maxTokens, structured, onText, onCandidateUsage, sampling, templateCheckMs: Math.round(performance.now()-checkStarted), disableThinking: checked.disableThinking, expectedTokens: inputBudget.tokens, progress: () => stall.refresh(),
       });
     } finally {
       clearTimeout(stall);
@@ -150,7 +151,7 @@ export function createTokenBudget(listLoaded: () => Promise<ModelHandle[]>) {
     return predict(model, candidate, messages, { limit: signal, maxTokens, structured, disableThinking:candidate.reasoningOff === true, onPlanningProgress });
   }
 
-  async function predict(model: ModelHandle, candidate: Candidate, messages: ChatTurn[], { limit, maxTokens, structured, onText, disableThinking = false, expectedTokens, templateCheckMs, progress, onPlanningProgress, onCandidateUsage }: PredictionOptions): Promise<InferenceResult> {
+  async function predict(model: ModelHandle, candidate: Candidate, messages: ChatTurn[], { limit, maxTokens, structured, onText, disableThinking = false, expectedTokens, templateCheckMs, progress, onPlanningProgress, onCandidateUsage, sampling }: PredictionOptions): Promise<InferenceResult> {
     checkPreparationSignal(limit);
     const start = performance.now();
     let output = "", firstTokenMs: number | null = null;
@@ -158,7 +159,9 @@ export function createTokenBudget(listLoaded: () => Promise<ModelHandle[]>) {
     let fragmentTokens = 0, completeFragmentCounts = true;
     let cacheInputTotal: number | null = null, cacheReads: number | null = null;
     const options: LLMRespondOpts = {
-      signal: limit, temperature: 0, maxTokens, contextOverflowPolicy: "stopAtLimit",
+      signal: limit, temperature: sampling?.temperature ?? 0,
+      ...(sampling?.topP!==undefined && {topPSampling:sampling.topP}),
+      ...(sampling?.topK!==undefined && {topKSampling:sampling.topK}), maxTokens, contextOverflowPolicy: "stopAtLimit",
       onPromptProcessingProgress(value, details) {
         progress?.();
         // An older server supplies only a percentage; SDK 2.1 then synthesizes all-zero details.
