@@ -97,6 +97,18 @@ test("dispatches the original messages once through the checked model with the e
   assert.equal(result.finishReason, "length");
 });
 
+test("checked LM Studio candidates pass sampler overrides by native SDK option name", async t => {
+  const f=fixture(t);
+  for(const sampling of [{temperature:0.35,topP:0.82,topK:17},{}]){
+    const budget=present(await f.checkInputBudget({candidate,messages,cap:41}));
+    await f.invokeBudgeted(candidate,messages,{signal,inputBudget:budget,maxTokens:4,sampling});
+  }
+  const [custom,defaults]=f.calls.filter((call):call is ResponseCall=>call.method==="respond").map(call=>call.options);
+  assert.deepEqual([custom.temperature,custom.topPSampling,custom.topKSampling,custom.maxTokens],[.35,.82,17,4]);
+  assert.equal(defaults.temperature,0);
+  assert.ok(!Object.hasOwn(defaults,"topKSampling") && !Object.hasOwn(defaults,"topPSampling"));
+});
+
 test("SDK cache observations distinguish reuse, measured zero, and older percentage-only servers", async t => {
   for (const [total, cache, expected] of [[41, 33, 33], [41, 0, 0], [0, 0, null], [41, 42, null]] as const) {
     const f = fixture(t, {cachedTokenCount:cache, totalPromptTokenCount:total,

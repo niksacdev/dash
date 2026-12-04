@@ -2,13 +2,21 @@
 
 When you review saved answers, the selected grader can reuse the case’s verified evidence. If a value is missing, enter the value for that case using the same controls as a grader test. [Supply a case answer key](graders.md#supply-a-case-answer-key)
 
+## Start the next iteration
+
+Choose **Start next iteration** on a finished Quick compare or Dataset run. This opens the saved setup for review. To test the same prompt, select the candidates, edit **Candidate inference settings**, then launch. Use the prompt revision action when you want to change the question. The first run remains **Baseline · v1**. Each submitted iteration has a new run ID and shares the series correlation ID.
+
+For example, keep both models, the inspection record and the four grading checkpoints fixed. Change temperature from 0 to 0.35 and compare the scores in **Version history**. Both candidate models receive the same inference settings. The judge uses its pinned grading configuration. If you change the prompt, model or rubric at the same time, read the other differences before attributing a score change to sampling.
+
+**Temperature** controls sampling variation. **Top-p** limits the cumulative probability mass available for the next token. **Top-k** limits how many tokens are considered. With temperature zero, changing the filters alone may make little difference. The local LM Studio and Ollama connections support all three controls. An unverified endpoint disables overrides for the shared lineup. **Reset to defaults** restores DASH temperature 0 and hands top-p and top-k back to the runtime. The history records requested settings. Actual runtime defaults can vary by model. [LM Studio prediction settings](https://lmstudio.ai/docs/typescript/api-reference/llm-prediction-config-input) · [Ollama parameters](https://docs.ollama.com/modelfile)
+
 ## Track improvement across runs
 
 Open **Workbench → Run history**. The first run for an evaluation appears as **Baseline · v1**. Both candidate responses belong to that version. For example, after testing a revised incoming-inspection prompt, the same group will contain v1 and v2. Choose **Compare versions** to see each run, its parent, its status and the original candidate results. **Run ID** identifies one attempt. The **Correlation ID** identifies the group. Fixture replays have their own baseline and versions.
 
-**Quick compare.** Choose **Run again with this prompt** in the report or Run history to open the original approved prompt, candidate lanes, private answer key and pinned graders. You can replace a candidate and launch, choose **Change graders for the next run version**, or **Revise the approved prompt**. Review the evidence when changing graders. A hosted decision judge asks for consent again.
+**Quick compare.** Choose **Start next iteration** in the report or Run history to open the original approved prompt, candidate lanes, private answer key and pinned graders. You can replace a candidate and launch, choose **Change graders for the next run version**, or **Revise the approved prompt**. Review the evidence when changing graders. A hosted decision judge asks for consent again.
 
-**Dataset run.** Choose **Prepare next dataset version** to reopen the source snapshot, selected models, scoring method, grader choices, weights and token settings. Change the setup and select **Run evaluation**. **Rerun case** from a single response records a linked version for that case. Its narrower case coverage is visible in the comparison.
+**Dataset run.** Choose **Start next iteration** to reopen the source snapshot, selected models, scoring method, grader choices, weights and token settings. Change the setup and select **Run evaluation**. **Rerun case** from a single response records a linked version for that case. Its narrower case coverage is visible in the comparison.
 
 Editing, preparing and saving a draft spend no candidate tokens and create no run version. DASH assigns the next number at launch. Open a saved draft again after launching it to prepare another version from that run. Failed, stopped and interrupted runs keep their place. Repeating v1 after v2 records v3 with v1 as its source. A new independent objective starts a fresh baseline. Reusing a saved prompt in an identified prompt family can continue its evaluation history.
 

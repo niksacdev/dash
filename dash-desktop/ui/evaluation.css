@@ -227,3 +227,9 @@ main:has(.er-report,#grade-case) {max-width:none}
 @media (max-width:720px) {
   #grade-case {grid-template-columns:minmax(0,1fr)}
 }
+.candidate-sampling {min-width:0;margin:1rem 0 0;padding:1rem;border:1px solid var(--border);border-radius:8px}
+.candidate-sampling legend {font-weight:700;padding:0 .4rem}
+.candidate-sampling p {margin:0 0 .75rem;color:var(--muted)}
+.sampling-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:.8rem}
+.sampling-fields .field {min-width:0;align-content:start}
+.candidate-sampling button {margin-top:.75rem}

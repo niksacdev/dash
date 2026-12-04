@@ -20,7 +20,7 @@ When a grader needs an expected answer, setup checks coverage across the selecte
 
 ## Compare a change
 
-Choose **Prepare next dataset version** from the saved run to reopen its setup. When you launch, **Run history** groups the new version with the original baseline. Keep the same case IDs, snapshot, split and grader revisions when comparing a new candidate. When testing a prompt revision, hold the candidates and grader revisions fixed. Run history retains the selected versions.
+Choose **Start next iteration** from the saved run to reopen its setup. When you launch, **Run history** groups the new version with the original baseline. Keep the same case IDs, snapshot, split and grader revisions when comparing a new candidate. When testing a prompt revision, hold the candidates and grader revisions fixed. Run history retains the selected versions.
 
 DASH checks the selected cases before sending any candidate request. It then starts one worker per selected model, up to two in a run. Each worker follows the snapshot’s case order and finishes grading its answer before it takes its next case. For example, LFM3 can start its second inspection while Gemma is still waiting for its first answer. A shared runtime controls when each request gets compute time.
 

@@ -1,3 +1,4 @@
+import {supportedSampling,type CandidateSampling} from "./candidate-sampling.cjs";
 import {loadSdkModel,type LoadedHandle} from "./lmstudio-load.cjs";
 import { checkInputBudget, invokeBudgeted, invokeJudge, invokePlanner } from "./token-budget.cjs";
 import { readProviderJson, parseProviderObject, providerChunks } from "./provider-response.cjs";
@@ -177,7 +178,7 @@ async function inventory(provider: LocalProvider): Promise<RuntimeInventory> {
       if (models.some(c=>c.model===model)) continue;
       const details=isRecord(m.details)?m.details:{};
       models.push({
-        id:provider+"/"+id, kind:"model", provider, model, revision:string(m.digest),
+        id:provider+"/"+id, kind:"model", provider, model,samplingControls:supportedSampling({provider}), revision:string(m.digest),
         ...(meta?.type==="llm" && localLoadKey(meta.key) && {nativeKey:meta.key,...(meta.publisher && {nativePublisher:meta.publisher})}),
         parameterSize:meta?.parameterSize ?? string(details.parameter_size),
         quantization:string(details.quantization_level) ?? meta?.quantization ?? null,
@@ -196,7 +197,12 @@ async function inventory(provider: LocalProvider): Promise<RuntimeInventory> {
 export function discover(): Promise<RuntimeInventory[]> {
   return Promise.all(localProviders.map(inventory));
 }
-async function nativeDataset(candidate: ModelCandidate, messages: ChatTurn[], signal: AbortSignal, maxTokens: number): Promise<InferenceResult> {
+function httpSampling(sampling?:CandidateSampling) {
+  return {temperature:sampling?.temperature ?? settings.temperature,
+    ...(sampling?.topP!==undefined && {top_p:sampling.topP}),...(sampling?.topK!==undefined && {top_k:sampling.topK})};
+}
+
+async function nativeDataset(candidate: ModelCandidate, messages: ChatTurn[], signal: AbortSignal, maxTokens: number, sampling?:CandidateSampling): Promise<InferenceResult> {
   if (messages.length !== 2 || messages[0].role !== "system" || messages[1].role !== "user") throw new ProviderPreflightError("LM Studio native chat requires a system turn followed by a user turn.");
   const start = performance.now();
   const options = {
@@ -204,7 +210,7 @@ async function nativeDataset(candidate: ModelCandidate, messages: ChatTurn[], si
     ...(candidate.reasoningOff ? { reasoning:"off" } : {}),
     store: false,
     stream: false,
-    temperature: settings.temperature,
+    ...httpSampling(sampling),
     max_output_tokens: maxTokens,
     system_prompt: messages[0].content,
     input: messages[1].content,
@@ -283,18 +289,18 @@ export async function invoke(candidate:ModelCandidate, messages:ChatTurn[], opti
   return result;
 }
 
-async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { signal, structured, strictSchema, onText, onCandidateUsage, apiKey, sharedScenarioSystem, inputBudget, planning, onPlanningProgress, judging, maxTokens = settings.maxTokens }: InvokeOptions): Promise<InferenceResult> {
+async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { signal, structured, strictSchema, onText, onCandidateUsage, apiKey, sharedScenarioSystem, inputBudget, planning, onPlanningProgress, judging, sampling, maxTokens = settings.maxTokens }: InvokeOptions): Promise<InferenceResult> {
   const explicitCache = candidate.provider === "compatible" && candidate.cacheScenarioInstructions === true;
   if (explicitCache && !supportsScenarioCache(candidate.endpoint, candidate.model))
     throw new ProviderPreflightError("Shared-instruction caching requires a supported Anthropic Claude model on the OpenRouter API.");
   if (inputBudget != null)
-    return invokeBudgeted(candidate, messages, { inputBudget, maxTokens, signal, structured, onText, onCandidateUsage });
+    return invokeBudgeted(candidate, messages, { inputBudget, maxTokens, signal, structured, onText, onCandidateUsage, sampling });
   if (judging && candidate.provider === "lmstudio")
     return invokeJudge(candidate, messages, { maxTokens, signal, structured });
   if (planning && candidate.provider === "lmstudio")
     return invokePlanner(candidate, messages, { maxTokens, signal, structured, onPlanningProgress });
   if (structured && !strictSchema && candidate.provider === "lmstudio" && candidate.nativeChat && messages.length === 2 && messages[0].role === "system" && messages[1].role === "user")
-    return nativeDataset(candidate, messages, signal, maxTokens);
+    return nativeDataset(candidate, messages, signal, maxTokens, sampling);
   const native = candidate.provider === "ollama";
   const system = messages[0];
   const markSystem = explicitCache && sharedScenarioSystem?.trim() && system?.role === "system" &&
@@ -306,7 +312,7 @@ async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { 
         stream: true,
         ...(structured ? {format:structured} : {}),
         options: {
-          temperature: settings.temperature,
+          ...httpSampling(sampling),
           num_predict: maxTokens,
         },
       }
@@ -319,7 +325,7 @@ async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { 
         stream: true,
         ...(structured ? {response_format:{type:"json_schema", json_schema:{name:"case_output", schema:structured,...(strictSchema && {strict:true})}}} : {}),
         stream_options: { include_usage: true },
-        temperature: settings.temperature,
+        ...httpSampling(sampling),
         max_tokens: maxTokens,
       };
   const start = performance.now();

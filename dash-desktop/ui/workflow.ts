@@ -453,7 +453,7 @@ function versionLaunch(w:UiWorkflow):Pick<UiStartRun,"lineageParentId"|"launchRe
   if(parent && state.runLineageVersion!==1)throw Error("Save your draft, quit DASH completely and reopen the updated app to launch this run version.");
   return {launchRequestId:w.launchRequestId,...(workbenchDraftId && {workbenchDraftId}),...(parent && {lineageParentId:parent})};
 }
-function runVersionLabel(lineage:UiRunLineage,fixture=false) {return (fixture?"Fixture · ":"")+(lineage.version===1?"Baseline · v1":"v"+lineage.version);}
+function runVersionLabel(lineage:UiRunLineage,fixture=false) {return (fixture?"Fixture · ":"")+(lineage.version===1?"Baseline · v1":(fixture?"v":"Iteration · v")+lineage.version);}
 function runVersionBadge(lineage:UiRunLineage,fixture:boolean) {
   return '<span class="tag'+(lineage.version===1?' baseline-badge':'')+'">'+esc(runVersionLabel(lineage,fixture))+'</span>';
 }
@@ -465,13 +465,14 @@ function runVersionContext(w:UiWorkflow):string {
   if (!id) return "";
   const source=state.runs.find(run=>run.id===id);
   if (!source || source.fixture)return "";
-  return '<p class="run-version-context">Preparing the next run version from '+
-    link(esc(source.lineage?runVersionLabel(source.lineage):source.title),"run/"+encodeURIComponent(id),"link")+'.</p>';
+  return '<p class="run-version-context">Preparing the next iteration from '+
+    link(esc(source.lineage?runVersionLabel(source.lineage):source.title),"run/"+encodeURIComponent(id),"link")+
+    (source.lineage && source.lineage.version>1 ? ' · '+link("Baseline · v1","run/"+encodeURIComponent(source.lineage.baselineRunId),"link") : "")+'.</p>';
 }
 function repeatRunButton(m:UiManifest) {
-  if(m.mode==="dataset" && m.datasetId && !m.fixture)return '<button type="button" class="yellow" data-dataset-next="'+esc(m.id)+'">Prepare next dataset version →</button>';
+  if(m.mode==="dataset" && m.datasetId && !m.fixture)return '<button type="button" class="yellow" data-dataset-next="'+esc(m.id)+'">Start next iteration</button>';
   return m.mode==="quick" && m.approvedPrompt
-    ? '<button type="button" class="yellow" data-repeat-run="'+esc(m.id)+'" data-wf-use="'+esc(m.approvedPrompt.id)+'">Run again with this prompt →</button>' : "";
+    ? '<button type="button" class="yellow" data-repeat-run="'+esc(m.id)+'" data-wf-use="'+esc(m.approvedPrompt.id)+'">Start next iteration</button>' : "";
 }
 function runVersionLink(run:UiRunDetail) {
   if(run.lineage)return link("Version history","history/"+encodeURIComponent(run.manifest.id)+"/"+encodeURIComponent(run.lineage.seriesId),"link");
@@ -498,7 +499,7 @@ async function loadRepeatSetup(w:UiWorkflow) {
       const source=await api.detail(repeat.sourceId);
       if(repeatReads.get(repeat)!==read)return;
       if(source.manifest.mode!=="quick" || source.manifest.approvedPrompt?.id!==w.approved?.id)
-        throw Error("The saved run and approved prompt do not match. Open the original report and choose Run again.");
+        throw Error("The saved run and approved prompt do not match. Open the original report and choose Start next iteration.");
       repeat.pins=repeatPins(source);
     }
     const readiness=await api.quickRepeatReadiness(repeat.sourceId);
@@ -543,6 +544,7 @@ function useWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:string|null
   workflows[p.mode] = w;
   if(source){
     leaveQuickSetup();
+    w.sampling=samplingFromRun(source.manifest.parameters);
     w.repeat={sourceId:source.manifest.id,requestId:crypto.randomUUID(),pins:repeatPins(source)};
     modelSelections.quick={...emptySelection(),lanes:source.manifest.candidates.map(c=>c.id)};
   } else if(p.mode==="quick" && !revise) recoverQuickLineup(p);
@@ -557,6 +559,10 @@ async function openWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:stri
     await allowPageReplacement("Discard and open prompt",unapprovedWorkflowLoss(prior));
   if(!allowed || !stillHere() || (!active && prior!==workflows[p.mode]))return;
   let source:UiRunDetail|undefined;
+  const iterationId=repeatId ?? lineageParentId ?? sourceRunId;
+  const continuing=!!iterationId && (prior.repeat?.sourceId ?? prior.lineageParentId ?? prior.sourceRunId)===iterationId && currentDraftMode()===p.mode;
+  let previousSampling=continuing?prior.sampling:undefined;
+  let iterationLanes=continuing?[...modelSelections[p.mode].lanes]:undefined;
   if(repeatId){
     try {
       source=current?.manifest.id===repeatId ? current : await api.detail(repeatId);
@@ -565,11 +571,20 @@ async function openWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:stri
     }catch(error){if(stillHere())message(errorText(error));return;}
     if(!stillHere() || (!active && workflows[p.mode]!==prior))return;
   }
-  const previousLanes=[...modelSelections.quick.lanes];
+  if(!repeatId && iterationId && !continuing) {
+    try {
+      const record=current?.manifest.id===iterationId ? current : await api.detail(iterationId);
+      previousSampling=samplingFromRun(record.manifest.parameters);
+      iterationLanes=[record.manifest.candidates[0]?.id ?? null,record.manifest.candidates[1]?.id ?? null];
+    } catch(error){if(stillHere())message(errorText(error));return;}
+    if(!stillHere() || (!active && workflows[p.mode]!==prior))return;
+  }
   if (!useWorkflowPrompt(p,revise,sourceRunId,source)) return;
+  if(previousSampling && (!source || continuing))workflows[p.mode].sampling={...previousSampling};
   workflows[p.mode].lineageParentId=lineageParentId ?? repeatId ?? sourceRunId ?? undefined;
-  if(p.mode==="quick" && !revise && !source && prior.repeat?.sourceId===sourceRunId){
-    modelSelections.quick.lanes=previousLanes;rememberQuickLineup();
+  if(iterationLanes && !source){
+    modelSelections[p.mode].lanes=iterationLanes;
+    if(p.mode==="quick" && !revise)rememberQuickLineup();
   }
   detachWorkbenchDraft(p.mode);
   if (trail()[0] === modeRoute(p.mode)) render(true); else navigateAfterDecision(modeRoute(p.mode));
@@ -928,7 +943,9 @@ document.addEventListener("submit", async e=>{
         if(!state.prompts.some(p=>p.id===w.approved?.id))state.prompts=[w.approved,...state.prompts];
         await proposeReviewedGraders(grader);
       } else if (workflows[w.mode]===w) {
-        if (w.mode==="quick") recoverQuickLineup(w.approved);
+        if(w.lineageParentId && selectedModels(w.mode).length) {
+          if(w.mode==="quick")rememberQuickLineup();else rememberDatasetSetup();
+        } else if (w.mode==="quick") recoverQuickLineup(w.approved);
         else resetModelSelection(w.mode);
       }
     }

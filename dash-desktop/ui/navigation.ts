@@ -201,6 +201,7 @@ async function startFreshRun(mode:UiMode, targetSetup:"new"|"dataset-instruction
   }
   const stillHere=currentVisit();
   const parentRun=targetSetup==="dataset-instructions" ? workflows.dataset.lineageParentId : undefined;
+  const sampling=parentRun?workflows.dataset.sampling:undefined;
   const active=origin && hasDepartureChanges(origin) ? origin : null;
   const pendingPlan=[...resetScopes].some(scope=>graderDesignDrafts.get("run/"+scope)?.hasPlan);
   const loss=[navigationLoss(),pendingPlan?"the unconfirmed grader plan":""].filter(Boolean).join(" and ");
@@ -209,7 +210,7 @@ async function startFreshRun(mode:UiMode, targetSetup:"new"|"dataset-instruction
   if(mode!==origin && hasDepartureChanges(mode) &&
       (!await confirmNavigationLoss("","Start a new run",mode) || !stillHere()))return;
   clearActiveRun(mode);
-  if(parentRun){workflows.dataset.lineageParentId=parentRun;rememberDatasetSetup();}
+  if(parentRun){workflows.dataset.lineageParentId=parentRun;workflows.dataset.sampling=sampling;rememberDatasetSetup();}
   const target=modeRoute(mode);
   if(visibleHash==="#"+target){
     forgetNavigationEdits(document.body);

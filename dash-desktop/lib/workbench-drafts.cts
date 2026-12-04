@@ -9,8 +9,10 @@ const editor=z.strictObject({binary:z.boolean().optional(),judgeEdited:z.boolean
   removedChoice:z.string().max(520).optional(),judgeId:z.string().max(500),threshold:z.string().max(24),
   evidence:z.enum(["task-answer","reference"]),edited:z.boolean()});
 const points=z.strictObject({key:id,weight:z.int().min(0).max(100),mandatory:z.boolean()});
+const samplingText=z.string().max(32).regex(/^[0-9.\-]*$/).optional();
 const form=z.strictObject({
   lineageParentId:id.optional(),launchRequestId:z.uuid().optional(),
+  sampling:z.strictObject({temperature:samplingText,topP:samplingText,topK:samplingText}).optional(),
   repeat:z.strictObject({sourceId:z.uuid(),requestId:z.uuid()}).optional(),
   mode:z.enum(["quick","dataset"]),datasetId:z.string().max(256),approvedId:id.nullable(),preparedId:z.uuid().nullable(),parentId:id.nullable(),sourceRunId:id.nullable(),
   objective:text,metrics:text,domain:z.string().max(120),chosenMetrics:text.nullable(),criteria:text,inputCap:z.string().max(12),outputCap:z.string().max(12),

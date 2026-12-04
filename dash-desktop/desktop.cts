@@ -46,10 +46,13 @@ function bind<K extends Command>(name:K, handler:(...args:unknown[])=>Reply<K>|P
   });
 }
 
+import {samplingSchema} from "./lib/candidate-sampling.cjs";
+
 const idSchema=z.string().min(1).max(200);
 const modelId=z.string().min(1).max(400);
 const tokenCap=z.number().int().min(1).max(1_000_000).nullish();
 const startRequest=z.object({
+  sampling:samplingSchema.optional(),
   mode:z.enum(["quick","dataset"]), candidateIds:z.array(modelId).min(1).max(2),
   datasetId:idSchema.nullish(),caseId:idSchema.optional(),parentId:idSchema.optional(),
   lineageParentId:z.uuid().optional(),launchRequestId:z.uuid().optional(),workbenchDraftId:z.uuid().optional(),

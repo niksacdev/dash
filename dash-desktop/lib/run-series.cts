@@ -1,3 +1,4 @@
+import {samplingKeys, samplingSchema, savedSampling, type CandidateSampling} from "./candidate-sampling.cjs";
 import {RunLineages} from "./run-lineage.cjs";
 import type {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
@@ -14,7 +15,7 @@ const command=z.discriminatedUnion("action",[
 ]);
 const mark=z.object({key:text,name:text,score:z.number().min(0).max(1).nullable(),scored:z.number().int().nonnegative(),total:z.number().int().nonnegative()});
 const receipt=z.object({
-  runId:id,candidateId:id,model:text,provider:text,revision:text.nullable(),label,created:text,title:text,status:text,
+  sampling:samplingSchema.optional(),runId:id,candidateId:id,model:text,provider:text,revision:text.nullable(),label,created:text,title:text,status:text,
   mode:text,prompt:text,promptHash:text,dataset:text,marks:z.array(mark),cases:text,policy:text,comparable:z.boolean(),inputs:text.nullable(),settings:text.nullable(),gates:z.number().int().nonnegative(),
 });
 type Receipt=z.infer<typeof receipt>;
@@ -40,10 +41,12 @@ function capture(run:RunDetail,candidateId:string,versionLabel:string,quickEvide
   const candidateResults=new Map(run.results.filter(row=>row.candidateId===candidateId).map(row=>[row.caseId,row]));
   const cases=m.caseIds.map(key=>candidateResults.get(key));
   const inputs=cases.length && cases.every(r=>r?.dispatchedMessages?.length) ? hash(cases.map(r=>hash(r?.dispatchedMessages))) : null;
+  const sampling=savedSampling(m.parameters);
+  const filters=Object.keys(sampling).some(k=>k==="topP" || k==="topK") ? [sampling.topP ?? null,sampling.topK ?? null] : [];
   const settings=cases.length && cases.every(r=>r?.guardrail?.outputReserve!=null) ? hash([m.parameters.temperature,m.approvedPrompt?.outputSchema ?? m.pack?.outputSchema,
-    cases.map(r=>[r?.guardrail?.outputReserve,r?.guardrail?.reasoningPolicy,r?.telemetry?.reasoning_control])]) : null;
+    cases.map(r=>[r?.guardrail?.outputReserve,r?.guardrail?.reasoningPolicy,r?.telemetry?.reasoning_control]),...filters]) : null;
   const gates=lane ? lane.failed.length : cases.filter(r=>r?.score?.falseAccept===true).length;
-  return receipt.parse({inputs,settings,gates,runId:m.id,candidateId,model:c.model,provider:c.provider,revision:c.revision ?? null,label:versionLabel,created:m.created,
+  return receipt.parse({inputs,settings,gates,...(!m.fixture && Object.keys(sampling).length && {sampling}),runId:m.id,candidateId,model:c.model,provider:c.provider,revision:c.revision ?? null,label:versionLabel,created:m.created,
     title:m.title,status:run.status,mode:m.mode,prompt:m.approvedPrompt?"v"+m.approvedPrompt.version+" · "+m.approvedPrompt.title:m.promptSource || "Recorded prompt",
     promptHash:m.promptHash,dataset:m.datasetId?(m.datasetMetadata?.family || m.title)+" · "+(m.datasetVersion || m.datasetId):"Quick input",
     marks,cases:hash([m.mode,m.fixture,m.datasetId,m.datasetVersion,m.split,m.caseSetHash,m.mode==="quick"?[m.promptHash,quickEvidence]:null]),
@@ -59,9 +62,13 @@ function compared(entry:Receipt,base:Receipt):UiSeriesEntry {
   const promptChanged=entry.promptHash!==base.promptHash;
   const inputChanged=inputs!==null && base.inputs!==null && inputs!==base.inputs;
   const settingsChanged=settings!==null && base.settings!==null && settings!==base.settings;
+  const labels={temperature:"Temperature",topP:"Top-p",topK:"Top-k"};
+  const samplingDiff=(a:CandidateSampling,b:CandidateSampling)=>samplingKeys.flatMap(key=>
+    a[key]===b[key] ? [] : [labels[key]+" "+(a[key] ?? "runtime default")+" → "+(b[key] ?? "runtime default")]);
+  const changes=entry.sampling && base.sampling ? samplingDiff(base.sampling,entry.sampling) : [];
   const factors=[
     ...(candidateChanged?["Candidate or revision changed"]:[]), ...(entry.label!==base.label?["Deployment label changed"]:[]), ...(promptChanged?["Prompt changed"]:[]),
-    ...(inputChanged?["Dispatched inputs changed"]:[]), ...(settingsChanged?["Recorded inference settings changed"]:[]),
+    ...(inputChanged?["Dispatched inputs changed"]:[]), ...(settingsChanged?["Recorded inference settings changed"]:[]), ...changes,
     ...(inputs===null || base.inputs===null?["Dispatched input unverified"]:[]),
     ...(settings===null || base.settings===null?["Inference settings unverified"]:[]),
   ];
@@ -76,7 +83,8 @@ function compared(entry:Receipt,base:Receipt):UiSeriesEntry {
     deltas++;
     return {...m,change:100*(m.score-other.score)};
   });
-  return {...visible,marks,baseline,factors,modelComparison:!baseline && candidateChanged && !promptChanged && !inputChanged &&
+  return {...visible,marks,baseline,factors,modelComparison:!baseline && candidateChanged && !promptChanged && !inputChanged && !settingsChanged && !changes.length &&
+    (settings!==null && base.settings!==null || entry.runId===base.runId) &&
     (inputs!==null && base.inputs!==null || entry.runId===base.runId) && !held && deltas>0,comparison:baseline?"Pinned baseline":held || (deltas?"Against the pinned baseline":"No fully scored matching measure.")};
 }
 

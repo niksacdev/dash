@@ -26,6 +26,8 @@ const candidate=z.preprocess(v=>{
   return v;
 },z.custom<Candidate>(isCandidate));
 const devicePowerSummary=z.object({scope:z.literal("Whole device"),source:nullable,samples:num.int().nonnegative(),average_w:n,peak_w:n,sampled_seconds:num.nonnegative(),estimated_energy_j:n});
+import {samplingSchema} from "./candidate-sampling.cjs";
+
 const manifest=z.object({executionMode:z.enum(["single-lane","parallel-lanes"]).optional(),sharedDevicePower:devicePowerSummary.optional(),format:num,id:str,created:str,title:str,mode:z.enum(["quick","dataset"]),fixture:z.boolean(),
   candidates:z.array(candidate),caseIds:z.array(str),pack:z.custom<ScenarioPack>(isScenarioPack).nullable(),
   graders:z.array(z.unknown().transform(decodeGraderSpec)).default([]),approvedPrompt:z.unknown().transform(v=>v==null?v:decodeApprovedPrompt(v)).optional(),
@@ -37,7 +39,7 @@ const manifest=z.object({executionMode:z.enum(["single-lane","parallel-lanes"]).
   datasetId:nullable,datasetMetadata:savedMetadata.partial({industry:true}).nullable().optional(),datasetVersion:nullable,split:nullable,industry:nullable.optional(),
   policyHash:nullable,promptHash:str,caseSetHash:str,invocations:z.array(z.object({candidateId:str,adapter:str,template:nullable.optional(),reasoning:str.optional()}).passthrough()).optional(),
   outputPolicy:z.object({mode:str,automaticTarget:num,providerFallback:num}).passthrough().nullable().optional(),
-  parameters:z.object({maxTokens:num.optional(),temperature:num.optional()}).passthrough(),device:z.object({platform:str,arch:str,release:str}).passthrough(),
+  parameters:z.object({maxTokens:num.optional(),temperature:num.optional(),topP:samplingSchema.shape.topP,topK:samplingSchema.shape.topK}).passthrough(),device:z.object({platform:str,arch:str,release:str}).passthrough(),
   hostedDecisionApproved:z.boolean().optional(), parentId:nullable.optional(),repeatSeriesId:str.uuid().optional(),replayHash:nullable.optional(),animation:z.boolean(),error:str.optional(),
   guardrailFailure:z.object({...guardrailShape,candidateId:str,caseId:str}).passthrough().optional(),
 }).passthrough();

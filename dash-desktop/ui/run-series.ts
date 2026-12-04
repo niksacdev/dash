@@ -50,7 +50,7 @@ function seriesEntry(entry:UiSeriesEntry,id:string,reference?:string) {
     '<h3>'+esc(entry.model)+'</h3></div>'+tag(entry.baseline?(reference?"Score reference candidate":"Baseline"):entry.mode==="quick"?"Quick compare":"Dataset run")+'</div>'+
     '<p>'+esc([entry.label,entry.provider,entry.revision?"Recorded revision "+entry.revision:"Revision unreported"].filter(Boolean).join(" · "))+'</p>'+
     '<p>'+esc(entry.dataset)+' · '+esc(entry.prompt)+' · <code>'+esc(entry.promptHash.slice(0,10))+'</code></p>'+
-    '<p><strong>'+esc(entry.comparison)+'</strong></p>'+seriesMarks(entry,reference)+
+    (entry.sampling?'<p><strong>Candidate inference settings</strong> · '+esc(formatSampling(entry.sampling))+'</p>':'')+'<p><strong>'+esc(entry.comparison)+'</strong></p>'+seriesMarks(entry,reference)+
     '<div class="row">'+link("Open original report","history/"+encodeURIComponent(entry.runId),"link")+
     (reference || entry.baseline?"":'<button class="link" type="button" data-series-action="baseline"'+actions+'>Pin as baseline</button>'+
       '<button class="link" type="button" data-series-action="remove"'+actions+'>Remove from series</button>')+'</div></article>';

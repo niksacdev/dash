@@ -1127,3 +1127,55 @@ test("a persisted five-field strict repeat receipt returns the original run and 
   assert.throws(()=>bench.start({...original,workbenchDraftId:draftId,candidateIds:[...candidateIds].reverse()}),/different setup/);
   assert.equal(bench.list().runs.length,count);assert.equal(candidateCalls.length,calls);
 });
+
+test("Quick repeat tunes only candidates, retains or clears sampling, and compares saved settings after restart", async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"dash-sampling-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=join(dir,"bench.sqlite");
+  const {bench,approved,models}=await setup(t,false,undefined,false,file);
+  const candidateIds=models.slice(0,2).map(m=>m.id);
+  const observations:{candidate:boolean;judge:boolean;settings:StartRun["sampling"]}[]=[];
+  const original=bench.adapters.invoke;
+  bench.adapters.invoke=(model,messages,options)=>{
+    observations.push({candidate:messages.length===1 && messages[0].content===approved.prompt,
+      judge:model.id===models[2].id,settings:options.sampling});
+    return original(model,messages,options);
+  };
+  const baseline=bench.start({mode:"quick",approvedPromptId:approved.id,candidateIds,outcomeRubric:{type:"judge",judgeId:models[2].id}});
+  await present(bench.active).done;
+  const baselineParams=bench.detail(baseline).manifest.parameters;
+  assert.equal(baselineParams.temperature,0);
+  assert.equal(baselineParams.topP,undefined);
+  const sampling={temperature:.35,topP:.82,topK:17};
+  const command:StartRun={mode:"quick",candidateIds,repeatOf:baseline,repeatRequestId:randomUUID(),sampling};
+  observations.length=0;
+  const tuned=bench.start(command);
+  await present(bench.active).done;
+  assert.equal(bench.start(command),tuned);
+  assert.throws(()=>bench.start({...command,sampling:{topK:18}}),/different setup/i);
+  assert.deepEqual(observations.filter(x=>x.candidate).map(x=>x.settings),[sampling,sampling]);
+  assert.ok(observations.some(x=>x.judge));
+  assert.ok(observations.filter(x=>!x.candidate).every(x=>x.settings===undefined));
+  const seriesId=present(bench.detail(tuned).manifest.repeatSeriesId);
+  const repeat=(parent:string,override:Pick<StartRun,"sampling">)=>bench.start({mode:"quick",candidateIds,repeatOf:parent,repeatRequestId:randomUUID(),...override});
+  const inherited=repeat(tuned,{});
+  await present(bench.active).done;
+  assert.deepEqual(bench.detail(inherited).manifest.parameters,{...baselineParams,...sampling});
+  const cleared=repeat(inherited,{sampling:{}});
+  await present(bench.active).done;
+  assert.deepEqual(bench.detail(cleared).manifest.parameters,baselineParams);
+  assert.deepEqual(bench.detail(baseline).manifest.parameters,baselineParams);
+  const recovered=new Bench(file,bench.adapters,withoutPower);
+  try{
+    const saved=recovered.series.get(seriesId);
+    const find=(runId:string,lane:number)=>present(saved.entries.find(e=>e.runId===runId && e.candidateId===candidateIds[lane]));
+    const changed=find(tuned,1);
+    assert.ok(changed.factors.some(s=>/top.p/i.test(s)));
+    assert.ok(changed.factors.some(s=>/top.k/i.test(s)));
+    assert.equal(changed.modelComparison,false);
+    assert.ok(changed.marks.some(m=>typeof m.change==="number"),"Aligned evidence and grading still support a score delta.");
+    assert.ok(find(tuned,0).marks.some(m=>m.change===0),"The same synthetic answer retained its quality score.");
+    assert.ok(!find(cleared,1).factors.some(s=>/top.p|top.k|settings changed/i.test(s)));
+    assert.deepEqual(recovered.detail(cleared).manifest.parameters,baselineParams);
+  }finally{recovered.db.close();}
+});

@@ -4,7 +4,7 @@ Open **New run ▾** and choose **Quick compare** for a single prompt or **Datas
 
 In Quick compare, start with the business objective. Generate the candidate prompt, edit its wording, then ask the domain expert for success criteria. Approval opens the model and grader setup. You can revisit the objective while preparing a draft or revise an approved prompt as a new version.
 
-To use the approved version again, choose **Run again with this prompt** on the original report. Review the restored starting line, then launch. [Compare the resulting series](results.md).
+To use the approved version again, choose **Start next iteration** on the original report. Review the restored starting line and candidate inference settings, then launch. [Compare the resulting series](results.md).
 
 ## Save and resume an evaluation
 
@@ -111,7 +111,7 @@ Edit the measures before approval. In prompt review, open **Why this prompt?** t
 
 For a business decision, check **Business decision** in prompt review. It names the required text field where each model will state its recommendation. Use the other response fields for supporting facts. If you supply exact keys, make sure one can express the decision. A field named `decision` is a simple choice.
 
-If an existing run returned only measurements, open its report and choose **Revise the approved prompt** to generate and review a new response contract. **Run again with this prompt** repeats the original version including its fields. In the new report, **Candidate decision** shows the model’s own words. Use a business grader to judge whether that decision follows the evidence.
+If an existing run returned only measurements, open its report and choose **Revise the approved prompt** to generate and review a new response contract. **Start next iteration** repeats the original version including its fields. In the new report, **Candidate decision** shows the model’s own words. Use a business grader to judge whether that decision follows the evidence.
 
 
 In Quick compare, enable **Structured output (JSON)** before drafting when you need specific fields. For example, enter “From the observation ‘Bearing BX-17 measured 10.04 mm’, return the part ID and its measured diameter in millimeters.” You can fix the names up front with a declaration such as “Return exactly part_id and lot_id.” DASH keeps those keys even when the source mentions archived lots. Open **Why these response fields?** to inspect the suggested types, the model that chose them and any recorded design note with its quoted task wording. The prompt implementer drafts the schema. The domain expert supplies measure suggestions and the auditor checks what evidence could support them. Open **Inspect exact system and user messages** to see the system instruction containing the actual response schema and the user message containing the JSON task input. After editing the contract, choose **Update exact preview** to check your changes before approval. Use a number for the measured diameter so a downstream check can compare it numerically. Allow null when a source may omit the value.
