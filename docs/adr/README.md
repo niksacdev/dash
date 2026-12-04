@@ -79,11 +79,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-11-25 | [0044 · Challenge a verdict](0044-challenge-a-verdict.md) | Proposed | Preserve original grades and compare both saved responses against an independent case-specific check. | [Operator guide](../reader/src/results.md#challenge-a-completed-verdict) |
 | 2026-11-25 | [0045 · Shared grading evidence](0045-shared-grading-evidence.md) | Proposed | Share claim-specific evidence rules across the planning, grading and report agents. Evaluate conditional decision-model escalation against labeled holdouts. | [Operator workflow](../reader/src/graders.md#match-a-grader-to-the-claim) |
 | 2026-11-25 | [0046 · Independent completeness judge](0046-independent-completeness-judge.md) | Proposed | Grade explicit deliverables with local D1, keep coverage distinct from factual correctness and check judge independence at launch. | [Operator scenario](../reviews/decision-model-graders.md#grade-completeness-with-an-independent-judge) |
-
 | 2026-12-03 | [0047 · Weighted scenario rubrics](0047-weighted-scenario-rubrics.md) | Proposed | Pin points and mandatory thresholds to business criteria. Reweight saved case scores independently of inference. | [Scenario and critic findings](../reviews/scenario-scorecards.md) |
-
 | 2026-12-03 | [0047 · Weighted scenario rubrics](0047-weighted-scenario-rubrics.md) | Accepted | Nik approved weighted scenario grading with native Opik constructs where applicable. | [Scoring and calibration](../reader/src/graders.md#weight-a-scenario-rubric) |
-
 | 2026-12-03 | [0048 · Case answer keys and model hosting](0048-case-answer-keys-and-model-hosting-guide.md) | Proposed | Show which graders need each case fact and relocate hosting guidance. | [Review](../reviews/case-answer-keys.md) |
 | 2026-12-03 | [0048 · Case answer keys and model hosting](0048-case-answer-keys-and-model-hosting-guide.md) | Accepted | Nik requested editable references without hand-authored JSON and the hosting legend in the carousel. | [Answer keys](../reader/src/graders.md#supply-a-case-answer-key) |
 | 2026-12-03 | [0049 · Save a local evaluation draft](0049-workbench-drafts.md) | Proposed | Preserve independent setups and generated prompts on explicit Save. Guard departures from the two shared run workflows. | [Scenario and review](../reviews/workbench-drafts.md) |
@@ -98,20 +95,17 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-03 | [0053 · Interpret model comparisons](0053-evaluation-history-charts.md) | Accepted | Nik requested selectable run rows grouped by series alongside the model comparison charts. | [PR #61](https://github.com/niksacdev/dash/pull/61) |
 | 2026-12-03 | [0054 · Quick prompt optimization](0054-quick-prompt-optimization.md) | Accepted | Nik requested a newly generated candidate prompt specific to the business problem. | [Workflow specification](../reviews/outcome-workflow.md#quick-compare-prompt-optimization) |
 | 2026-12-03 | [0055 · Generate, optimize and suggest metrics](0055-separate-prompt-actions.md) | Proposed | Nik requested generation from an objective followed by optional prompt optimization and identifiable measurable success criteria. | [Workflow specification](../reviews/outcome-workflow.md#generate-optimize-and-score-separately) |
-
 | 2026-12-03 | [0057 · Repeat an approved Quick comparison](0057-repeat-quick-comparisons.md) | Proposed | Restore the source scoring setup and automatically group intentional repeat runs. | [Scenario](../reviews/run-series.md#repeat-a-quick-compare-from-its-report) |
 | 2026-12-03 | [0056 · Judge readiness](0056-judge-readiness.md) | Proposed | Check pinned judges before candidate requests. Keep the setup editable or explicitly continue without affected scores. | [Operator workflow](../reader/src/graders.md#when-a-judge-cannot-score) |
 | 2026-12-03 | [0057 · Repeat an approved Quick comparison](0057-repeat-quick-comparisons.md) | Accepted | Verified the original scoring setup, idempotent repeat request and linked series on main at `67ddf92`. | [Merged PR #63](https://github.com/niksacdev/dash/pull/63) |
 | 2026-12-03 | [0056 · Judge readiness](0056-judge-readiness.md) | Accepted | Verified the pinned judge preflight, explicit continuation with missing scores, and preservation of the first dataset edit on `main` at `1425b715`. | [Merged PR #64](https://github.com/niksacdev/dash/pull/64) |
 | 2026-12-03 | [0055 · Separate prompt actions](0055-separate-prompt-actions.md) | Accepted | Verified the generated draft, optional revision and explicit success-measure suggestions on main at `4a0d85e1`. | [Merged PR #65](https://github.com/niksacdev/dash/pull/65) |
 | 2026-12-03 | [0058 · Decision response contract](0058-decision-response-contract.md) | Proposed | Give structured business decisions a required response field and show its actual value. | [Scenario](../reviews/outcome-workflow.md#a-decision-must-fit-the-response-contract) |
-
 | 2026-12-04 | [0060 · Confirmed candidate token accounting](0060-confirmed-candidate-input-count.md) | Proposed | Grade a complete LM Studio candidate response after a one-token increase within all verified limits. Preserve both observations. | [Regression](../../dash-desktop/test/token-budget.test.cts) |
-
 | 2026-12-04 | [0059 · G-Eval judge task](0059-geval-instructions.md) | Proposed | Review and pin task-specific instructions, evaluation criteria, and the evidence submitted for each answer. | [Grader workflow](../reviews/grader-library.md#review-the-judge-task-and-evaluation-criteria) |
-
 | 2026-12-04 | [0060 · Confirmed candidate token count](0060-confirmed-candidate-input-count.md) | Accepted | Merged the candidate-only confirmed token-count rule to main at `ad58a44`. | [PR #66](https://github.com/niksacdev/dash/pull/66) |
 | 2026-12-04 | [0058 · Structured decision responses](0058-decision-response-contract.md) | Accepted | Merged the decision-preserving Quick response contract to main at `67833ab`. | [PR #67](https://github.com/niksacdev/dash/pull/67) |
+| 2026-12-04 | [0059 · G-Eval judge task](0059-geval-instructions.md) | Accepted | Verified the task-specific judge instructions and evidence policy on main at `00a91c6`. | [PR #68](https://github.com/niksacdev/dash/pull/68) |
 
 ## Maintaining the history
 
