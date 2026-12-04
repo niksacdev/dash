@@ -5,7 +5,7 @@ interface WorkbenchDraftBody extends UiQuickEditState {
   objective:string; metrics:string; domain:string; chosenMetrics:string|null; criteria:string; inputCap:string; outputCap:string;
   difficulties?:UiDifficulty[]; simulationEdits?:string[]; reviewPairs?:UiSimulationMeasure[]; revisionInstruction?:string; viewedStep?:0|1;
   structuredOutput:boolean; variant:boolean; reviewPrompt:string; reviewMetrics:string; reviewSchema:string; reviewInput:string;
-  lanes:(string|null)[]; graderIds:string[]; measures:{metric:string;customRubric:boolean;customIntroduction?:boolean;editor:Omit<UiMeasureEditor,"taskIntroduction"|"restoreGeneratedIntroduction"|"criteria"|"restoreGeneratedCriteria"|"restoredChoice">}[]; designed:boolean; inspectionOnly:boolean;
+  lanes:(string|null)[]; graderIds:string[]; measures:{metric:string;customRubric:boolean;checkpoints?:CheckpointSetting;customIntroduction?:boolean;editor:Omit<UiMeasureEditor,"taskIntroduction"|"restoreGeneratedIntroduction"|"criteria"|"restoreGeneratedCriteria"|"restoredChoice"|"checkpointText"|"restoreCheckpoints">}[]; designed:boolean; inspectionOnly:boolean;
   scorer:string|null; caseJudgeId:string; weights:{enabled:boolean;rows:UiWeights}|null;
 }
 interface WorkbenchDraftInfo {id:string;revision:number;mode:UiMode;title:string;snapshot:string;stage:string;updated:string}

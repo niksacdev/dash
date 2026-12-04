@@ -88,6 +88,10 @@ const heading = (over:string, title:string, desc = "") =>
   "</div>";
 const bar = (title:string, action = "") =>
   '<div class="bar"><h2>' + esc(title) + "</h2>" + action + "</div>";
+function runToolbar(status:string, actions:string) {
+  return '<div class="workspace-toolbar"><div class="row run-metadata">'+status+
+    '</div><div class="row run-actions">'+actions+'</div></div>';
+}
 const opt = (value:unknown, title:unknown, chosen:unknown) =>
   '<option value="' +
   esc(value) +
@@ -626,8 +630,8 @@ async function runPage(id:string, record:string|undefined, seq:number) {
         )
       : null;
     return (
-      link("← Run detail", "run/" + id, "link") +
-      (record.startsWith("trace-") ? link("Expert Log for this trace","expert-log/pending/"+encodeURIComponent(record.slice(6)),"link") : "")+
+      '<div class="row trace-navigation">' + link("← Run detail", "run/" + id, "link") +
+      (record.startsWith("trace-") ? link("Expert Log for this trace","expert-log/pending/"+encodeURIComponent(record.slice(6)),"link") : "")+ '</div>' +
       heading("Case detail", r.caseId, r.candidateId) +
       '<div class="row">' +
       tag(
@@ -670,11 +674,11 @@ async function runPage(id:string, record:string|undefined, seq:number) {
       m.title,
       displayTime(m.created) + " · " + id.slice(0, 8),
     ) +
-    '<div class="row">' +
-    tag(run.status, true) + (m.mode==="quick" && !m.industry ? "" : tag(m.industry || state.datasets.find(d=>d.id===m.datasetId)?.metadata?.industry || "Industry unrecorded")) +
-    (!live ? repeatRunButton(m) : "") + repeatSeriesLink(run) +
-    (live ? btn("Stop run", "stop") : btn("Export run JSON", "export")) +
-    "</div>";
+    runToolbar(
+      tag(run.status, true) + (m.mode==="quick" && !m.industry ? "" : tag(m.industry || state.datasets.find(d=>d.id===m.datasetId)?.metadata?.industry || "Industry unrecorded")) + runVersionStatus(run),
+      (!live ? repeatRunButton(m) : "") + runVersionLink(run) +
+        (live ? btn("Stop run", "stop") : btn("Export run JSON", "export", "secondary-action"))
+    );
   if (live) out+='<div id="live-read-status"></div>'+executionProgress(run);
   if (live && !m.fixture && run.liveUsageVersion!==1)
     out+='<p class="muted">This runner reports token usage when a response finishes. Quit and reopen DASH for live provider counts.</p>';

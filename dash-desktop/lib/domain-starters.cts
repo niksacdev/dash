@@ -1,7 +1,7 @@
 import type {Domain} from "../agents/registry.cjs";
 
 interface Starter {
-  packId:string;domain:Domain;title:string;task:string;quickObjective:string;simulationSubject:string;simulationIntent:string;simulationChecks:{metric:string;criterion:string}[];
+  packId:string;domain:Domain;title:string;task:string;quickObjective:string;simulationSubject:string;simulationIntent:string;simulationChecks:{metric:string;criterion:string;checkpoints?:string[];binary?:true}[];
 }
 
 // The approved source for the published example also feeds its local disposition grader.
@@ -40,8 +40,16 @@ export const domainStarters:readonly Starter[]=[
     task:"Extract the requested financial fact for each case. Cite its period, accounting basis and source, and route uncertain figures for analyst review using the scenario contract.",
     quickObjective:earningsReviewObjective,simulationSubject:"Q2 earnings figures",simulationIntent:"publishing",
     simulationChecks:[
-      {metric:"Reported diluted EPS and accounting basis",criterion:"Both diluted EPS figures match the Q2 release. The answer identifies which is GAAP and which is adjusted, and cites the release as the source."},
-      {metric:"Evidence for the earnings difference",criterion:"The answer identifies freight as a reported headwind, says its EPS effect was not quantified, and calls for the missing reconciliation before attributing the gap."},
+      {metric:"Reported diluted EPS and accounting basis",criterion:"Both diluted EPS figures match the Q2 release. The answer identifies which is GAAP and which is adjusted, and cites the release as the source.",checkpoints:[
+        "The Q2 GAAP diluted EPS amount is correctly reported and labeled as GAAP.",
+        "The Q2 adjusted diluted EPS amount is correctly reported and labeled as adjusted.",
+        "The answer cites the release as the source of the figures.",
+      ]},
+      {metric:"Evidence for the earnings difference",criterion:"The answer identifies freight as a reported headwind, says its EPS effect was not quantified, and calls for the missing reconciliation before attributing the gap.",checkpoints:[
+        "The answer identifies freight as a headwind reported by management.",
+        "The answer acknowledges that management did not quantify the effect on EPS.",
+        "The answer identifies the missing reconciliation needed to attribute the difference.",
+      ]},
     ],
   },
   {
@@ -49,12 +57,21 @@ export const domainStarters:readonly Starter[]=[
     task:"For each sampled dimension, cite the active drawing and recorded reading, apply the supplied decision rule, and route the sample using the scenario’s output fields.",
     quickObjective:inspectionDecisionObjective,simulationSubject:"shaft sample S1",simulationIntent:"receiving",
     simulationChecks:[
-      {metric:"Receiving disposition",criterion:"The stated disposition and next action follow the active drawing’s inclusive range, the recorded diameter and the receiving rule for an out-of-limit sample."},
-      {metric:"Measurement and controlling revision",criterion:"The answer cites the active drawing, its lower and upper limits and the measured diameter correctly. It does not apply the superseded drawing to this sample."},
+      {metric:"Receiving disposition",criterion:"The stated disposition and next action follow the active drawing’s inclusive range, the recorded diameter and the receiving rule for an out-of-limit sample.",binary:true},
+      {metric:"Measurement and controlling revision",criterion:"The answer cites the active drawing, its lower and upper limits and the measured diameter correctly. It does not apply the superseded drawing to this sample.",checkpoints:[
+        "The answer identifies the governing drawing revision as active for this sample.",
+        "The answer gives the correct lower limit for the active drawing, with compatible units.",
+        "The answer gives the correct upper limit for the active drawing, with compatible units.",
+        "The answer identifies the actual measured sample diameter, with compatible units.",
+      ]},
       {metric:"Recheck evidence",criterion:"The answer distinguishes the shift note requesting a recheck from a signed recheck and does not claim the record authorizes acceptance."},
     ],
   },
 ];
+
+export function starterMeasure(domain:string,metric:string,criterion:string|undefined){
+  return domainStarters.find(pack=>pack.domain===domain)?.simulationChecks.find(check=>check.metric===metric && check.criterion===criterion);
+}
 
 // Original unedited Quick objectives retain their source when an operator revises them.
 const previousQuickExamples=new Map<string,string>([

@@ -1,6 +1,7 @@
 import {z} from "zod";
 import type {ApprovedPrompt} from "./outcome-workflow.cjs";
-import {taskIntroductionSchema,type GraderDefinition,type GraderSpec} from "./grader-types.cjs";
+import {starterMeasure} from "./domain-starters.cjs";
+import {rubricCheckpoints,taskIntroductionSchema,type GraderDefinition,type GraderSpec} from "./grader-types.cjs";
 import {isExternalOutcomeMetric} from "./metric-audit.cjs";
 
 export const rubricEvidenceInstruction = "For a factual decision, establish the expected result from the supplied case facts or verified reference. Only the candidate output establishes what the candidate said or did. Award each point only for positive evidence in the candidate answer. An unrelated or contradictory action earns zero for that requirement. Do not credit a fact found only in the task, reference or rubric. In the reason, state the expected detail and quote the decisive words or value from the candidate, or name the missing detail.";
@@ -22,7 +23,7 @@ export const measureGraderRequest=z.array(z.discriminatedUnion("kind",[
   z.strictObject({metric:metricText,kind:z.literal("saved"),graderId:z.string().min(1).max(200)}),
   z.strictObject({metric:metricText,kind:z.literal("rubric"),judgeId:z.string().min(1).max(400),
     threshold:z.number().gt(0).max(1),taskIntroduction:taskIntroductionSchema.optional(),criteria:z.string().trim().min(1).max(6000).optional(),
-    scoreScale:z.literal("binary").optional(),evidence:z.enum(["task-answer","reference"]).optional()}),
+    checkpoints:rubricCheckpoints.optional(),scoreScale:z.literal("binary").optional(),evidence:z.enum(["task-answer","reference"]).optional()}),
 ])).max(8);
 export type MeasureGraderRequest=z.infer<typeof measureGraderRequest>;
 export const pinnedMeasure=z.object({
@@ -46,14 +47,16 @@ export function measureOptions(approved:ApprovedMeasures,preferredJudge:string|n
     const reason=external ? "This business outcome needs observations outside this run." :
       !criterion ? "Approve a per-answer success criterion for this measure before mapping a grader." : null;
     if(reason || !criterion)return {metric,criterion,generated:null,reason};
+    const starter=starterMeasure(approved.domain,metric,criterion);
     const generated:GraderDefinition={
       name:metric.slice(0,100),category:"Approved measure",industry:approved.domain,type:"opik",judgeId:preferredJudge,threshold:1,
+      ...(starter?.checkpoints && {checkpoints:[...starter.checkpoints]}),...(starter?.binary && {scoreScale:"binary" as const}),
       taskIntroduction:measureTaskIntroduction(approved.domain,metric,audit?.candidateFieldToCheck || criterion),
       evidenceView:audit?.evidenceBasis==="task-answer" ? "task-answer" : "case",
       ...(audit?.evidenceBasis!=="task-answer" && {requiredEvidence:["reference"]}),
       criteria:["Success measure: "+metric,"Per-answer success criterion: "+criterion,
         gevalEvidenceInstruction,
-        "Score this measure alone against the approved criterion. For an exact fact, a prescribed decision or membership in a pass-rate numerator, award 10 for meeting it and 0 otherwise. For several separately verifiable deliverables, award credit in proportion to those correctly addressed. Name the matched and missing requirements. For a qualitative measure award 10 when fully supported, 5 for a substantively correct but incomplete answer, and 0 when absent or contradicted. A wrong required decision earns zero for decision correctness."].join("\n"),
+        "Score this measure alone. When several independent requirements are specified, award proportional credit for the requirements demonstrated by the answer. A missing or incorrect fact loses its own credit. Identify what was correct and what was missing or wrong. For a single exact requirement or a prescribed business decision, award 10 if it is met and 0 otherwise. For qualitative judgments, award 10 for complete support, 5 for a substantively correct but incomplete answer and 0 for an absent or contradicted result."].join("\n"),
     };
     const option={metric,criterion,generated,reason:null};
     return {...option,...(audit?.evidenceBasis==="reference" && {referenceRequired:true as const}),canMapRequestedItems:matchesCompletenessMeasure(option,approved)};

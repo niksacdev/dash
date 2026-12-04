@@ -193,40 +193,50 @@ function responseComparison(run:UiRunDetail) {
       const required=pin ? [needsGraderReference(pin)?"held-out reference":"",pin.requiredEvidence?.includes("trajectory") || pin.type==="trajectory"?"observed agent steps":""].filter(Boolean) : [];
       const reference=run.manifest.mode==="quick" && run.hasQuickExpectedAnswer!==undefined ?
         (run.hasQuickExpectedAnswer?" · A held-out answer was saved for this run.":" · No held-out answer was saved for this run.") : "";
-      return '<li><strong>'+esc(metric.label+(pin?" v"+pin.version:""))+'</strong>'+
-        (measures.length?'<p>'+measures.map(row=>'<b>Expected · </b>'+esc(row.criterion || row.metric)).join('<br>')+'</p>':'')+
-        (pin?'<details><summary>Original scoring rule</summary>'+(pin.taskIntroduction?'<p>Judge task introduction</p><pre>'+esc(pin.taskIntroduction)+'</pre><p>Evaluation criteria</p>':'')+'<pre>'+esc(pin.criteria)+'</pre></details>':'')+
-        '<small>Pass threshold · '+esc(metric.threshold)+' / 1 · '+esc(required.length?'Requires '+required.join(" and "):pin?.evidenceView==="answer-only"?"Uses candidate answer only":"No extra evidence required")+esc(reference)+'</small>'+
-        '<p><b>'+esc(judged?"Judge score":"Rule score")+' · </b>'+esc(grade?.score==null?missingGradeLabel(grade?.reason):grade.score+" / 1")+
-        (grade?.score!=null?' · '+(grade.pass?"Passed":"Below threshold"):'')+
-        (judgeIdentity?' · '+esc(judgeIdentity)+(alsoCandidate?' · also a candidate in this run':''):'')+'</p>'+
+      const score=grade?.score;
+      const credit=score==null ? missingGradeLabel(grade?.reason) : gradeCreditLabel(score,
+        metric.method==="opik-judge" || metric.method==="llm-judge" || !!grade?.completeness);
+      const verdict=score==null || grade?.pass==null ? "" : grade.pass ? "Passed" : "Below threshold";
+      return '<li class="er-result"><div class="er-result-title"><h5>'+esc(metric.label+(pin?" v"+pin.version:""))+'</h5>'+
+        '<div class="er-grade-number"><span>'+esc(judged?"Judge score":"Rule score")+'</span><strong>'+esc(credit)+'</strong></div></div>'+
+        '<div class="er-grade-meta">'+(verdict?'<strong data-verdict="'+(grade?.pass?"passed":"below")+'">'+verdict+'</strong>':'')+
+        '<span>Pass threshold · '+esc(scorePercent(metric.threshold))+'</span></div>'+
+        (measures.length?'<div class="er-grade-copy"><h6>Expected</h6>'+measures.map(row=>'<p>'+esc(row.criterion || row.metric)+'</p>').join('')+'</div>':'')+
+        (grade?.reason?'<div class="er-grade-copy er-grade-evidence"><h6>'+esc(judged?"Recorded judge reason":"Recorded rule result")+'</h6><p>'+esc(gradingExplanation(grade.reason))+'</p></div>':'')+
+        requestedItemEvidence(grade?.completeness)+
+        (judgeIdentity?'<small class="er-judge-identity">'+esc(judgeIdentity)+(alsoCandidate?' · also a candidate in this run':'')+'</small>':'')+
         (alsoCandidate ? '<p>A candidate also judged this comparison. Choose an independent grader to review the saved responses.</p>' :
           judged && pin && run.conflictingReviewGraderIds?.includes(pin.id) ? '<p>The pinned judge configuration includes a candidate. Choose an independent grader to review the saved responses.</p>' : '')+
-        (grade?.reason?'<p><b>'+esc(judged?"Recorded judge reason":"Recorded rule result")+' · </b>'+esc(gradingExplanation(grade.reason))+'</p>':'')+requestedItemEvidence(grade?.completeness)+'</li>';
+        (pin?'<details class="er-original-rule"><summary>Original scoring rule</summary>'+
+          '<small>'+esc(required.length?'Requires '+required.join(" and "):pin.evidenceView==="answer-only"?"Uses candidate answer only":"No extra evidence required")+esc(reference)+'</small>'+
+          (pin.taskIntroduction?'<h6>Judge task introduction</h6><pre>'+esc(pin.taskIntroduction)+'</pre><h6>Evaluation criteria</h6>':'')+'<pre>'+esc(pin.criteria)+'</pre>'+checkpointList(pin.checkpoints)+'</details>':'')+'</li>';
     }).join("");
     const later=reviews.map(r=>{
       const receipt=r.grades.find(g=>g.candidate===c.id);
-      return '<li><strong>'+esc(r.graderName+" v"+r.version)+'</strong> · '+esc(scorePercent(receipt?.value))+
+      return '<li class="er-result"><div class="er-result-title"><h5>'+esc(r.graderName+" v"+r.version)+'</h5><strong>'+esc(scorePercent(receipt?.value))+'</strong></div>'+
         (receipt?.pass!=null?' · '+(receipt.pass?"Passed":"Below threshold"):'')+
         '<small>'+esc(r.source+' · '+r.status)+'</small>'+
         (receipt?.reason?'<p>'+esc(gradingExplanation(receipt.reason))+'</p>':'')+requestedItemEvidence(receipt?.completeness)+'</li>';
     }).join("");
+    const actions=(responseIndex>=0?link("Open response and trace","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex,"link"):"")+
+      expertTraceLink(result,rows.some(({metric,values})=>!metric.informational && values?.some(v=>v.candidateId===c.id && v.pass===false && typeof v.score==="number" && v.score<metric.threshold)),run.manifest.fixture);
     return '<article class="er-response-card">'+racerHeader(run,c,candidates,caseId,result)+
+      '<section class="er-answer-section"><h4>Model response</h4>'+
       (partial?'<p><strong>'+esc(observed || "Final response unconfirmed")+'</strong> · Only the observed output is available.</p>':'')+
       (!partial && !result?.error ? candidateDecision(run.manifest.approvedPrompt?.schemaReview?.decisionField,result?.output) : "")+
       (result?.output?'<pre tabindex="0" aria-label="'+outputLabel+'">'+esc(result.output)+'</pre>':'<p>No final answer was saved.</p>')+
       (result?.error?'<p>'+esc(result.error)+'</p>':'')+
       (!run.manifest.fixture ? responseTimings(result?.telemetry) : "")+
-      (responseIndex>=0?link("Open response and trace","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex,"link"):'')+
-      (expertTraceLink(result,rows.some(({metric,values})=>!metric.informational && values?.some(v=>v.candidateId===c.id && v.pass===false && typeof v.score==="number" && v.score<metric.threshold)),run.manifest.fixture))+
-      (checks?'<h4>Original grader results</h4><ul>'+checks+'</ul>':report?'<p>No business grader was pinned.</p>':'<p>Scores are unavailable for this saved response.</p>')+
-      (later?'<h4>Saved-answer review</h4><ul>'+later+'</ul>':'')+'</article>';
+      (actions?'<div class="er-response-actions">'+actions+'</div>':'')+'</section>'+
+      '<section class="er-grades-section"><h4>Original grader results</h4>'+
+      (checks?'<ul class="er-result-list">'+checks+'</ul>':report?'<p>No business grader was pinned.</p>':'<p>Scores are unavailable for this saved response.</p>')+'</section>'+
+      (later?'<section class="er-grades-section"><h4>Saved-answer review</h4><ul class="er-result-list">'+later+'</ul></section>':'')+'</article>';
   }).join("");
   const picker=ids.length>1?'<form data-response-pager><button type="button" aria-label="Previous case" data-case-step="-1" '+(index===0?'disabled':'')+'>←</button>'+
     '<label>Case <input type="number" name="caseNumber" aria-label="Case number" min="1" max="'+ids.length+'" value="'+(index+1)+'" required> of '+ids.length+'</label>'+
     '<button type="submit">Go to case</button><button type="button" aria-label="Next case" data-case-step="1" '+(index===ids.length-1?'disabled':'')+'>→</button></form>':'';
   const conclusion=report ? reviews.filter(r=>r.finding).map(r=>'<p><strong>'+esc(r.graderName+" v"+r.version)+'</strong> · '+esc(reviewFinding(r,report))+'</p>').join("") : "";
-  return '<section class="panel er-responses" data-response-case="'+esc(caseId)+'" data-case-index="'+index+'" aria-label="Responses and grader results"><div class="er-response-heading"><h2>Responses and grader results</h2>'+picker+'</div><p>Case · '+esc(caseId)+'</p>'+
+  return '<section class="panel er-responses" data-response-case="'+esc(caseId)+'" data-case-index="'+index+'" aria-label="Responses and grader results"><div class="er-response-heading"><h2>Responses and grader results</h2><span class="er-case-id">Case · '+esc(caseId)+'</span>'+picker+'</div>'+
     '<div class="er-response-grid">'+cards+'</div>'+conclusion+
     (isReportChallenge(run)?'<button type="button" data-open-challenge>Challenge verdict</button>':'')+'</section>';
 }
@@ -273,7 +283,9 @@ function quickMeasureScores(run:UiRunDetail,report:UiReport) {
     return [measure,...report.candidates.map((c,lane)=>{
       const value=scores?.find(v=>v.candidateId===c.id);
       if (!value || value.score==null) return '<strong>'+esc(missingGradeLabel(value?.reason))+'</strong>'+(value?.reason?'<small>'+esc(gradingExplanation(value.reason))+'</small>':'');
-      const verdict=value.decision?.status==="review"?"Review":value.pass==null?"Unscored":value.pass?"Passed":"Below threshold";
+      const rubric=metric?.method==="opik-judge" || metric?.method==="llm-judge" || !!value.completeness;
+      const partial=rubric && value.score>0 && value.score<1 ? "Partial credit · " : "";
+      const verdict=partial+(value.decision?.status==="review"?"Review":value.pass==null?"Unscored":value.pass?"Passed":"Below threshold");
       const display=value.score+" / 1";
       return '<strong>'+esc(display)+'</strong><small>'+esc(verdict)+'</small>'+
         comparisonTrack(reportCandidateLabel(c,report.candidates)+' · '+row.metric,value.score,1,display+' · '+verdict,lane);
@@ -453,15 +465,17 @@ document.addEventListener("toggle",e=>{
     const transport=receipt?.provider==="local" ? (receipt.protocol==="mlx-vlm"?"Local MLX-VLM":"Local System One") : "OpenRouter";
     const switchDetail=receipt?.fallbackReason ? " · switched to "+esc(receipt.dispatchedModel)+" ("+esc(receipt.fallbackReason.replaceAll("-"," "))+")" : "";
     const evidence=receipt?.actualModel ? '<small>'+esc(transport)+switchDetail+' · served '+esc(receipt.actualModel)+(receipt.probabilityYes===undefined?'':' · P(yes) '+esc(receipt.probabilityYes))+'</small>' : switchDetail ? '<small>'+esc(transport)+switchDetail+' · no verified response</small>' : '';
-    return [index==null?esc(c.caseId):link(esc(c.caseId),"run/"+encodeURIComponent(run.manifest.id)+"/"+index,"link"),
-      esc(labels.get(v.candidateId) || v.candidateId), esc(scorePercent(v.score)),
-      receipt?.status==="review"?"Review":v.pass==null?"Unscored":v.pass?"Passed":"Below threshold",esc(v.pass==null?gradingExplanation(v.reason || ""):v.reason || "")+(nativeEvidence?"<br>"+nativeEvidence:"")+(evidence?"<br>"+evidence:"")+requestedItemEvidence(v.completeness)];
+    const caseLink=index==null?esc(c.caseId):link(esc(c.caseId),"run/"+encodeURIComponent(run.manifest.id)+"/"+index,"link");
+    const rubric=metric.method==="opik-judge" || metric.method==="llm-judge" || !!v.completeness;
+    return gradeReceipt(labels.get(v.candidateId) || v.candidateId,'<small>Case · '+caseLink+'</small>',
+      gradeCreditLabel(v.score,rubric),receipt?.status==="review"?"Judge abstained":v.pass==null?"":v.pass?"Passed":"Below threshold",
+      metric.threshold,v.pass==null?gradingExplanation(v.reason || ""):v.reason || "",nativeEvidence+evidence+requestedItemEvidence(v.completeness));
   }));
   const target = details.querySelector("div");
   if (!target) return;
   const lineage=metric.lineage;
   const origin=lineage ? '<p>Family '+esc(lineage.familyId)+' · revision '+esc(metric.id)+(lineage.parentRevisionId?' · derived from '+esc(lineage.parentRevisionId):'')+'</p>' : "";
-  target.innerHTML=origin+(rows.length?table(["Case","Candidate","Score","Result","Evidence"],rows):'<p>No case scores were recorded.</p>');
+  target.innerHTML=origin+(rows.length?gradeReceiptList(rows):'<p>No case scores were recorded.</p>');
   details.dataset.loaded="true";
 },true);
 function guardrailDetails(g: UiGuardrail | null | undefined) {

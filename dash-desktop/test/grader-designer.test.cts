@@ -12,6 +12,45 @@ import type { LocalCandidate,RuntimeAdapters } from "../lib/runtime-types.cjs";
 import {z} from "zod";
 
 
+test("each domain starter offers checkpoints only for its exact reviewed measure and criterion",async()=>{
+  const {domainStarters}=await import("../lib/domain-starters.cjs");
+  for(const starter of domainStarters){
+    const approved={domain:starter.domain,metrics:starter.simulationChecks.map(c=>c.metric),metricCriteria:starter.simulationChecks};
+    const measures=measureOptions(approved,null);
+    const compound=starter.simulationChecks.find(check=>check.checkpoints);
+    assert.ok(compound?.checkpoints);
+    const score=measures.find(row=>row.metric===compound.metric)?.generated;
+    assert.ok(score?.type==="opik");
+    assert.equal(score.checkpoints?.length,starter.packId==="manufacturing"?4:3);
+    for(const revised of [{...approved,domain:"General" as const},{...approved,metricCriteria:[{metric:compound.metric,criterion:"An independently edited condition."}]}]){
+      const rule:import("../lib/grader-types.cjs").GraderDefinition|null|undefined=measureOptions(revised,null).find(row=>row.metric===compound.metric)?.generated;
+      assert.ok(rule?.type==="opik");
+      assert.equal(rule.checkpoints,undefined);
+    }
+  }
+});
+
+test("the grader designer pins the operator's reviewed checkpoints for a compound custom rubric",async t=>{
+  const model:LocalCandidate={kind:"model",id:"ollama/lfm3-test",model:"lfm3-test",provider:"ollama",loaded:true};
+  const server=inventory([model]);
+  const checkpoints=["Names the source document.","Gives the record date."];
+  const bench=new Bench(":memory:",{discover:async()=>[server],invoke:async()=>reply(JSON.stringify({M1:{
+    choice:"NEW:judge",name:"Document attribution",criteria:"Inspect the source and date.",threshold:.8,
+    reason:"Both fields support a verifiable citation.",anchors:{...anchors,evidence:"response",checkpoints},
+  }}))});
+  t.after(()=>bench.db.close());bench.servers=[server];
+  const plan=await designGraderPlan(bench,{objective:"Report the source document and the date attached to its entry.",metrics:"Source and date attribution"});
+  const proposed=present(plan.checks[0]);
+  assert.deepEqual(proposed.checkpoints,checkpoints);
+  const edited=[checkpoints[0],"Reports the date of the cited entry."];
+  const definition={name:proposed.name,category:proposed.category,criteria:proposed.criteria,threshold:proposed.threshold,judgeId:model.id,checkpoints:edited};
+  const request={draftId:plan.draftId,choices:[{index:0,action:"create",definition}]};
+  const [id]=confirmGraderPlan(bench,request);
+  const saved=bench.graders.get(id);
+  assert.ok(saved.type==="opik");assert.deepEqual(saved.checkpoints,edited);
+  assert.deepEqual(confirmGraderPlan(bench,request),[id]);
+});
+
 test("the requested-items preset maps only to an audited explicit deliverable-coverage measure",()=>{
   const metric="Requested items present",criterion="The answer addresses each required item.";
   const audit:MetricAudit={metric,criterion,status:"proposed",evidenceBasis:"task-answer",evidence:"The explicit task list and the candidate answer.",
@@ -357,7 +396,7 @@ test("the earnings brief keeps aggregate gaps separate from an anchored task rub
   t.after(()=>b.db.close());b.servers=inv;
   const ds=present(b.list().datasets.find(d=>d.pack==="earnings"));
   const plan=await designGraderPlan(b,{datasetId:ds.id,objective,metrics:metric});
-  assert.equal(requests,3);assert.equal(plan.agent.version,10);
+  assert.equal(requests,3);assert.equal(plan.agent.version,11);
   assert.deepEqual(plan.gaps,[{measure:metric,reason:"The denominator across all releases is unavailable."}]);
   const rule=present(plan.checks[0]);
   assert.equal(rule.type,"opik");assert.equal(rule.evidenceView,"case");

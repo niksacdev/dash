@@ -1,7 +1,7 @@
 "use strict";
 
 // Keep only references and non-text controls in this Electron profile. Prompt and rubric text have separate owners.
-interface QuickRubricControls {customIntroduction?:boolean;binary?:boolean;judgeEdited?:boolean;index:number;judge:string;cutoff:number|null;evidence:"task-answer"|"reference";customText:boolean}
+interface QuickRubricControls {checkpoints?:CheckpointSetting;customIntroduction?:boolean;binary?:boolean;judgeEdited?:boolean;index:number;judge:string;cutoff:number|null;evidence:"task-answer"|"reference";customText:boolean}
 interface QuickLineup {inspectionOnly?:boolean;promptId:string;lanes:(string|null)[];rubrics:QuickRubricControls[]}
 let resumedQuickId:string|null=null;
 let quickChooserFilter="";
@@ -11,6 +11,7 @@ let quickDiscoverySettled=false;
 let pendingQuickLineup:string|null=null;
 function validRubricControls(row:unknown):row is QuickRubricControls {
   return isRecord(row) && typeof row.index==="number" && Number.isInteger(row.index) && row.index>=0 && row.index<8 &&
+    (row.checkpoints===undefined || ["off","custom","proposed"].some(value=>value===row.checkpoints)) &&
     (row.binary===undefined || typeof row.binary==="boolean") && typeof row.judge==="string" && row.judge.length<=500 && (row.judgeEdited===undefined || typeof row.judgeEdited==="boolean") && (row.cutoff===null || typeof row.cutoff==="number" &&
     row.cutoff>0 && row.cutoff<=1) && (row.evidence==="reference" || row.evidence==="task-answer") && typeof row.customText==="boolean" &&
     (row.customIntroduction===undefined || typeof row.customIntroduction==="boolean");
@@ -29,7 +30,7 @@ function readQuickSession() {
             Array.isArray(entry.lanes) && entry.lanes.length===2 &&
             entry.lanes.every(id=>id===null || typeof id==="string" && id.length<=500) &&
             (!entry.lanes[0] || entry.lanes[0]!==entry.lanes[1])) {
-          const rubrics=Array.isArray(entry.rubrics) ? entry.rubrics.slice(0,8).filter(validRubricControls).map(({index,judge,judgeEdited,cutoff,evidence,customText,customIntroduction,binary})=>({index,judge,judgeEdited,cutoff,evidence,customText,customIntroduction,binary})) : [];
+          const rubrics=Array.isArray(entry.rubrics) ? entry.rubrics.slice(0,8).filter(validRubricControls).map(({index,judge,judgeEdited,cutoff,evidence,customText,customIntroduction,binary,checkpoints})=>({index,judge,judgeEdited,cutoff,evidence,customText,customIntroduction,binary,checkpoints})) : [];
           quickSession.lineups.push({promptId:entry.promptId,lanes:[entry.lanes[0],entry.lanes[1]],rubrics,inspectionOnly:entry.inspectionOnly===true});
         }
       }
@@ -50,7 +51,7 @@ function rememberQuickLineup(lanesChanged=false) {
     const editor=plan.measures.get(r.metric);
     if (!editor || !editor.edited || editor.choice!=="rubric") return [];
     const cutoff=Number(editor.threshold);
-    return [{index,binary:editor.binary,judge:editor.judgeId,judgeEdited:!!editor.judgeEdited,cutoff:cutoff>0 && cutoff<=1?cutoff:null,evidence:editor.evidence,
+    return [{index,checkpoints:checkpointSetting(editor,r.generated),binary:editor.binary,judge:editor.judgeId,judgeEdited:!!editor.judgeEdited,cutoff:cutoff>0 && cutoff<=1?cutoff:null,evidence:editor.evidence,
       ...(editor.taskIntroduction!==r.generated?.taskIntroduction && {customIntroduction:true}),customText:editor.criteria!==r.generated?.criteria}];
   }) : previous?.rubrics ?? [];
   quickSession.active=id;

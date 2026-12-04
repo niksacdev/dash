@@ -233,6 +233,34 @@ test("the range citation counts both active endpoints independently of the dispo
     {active:"D",lower_mm:"0",upper_mm:"1.000",measured_mm:"0"},"Other inspection")).value,1);
 });
 
+test("v2 independently credits verified inspection facts with no private values in the receipt",async()=>{
+  const {inspectionRangeKey,inspectionRangeVersion}=await import("../lib/inspection-decision.cjs");
+  const reference={active:"PRIVATE_B",lower_mm:"9.97",upper_mm:"10.03",measured_mm:"10.04"};
+  const classify=(answer:Record<string,unknown>,version=inspectionRangeVersion)=>scoreCatalogRule(inspectionRangeKey,
+    {input:"Review the inspection record",reference,output:JSON.stringify(answer)},version);
+  const answer={revision:"PRIVATE_B",limit_range_lower:9.97,limit_range_upper:10.03,reading:10.04};
+  const nearMiss={...answer,limit_range_upper:10.04};
+  assert.equal((await classify(nearMiss,1)).value,0,"A pinned v1 still uses the original conjunctive check");
+  const partial=await classify(nearMiss);
+  assert.equal(partial.value,.75);
+  assert.match(partial.reason,/3 of 4.*Upper limit missing or incorrect/);
+  assert.doesNotMatch(partial.reason,/PRIVATE_B|9\.97|10\.0/);
+  for(const [fields,score] of [
+    [answer,1],[{},0],[{revision:"PRIVATE_B"},.25],[{lower_mm:9.97},.25],[{limit_range:10.03},0],
+    [{revision:"PRIVATE_B",limit_range:10.03,reading:10.04},.5],
+    [{...answer,reading:null},.75],[{...answer,measured_mm:null},.75],
+    [{...answer,applicable_drawing:"retired drawing PRIVATE_B"},.25],
+    [{...answer,applicable_drawing:"A"},.25],[{...answer,unit:"inch"},.25],
+    [{...answer,upper_mm:10.05},.75],[{...answer,units:"cm",reading:10.04},.25],
+    [{applicable_drawing:"PRIVATE_B permits 10.04 mm inclusive"},.25],
+    [{applicable_drawing:"PRIVATE_B (superseded drawing A was 9.97–10.03 mm)"},.25],
+  ] as const)assert.equal((await classify(fields)).value,score,JSON.stringify(fields));
+  const noSource=await scoreCatalogRule(inspectionRangeKey,{input:"Private task",output:JSON.stringify(answer),reference:null},2);
+  assert.equal(noSource.value,null);
+  const malformed=await scoreCatalogRule(inspectionRangeKey,{input:"Private task",output:'{"revision":"PRIVATE_B","revision":"PRIVATE_B"}',reference},2);
+  assert.equal(malformed.value,null);assert.doesNotMatch(malformed.reason,/PRIVATE_B|9\.97|10\.0/);
+});
+
 test("the inspection citation grades the actual split limit-range schema without inferring unrelated numeric pairs",async()=>{
   const {alignIntervalProposal}=await import("../lib/quick-declaration.cjs");
   const {schemaFromFields,checkStructuredOutput}=await import("../lib/quick-structure.cjs");

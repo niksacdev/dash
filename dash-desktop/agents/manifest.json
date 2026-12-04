@@ -144,8 +144,8 @@
     },
     {
       "id": "grader-designer",
-      "version": 10,
-      "path": "prompts/grader-designer-v10.md",
+      "version": 11,
+      "path": "prompts/grader-designer-v11.md",
       "guidance": "prompts/grading-evidence-v2.md"
     },
     {

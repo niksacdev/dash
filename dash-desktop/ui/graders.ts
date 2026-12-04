@@ -181,21 +181,39 @@ function calibrationResult(r:UiAssessment){
   const expected=r.calibrationTarget,matched=expected===null?r.value===null:r.value!==null && Math.abs(expected-r.value)<1e-9;
   return '<small class="block">'+esc("Calibration · expected "+(expected ?? "unscored")+", observed "+(r.value ?? "unscored")+" · "+(matched?"matches label":"differs from label"))+'</small>';
 }
+/** Only graded rubrics and item coverage can earn partial credit. A judge probability is a different quantity. */
+function gradeCreditLabel(value:number|null|undefined,rubric:boolean):string {
+  const display=scorePercent(value);
+  return rubric && value!=null && value>0 && value<1 ? display+" partial credit" : display;
+}
+function gradeReceipt(title:string,identity:string,score:string,verdict:string,threshold:number|undefined,reason:string,details:string,calibration="") {
+  return '<li class="grade-receipt"><div class="grade-identity"><strong>'+esc(title)+'</strong>'+identity+'</div>'+
+    '<div class="grade-result"><strong>'+esc(score)+'</strong><span>'+esc(verdict)+'</span>'+
+    (typeof threshold==="number" && Number.isFinite(threshold)?'<small>Pass threshold '+esc(scorePercent(threshold))+'</small>':'')+calibration+'</div>'+
+    '<div class="grade-evidence"><small class="grade-evidence-label">Evidence</small><p>'+esc(reason)+'</p>'+details+'</div></li>';
+}
+function gradeReceiptList(rows:string[]) {
+  return rows.length ? '<ul class="grade-receipts" aria-label="Grader results">'+rows.join("")+'</ul>' : '';
+}
 function scoreRows(rows:UiAssessment[]){
-  return rows.length?table(["Grader","Candidate / case","Score","Decision","Evidence"],rows.map(r=>{
+  return gradeReceiptList(rows.map(r=>{
     const d=r.decision;
     const target=d ? decisionSource(d.provider)+" · "+d.actualModel :
       r.decisionRequest ? decisionSource(r.decisionRequest.provider)+" · requested "+r.decisionRequest.requestedModel : r.judge;
-    const model=target?'<small class="block">'+esc(target)+'</small>':"";
+    const identity=(r.candidate?'<small>Candidate · '+esc(r.candidate)+'</small>':'')+
+      (r.datasetCase ? '<small>Case · '+esc([r.datasetCase.datasetName,r.datasetCase.datasetVersion,r.datasetCase.caseId].join(" · "))+'</small>' :
+       r.caseId ? '<small>Case · '+esc(r.caseId)+'</small>' : !r.candidate?'<small>Provided output</small>':'')+
+      (target?'<small>Judge · '+esc(target)+'</small>':'');
     const fallback=d?.fallbackReason ?? r.decisionAttempt?.fallbackReason;
-    const usedFallback=fallback ? '<small class="block">Alternate model used · '+(fallback==="primary-unavailable"?"primary unavailable":"primary lacks decision support")+(r.decisionAttempt && !d?" · "+esc(r.decisionAttempt.dispatchedModel):"")+'</small>' : "";
-    const requested=d && d.requestedModel!==d.actualModel?'<small class="block">Requested '+esc(d.requestedModel)+'</small>':"";
-    const probability=d?'<small class="block">P(yes) '+esc(d.probabilityYes)+' · fail ≤ '+esc(d.failAt)+' · pass ≥ '+esc(d.passAt)+'</small>':"";
-    const native=r.opikMetric?'<small class="block">Opik '+(r.opikMetric.direction==="higher-is-risk"?"raw risk":"native score")+' · '+esc(r.opikMetric.nativeScore)+'</small>':"";
-    const outcome=r.pass==null ? d ? "Abstained · unscored" : "Unscored" : r.pass ? "Passed" : (d || r.engine==="decision") ? "Failed" : "Review";
-    return [esc(r.name+" v"+r.version)+model+requested+usedFallback,esc(r.datasetCase ? [r.datasetCase.datasetName,r.datasetCase.datasetVersion,r.datasetCase.caseId].join(" · ") : [r.candidate,r.caseId].filter(Boolean).join(" / ") || "Provided output"),
-      (r.value==null?"—":esc(metricNumber(r.value)))+calibrationResult(r),esc(outcome),esc(r.pass==null?gradingExplanation(r.reason):r.reason)+probability+native+requestedItemEvidence(r.completeness)];
-  })):"";
+    const usedFallback=fallback ? '<small>Alternate model used · '+(fallback==="primary-unavailable"?"primary unavailable":"primary lacks decision support")+(r.decisionAttempt && !d?" · "+esc(r.decisionAttempt.dispatchedModel):"")+'</small>' : "";
+    const requested=d && d.requestedModel!==d.actualModel?'<small>Requested '+esc(d.requestedModel)+'</small>':"";
+    const probability=d?'<small>P(yes) '+esc(d.probabilityYes)+' · fail ≤ '+esc(d.failAt)+' · pass ≥ '+esc(d.passAt)+'</small>':"";
+    const native=r.opikMetric?'<small>Opik '+(r.opikMetric.direction==="higher-is-risk"?"raw risk":"native score")+' · '+esc(r.opikMetric.nativeScore)+'</small>':"";
+    const outcome=r.pass==null ? d ? "Judge abstained" : "" : r.pass ? "Passed" : "Below threshold";
+    const score=gradeCreditLabel(r.value,r.engine==="opik" || r.engine==="judge" || !!r.completeness);
+    return gradeReceipt(r.name+" v"+r.version,identity+requested+usedFallback,score,outcome,r.threshold,
+      r.pass==null?gradingExplanation(r.reason):r.reason,probability+native+requestedItemEvidence(r.completeness),calibrationResult(r));
+  }));
 }
 let gradeFilter="",graderDraft:UiGrader|null=null,graderTemplate:UiOpikLibraryTemplate|null=null;
 let graderEditIntent:"create"|"derive"|"revise"="create";
@@ -319,7 +337,8 @@ function gradeCreate(){
     '<small id="grade-no-judge" '+(["exact","contains","field","trajectory","catalog"].includes(g.type)?"":"hidden")+'>This rule runs directly. No judge model is needed.</small><div class="cols">' +formField(g.type==="decision"?"Pass when P(yes) is at or above":"Pass threshold (0–1)",'<input name="threshold" type="number" min="0" max="1" step="any" required value="'+esc(g.threshold)+'">')+
     '<div id="judge-choice" '+(["judge","opik","opik-metric"].includes(g.type)?"":"hidden")+'>'+formField("Judge model · local scoring runtime",'<select name="judgeId">'+judgeOptions(g.judge?.id)+'</select>')+'</div></div>'+
     '<div id="grade-evidence-view" '+(g.type==="opik"?'':'hidden')+'>'+formField("Evidence shown to the judge",'<select name="evidenceView">'+
-      decisionViewOptions(g.evidenceView ?? g.decisionView ?? (graderDraft?"case":"task-answer"),!!g.requiredEvidence?.length)+'</select>')+judgeEvidenceHelp+'</div>'+
+      decisionViewOptions(g.evidenceView ?? g.decisionView ?? (graderDraft?"case":"task-answer"),!!g.requiredEvidence?.length)+'</select>')+judgeEvidenceHelp+
+      (g.scoreScale==="binary"?"":checkpointField('name="checkpoints"',(g.checkpoints ?? []).join("\n"),"Equal-credit checkpoints (optional)"))+'</div>'+
     '<div class="gc-actions"><button class="yellow">'+(graderEditIntent==="derive"?"Save to My graders":"Save grader version")+'</button>'+
     (graderDraft || graderTemplate?'<button type="button" data-new-grader>Cancel edit</button>':'')+'</div></form>';
   if(editing)return '<details class="panel" open><summary>'+esc(caption)+'</summary>'+manual+'</details>';
@@ -523,7 +542,7 @@ function workspaceGraderReceipt() {
         (g?graderUseActions(g,savedDesignDataset):'')+'</div>';
     }).join("")+'</section>';
 }
-function gradeSelect(selected="",standalone=false){return '<select name="grader" required>'+opt("","Choose a grader",selected)+catalogSections.map(({scope,title})=>{
+function gradeSelect(selected="",standalone=false,disabled=false){return '<select name="grader" required'+(disabled?' disabled':'')+'>'+opt("","Choose a grader",selected)+catalogSections.map(({scope,title})=>{
   const list=(state.graders||[]).filter(g=>graderScope(g)===scope && !(standalone && g.type==="catalog" && g.library?.scenario));
   return list.length?'<optgroup label="'+title+'">'+list.map(g=>opt(g.id,[g.name+" v"+g.version,g.category,decisionTarget(g)].filter(Boolean).join(" · "),selected)).join("")+'</optgroup>':"";
 }).join("")+'</select>';}
@@ -561,6 +580,7 @@ function gradingOutcome(g:UiGrader):string {
     ". All items must pass. A failed item fails coverage. An unfinished assessment or unresolved coverage stays unscored.";
   if(g.type==="decision" && g.decision)
     return "Pass when P(yes) ≥ "+g.threshold+". Fail when P(yes) ≤ "+g.decision.failAt+". Between the cutoffs the answer stays unscored.";
+  if(g.checkpoints?.length)return "Score = checkpoints earned / "+g.checkpoints.length+". Pass at "+g.threshold+" or higher.";
   if(g.type==="exact")return "1 for an exact match after trimming outer whitespace, 0 otherwise.";
   if(g.type==="contains")return "1 when the answer contains the case-sensitive text, 0 otherwise.";
   if(g.type==="field")return "1 when the output field equals the expected field’s JSON value, 0 for a mismatch. Missing expected fields leave the case unscored.";
@@ -570,13 +590,13 @@ function gradingOutcome(g:UiGrader):string {
   if(g.type==="catalog")return "1 when the check passes, 0 when it fails. A required observation that is unavailable stays unscored.";
   return "Pass at a DASH score of "+g.threshold+" or higher on a 0–1 scale.";
 }
-function scoringInspection(id:string,title:string,criterion:string,inputs:string,outcome:string,judge?:string,taskIntroduction?:string) {
+function scoringInspection(id:string,title:string,criterion:string,inputs:string,outcome:string,judge?:string,taskIntroduction?:string,checkpoints?:string[]) {
   const label=esc(title);
   const hint=criterion.length>180 ? criterion.slice(0,177)+"…" : criterion;
   return '<div class="gc-rule-head"><span>'+label+'</span><button type="button" class="gc-info" data-grader-details title="'+esc(hint)+'" aria-expanded="false" aria-controls="'+esc(id)+'">Inspect scoring</button></div>'+
     '<p class="gc-rule-text">'+esc(criterion)+'</p>'+
     '<dl class="gc-detail-body" id="'+esc(id)+'" hidden>'+(taskIntroduction?'<dt>Judge task introduction</dt><dd>'+esc(taskIntroduction)+'</dd>':'')+'<dt>Evidence</dt><dd>'+esc(inputs)+'</dd>'+
-    (judge?'<dt>Judge</dt><dd>'+esc(judge)+'</dd>':'')+'<dt>Scoring</dt><dd>'+esc(outcome)+'</dd></dl>';
+    (judge?'<dt>Judge</dt><dd>'+esc(judge)+'</dd>':'')+'<dt>Scoring</dt><dd>'+esc(outcome)+checkpointList(checkpoints)+'</dd></dl>';
 }
 function catalogRevision(g:UiGrader,latest:boolean) {
   const scoped=!!runLibraryRoute();
@@ -592,7 +612,7 @@ function catalogRevision(g:UiGrader,latest:boolean) {
   const edit=graderScope(g)==="customer" && latest ? "revise":"customize";
   const title='<strong>'+esc(g.name)+'</strong><small class="gc-version">v'+esc(g.version)+'</small>';
   const context=[g.category,graderScope(g)==="customer" && g.industry,automatic && "Automatic on eligible runs"].filter(Boolean).join(" · ");
-  const inspection=scoringInspection("grader-info-"+g.id,scoringRuleLabels[g.type],g.criteria,graderInputs(g),gradingOutcome(g),decisionTarget(g) || g.judge?.model,g.taskIntroduction);
+  const inspection=scoringInspection("grader-info-"+g.id,scoringRuleLabels[g.type],g.criteria,graderInputs(g),gradingOutcome(g),decisionTarget(g) || g.judge?.model,g.taskIntroduction,g.checkpoints);
   const common='<article class="grader-row gc-card" data-grade-version="'+esc(g.id)+'" data-filter="'+esc(text.join(" ").toLowerCase())+'">'+
     '<div class="gc-revision-head">'+title+'</div><small class="gc-context">'+esc(context)+'</small>'+inspection;
   if(scoped)return common+'<div class="gc-use" data-use-version="'+esc(g.id)+'">'+runLibraryActions(g)+
@@ -748,6 +768,11 @@ function savedCaseNeedsAnswer(form:HTMLFormElement,grader:UiGrader) {
   const available:unknown=JSON.parse(form.dataset.fieldGraders || "[]");
   return !Array.isArray(available) || !available.includes(grader.id);
 }
+const pendingCaseGrades=new Map<string,string>();
+function activeCaseForm(form:HTMLFormElement):HTMLFormElement|null{
+  const currentForm=dashElement("#grade-case",HTMLFormElement);
+  return currentForm && currentForm.dataset.id===form.dataset.id && currentForm.dataset.index===form.dataset.index ? currentForm : null;
+}
 function caseGrading(run:UiRunDetail,r:UiResult,index:number,row?:UiCase|null){
   const expected=row?.reference ?? row?.gold;
   const hasExpected=run.hasQuickExpectedAnswer===true || evidencePresent(expected);
@@ -756,8 +781,9 @@ function caseGrading(run:UiRunDetail,r:UiResult,index:number,row?:UiCase|null){
     return path && includesJsonField(expected,path);
   }).map(g=>g.id);
   const rows=(run.assessments||[]).filter(a=>a.caseId===r.caseId && a.candidate===r.candidateId);
-  return bar("Grader evaluations")+'<div class="panel">'+scoreRows(rows)+(!r.error?'<form id="grade-case" data-id="'+esc(run.manifest.id)+'" data-index="'+index+'" data-expected="'+hasExpected+'" data-field-graders="'+esc(JSON.stringify(fieldGraders))+'">'+
-    formField("Apply a saved grader",gradeSelect())+'<p data-grade-case-help role="status"></p>'+'<button '+(state.graders?.length?"":"disabled")+'>Grade this output</button></form>':'')+'</div>';
+  const pending=pendingCaseGrades.get(run.manifest.id+"/"+index);
+  return bar("Grader evaluations")+'<div class="panel">'+scoreRows(rows)+(!r.error?'<form id="grade-case" '+(pending?'aria-busy="true" ':'')+'data-id="'+esc(run.manifest.id)+'" data-index="'+index+'" data-expected="'+hasExpected+'" data-field-graders="'+esc(JSON.stringify(fieldGraders))+'">'+
+    formField("Apply a saved grader",gradeSelect(pending,false,!!pending))+'<button type="submit" disabled>'+(pending?'Grading…':'Grade this output')+'</button><p data-grade-case-help role="status"></p></form>':'')+'</div>';
 }
 document.addEventListener("change",e=>{
   if (!textInput(e.target)) return;
@@ -772,7 +798,7 @@ document.addEventListener("change",e=>{
       missing ? "This saved case has no expected answer. Test a copy of this response with the correct answer or verified facts." :
       trace ? "This model run has no recorded agent actions. Test a copy with the observed agent steps." : "";
     const button=requireElement("button",HTMLButtonElement,form);
-    button.disabled=!!scenario;
+    button.disabled=!g || !!scenario || form.getAttribute("aria-busy")==="true";
     button.textContent=missing ? "Add expected answer and test" : trace ? "Add agent steps and test" : "Grade this output";
   }
   if(e.target.matches("#grade-sample [name=grader]")){
@@ -1024,6 +1050,9 @@ document.addEventListener("submit",async e=>{
         const introduction=field("taskIntroduction").trim();
         if(graderDraft?.taskIntroduction && !introduction)throw Error("Enter the judge task introduction for this revision.");
         if(introduction)definition.taskIntroduction=introduction;
+        const points=checkpointLines(field("checkpoints"));
+        if(points.length){const issue=checkpointIssue(points);if(issue)throw Error(issue);}
+        if(points.length || graderDraft?.checkpoints?.length)definition.checkpoints=points;
         const view=field("evidenceView");definition.evidenceView=view==="answer-only" || view==="task-answer"?view:"case";
       }
       if(type==="opik-metric"){
@@ -1061,9 +1090,12 @@ document.addEventListener("submit",async e=>{
       consumeSavedForm(f);graderDraft=null; recordWorkspaceSave([{id:savedId,label:definition.name}]);
     }
     else {
+      f.setAttribute("aria-busy","true");
+      const picker=requireElement("[name=grader]",HTMLSelectElement,f);
+      const grader=picker.value;
+      picker.disabled=true;
       b.textContent="Grading…";
       if(!f.dataset.id)throw Error("Reopen the saved case before grading it.");
-      const grader=field("grader");
       const selected=state.graders.find(g=>g.id===grader);
       if (!selected) throw Error("Choose a saved grader.");
       if (savedCaseNeedsAnswer(f,selected) || selected.type==="trajectory" || selected.requiredEvidence?.includes("trajectory")) {
@@ -1082,12 +1114,28 @@ document.addEventListener("submit",async e=>{
       const request:UiGradeRequest={grader,run:f.dataset.id,index:Number(f.dataset.index)};
       const consent=graderConsentById([grader],"this saved case");
       if(!consent)return;
-      const result=await api.assess({...request,...consent});
-      if(!stillHere())return;
-      message(result.pass==null?"Unscored · "+result.reason:"Evaluation saved.");
+      const key=request.run+"/"+request.index;
+      if(pendingCaseGrades.has(key))return;
+      pendingCaseGrades.set(key,grader);
+      let result:UiAssessment;
+      try{result=await api.assess({...request,...consent});}finally{pendingCaseGrades.delete(key);}
+      if(trail()[0]!=="run" || trail()[1]!==request.run)return;
+      if(activeCaseForm(f))message(result.pass==null?"Unscored · "+result.reason:"Evaluation saved.");
     }
     await render();
     if(!stillHere())return;
     if(f.id==="grade-create")document.getElementById("grader-receipt")?.focus();
-  }catch(error){inlineError(f,error);}finally{b.disabled=f.hasAttribute("data-nav-saved");b.textContent=title;}
+  }catch(error){
+    const owner=f.id==="grade-case"?activeCaseForm(f):f;
+    if(owner)inlineError(owner,error);
+  }finally{
+    if(f.id==="grade-case"){
+      const owner=activeCaseForm(f);
+      if(owner?.getAttribute("aria-busy")==="true"){
+        owner.removeAttribute("aria-busy");
+        const picker=requireElement("[name=grader]",HTMLSelectElement,owner);
+        picker.disabled=false;picker.dispatchEvent(new Event("change",{bubbles:true}));
+      }
+    }else{b.disabled=f.hasAttribute("data-nav-saved");b.textContent=title;}
+  }
 });

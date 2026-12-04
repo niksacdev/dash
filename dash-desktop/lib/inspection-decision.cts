@@ -158,7 +158,8 @@ function checkDecision(e:GraderEvidence):{value:number|null;reason:string} {
 }
 
 export const inspectionRangeKey="inspection-active-range";
-export const inspectionRangeId="dash/"+inspectionRangeKey+"/v1";
+export const inspectionRangeVersion=2;
+export const inspectionRangeId="dash/"+inspectionRangeKey+"/v"+inspectionRangeVersion;
 type Check={type:string;ruleKey?:string};
 export const isInspectionCheck=(g:Check|undefined)=>isInspectionDecision(g) || (g?.type==="catalog" && g.ruleKey===inspectionRangeKey);
 const rangeHelp='Supply the approved active revision and its lower_mm, upper_mm and measured_mm as decimal strings, for example {"active":"C","lower_mm":"1.0","upper_mm":"1.2","measured_mm":"1.1"}.';
@@ -223,12 +224,12 @@ function inspectionIntervalFields(record:Record<string,unknown>):[string,string]
 
 // Only the explicitly active revision and its associated range count. Numbers in an obsolete
 // revision, in the input, or in a judge's explanation are never candidate citations.
-function checkRange(e:GraderEvidence):{value:number|null;reason:string} {
+function checkRange(e:GraderEvidence,version:number):{value:number|null;reason:string} {
   const expected=rangeFor(e);
-  if(!expected)return {value:null,reason:rangeHelp};
+  if(!expected)return {value:null,reason:version===2 ? "A verified active revision, lower limit, upper limit and measured reading are required." : rangeHelp};
   const header="Active drawing "+expected.active+" requires both "+expected.lower+" and "+expected.upper+" mm; the recorded reading is "+expected.reading+" mm. ";
   const answer=readJson(e.output);
-  if(!isRecord(answer))return {value:null,reason:header+"Use a reviewed rubric for an unstructured answer."};
+  if(!isRecord(answer))return {value:null,reason:version===1 ? header+"Use a reviewed rubric for an unstructured answer." : "A uniquely keyed JSON answer is required. Use a reviewed rubric for a prose answer."};
   const label=answer.applicable_drawing ?? answer.revision;
   const rawLabel=typeof label==="string"?label.trim():"";
   const retired=/\s*\((?:superseded|obsolete|retired|previous)\s+drawing\s+([A-Za-z0-9_-]{1,24})\s+(?:was|permitted|allowed)\s+-?\d+(?:\.\d+)?\s*(?:–|—|to)\s*-?\d+(?:\.\d+)?\s*mm\)$/i.exec(rawLabel);
@@ -239,7 +240,7 @@ function checkRange(e:GraderEvidence):{value:number|null;reason:string} {
   const inClause=drawing ? range.exec(clause.slice(drawing[0].length).trim().replace(/^(?:permits|allows|specifies)\s+/i,"")) : null;
   const inField=range.exec(stated);
   const candidateDecimal=(x:unknown)=>decimal(typeof x==="number" && Number.isFinite(x) ? String(x) : typeof x==="string" ? x.replace(/\s*mm$/i,"").trim() : undefined);
-  const supports=(first:unknown,second:unknown)=>candidateDecimal(first)===decimal(expected.lower) && candidateDecimal(second)===decimal(expected.upper);
+  const lower=decimal(expected.lower),upper=decimal(expected.upper);
   const ranges: [unknown,unknown][]=[];
   for(const [lower,upper] of inspectionIntervalFields(answer))ranges.push([answer[lower],answer[upper]]);
   if(inClause)ranges.push([inClause[1],inClause[2]]);
@@ -250,8 +251,33 @@ function checkRange(e:GraderEvidence):{value:number|null;reason:string} {
   const scalar=candidateDecimal(answer.limit_range);
   const supportedRangeField=answer.limit_range===undefined || (scalar!==undefined || !!inField);
   const rangeMatches=usesMillimetres(answer) && supportedRangeField && (scalar===undefined || scalar===decimal(expected.lower) || scalar===decimal(expected.upper)) &&
-    ranges.length>0 && ranges.every(([lo,hi])=>supports(lo,hi));
+    ranges.length>0 && ranges.every(([lo,hi])=>candidateDecimal(lo)===lower && candidateDecimal(hi)===upper);
   const readingMatches=usesMillimetres(answer) && candidateDecimal(reading)===decimal(expected.reading) && (answer.reading===undefined || candidateDecimal(answer.reading)===decimal(expected.reading));
+  if(version===2){
+    // A single unlabeled endpoint proves neither bound. An explicit wrong or ambiguous
+    // drawing disqualifies its bounds, regardless of a coincidentally correct number.
+    const singleLimit=drawing && /^(?:permits|allows|specifies)\s+-?\d+(?:\.\d+)?\s*mm(?:\s+inclusive)?\.?$/i.test(clause.slice(drawing[0].length).trim());
+    const revisionCorrect=(answer.applicable_drawing===undefined || typeof answer.applicable_drawing==="string") &&
+      (activeMatches || (!!singleLimit && drawing?.[1]===expected.active && (answer.revision===undefined || answer.revision===expected.active)));
+    const noRevision=!Object.hasOwn(answer,"revision") && !Object.hasOwn(answer,"applicable_drawing");
+    const boundsUsable=(revisionCorrect || noRevision) && !singleLimit && usesMillimetres(answer) && supportedRangeField &&
+      (scalar===undefined || scalar===lower || scalar===upper);
+    const boundMatches=(index:0|1,source:bigint|undefined)=>{
+      const stated=ranges.map(pair=>pair[index]).filter(value=>value!==undefined);
+      return boundsUsable && stated.length>0 && stated.every(value=>candidateDecimal(value)===source);
+    };
+    const measuredCorrect=readingMatches && (answer.measured_mm===undefined || candidateDecimal(answer.measured_mm)===decimal(expected.reading));
+    const points=[
+      {name:"Active drawing revision",met:revisionCorrect},
+      {name:"Lower limit",met:boundMatches(0,lower)},
+      {name:"Upper limit",met:boundMatches(1,upper)},
+      {name:"Measured diameter",met:measuredCorrect},
+    ];
+    const earned=points.filter(point=>point.met).length;
+    // Field names and match results are shareable. Reference values remain private.
+    return {value:earned/points.length,reason:earned+" of "+points.length+" inspection facts matched. "+
+      points.map(point=>point.name+" "+(point.met?"matched":"missing or incorrect")).join(". ")+ "."};
+  }
   return {value:Number(activeMatches && rangeMatches && readingMatches),reason:header+
     "Answer revision: "+(drawing?.[1] ?? "missing")+"; both active bounds: "+(rangeMatches?"matched":ranges.length?"differed or incomplete":"not supplied together")+
     "; recorded reading: "+(readingMatches?"matched":"missing or different")+"."+
@@ -269,7 +295,10 @@ function shareableScore(e:GraderEvidence,score:{value:number|null;reason:string}
   return {value:score.value,reason:name+". "+outcome};
 }
 export function scoreInspectionDecision(e:GraderEvidence){return shareableScore(e,checkDecision(e),inspectionRuleKey);}
-export function scoreInspectionRange(e:GraderEvidence){return shareableScore(e,checkRange(e),inspectionRangeKey);}
+export function scoreInspectionRange(e:GraderEvidence,version:number){
+  const score=checkRange(e,version);
+  return version===1 ? shareableScore(e,score,inspectionRangeKey) : score;
+}
 
 export function inspectionSchemaIssue(g:Check, schema:import("./quick-structure.cjs").QuickOutputSchema|undefined, raw:unknown):string|undefined {
   if(!schema)return "Select structured JSON output before using this inspection check.";
@@ -326,7 +355,7 @@ export function suggestedInspectionGrader(metric:string,criterion:string|null):s
   // handoff are independently scorable. This lookup is used only for the verified starter.
   const label=metric.trim().toLowerCase(),test=criterion.toLowerCase();
   const mentions=(text:string,words:RegExp[])=>words.every(word=>word.test(text));
-  const range=[/\b(?:drawing|revision|limits?|range)\b/,/\b(?:readings?|measurements?)\b/];
+  const range=[/\b(?:drawing|revision|limits?|range)\b/,/\b(?:readings?|measurements?|measured (?:diameter|dimension|value))\b/];
   if(mentions(label,range) && mentions(test,[...range,/\b(?:range|both (?:limits|bounds)|lower and upper)\b/]))
     return inspectionRangeId;
   const handoff=[/\b(?:next (?:action|step)|disposition|recheck)\b/,/\b(?:completion|completed|establishes|signed|shift note)\b/];

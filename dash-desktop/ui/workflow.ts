@@ -473,15 +473,13 @@ function repeatRunButton(m:UiManifest) {
   return m.mode==="quick" && m.approvedPrompt
     ? '<button type="button" class="yellow" data-repeat-run="'+esc(m.id)+'" data-wf-use="'+esc(m.approvedPrompt.id)+'">Run again with this prompt →</button>' : "";
 }
-function repeatSeriesLink(run:UiRunDetail,inHistory=false) {
-  if(run.lineage) {
-    const l=run.lineage, id=encodeURIComponent(run.manifest.id), group=encodeURIComponent(l.seriesId);
-    const badge=runVersionBadge(l,run.manifest.fixture);
-    if(inHistory)return badge;
-    return badge+link("Version history","history/"+id+"/"+group,"link");
-  }
+function runVersionLink(run:UiRunDetail) {
+  if(run.lineage)return link("Version history","history/"+encodeURIComponent(run.manifest.id)+"/"+encodeURIComponent(run.lineage.seriesId),"link");
   const series=run.repeatSeriesId ?? run.manifest.repeatSeriesId;
   return series ? link("View repeat series","series/"+encodeURIComponent(series),"link") : "";
+}
+function runVersionStatus(run:UiRunDetail) {
+  return run.lineage ? runVersionBadge(run.lineage,run.manifest.fixture) : "";
 }
 function repeatPins(source:UiRunDetail) {
   const m=source.manifest;

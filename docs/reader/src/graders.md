@@ -218,3 +218,11 @@ When you start Quick compare or a Dataset run, DASH checks the pinned local judg
 **Continue without these scores** collects candidate responses and runs the other checks. The original run retains the affected grader versions and the reason each score is missing. After fixing the runtime, open the saved response and grade it with the intended version. This uses the saved answer without sending the candidate prompt again.
 
 A report showing **Judge model unavailable** can mean LM Studio failed to open the judge for that assessment. The pinned name identifies the requested model. Check its runtime for the underlying cause. Missing evidence, an invalid judge verdict and an uncertain decision are separate reasons for an unscored result.
+
+## Score independent facts
+
+In Quick compare, open **Edit rubric and judge** for a business measure. For a compound G-Eval rubric, review the equal-credit checkpoints before launching. Each line should name one claim the answer must support. You can edit the claims or use a holistic rubric. When resuming a saved draft, DASH asks you to re-enter custom checkpoint text that stayed out of draft storage. A checkpoint rubric makes a separate G-Eval assessment for each claim and candidate. Missing required evidence or an unusable verdict leaves the measure unscored.
+
+For the Manufacturing starter, **Measurement and controlling revision** checks the active drawing, lower limit, upper limit and measured diameter. Correctly naming drawing B alone earns **1 of 4 (25%)**. At a 100% pass threshold, that response earns partial credit and falls below threshold. **Receiving disposition** separately checks whether to accept S1 or send it for recheck. A correct drawing citation cannot make an incorrect release pass. For a supported structured answer, version 2 of **Active drawing range and reading** checks the four facts locally.
+
+An old report retains the score its pinned grader awarded. Open the saved response to test a new grader against that answer without asking the candidate to generate it again.

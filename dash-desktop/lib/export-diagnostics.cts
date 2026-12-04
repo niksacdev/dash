@@ -1,5 +1,5 @@
 import {historicalOpenFailure,historicalOpenExplanation,judgeReadinessReasons,skippedJudgeReason,type JudgeIssue} from "./judge-readiness.cjs";
-import {missingExpectedAnswer} from "./grading-errors.cjs";
+import {invalidCheckpointVerdict,missingExpectedAnswer} from "./grading-errors.cjs";
 import {graderRequiredEvidence,type RecordedAssessment} from "./grader-types.cjs";
 import type {RunDetail} from "./run-types.cjs";
 import {httpGuidance,operatorProviderMessage,templateAdvice} from "./provider-errors.cjs";
@@ -66,6 +66,7 @@ function exportManifest(manifest:RunDetail["manifest"]) {
 }
 
 const knownGradingFailures=new Set([
+  invalidCheckpointVerdict,
   historicalOpenExplanation,...(Object.keys(judgeReadinessReasons) as JudgeIssue[]).map(skippedJudgeReason),
   "No response was recorded.","No output was available for scoring.","The scenario check has no score.",
   "The selected grader has no assessment for this case.","The grader did not return a valid score.",

@@ -4,7 +4,7 @@ import { isRecord } from "./run-types.cjs";
 import type { ScoredPack } from "./run-types.cjs";
 import type { GraderEvidence } from "./grader-types.cjs";
 
-import {inspectionRuleKey,scoreInspectionDecision,inspectionRangeKey,scoreInspectionRange} from "./inspection-decision.cjs";
+import {inspectionRuleKey,scoreInspectionDecision,inspectionRangeKey,inspectionRangeVersion,scoreInspectionRange} from "./inspection-decision.cjs";
 
 type Scenario = "earnings" | "manufacturing";
 export interface CatalogRule {
@@ -75,6 +75,9 @@ export const catalogRules:readonly CatalogRule[] = [...diagnostics, ...operation
 },{
   key:inspectionRangeKey,version:1,scope:"industry",industry:"Manufacturing",name:"Active drawing range and reading",category:"Receiving inspection",
   criteria:"Match the active drawing revision, both labeled limits in mm, and the reading in the JSON answer. A single endpoint or a superseded range cannot establish the active bounds.",
+},{
+  key:inspectionRangeKey,version:inspectionRangeVersion,scope:"industry",industry:"Manufacturing",name:"Active drawing range and reading",category:"Receiving inspection",
+  criteria:"Award one point each for the active drawing revision, active lower limit, active upper limit and measured diameter. Use the verified millimetre record. A mislabeled or conflicting bound earns no credit for that bound. An unlabeled single number cannot establish either limit. Grade the disposition separately.",
 }];
 export const isInformationalRule = (key:string|undefined):boolean => diagnostics.some(rule=>rule.key===key);
 
@@ -147,7 +150,7 @@ function scoreIndustry(rule:ScenarioRule, context:GraderEvidence["caseContext"],
 export async function scoreCatalogRule(key:string,e:GraderEvidence,version=1):Promise<RuleScore> {
   const evaluator="dash-catalog/"+key+"@"+version;
   const unscored = (reason:string):RuleScore => ({value:null,reason,evaluator});
-  if (version!==1 || !catalogRules.some(rule=>rule.key===key)) return unscored("This catalog rule revision is unavailable.");
+  if (!catalogRules.some(rule=>rule.key===key && rule.version===version)) return unscored("This catalog rule revision is unavailable.");
   if (key==="completion") {
     switch (e.finishReason) {
       case "stop": case "end_turn": case "stop_sequence": case "eos_token": case "eosFound": case "stopStringFound":
@@ -168,7 +171,7 @@ export async function scoreCatalogRule(key:string,e:GraderEvidence,version=1):Pr
     const score=await json.score({output:e.output});
     return {value:score.value,reason:score.value ? "The answer parses as JSON." : "The answer is invalid JSON.",evaluator:evaluator+" · "+sdk+" · IsJson"};
   }
-  if(key===inspectionRangeKey)return {...scoreInspectionRange(e),evaluator};
+  if(key===inspectionRangeKey)return {...scoreInspectionRange(e,version),evaluator};
   if(key===inspectionRuleKey)return {...scoreInspectionDecision(e),evaluator};
   const rule=operations.find(rule=>rule.key===key);
   return rule ? scoreIndustry(rule,e.caseContext,e.output,evaluator) : unscored("Unknown catalog rule.");
