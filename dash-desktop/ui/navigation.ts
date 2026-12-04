@@ -205,6 +205,16 @@ document.addEventListener("click",async event=>{
   try{await startFreshRun(choice.dataset.newRun);}
   catch(error){message(errorText(error));}
 });
+const repositoryLink = document.getElementById("repository-link");
+function openRepositoryLink(event:MouseEvent):void {
+  if (event.type==="auxclick" && event.button!==1) return;
+  event.preventDefault();
+  if (!api.openRepository) { message("Save your draft and reopen DASH to use the GitHub link."); return; }
+  void api.openRepository().catch(error=>message(errorText(error)));
+}
+repositoryLink?.addEventListener("click",openRepositoryLink);
+repositoryLink?.addEventListener("auxclick",openRepositoryLink);
+
 function navDiscardLabel(hash:string) {
   return ((hash==="#compare" && runLibraryRoute()?.mode==="quick") || (hash==="#new" && runLibraryRoute()?.mode==="dataset")) ? "Discard and return to setup" : "Discard and leave";
 }

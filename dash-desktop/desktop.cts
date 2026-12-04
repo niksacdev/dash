@@ -113,6 +113,10 @@ function initialize():void {
   bind("saveDomainRole",value=>bench.workflow.saveRole(value));
   bind("savePlannerFallback",value=>bench.plannerSettings.save(value));
   bind("saveEndpoint",value=>bench.endpoints.save(value));
+  bind("openRepository",async()=>{
+    try { await shell.openExternal("https://github.com/niksacdev/dash"); }
+    catch { throw Error("DASH could not open GitHub in your default browser. Visit https://github.com/niksacdev/dash."); }
+  });
   bind("openCacheGuide",async()=>{
     try { await shell.openExternal(scenarioCacheSupport.guideUrl); }
     catch { throw Error("DASH could not open the OpenRouter caching guide. Check your default browser."); }

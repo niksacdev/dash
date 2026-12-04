@@ -1,4 +1,4 @@
-import {app, BrowserWindow} from "electron";
+import {app, BrowserWindow, shell} from "electron";
 import {once} from "node:events";
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from "node:fs";
 import * as os from "node:os";
@@ -295,7 +295,11 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
 
   try {
     await send("Emulation.setDeviceMetricsOverride", {width:1310, height:850, deviceScaleFactor:1, mobile:false});
+    await send("Emulation.setEmulatedMedia", {features:[{name:"prefers-reduced-motion",value:"reduce"}]});
     await js("location.hash='home'");
+    const overviewLoaded=once(window.webContents,"did-finish-load");
+    window.webContents.reload();
+    await overviewLoaded;
     await wait("document.querySelector('#overview-total-runs')?.textContent === '2'");
     await wait(themeIs("light"));
     assert.equal(window.getTitle(), "DASH — Domain Assessment & Scoring Harness");
@@ -304,7 +308,6 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
 
     assert.equal(await js("document.querySelector('.capability-reel').dataset.visual"), "industries");
     assert.equal(await js("document.querySelector('.industry-view h2').textContent"), "Run domain-specific use cases");
-    await send("Emulation.setEmulatedMedia", {features:[{name:"prefers-reduced-motion",value:"reduce"}]});
     await checkControlColors();
     await captureScreenshot(client,"overview-light.png");
     const lightCanvas = await js("getComputedStyle(document.documentElement).backgroundColor");
@@ -353,13 +356,25 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
       const bounds=await js(`(() => {
         const rect=selector=>document.querySelector(selector).getBoundingClientRect();
         const viewport=document.documentElement.clientWidth,hero=rect('.hero'),controls=rect('#appearance');
-        const label=rect('.app-version'),action=rect('.header-actions .button'),count=rect('#overview-total-runs');
+        const label=rect('.app-version'),repo=rect('#repository-link'),action=rect('.header-actions .button'),count=rect('#overview-total-runs');
         return {overflow:document.documentElement.scrollWidth-viewport,left:hero.left-rect('aside').right,
-          top:hero.top-rect('header').bottom,controlsFit:label.width>0 && label.left>=hero.left && label.right<=controls.left &&
-          controls.right<=action.left && action.right<=viewport,countFits:count.right<=viewport};
+          top:hero.top-rect('header').bottom,controlsFit:label.width>0 && label.left>=hero.left && label.right<=controls.left && repo.width>=38 &&
+          controls.right<=action.left && action.right<=repo.left && repo.right<=viewport,countFits:count.right<=viewport};
       })()`);
       assert.deepEqual(bounds,{overflow:0,left:0,top:0,controlsFit:true,countFits:true},"Overview controls at "+width+" px");
     }
+    const repository="https://github.com/niksacdev/dash";
+    const opened=mock.method(shell,"openExternal",async (_url:string)=>{});
+    try {
+      const currentUrl=window.webContents.getURL();
+      assert.equal(await js("document.querySelector('#repository-link').href"),repository);
+      assert.equal(await js("document.querySelector('#repository-link img').decode().then(()=>true)"),true);
+      await js("document.querySelector('#repository-link').focus()");
+      await key("Enter",13);
+      for(let i=0;i<30 && !opened.mock.callCount();i++)await delay(30);
+      assert.deepEqual(opened.mock.calls.map(call=>call.arguments[0]),[repository]);
+      assert.equal(window.webContents.getURL(),currentUrl);
+    } finally { opened.mock.restore(); }
     await js("document.querySelector('#new-run-trigger').focus()");
     await key("Enter",13);
     await wait("document.querySelector('#new-run-choices').matches(':popover-open')");
