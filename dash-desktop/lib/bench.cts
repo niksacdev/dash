@@ -18,6 +18,8 @@ import {referencePack,caseMessages as candidateMessages,graderEvidence,exactRefe
 import {canChallengeVerdict,SavedScoreReviews,reviewRequest,reviewResults} from "./saved-score-review.cjs";
 import {checkRunJudges,judgeSetupSignature,judgeRouteKey,judgeReadinessReasons,type CheckedJudges,type JudgeWarning} from "./judge-readiness.cjs";
 import {quickVerdictIssue,scoringOptions} from "./score-readiness.cjs";
+import {advanceLaunchedDraft} from "./workbench-drafts.cjs";
+import {transaction} from "./domain-profiles.cjs";
 import {RunSeries} from "./run-series.cjs";
 import {ExpertLog,flaggedCases,consultExpert} from "./expert-log.cjs";
 import {RunReports} from "./run-report.cjs";
@@ -158,7 +160,7 @@ export class Bench {
     this.active = null;
     this.series=new RunSeries(this.db,id=>this.detail(id));
     // A receipt capture may have been interrupted after the terminal run was safely recorded.
-    try {this.series.recoverRepeats();} catch {console.error("Some repeat-series receipts remain pending. Open Run series to retry.");}
+    try {this.series.recoverRepeats(undefined,1);} catch {console.error("Some repeat-series receipts remain pending. Open Run series to retry.");}
   }
   saveDataset(pack:string, name:string, rows:DatasetCase[]) {
     const id = pack + "-" + hash(rows);
@@ -457,12 +459,14 @@ export class Bench {
         "SELECT id,created,status,json_extract(manifest,'$.title') AS title,json_extract(manifest,'$.mode') AS mode,json_extract(manifest,'$.fixture') AS fixture,json_extract(manifest,'$.industry') AS industry,json_extract(manifest,'$.datasetId') AS datasetId FROM runs ORDER BY created DESC",
       )
       .all();
+    const lineages=this.series.lineages.all();
     return {
       packs: this.packs.map(({pack})=>({...pack,starter:domainStarters.find(s=>s.packId===pack.id)})),
       datasets: datasets.map(decodeDatasetSummary),
       runs:runs.map(row=>{
         const summary=decodeRunSummary(row);
-        return {...summary,status:this.visibleStatus(summary.id,summary.status)};
+        const lineage=lineages.get(summary.id);
+        return {...summary,...(lineage && {lineage}),status:this.visibleStatus(summary.id,summary.status)};
       }),
       prompts: this.workflow.list(),
       domainRoles: this.workflow.roles(),
@@ -476,6 +480,7 @@ export class Bench {
       opikLibraryTemplates,
       scorecardVersion:1 as const,
       quickRepeatVersion:1 as const,
+      runLineageVersion:1 as const,
       graderInstructionsVersion:1 as const,
       opikReady: sdkEnabled(),
       active: this.active?.id ?? null,
@@ -488,6 +493,7 @@ export class Bench {
     if(this.reviewingLaunch)throw Error("Finish the pending judge check before starting another evaluation.");
     this.reviewingLaunch=true;
     try{
+      if(request.approvedPromptId || request.parentId || request.repeatOf || request.lineageParentId)await this.series.lineages.restore();
       const preview=this.prepareLaunch(request,true);
       if(typeof preview==="string")return preview;
       return await this.withRuntimeUse(async()=>{
@@ -504,6 +510,9 @@ export class Bench {
   }
   start(request:StartRun):string {
     if(this.reviewingLaunch)throw Error("Finish the pending judge check before starting another evaluation.");
+    // Direct headless callers cannot yield. The desktop IPC uses startReviewed to yield between batches.
+    if(request.approvedPromptId || request.parentId || request.repeatOf || request.lineageParentId)
+      while(this.series.lineages.restoreBatch()){ /* Each committed batch resumes from its durable cursor. */ }
     return this.prepareLaunch(request,false);
   }
   private prepareLaunch(request:StartRun,preview:true):CurrentManifest|string;
@@ -521,6 +530,9 @@ export class Bench {
     parentId,
     repeatOf,
     repeatRequestId,
+    launchRequestId,
+    workbenchDraftId,
+    lineageParentId,
     graderIds = [],
     allowHostedDecision = false,
     outcomeRubric,
@@ -536,9 +548,24 @@ export class Bench {
     if(repeatOf!==undefined && (!repeatOf || mode!=="quick" || parentId!==undefined || datasetId!=null || caseId!==undefined ||
       graderIds.length || [datasetScorer,caseJudgeId,inputCap,outputCap,outcomeRubric,measureGraders,scorecard,inspectionOnly,expectedAnswer,caseAnswerKey].some(v=>v!==undefined)))
       throw Error("A repeat uses the saved Quick compare prompt, evidence and scoring setup. To change them, customize the setup for a new run.");
-    const repeatFingerprint=hash([repeatOf,approvedPromptId,candidateIds,allowHostedDecision,animation]);
-    if(repeatRequestId){
-      const previous=this.series.previousRepeat(repeatRequestId,repeatFingerprint);
+    if(launchRequestId!==undefined && !z.uuid().safeParse(launchRequestId).success)throw Error("A launch needs a valid request ID.");
+    if((repeatOf && (lineageParentId || launchRequestId && launchRequestId!==repeatRequestId)) ||
+      (lineageParentId && (!z.uuid().safeParse(lineageParentId).success || parentId && parentId!==lineageParentId)))
+      throw Error("This setup names conflicting source runs or launch requests. Reopen the source report.");
+    const dispatchRequest=repeatRequestId ?? launchRequestId;
+    const fingerprint=repeatOf?hash([repeatOf,approvedPromptId,candidateIds,allowHostedDecision,animation]):
+      hash([mode,datasetId,candidateIds,approvedPromptId,datasetScorer,caseJudgeId,inputCap,outputCap,caseId,parentId,lineageParentId,
+        graderIds,allowHostedDecision,outcomeRubric,measureGraders,scorecard,inspectionOnly,expectedAnswer,caseAnswerKey,animation]);
+    if(workbenchDraftId && (!z.uuid().safeParse(workbenchDraftId).success || !dispatchRequest))throw Error("A saved draft needs its original draft and launch IDs.");
+    const acceptedRequest=()=>{
+      if(!dispatchRequest)return;
+      const previous=this.series.previousRepeat(dispatchRequest,fingerprint);
+      if(previous && workbenchDraftId)advanceLaunchedDraft(this.db,workbenchDraftId,dispatchRequest,previous,mode,!!repeatOf);
+      return previous;
+    };
+    if(dispatchRequest){
+      // An older build can have saved the run without advancing the named draft that requested it.
+      const previous=workbenchDraftId?transaction(this.db,acceptedRequest):acceptedRequest();
       if(previous)return previous;
     }
     if (this.modelLoading) throw Error("Wait for the LM Studio model load to finish before starting a run.");
@@ -807,19 +834,24 @@ export class Bench {
         });
         if(skipped.length)manifest.skippedJudges=skipped;
       }
-      if(repeat)manifest.repeatSeriesId=this.series.seriesForRepeat(repeat);
       this.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(id, manifest.created, "queued", JSON.stringify(manifest));
+      const lineage=this.series.lineages.register(manifest,repeatOf || parentId || lineageParentId,dispatchRequest,fingerprint);
+      manifest.parentId=lineage.parentRunId;
+      if(workbenchDraftId && dispatchRequest)advanceLaunchedDraft(this.db,workbenchDraftId,dispatchRequest,id,mode,!!repeat);
+      // Retain the legacy Quick repeat field for existing desktop readers and saved-run exports.
+      if(repeat)manifest.repeatSeriesId=lineage.seriesId;
+      this.db.prepare("UPDATE runs SET manifest=? WHERE id=?").run(JSON.stringify(manifest),id);
     };
     if (mode === "quick") {
       if(!approved)throw Error("Choose an approved Quick compare prompt.");
       this.db.exec("BEGIN IMMEDIATE");
       try {
         const models=this.servers.flatMap(s=>s.models);
+        if(dispatchRequest){
+          const previous=acceptedRequest();
+          if(previous){this.db.exec("COMMIT");return previous;}
+        }
         if(repeat){
-          if(repeatRequestId){
-            const previous=this.series.previousRepeat(repeatRequestId,repeatFingerprint);
-            if(previous){this.db.exec("ROLLBACK");return previous;}
-          }
           manifest.measureGraders=repeat.manifest.measureGraders;
         } else if(measureGraders===undefined)manifest.graders=this.graders.resolveQuick(approved,manifest.graders,outcomeRubric,models);
         else {
@@ -852,7 +884,6 @@ export class Bench {
           // Preserve the historical key format because series receipts fingerprint its exact representation.
           this.db.prepare("INSERT INTO quick_expected_answers SELECT ?,answer FROM quick_expected_answers WHERE run=?").run(id,repeat.manifest.id);
           this.db.prepare("INSERT INTO quick_case_answer_keys SELECT ?,facts,inspection FROM quick_case_answer_keys WHERE run=?").run(id,repeat.manifest.id);
-          this.series.recordRepeat(id,manifest.repeatSeriesId,z.uuid().parse(repeatRequestId),repeatFingerprint);
         }
         if(key)this.db.prepare("INSERT INTO quick_case_answer_keys(run,facts,inspection) VALUES(?,?,?)").run(id,key.facts ?? null,key.inspection ?? null);
         if (verifiedAnswer) this.db.prepare("INSERT INTO quick_expected_answers(run,answer) VALUES(?,?)").run(id,verifiedAnswer);
@@ -862,8 +893,16 @@ export class Bench {
         throw error;
       }
     } else {
-      insertRun();
-      if(needsReview)return manifest;
+      this.db.exec("BEGIN IMMEDIATE");
+      try{
+        if(dispatchRequest){
+          const previous=acceptedRequest();
+          if(previous){this.db.exec("COMMIT");return previous;}
+        }
+        insertRun();
+        if(needsReview){this.db.exec("ROLLBACK");return manifest;}
+        this.db.exec("COMMIT");
+      }catch(error){this.db.exec("ROLLBACK");throw error;}
     }
     const job:Job = { id, mode, revision:0, controller: new AbortController(), partial: null,lanes:new Map() };
     this.active = job;
@@ -1176,10 +1215,8 @@ export class Bench {
     const terminal=this.detail(m.id);
     try{this.expertLog.capture(m.id,expertFlags ?? flaggedCases(terminal));}
     catch{console.error("Expert Log indexing is pending. Open Expert Log to recover saved scores.");}
-    if(m.repeatSeriesId){
-      try {this.series.completeRepeat(m.id);}
-      catch {console.error("DASH saved repeat "+m.id+"; its run-series receipts are pending.");}
-    }
+    try {this.series.completeRepeat(m.id);}
+    catch {console.error("DASH saved the run; its version score receipts are pending.");}
   }
   private legacyPartial(job:Job):RunPartial|null {
     if(job.partial)return job.partial;
@@ -1288,8 +1325,9 @@ export class Bench {
     } : {};
     const reviewGraders=terminal && report ? [...this.graders.list(),...manifest.graders] : [];
     const conflictingReviewGraderIds=reviewGraders.length ? Object.keys(judgeConflictMap(reviewGraders,this.servers.flatMap(s=>s.models),manifest.candidates).judgeCandidateConflicts) : undefined;
-    const repeatSeriesId=manifest.mode==="quick" ? this.series.repeatSeriesId(id) : undefined;
-    return {...detail,...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
+    const lineage=this.series.lineages.forRun(id);
+    const repeatSeriesId=manifest.mode==="quick"?lineage?.seriesId:undefined;
+    return {...detail,...(lineage && {lineage}),...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
   }
   exportRun(id:string) {
     const detail=this.detail(id);
@@ -1297,6 +1335,7 @@ export class Bench {
     const {results,report,manifest,assessments}=exportDiagnostics(detail);
     return {
       format: "dash-run/1",
+      ...(detail.lineage && {lineage:detail.lineage}),
       report,
       assessments,
       status,

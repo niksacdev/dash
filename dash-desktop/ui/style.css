@@ -686,6 +686,11 @@ a.link:hover {
 .run-group-heading {display:flex;align-items:center;justify-content:space-between;gap:12px}
 .run-group-heading h3 {margin:8px 0;font-size:14px}
 .series-correlation,.inspected-run code {overflow-wrap:anywhere}
+.series-correlation {font-size:0.85em;color:var(--muted)}
+.series-correlation summary {cursor:pointer;width:fit-content}
+.tag.baseline-badge {background:var(--selected);border-color:var(--accent);color:var(--accent-strong)}
+.history-row-tags {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:4px}
+.history-collections>summary {cursor:pointer;color:var(--muted);margin:.75rem 0}
 .history-choice {border-left:3px solid transparent;padding:8px}
 .history-choice[aria-current=page] {border-left-color:var(--accent);background:var(--selected)}
 .history-choice:focus-visible {outline-offset:-2px}

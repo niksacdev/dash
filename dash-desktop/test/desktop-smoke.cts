@@ -454,12 +454,18 @@ app
     );
     await js("Array.from(document.querySelectorAll('summary')).find(s=>s.textContent==='Held-out grading evidence').click()");
     await wait("document.body.innerText.includes('Expected response') && document.body.innerText.includes('0.74')");
+    const traceRoute=await js("(()=>{const [,id,record]=trail();const index=runResponseIndex(current,record);const trace=expertTraceId(current.results[index]);return trace?'run/'+id+'/trace-'+trace:null;})()");
+    assert.equal(typeof traceRoute,"string","The numeric case has a stored trace");
+    await js("location.hash="+JSON.stringify(traceRoute));
+    await wait("document.querySelector('h1')?.textContent==='eps-gaap' && !!document.querySelector('a[href^=\"#expert-log/\"]')");
     await js("document.querySelector('[data-act=rerun]').click()");
     await wait(
       "document.querySelector('.candidate-race-lane')?.textContent.includes('1 / 1 case recorded')",
     );
     await js("location.hash='history'");
     await wait("document.querySelectorAll('.listrow').length===2");
+    await wait("document.querySelector('#history-run')?.textContent.includes('Fixture · Baseline · v1') && document.querySelector('#history-run')?.textContent.includes('Fixture · v2')");
+    assert.equal(await js("document.querySelectorAll('#history-run [data-run-group]').length"),1,"A case trace rerun belongs to its fixture baseline");
     await js("location.hash='developer'");
     await wait("document.querySelector('h1')?.textContent==='Developer' && document.querySelector('.stack details summary')");
     await js("document.querySelector('.stack details summary').click()");

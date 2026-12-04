@@ -169,15 +169,65 @@ function plannerSettingsPanel() {
     '<small>The model preference persists. Keys entered here stay in memory.</small><div><button>Save planner settings</button></div></form></details>';
 }
 
+async function openNextDatasetVersion(id:string) {
+  const prior=workflows.dataset,stillHere=currentVisit();
+  if(prior.busy){message("Wait for the current dataset operation to finish.");return;}
+  if(state.runLineageVersion!==1){message("Quit DASH completely and reopen the updated app to prepare a dataset version.");return;}
+  const source=current?.manifest.id===id?current:await api.detail(id);
+  const m=source.manifest,d=state.datasets.find(item=>item.id===m.datasetId);
+  if(!stillHere() || workflows.dataset!==prior)return;
+  if(m.mode!=="dataset" || m.fixture || !d || ["queued","running"].includes(source.status)){
+    message("Open a finished live Dataset run with its original snapshot to prepare the next version.");return;
+  }
+  const read=await fetchDatasetGrading(d.id,m.approvedPrompt?.id ?? null);
+  if(!stillHere() || workflows.dataset!==prior)return;
+  if(!read.options){message(read.restart?read.message:read.message+" Choose Prepare next dataset version to retry.");return;}
+  const active=mountedIsDirty("dataset");
+  const allowed=active?await confirmNavigationLoss("the current dataset setup","Open dataset version","dataset"):
+    await allowPageReplacement("Open dataset version",unapprovedWorkflowLoss(prior));
+  if(!allowed || !stillHere() || workflows.dataset!==prior)return;
+  if(m.approvedPrompt){
+    if(!useWorkflowPrompt(m.approvedPrompt,false,id))return;
+  } else workflows.dataset=plannerState("dataset");
+  const w=workflows.dataset;
+  packId=d.pack;datasetId=d.id;w.datasetId=d.id;w.lineageParentId=id;
+  readDatasetSetup=true;missingDatasetSetup=false;
+  w.inputCap=m.tokenBudget?.inputCap?.toString() ?? "";w.outputCap=m.tokenBudget?.outputCap?.toString() ?? "";
+  modelSelections.dataset={...emptySelection(),lanes:[m.candidates[0]?.id ?? null,m.candidates[1]?.id ?? null]};
+  applyDatasetGrading(read);
+  const caseJudge=m.graders.find(g=>g.id.startsWith("case-judge/"));
+  if(caseJudge){datasetScorerChoices.set(d.id,"case-judge");w.caseJudgeId=caseJudge.judge?.id ?? "";}
+  else if(m.datasetScorer)datasetScorerChoices.set(d.id,m.datasetScorer);
+  else datasetScorerChoices.delete(d.id);
+  const automatic=new Set(read.options.automatic.map(g=>g.id));
+  const ids=m.graders.filter(g=>g!==caseJudge && !automatic.has(g.id)).map(g=>g.id);
+  const scope=activeDatasetGraderScope();
+  datasetGradeSelections.set(scope,new Set(ids));writeGraderAttachment(scope,ids);
+  installScorecardDraft("dataset",scope,m.scorecard?{enabled:true,rows:m.scorecard.rows.map(row=>({...row,key:row.key===caseJudge?.id?"@case":row.key}))}:null);
+  detachWorkbenchDraft("dataset");rememberDatasetSetup();navigateAfterDecision("new");
+}
+function acknowledgeDatasetLaunch(workflow:UiWorkflow,runId:string) {
+  workflow.launchRequestId=crypto.randomUUID();
+  workflow.lineageParentId=runId;
+  if(workflows.dataset===workflow)resetDatasetSetupReceipt();
+}
 document.addEventListener("click",async e=>{
   if (!(e.target instanceof Element)) return;
 
+  const next=e.target.closest<HTMLButtonElement>("[data-dataset-next]");
+  if(next?.dataset.datasetNext){
+    next.disabled=true;
+    try{await openNextDatasetVersion(next.dataset.datasetNext);}
+    catch(error){if(next.isConnected)message(errorText(error));}
+    finally{next.disabled=false;}
+    return;
+  }
   if(e.target.closest("[data-new-dataset-setup]")){resetDatasetSetupReceipt();workflows.dataset=plannerState("dataset");resetModelSelection("dataset");await render();return;}
   if (e.target.closest("#wf-variant")) { workflows.dataset.variant=true; workflows.dataset.error=""; await render(); }
   if (e.target.closest("#dataset-native")) {
     const w=workflows.dataset,stillHere=currentVisit();
     if(!await allowPageReplacement("Discard and use dataset instructions",unapprovedWorkflowLoss(w)) || !stillHere() || workflows.dataset!==w)return;
-    workflows.dataset=plannerState("dataset");await render(true);
+    workflows.dataset=plannerState("dataset");workflows.dataset.lineageParentId=w.lineageParentId;await render(true);
   }
 });
 document.addEventListener("input",e=>{
@@ -224,8 +274,8 @@ document.addEventListener("submit",async e=>{
     }
     const consent=graderConsentById(config.graderIds,"this dataset run of "+d.count+" cases across "+ids.length+" candidates");
     if(!consent)return;
-    const run=await api.start({...config,...consent,...launchWeights("dataset")});
-    if(workflows.dataset===workflow)resetDatasetSetupReceipt();
+    const run=await api.start({...config,...consent,...launchWeights("dataset"),...versionLaunch(workflow)});
+    acknowledgeDatasetLaunch(workflow,run);
     workflow.error=""; detachWorkbenchDraft("dataset");if(stillHere() && workflows.dataset===workflow){baseline="";navigateAfterDecision("run/"+run);}
   } catch (err) {
     const msg=errorText(err);

@@ -1,3 +1,5 @@
+import {WorkbenchDrafts} from "../lib/workbench-drafts.cjs";
+import {hash} from "../lib/packs.cjs";
 import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -798,11 +800,11 @@ for(const keyFormat of ["legacy","structured"] as const){
     const command:StartRun={mode:"quick",repeatOf:source,repeatRequestId:randomUUID(),candidateIds,approvedPromptId:approved.id,graderIds:[]};
     for(const override of [{expectedAnswer:"other"},{graderIds:[grader]},{scorecard:sourceSetup.scorecard},{approvedPromptId:"a different version"}])
       assert.throws(()=>bench.start({...command,...override}),/saved Quick compare|original approved prompt/);
-    assert.equal(bench.series.list().length,1);
+    assert.equal(bench.series.list().length,2);
     for(const token of [undefined,"invalid"]){
       assert.throws(()=>bench.start({...command,repeatRequestId:token}),/valid request ID/);
       assert.equal(bench.list().runs.length,1);
-      assert.equal(bench.series.list().length,1);
+      assert.equal(bench.series.list().length,2);
       assert.equal(bench.active,null);
     }
     const child=bench.start(command);
@@ -832,11 +834,15 @@ for(const keyFormat of ["legacy","structured"] as const){
     assert.equal(bench.detail(next).manifest.parentId,child);
     assert.equal(bench.detail(next).manifest.repeatSeriesId,series);
     assert.deepEqual(bench.detail(next).manifest.candidates.map(c=>c.id),[...candidateIds].reverse());
-    bench.series.save({action:"baseline",id:series,runId:child,candidateId:candidateIds[0]});
+    assert.throws(()=>bench.series.save({action:"baseline",id:series,runId:child,candidateId:candidateIds[0]}),/original baseline/);
+    bench.series.save({action:"attach",id:manual,runId:child,candidateId:candidateIds[0],label:""});
+    bench.series.save({action:"attach",id:manual,runId:next,candidateId:candidateIds[0],label:""});
+    bench.series.save({action:"baseline",id:manual,runId:child,candidateId:candidateIds[0]});
     const timeline=bench.series.get(series);
     assert.equal(timeline.entries.length,6);
-    assert.ok(timeline.entries.some(e=>e.runId===next && e.marks.some(m=>m.change===0)));
-    assert.equal(bench.series.get(manual).entries.length,1);
+    assert.ok(timeline.entries.every(e=>e.marks.every(m=>m.change===undefined)));
+    assert.ok(bench.series.get(manual).entries.some(e=>e.runId===next && e.marks.some(m=>m.change===0)));
+    assert.equal(bench.series.get(manual).entries.length,3);
     assert.equal(candidateCalls.length,4);
   });
 }
@@ -861,7 +867,7 @@ test("a terminal series write failure and queued repeat recover on restart witho
   // Simulate a second queued invocation interrupted before the runner dispatched either lane.
   const queued=randomUUID(),interruptedRequest=randomUUID();
   bench.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(queued,result.manifest.created,"queued",JSON.stringify({...result.manifest,id:queued,parentId:child}));
-  bench.series.recordRepeat(queued,series,interruptedRequest,"fixture");
+  bench.series.lineages.register({...result.manifest,id:queued},child,interruptedRequest,"fixture");
   const reopened=new Bench(file,bench.adapters,withoutPower);
   t.after(()=>reopened.db.close());
   const timeline=reopened.series.get(series);
@@ -892,20 +898,23 @@ test("a saved manifest naming a different run cannot read or copy the other run'
   assert.equal(bench.quickExpectedAnswer(other),JSON.stringify({eps:"OTHER-PRIVATE"}));
   assert.equal(bench.quickExpectedAnswer(requested),JSON.stringify({eps:"SOURCE-PRIVATE"}));
   assert.equal(bench.list().runs.length,runs);
-  assert.equal(bench.series.list().length,0);
+  assert.equal(bench.series.list().length,1);
   assert.equal(candidateCalls.length,invocations);
 });
 
 test("an unreadable pending repeat remains visible while scoped recovery completes unrelated memberships",async t=>{
-  const {bench,models,start}=await setup(t);
-  async function family(){
-    const source=start({inspectionOnly:true});
+  const {bench,models}=await setup(t);
+  async function family(objective:string){
+    const draft=await bench.designPrompt({mode:"quick",domain:"Financial Services",objective});
+    const approved=bench.workflow.approve({draftId:draft.draftId,prompt:draft.prompt});
+    const candidateIds=models.slice(0,2).map(m=>m.id);
+    const source=bench.start({mode:"quick",approvedPromptId:approved.id,candidateIds,inspectionOnly:true});
     await present(bench.active).done;
-    const run=bench.start({mode:"quick",candidateIds:models.slice(0,2).map(m=>m.id),repeatOf:source,repeatRequestId:randomUUID()});
+    const run=bench.start({mode:"quick",candidateIds,repeatOf:source,repeatRequestId:randomUUID()});
     await present(bench.active).done;
     return {run,series:present(bench.detail(run).repeatSeriesId)};
   }
-  const damaged=await family(),intact=await family();
+  const damaged=await family("Inspect the reported period."),intact=await family("Check the earnings measure.");
   function pending(run:string) {
     bench.db.prepare("DELETE FROM run_series_members WHERE run=?").run(run);
     bench.db.prepare("UPDATE quick_repeat_lineage SET attached=0 WHERE run=?").run(run);
@@ -1031,8 +1040,8 @@ test("repeat judge preflight keeps the source scoring pins and records one run f
   bench.adapters.probeChatJudge=async()=>{probes++;throw Error("simulated local runtime failure");};
   const assertOriginal=()=>{
     assert.equal(bench.list().runs.length,1);
-    assert.equal(bench.db.prepare("SELECT count(*) n FROM run_series").get()?.n,0);
-    assert.equal(bench.db.prepare("SELECT count(*) n FROM quick_repeat_lineage").get()?.n,0);
+    assert.equal(bench.db.prepare("SELECT count(*) n FROM run_series").get()?.n,1);
+    assert.equal(bench.db.prepare("SELECT count(*) n FROM quick_repeat_lineage").get()?.n,1);
     assert.equal(candidateCalls.length,2);
     assert.equal(judgeCalls.length,2);
   };
@@ -1050,4 +1059,55 @@ test("repeat judge preflight keeps the source scoring pins and records one run f
   assert.equal(await bench.startReviewed(request,async()=>assert.fail("Known repeat needs no new confirmation")),child);
   assert.equal(probes,2);assert.equal(candidateCalls.length,4);assert.equal(judgeCalls.length,2);
   assert.equal(bench.list().runs.length,2);
+});
+
+test("a Quick prompt revision keeps its actual source run as parent and both lanes share the next version",async t=>{
+  const {bench,approved,models,start}=await setup(t);
+  const ids=models.slice(0,2).map(m=>m.id);
+  const root=start({inspectionOnly:true});await present(bench.active).done;
+  const family=present(bench.detail(root).lineage);
+  const repeat=bench.start({mode:"quick",approvedPromptId:approved.id,candidateIds:ids,inspectionOnly:true});
+  await present(bench.active).done;assert.equal(bench.detail(repeat).lineage?.version,2);
+  const draft=await bench.designPrompt({mode:"quick",domain:"Financial Services",parentId:approved.id,sourceRunId:root,
+    objective:"Extract GAAP EPS and identify the reporting period."});
+  const revision=bench.workflow.approve({draftId:draft.draftId,prompt:draft.prompt+" Include the reporting period."});
+  const request:StartRun={mode:"quick",approvedPromptId:revision.id,candidateIds:ids,inspectionOnly:true,launchRequestId:randomUUID()};
+  assert.equal(bench.series.get(family.seriesId).versionCount,2);
+  const child=bench.start(request);await present(bench.active).done;
+  assert.deepEqual(bench.detail(child).lineage,{...family,parentRunId:root,version:3});
+  const next=bench.start({...request,launchRequestId:randomUUID()});await present(bench.active).done;
+  assert.deepEqual(bench.detail(next).lineage,{...family,parentRunId:child,version:4});
+  const revisedEntries=bench.series.get(family.seriesId).entries.filter(e=>e.runId===child);
+  assert.equal(revisedEntries.length,2);assert.ok(revisedEntries.every(e=>e.lineage?.version===3 && e.marks.every(m=>m.change===undefined)));
+  const unrelated=await bench.designPrompt({mode:"quick",domain:"Financial Services",objective:"Reconcile the cash movement."});
+  const independent=bench.workflow.approve({draftId:unrelated.draftId,prompt:unrelated.prompt});
+  assert.throws(()=>bench.start({...request,launchRequestId:randomUUID(),approvedPromptId:independent.id,lineageParentId:root}),/different evaluation workflow/);
+  assert.equal(bench.series.get(family.seriesId).versionCount,4);
+});
+
+test("a persisted five-field strict repeat receipt returns the original run and advances only its own named draft",async t=>{
+  const {bench,approved,models,start,candidateCalls}=await setup(t);
+  const source=start({inspectionOnly:true});await present(bench.active).done;
+  const candidateIds=models.slice(0,2).map(model=>model.id),requestId=randomUUID(),draftId=randomUUID(),copyId=randomUUID();
+  const draft={mode:"quick",datasetId:"",approvedId:approved.id,preparedId:null,parentId:null,sourceRunId:source,
+    objective:"Review the release.",metrics:"",domain:"Financial Services",chosenMetrics:null,criteria:"",inputCap:"",outputCap:"",
+    structuredOutput:false,variant:false,reviewPrompt:"",reviewMetrics:"",reviewSchema:"",reviewInput:"",lanes:candidateIds,graderIds:[],
+    measures:[],designed:false,inspectionOnly:true,scorer:null,caseJudgeId:"",weights:null,repeat:{sourceId:source,requestId}};
+  const drafts=new WorkbenchDrafts(bench.db,bench.workflow);
+  for(const id of [draftId,copyId])drafts.save({id,revision:0,body:draft});
+  const original:StartRun={mode:"quick",candidateIds,approvedPromptId:approved.id,repeatOf:source,repeatRequestId:requestId};
+  const child=bench.start(original);await present(bench.active).done;
+  const oldHash=hash([source,approved.id,candidateIds,false,true]);
+  assert.equal(bench.db.prepare("SELECT request_hash FROM quick_repeat_lineage WHERE request=?").get(requestId)?.request_hash,oldHash);
+  const calls=candidateCalls.length,count=bench.list().runs.length;
+  assert.equal(await bench.startReviewed({...original,workbenchDraftId:draftId},async()=>assert.fail("No fresh judge check")),child);
+  const next=drafts.open(draftId);
+  assert.equal(next.body.lineageParentId,child);assert.equal(next.body.repeat?.sourceId,child);assert.notEqual(next.body.repeat?.requestId,requestId);
+  assert.equal(next.info.revision,2);assert.deepEqual(drafts.open(copyId).body,draft);
+  const staleId=randomUUID(),stale={...draft,repeat:{sourceId:child,requestId}};
+  drafts.save({id:staleId,revision:0,body:stale});
+  assert.equal(bench.start({...original,workbenchDraftId:staleId}),child);assert.deepEqual(drafts.open(staleId).body,stale);
+  assert.equal(bench.start({...original,workbenchDraftId:draftId}),child);assert.equal(drafts.open(draftId).info.revision,2);
+  assert.throws(()=>bench.start({...original,workbenchDraftId:draftId,candidateIds:[...candidateIds].reverse()}),/different setup/);
+  assert.equal(bench.list().runs.length,count);assert.equal(candidateCalls.length,calls);
 });

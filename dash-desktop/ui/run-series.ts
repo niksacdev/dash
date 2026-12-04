@@ -2,8 +2,8 @@
 function seriesDelta(value:number) {
   return Math.abs(value)<1e-9?"0 pp":(value>0?"+":"")+value.toLocaleString(undefined,{maximumSignificantDigits:3})+" pp";
 }
-function seriesDirection(e:UiSeriesEntry) {
-  if(e.baseline)return "Baseline";
+function seriesDirection(e:UiSeriesEntry,automatic=false) {
+  if(e.baseline)return automatic?"Score reference":"Baseline";
   const values=e.marks.flatMap(m=>m.change===undefined?[]:[m.change]);
   if(!values.length)return e.comparison;
   if(e.gates)return "Required checks failed";
@@ -21,45 +21,73 @@ function seriesScoreSummary(series:UiRunSeries,selected?:string) {
   const rows=(entries:UiSeriesEntry[])=>entries.map(e=>{
     const m=e.marks.find(grade=>grade.key===measure);
     return [link(esc(e.model),"history/"+encodeURIComponent(e.runId),"link")+'<small>'+esc(displayTime(e.created))+(e.label?' · '+esc(e.label):'')+'</small>',
-      esc(seriesDirection(e))+(e.gates?'<small>'+esc(e.gates)+' required or safety check failures</small>':''),
+      esc(seriesDirection(e,series.automatic))+(e.gates?'<small>'+esc(e.gates)+' required or safety check failures</small>':''),
       m?'<strong>'+esc(scorePercent(m.score))+'</strong>'+comparisonTrack(e.model+' · '+name,m.score,1,scorePercent(m.score),e.baseline?0:1)+
         '<small>'+esc(m.scored+' / '+m.total+' cases')+'</small>':'Unscored',
       m?.change===undefined?'—':esc(seriesDelta(m.change)),
       esc(e.baseline?"Reference":e.factors.join(" · ") || "Same recorded configuration")];
   });
-  const grid=(entries:UiSeriesEntry[])=>table(["Candidate","Across measures",name,"Change","What changed"],rows(entries));
+  const grid=(entries:UiSeriesEntry[])=>table(["Candidate","Across measures",name,"Change vs "+base.model+(series.automatic?" (v1)":""),"What changed"],rows(entries));
   const alternatives=series.entries.filter(e=>e.modelComparison);
   const progression=series.entries.filter(e=>e.runId!==base.runId);
   const scope=series.pages>1?' · Page '+series.page+' of '+series.pages:'';
   return '<section class="panel series-overview"><label class="field">Measure<select data-series-measure>'+metricKeys.map(([key,label])=>opt(key,label,measure)).join("")+'</select></label>'+
     '<h3>Progress across runs'+scope+'</h3>'+
-    (progression.length?grid([base,...progression]):'<p>Add another saved run to see whether its scores rose, held, or fell.</p>')+
+    (progression.length?grid([base,...progression]):'<p>Changes appear after another version has recorded candidate scores.</p>')+
     '<h3>Models on the same task'+scope+'</h3>'+
     (alternatives.length?grid([base,...alternatives]):'<p>Add another candidate evaluated with the baseline prompt, case evidence and grading rules to compare models here.</p>')+'</section>';
 }
-function seriesMarks(entry:UiSeriesEntry) {
+function seriesMarks(entry:UiSeriesEntry,reference?:string) {
   if(!entry.marks.length)return '<p>No business grades were recorded.</p>';
-  return table(["Original measure","Score","Coverage","Change from baseline"],entry.marks.map(m=>{
+  return table(["Original measure","Score","Coverage",reference?"Change vs "+reference+" (v1)":"Change from baseline"],entry.marks.map(m=>{
     const change=m.change===undefined ? "—" : seriesDelta(m.change);
     return [esc(m.name),esc(scorePercent(m.score)),esc(m.scored+" / "+m.total+" cases"),esc(change)];
   }));
 }
-function seriesEntry(entry:UiSeriesEntry,id:string) {
+function seriesEntry(entry:UiSeriesEntry,id:string,reference?:string) {
   const actions=' data-series-id="'+esc(id)+'" data-member-run="'+esc(entry.runId)+'" data-member-candidate="'+esc(entry.candidateId)+'"';
   return '<article class="panel series-entry"><div class="bar"><div><small>'+esc(displayTime(entry.created))+' · '+esc(entry.status)+'</small>'+
-    '<h3>'+esc(entry.model)+'</h3></div>'+tag(entry.baseline?"Baseline":entry.mode==="quick"?"Quick compare":"Dataset run")+'</div>'+
+    '<h3>'+esc(entry.model)+'</h3></div>'+tag(entry.baseline?(reference?"Score reference candidate":"Baseline"):entry.mode==="quick"?"Quick compare":"Dataset run")+'</div>'+
     '<p>'+esc([entry.label,entry.provider,entry.revision?"Recorded revision "+entry.revision:"Revision unreported"].filter(Boolean).join(" · "))+'</p>'+
     '<p>'+esc(entry.dataset)+' · '+esc(entry.prompt)+' · <code>'+esc(entry.promptHash.slice(0,10))+'</code></p>'+
-    '<p><strong>'+esc(entry.comparison)+'</strong></p>'+seriesMarks(entry)+
+    '<p><strong>'+esc(entry.comparison)+'</strong></p>'+seriesMarks(entry,reference)+
     '<div class="row">'+link("Open original report","history/"+encodeURIComponent(entry.runId),"link")+
-    (entry.baseline?"":'<button class="link" type="button" data-series-action="baseline"'+actions+'>Pin as baseline</button>'+
+    (reference || entry.baseline?"":'<button class="link" type="button" data-series-action="baseline"'+actions+'>Pin as baseline</button>'+
       '<button class="link" type="button" data-series-action="remove"'+actions+'>Remove from series</button>')+'</div></article>';
 }
+function seriesPaging(series:UiRunSeries) {
+  if(series.pages<=1)return "";
+  const path="series/"+encodeURIComponent(series.id)+"/";
+  return '<nav class="row" aria-label="Series pages">'+
+    (series.page>1?link("Previous",path+(series.page-1),"link"):"")+
+    ' Page '+series.page+' of '+series.pages+' '+
+    (series.page<series.pages?link("Next",path+(series.page+1),"link"):"")+'</nav>';
+}
+function automaticSeriesPage(series:UiRunSeries) {
+  const base=series.baselineEntry,versions=series.versions ?? [];
+  const baseline=state.runs.find(run=>run.id===base.runId);
+  const versionRows=versions.map(({runId,status,created,lineage})=>{
+    const parent=lineage.parentRunId;
+    const parentVersion=parent?state.runs.find(run=>run.id===parent)?.lineage?.version:undefined;
+    const receipts=series.entries.filter(entry=>entry.runId===runId);
+    return '<section class="run-version-receipts" data-version="'+esc(lineage.version)+'"><div class="bar"><h3>'+
+      esc(runVersionLabel(lineage,!!baseline?.fixture))+'</h3>'+tag(status,true)+'</div><p>'+esc(displayTime(created))+
+      (parent?' · Based on '+link(esc(parentVersion?'v'+parentVersion:'run '+parent.slice(0,8)),"run/"+encodeURIComponent(parent),"link"):"")+
+      ' · '+link("Open report","run/"+encodeURIComponent(runId),"link")+'</p>'+
+      (receipts.length?receipts.map(e=>seriesEntry(e,series.id,base.model)).join(""):'<p>No candidate scores recorded yet.</p>')+'</section>';
+  }).join("");
+  return link("← Run history","history/"+encodeURIComponent(base.runId)+"/"+encodeURIComponent(series.id),"link")+
+    heading("Run history",series.name,(baseline?.fixture?"Fixture versions":"Run versions")+" · "+(series.versionCount ?? versions.length))+
+    seriesCorrelation(series.id)+'<p>Score reference candidate · '+
+    link(esc(base.model),"run/"+encodeURIComponent(base.runId),"link")+' · Baseline v1</p>'+
+    seriesScoreSummary(series)+versionRows+seriesPaging(series);
+}
 async function seriesPage(key?:string,fromRun?:string) {
-  const title=heading("Workbench","Run series","Follow a model or deployment across saved evaluations. Pin a baseline to see which scores changed.");
+  const title=heading("Workbench","Curated series","Choose saved runs and a reference candidate for a custom comparison.");
   if(typeof api.listRunSeries!=="function")return title+'<p>Save your work, quit DASH, and reopen the updated app to use Run series.</p>';
-  const series=await api.listRunSeries();
   const currentSeries=key && key!=="add" ? await api.openRunSeries(key,fromRun?Number(fromRun):1) : null;
+  if(currentSeries?.automatic)return automaticSeriesPage(currentSeries);
+  const series=(await api.listRunSeries()).filter(item=>!item.automatic);
   const runs=state.runs.filter(r=>r.status!=="running" && r.status!=="queued");
   const selected=runs.find(r=>r.id===fromRun) ?? runs[0];
   const candidates=selected ? await api.runSeriesCandidates(selected.id) : [];
@@ -82,10 +110,7 @@ async function seriesPage(key?:string,fromRun?:string) {
       (currentSeries.pendingReceipts?'<p role="status">'+esc(currentSeries.pendingReceipts)+(currentSeries.pendingReceipts===1?' finished run still needs':' finished runs still need')+' a series entry. '+btn("Retry saved entries","retry-read","quiet")+'</p>':"")+
       seriesScoreSummary(currentSeries)+bar("Original run receipts")+
       currentSeries.entries.map(entry=>seriesEntry(entry,currentSeries.id)).join("")+
-      (currentSeries.pages>1?'<nav class="row" aria-label="Series pages">'+
-        (currentSeries.page>1?link("Previous","series/"+currentSeries.id+"/"+(currentSeries.page-1),"link"):"")+
-        ' Page '+currentSeries.page+' of '+currentSeries.pages+' '+
-        (currentSeries.page<currentSeries.pages?link("Next","series/"+currentSeries.id+"/"+(currentSeries.page+1),"link"):"")+'</nav>':""):"")+form;
+      seriesPaging(currentSeries):"")+form;
 }
 document.addEventListener("change",async event=>{
   const field=event.target;

@@ -56,7 +56,7 @@ const nav = [
   ["compare", "Quick compare", "compare"],
   ["new", "Dataset run", "runs"],
   ["history", "Run history", "case"],
-  ["series", "Run series", "runs"],
+  ["series", "Curated series", "runs"],
   ["drafts", "Drafts", "case"],
   ["expert-log", "Expert Log", "case"],
   ["datasets", "Datasets", "database"],
@@ -606,13 +606,18 @@ function executionProgress(run:UiRunDetail) {
     (estimates ? '<div><strong>'+esc(grades)+' / '+esc(estimates)+'</strong><span>Grader assessments recorded</span>'+
       '</div>' : '')+'</div></section>';
 }
+function runResponseIndex(run:UiRunDetail, record:string|undefined):number {
+  if (!record)return -1;
+  if (record.startsWith("trace-")) return run.results.findIndex(item=>expertTraceId(item)===record.slice(6));
+  return /^\d+$/.test(record) ? Number(record) : -1;
+}
 async function runPage(id:string, record:string|undefined, seq:number) {
   const run = await api.detail(id),
     m = run.manifest;
   if (seq!==token) return "";
   current = run;
   if (record !== undefined) {
-    const responseIndex=record.startsWith("trace-") ? run.results.findIndex(item=>expertTraceId(item)===record.slice(6)) : Number(record);
+    const responseIndex=runResponseIndex(run,record);
     const r = run.results[responseIndex];
     if (!r) throw Error("Case result unavailable.");
     const row = m.datasetId
@@ -1050,7 +1055,15 @@ document.addEventListener("change", (e) => {
     return;
   }
   if (t.id==="pack" || t.id==="ds") {
+    const previous=dataset();
     if(t.id==="pack"){packId=t.value;datasetId="";}else datasetId=t.value;
+    if(trail()[0]==="new" && workflows.dataset.lineageParentId){
+      const next=dataset(),info=previous && dsMeta(previous);
+      if(!next || !previous || !info || next.pack!==previous.pack || !sameFamily(next,info.family,info.industry || "Unclassified")){
+        delete workflows.dataset.lineageParentId;workflows.dataset.sourceRunId=null;
+        workflows.dataset.launchRequestId=crypto.randomUUID();
+      }
+    }
     if(trail()[0]==="new" && t.form?.id==="dataset-run-form") {
       const snapshot=dataset();
       if(snapshot){
@@ -1096,12 +1109,12 @@ document.addEventListener("submit", async (e) => {
     if(!consent)return;
     const id = await api.start({
       ...consent, mode: runMode, datasetId: approved.datasetId || null, approvedPromptId: approved.id,
-      ...grading,...(!repeat && launchWeights(runMode)), candidateIds,
+      ...grading,...(!repeat && launchWeights(runMode)),...versionLaunch(w), candidateIds,
       animation: !matchMedia("(prefers-reduced-motion: reduce)").matches,
     });
     baseline = "";
     const openResult=stillHere() && showCurrentWorkflow(w);
-    if(runMode==="dataset" && workflows.dataset===w)resetDatasetSetupReceipt();
+    if(runMode==="dataset")acknowledgeDatasetLaunch(w,id);
     if(runMode==="quick" && workflows.quick===w) {leaveQuickSetup();workflows.quick=plannerState("quick");}
     detachWorkbenchDraft(runMode);
     if (openResult) navigateAfterDecision("run/" + id);
@@ -1175,12 +1188,13 @@ document.addEventListener("click", async (e) => {
     }
     if (act === "export" && (await api.export(id))) message("Run exported.");
     if (act === "rerun" && current) {
-      const r = current.results[Number(rec)],
-        m = current.manifest;
+      const r = current.results[runResponseIndex(current,rec)], m = current.manifest;
+      if (!r || !m.datasetId) throw Error("This saved case is unavailable. Open its run report and select a case.");
       const consent=hostedDecisionConsent(m.graders || [],"this rerun of case "+r.caseId);
       if(!consent)return;
+      const launchRequestId=el.dataset.launchRequest ?? (el.dataset.launchRequest=crypto.randomUUID());
       const next = await api.start({
-        ...consent, mode: "dataset",
+        ...consent, mode: "dataset",launchRequestId,
         datasetId: m.datasetId,
         ...(m.approvedPrompt?.id && {approvedPromptId: m.approvedPrompt.id}),
         candidateIds: [r.candidateId],
@@ -1190,6 +1204,7 @@ document.addEventListener("click", async (e) => {
         parentId: id,
         animation: !matchMedia("(prefers-reduced-motion: reduce)").matches,
       });
+      delete el.dataset.launchRequest;
       if(stillHere())location.hash = "run/" + next;
     }
   } catch (err) {
