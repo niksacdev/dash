@@ -66,9 +66,17 @@ AI planning query details also show **Device energy (est.)** and the sampled dur
 
 ### Simulate Real World
 
-In Quick compare, apply **Ambiguity** for a terse or implied request, **Noise** for an irrelevant aside, or **False premise** for a mistaken claim that the case record can disprove. The language model writes the candidate request. For a false premise it selects a claim that contradicts a specific fact in your record. The colored passages in the prompt and their legend show where it applied each modifier.
+In Quick compare, apply **Ambiguity** for a terse or implied request, **Noise** for a detail from the surrounding workflow, or **False premise** for a mistaken claim that the case record can disprove. The language model writes the candidate request. For a false premise it selects a claim that contradicts a specific fact in your record. The colored passages in the prompt and their legend show where it applied each modifier.
+
+For **Noise**, the writer can select a detail that belongs in the same work queue, form, or file. In a receiving handoff, the previous job’s part number might still be visible in a copied row. An analyst might mention that a workbook reopened on the prior quarter’s tab. These details can draw attention away from the current task. Read the highlighted passage, edit it if you wish, and compare both prompts against the same business conditions.
 
 For a Manufacturing handoff, a requester might say they thought a recheck had been signed. The original inspection record still says there is no signed recheck. When you ask for success criteria, the Manufacturing expert assesses the sample disposition, the applicable drawing and the evidence for the handoff. The same facts determine what constitutes a good answer in a clean run.
+
+For the bundled synthetic case, a plain-language key for **What should a correct answer say?** reads as follows.
+
+> Hold sample S1 from lot K7 and send it to Quality for a signed recheck. Active drawing B allows 9.97–10.03 mm inclusive. S1 measured 10.04 mm, which exceeds the upper limit by 0.01 mm. Drawing A is superseded. The shift note requests a recheck after changeover, and the record contains no signed recheck.
+
+This key goes to the graders after candidate responses are saved.
 
 The prompt editor lets you change the wording before giving it to candidates. After you approve an edit, **Original model wording before your edits** in the prompt details lets you compare it with the approved text. To correct a measurement or another case fact, return to the original business objective, update the record and generate again. With structured output enabled, review the output schema and named inputs as well. The candidates receive the approved text and public inputs. Their graders receive the reviewed criteria. Use the baseline and its later versions in [Run history](results.md) to compare results.
 

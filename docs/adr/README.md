@@ -117,6 +117,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-04 | [0065 · Sequential Quick prompt](0065-sequential-quick-prompt.md) | Proposed | Generate the candidate request before asking the expert to define business success. | [Scenario](../reviews/outcome-workflow.md#prepare-an-editable-request-before-defining-success) |
 | 2026-12-04 | [0064 · Simulate from the business outcome](0064-simulate-from-business-outcome.md) | Superseded | Replace parallel business and anomaly scoring with explicit business criteria for new Quick runs. | [Replacement decision](0065-sequential-quick-prompt.md) |
 | 2026-12-04 | [0065 · Sequential Quick prompt](0065-sequential-quick-prompt.md) | Accepted | The maintainer specified an editable model-written prompt followed by criteria for the original business objective, then approval. | [Workflow and acceptance checks](../reviews/outcome-workflow.md#prepare-an-editable-request-before-defining-success) |
+| 2026-12-04 | [0066 · Workflow noise](0066-workflow-noise.md) | Proposed | Model the distractions that occur while entering or reviewing a business request. | [Acceptance cases](../reviews/outcome-workflow.md#distinguish-a-neighboring-record-from-evidence-for-the-current-case) |
+| 2026-12-04 | [0066 · Workflow noise](0066-workflow-noise.md) | Accepted | The maintainer specified same-workflow distractions such as neighboring part numbers and form-entry chatter. | [Workflow decision](0066-workflow-noise.md) |
 
 ## Maintaining the history
 

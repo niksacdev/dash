@@ -9,6 +9,7 @@ import {createServer} from "node:http";
 import {once} from "node:events";
 import {app,dialog,ipcMain} from "electron";
 import {z} from "zod";
+import {offeredNoise} from "./noise-fixture.cjs";
 import {opikJudgeRequest} from "./opik-judge-fixture.cjs";
 import {decodeApprovedPrompt} from "../lib/outcome-contracts.cjs";
 import {decodeManifest} from "../lib/run-decode.cjs";
@@ -126,13 +127,13 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
   if (stage === "implementer") {
     const beliefs=z.object({conflictingFacts:z.array(z.object({id:z.string(),options:z.array(z.string()).nonempty()})).nonempty()}).safeParse(raw);
     if(beliefs.success)return {conflictingFactId:beliefs.data.conflictingFacts[0].id,mistakenBelief:beliefs.data.conflictingFacts[0].options[0]};
-    const simulation=z.object({businessTask:z.string(),difficulties:z.array(z.string()),publicRecord:z.string()}).safeParse(raw);
+    const simulation=z.object({businessTask:z.string(),difficulties:z.array(z.string()),publicRecord:z.string(),noiseOptions:offeredNoise.optional()}).safeParse(raw);
     if(simulation.success){
       const {businessTask,difficulties,publicRecord}=simulation.data;
       const finance=/earnings|release excerpt|financial/i.test(businessTask+" "+publicRecord);
       return {colleagueQuestion:finance?"Which reported financial facts should the analyst verify in this release?":
         difficulties.includes("ambiguity")?"Could you take another look at this shaft sample before handover?":"Which inspection decision should the receiving lead record for this part?",
-        ...(difficulties.includes("noise") && {aside:"I’m covering the early shift this week."})};
+        ...(simulation.data.noiseOptions && {aside:simulation.data.noiseOptions[0].id})};
     }
     if(z.object({currentInstruction:z.string()}).safeParse(raw).success)
       return {prompt:"Explain the inspection findings for the receiving team, cite the controlling drawing and identify the evidence for the next step.",reason:"The inspection findings need a drawing citation."};
@@ -695,6 +696,14 @@ async function smoke() {
       if(writers[1])assert.ok(JSON.stringify(writers[1].brief).includes("conflictingFacts"));
       assert.equal(modelCalls(start,"expert").length,0,"Generation spends no criteria-model calls");
       assert.equal(roleCount(),initialRuns);
+      const selectedNoise=modifiers.includes("noise")?await text("document.querySelector('[data-highlight-kind=noise]').textContent"):"";
+      if(selectedNoise){
+        const options=z.object({noiseOptions:offeredNoise}).parse(writers[0].brief).noiseOptions;
+        assert.ok(options.some(option=>option.category==="neighboring record"));
+        assert.ok(!JSON.stringify(writers[0]).includes(selectedNoise),"Only DASH knows which concrete aside each ID represents");
+        assert.ok(!objective.includes(selectedNoise));
+        assert.doesNotMatch(selectedNoise,/coffee|early shift|covering for a colleague/i);
+      }
       for(const kind of modifiers){
         const mark='[data-highlight-kind="'+kind+'"]';
         assert.ok(await js("document.querySelector("+q(mark)+")?.textContent.trim().length>0"));
@@ -748,7 +757,7 @@ async function smoke() {
       for(const item of [...expert,...audit]){
         const prompt=JSON.stringify(item.brief);
         assert.ok(prompt.includes("Active drawing B"));assert.ok(prompt.includes("signed recheck"));
-        assert.ok(!prompt.includes(operatorLine.trim()));assert.ok(!prompt.includes("covering the early shift"));
+        assert.ok(!prompt.includes(operatorLine.trim()));if(selectedNoise)assert.ok(!prompt.includes(selectedNoise));
         assert.ok(!prompt.includes("I was sure"));
       }
       const checks=await js("Array.from(document.querySelectorAll('#wf-business-checks [data-business-field]'),el=>el.value)");
@@ -831,6 +840,7 @@ async function smoke() {
     await wait(()=>js("!document.querySelector('#wf-design-form fieldset')?.disabled"),"Cancel restored the objective form");
     assert.equal(calls.length,beforeModeChange,"Cancel does not consume a model call");
     await click("#wf-structured");await click('.wf-steps [data-wf-step="1"]');
+    await wait(()=>exists("#wf-json-bindings"),"Returning to Review prompt restores the structured editors");
     assert.deepEqual(JSON.parse(await value("#wf-json-bindings")),bindings);assert.deepEqual(JSON.parse(await value("#wf-json-schema")),contract);
     await click('.wf-steps [data-wf-step="0"]');await fill("#wf-output-cap","148");await click("#wf-design");
     await wait(()=>exists("#wf-json-bindings"),"Changing only the candidate cap retains the edited structured request");
@@ -842,12 +852,14 @@ async function smoke() {
     const previous=calls.length;
     await click('.wf-steps [data-wf-step="0"]');await click('[data-difficulty="noise"]');await click("#wf-design");
     await wait(()=>exists("#wf-json-bindings"),"Regenerate a structured request with different difficulty");
-    prompt=await value("#wf-prompt");assert.ok(prompt.includes("covering the early shift"));
+    prompt=await value("#wf-prompt");
+    const selectedNoise=await text("document.querySelector('[data-highlight-kind=noise]').textContent");
+    assert.ok(selectedNoise);assert.ok(prompt.includes(selectedNoise));
     assert.deepEqual(JSON.parse(await value("#wf-json-bindings")),bindings);
     assert.deepEqual(JSON.parse(await value("#wf-json-schema")),contract);
     assert.equal(await exists("#wf-business-checks"),false);assert.ok(!JSON.stringify(calls.slice(previous)).includes(operatorCriterion));
     const priorToNoiseBinding=calls.length;
-    await fill("#wf-json-bindings",JSON.stringify({...bindings,shift:"covering the early shift"}));
+    await fill("#wf-json-bindings",JSON.stringify({...bindings,shift:selectedNoise}));
     await click("#wf-generate-criteria");
     await wait(()=>js("document.querySelector('[role=alert]')?.textContent.includes('original business objective')"),"A new binding cannot treat generated noise as a verified source");
     assert.equal(calls.length,priorToNoiseBinding);
