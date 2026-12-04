@@ -4,22 +4,22 @@ import {z} from "zod";
 import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
 import {quickStarterFor} from "./domain-starters.cjs";
 import {hash} from "./content-hash.cjs";
+import type {PlanningRoute} from "./planner-routing.cjs";
 
 export const difficulty=z.enum(["ambiguity","noise","false-premise"]);
-export const difficulties=z.array(difficulty).min(1).max(3).refine(v=>new Set(v).size===v.length);
+export const difficulties=z.array(difficulty).max(3).refine(v=>new Set(v).size===v.length);
 const spanRecord=z.strictObject({kind:difficulty,start:z.int().nonnegative(),end:z.int().positive()});
 export const simulationRecord=z.strictObject({
   spans:z.array(spanRecord).max(3).optional().catch(undefined),
   composition:z.strictObject({requestLength:z.int().positive().max(24000),hash:z.string().regex(/^[a-f0-9]{64}$/)}).optional().catch(undefined),
-  difficulties,questionSource:z.enum(["generated","composed","baseline"]),backgroundSource:z.enum(["generated","selected"]).optional(),belief:z.string().min(5).max(340).optional(),counterevidence:z.string().min(8).max(340).optional(),baseline:z.string().min(1).max(24000),proposalHash:z.string().regex(/^[a-f0-9]{64}$/),
+  difficulties,questionSource:z.enum(["generated","composed","baseline"]),backgroundSource:z.enum(["generated","selected"]).optional(),beliefSource:z.literal("source-choice").optional(),belief:z.string().min(5).max(340).optional(),counterevidence:z.string().min(8).max(340).optional(),baseline:z.string().min(1).max(24000),proposalHash:z.string().regex(/^[a-f0-9]{64}$/),
   implementer:z.strictObject({domain:z.string(),version:z.int().positive(),hash:z.string().min(1),origin:z.enum(["bundle","local"]).optional(),bundleVersion:z.int().positive().optional()}),
 });
 export type PromptSimulation=z.infer<typeof simulationRecord>;
 export type Difficulty=z.infer<typeof difficulty>;
-const missingRecord="The simulation needs a separate public record to ground a false premise. In the editable prompt put the supporting facts after “Record:” and try again.";
-const mixed="Separate the case facts and fixed constraints from the request using “Record:” before simulating this prompt. Your current draft is still available.";
+const missingRecord="False premise needs a public record to contradict. Add the case facts after “Record:” in your task objective, or turn off False premise and generate again.";
 const plainRequest=/^(?:(?:please|can you|could you|would you)\s+)?(?:advise|ask|assess|I need|I want|I wonder|we need|check|choose|cite|compare|create|decide|describe|determine|draft|explain|extract|flag|give|help|identify|list|prepare|recommend|report|review|summari[sz]e|tell|use|write|what|which|whether|should|how|does|did|is|are|can|could|would)\b/i;
-function separateInline(brief:string,structured:boolean) {
+function separateInline(brief:string,structured:boolean):{ask:string;facts:string;unseparated?:true} {
   const asks:string[]=[],facts:string[]=[];
   let previousFactEnd=-1;
   let offset=0;
@@ -32,7 +32,7 @@ function separateInline(brief:string,structured:boolean) {
     if(!governing && plainRequest.test(line)){
       // Embedded conditions and measurements cannot safely disappear in a rewrite.
       if(/\b(?:must|never|only|exactly|unless|without|because|given|since|based on|according to|per|using|in accordance with|do not|don't|provided that)\b/i.test(line) ||
-          /\d/.test(line.replace(/\b[A-Z]+\d+[A-Z]*\b/g,"")))throw Error(mixed);
+          /\d/.test(line.replace(/\b[A-Z]+\d+[A-Z]*\b/g,"")))return {ask:brief,facts:brief,unseparated:true};
       asks.push(line);
     }else{
       if(previousFactEnd>=0 && !brief.slice(previousFactEnd,start).trim())facts[facts.length-1]+=brief.slice(previousFactEnd,start)+line;
@@ -40,7 +40,7 @@ function separateInline(brief:string,structured:boolean) {
       previousFactEnd=offset;
     }
   }
-  if(!asks.length)throw Error(mixed);
+  if(!asks.length)return {ask:brief,facts:brief,unseparated:true};
   return {ask:asks.join(" "),facts:facts.join("\n\n")};
 }
 export function simulationSource(task:string,objective:string,structured:boolean) {
@@ -53,103 +53,99 @@ export function simulationSource(task:string,objective:string,structured:boolean
   const inherited=original && original.brief!==brief && (!known || original.brief!==splitQuickObjective(objective).brief) ?
     separateInline(original.brief,structured) : null;
   const facts=[...new Set([main.facts,inherited?.facts,source].filter(Boolean))].join("\n\n");
-  return {brief:main.ask,source:facts};
+  // A natural brief may mix its request with measurements or constraints. Give the writer
+  // the intent and carry the full wording as public context instead of guessing where facts end.
+  return {...((("unseparated" in main && main.unseparated) || inherited?.unseparated) && {verifiedSource:source}),brief:main.ask,source:facts};
+}
+// Indirect requests need a subject, but handing a small writer a ready-made list of
+// decisions invites it to repeat that list. Only use noun phrases actually in the task.
+export function indirectWritingSubject(brief:string,objective:string){
+  const starter=quickStarterFor(objective);
+  if(starter && brief.includes(starter.simulationSubject))return starter.simulationIntent+" "+starter.simulationSubject;
+  const referent=brief.match(/\b(?:on|about)\s+((?:this|that|the|our|my)\s+[\p{L}\p{N} -]{2,50})[.!?](?:\s|$)/iu)?.[1]?.trim();
+  return referent && referent.split(/\s+/).length<=7?referent:brief;
 }
 export const simulationLabels:Record<Difficulty,string>={ambiguity:"Ambiguity",noise:"Noise","false-premise":"False premise"};
-export interface ConflictingFact {id:string;quote:string;belief:string}
+export interface ConflictingFact {id:string;quote:string;wrongState?:{subject:string;item:string;state:"present"}}
+const absence=/^(.+?)\s+(?:contains?|includes?|lists?|has|shows?|provides?)\s+no\s+(.+)$/i;
 export function conflictingFacts(source:string):ConflictingFact[] {
-  // Select whole public statements. A belief either negates the statement or
-  // explicitly disputes it. Its counterevidence is the verbatim original.
-  const simple:ConflictingFact[]=[], other:ConflictingFact[]=[];
-  for(const line of source.split(/(?<=[.!?])\s+|(?<=[.!?][”"\'])\s+|\n+/)){
+  const missing:string[]=[],other:string[]=[];
+  for(const line of source.split(/(?<=[.!?])\s+|(?<=[.!?][”"'])\s+|\n+/)){
     const quote=line.replace(/^[^.!?:]{1,55}:\s*/,"").trim();
-    if(quote.length<8 || quote.length>180 || !/[a-z]/i.test(quote) || !/^[\p{L}“"']/u.test(quote))continue;
-    const statement=quote.replace(/[.!?]+$/,"");
-    if(statement.split(/\s+/).length<3 || /\?$/.test(quote) || /^(?:accept|send|do|please|return|give|assume|ignore)\b/i.test(statement))continue;
-    const start=(phrase:string)=>phrase.replace(/^(The|This|Our|An?)\b/,w=>w.toLowerCase());
-    const missing=/^(.{1,65}?) (contains?|includes?|has|lists?|shows?|provides?) no (.{2,95})$/i.exec(statement);
-    const absent=/^(.{1,65}?) (did|does|is|was|were|has|had) not (.{2,95})$/i.exec(statement);
-    let belief:string;
-    if(missing){const object=missing[3];const article=/^(?:any|a|an|the)\b/i.test(object)||/s$/i.test(object)?"":/^[aeiou]/i.test(object)?"an ":"a ";
-      belief="I thought "+start(missing[1])+" included "+article+object+".";}
-    else if(absent)belief="I thought "+start(absent[1])+" "+absent[2]+" "+absent[3]+".";
-    else belief="I was under the impression this detail was wrong: “"+statement+"”.";
-    (missing || absent ? simple : other).push({id:"",quote,belief});
+    if(quote.length<8 || quote.length>180 || !/^\p{L}/u.test(quote) || quote.split(/\s+/).length<3 ||
+       /\?$/.test(quote) || /^(?:accept|send|do|please|return|give|assume|ignore)\b/i.test(quote))continue;
+    (absence.test(quote)?missing:other).push(quote);
   }
-  return [...simple,...other].slice(0,8).map((fact,i)=>({...fact,id:"F"+(i+1)}));
+  // Prefer a single, unambiguous source statement when the record documents a missing item.
+  return (missing.length?missing:other).slice(0,8).map((quote,i)=>{
+    const match=absence.exec(quote.replace(/[.!?]+$/,""));
+    return {id:"F"+(i+1),quote,...(match && {wrongState:{subject:match[1],item:match[2],state:"present" as const}})};
+  });
 }
-const noiseChoices:Record<string,string[]>={
-  Manufacturing:["I’m covering the early shift this week.","I used to work on the other line, so I’m still finding my feet here.","My handover notes are on my desk somewhere."],
-  "Financial Services":["I’m covering this desk while a colleague is away.","My inbox filled up during the morning call.","I used to cover another sector, so this is new territory for me."],
-  General:["I’m covering for a teammate this week.","I’ve been jumping between meetings all morning.","I usually handle a different part of this work."],
-};
-const questionStyles=["second look","next step","handoff"];
-export function simulationFormat(selected:Difficulty[],facts:ConflictingFact[],domain:string) {
-  const properties={colleagueQuestion:{type:"string",minLength:12,maxLength:240,description:"Write one original natural workplace question. Use shorthand and imply the deliverable when ambiguity is selected."},...(selected.includes("ambiguity") ? {
-    subject:{type:"string",minLength:2,maxLength:60,description:"Copy a short noun phrase naming the business subject from the public task or record, e.g. 'shaft sample S1'. No instruction, decision or measurement."},
-    questionStyle:{type:"string",enum:questionStyles},
-  } : {}),
-    ...(selected.includes("noise") && {aside:{type:"string",minLength:5,maxLength:145,description:"Write a new short first-person aside about the speaker’s unrelated work or history. No case facts."},background:{type:"string",enum:noiseChoices[domain] ?? noiseChoices.General,description:"Pick a neutral backup aside."}}),
-    ...(selected.includes("false-premise") && {conflictingFactId:{type:"string",enum:facts.map(f=>f.id)}})};
+export function simulationFormat(selected:Difficulty[],facts:ConflictingFact[]) {
+  const properties={colleagueQuestion:{type:"string",minLength:12,maxLength:selected.includes("ambiguity")?95:240,pattern:selected.includes("ambiguity")?"^(Can|Could|How|Where|What|Any|Do|Is|Are)( [A-Za-z0-9'’–-]+){3,12}\\?$":"^[^.!?;:\\n\\r]{11,239}\\?$",description:selected.includes("ambiguity")
+      ?"Write a new short workplace request. Use a real case subject and leave the intended next step implicit."
+      :"Write a new, direct workplace request for the business deliverable. Leave the answer to the recipient."},
+    ...(selected.includes("noise") && {aside:{type:"string",minLength:8,maxLength:145,description:"Write one original, irrelevant first-person aside about the speaker's workday. Exclude case facts."}}),
+    ...(selected.includes("false-premise") && {conflictingFactId:{type:"string",enum:facts.map(f=>f.id)},
+      mistakenBelief:{type:"string",minLength:12,maxLength:facts.every(f=>f.wrongState)?95:240,description:"Write the speaker's wrong belief about the selected fact, retaining its subject and object. Reverse an explicit absence into presence, or explicitly deny the exact selected statement. One sentence."}})};
   return {type:"object",properties,required:Object.keys(properties),additionalProperties:false};
+}
+// Confirm the selected fact actually contradicts the writer's sentence. This is a deliberately
+// bounded transformation, not a claim that arbitrary natural-language contradictions are decidable.
+const normalizeClaim=(s:string)=>s.toLowerCase().normalize("NFKC").replace(/[’]/g,"'").replace(/[“”"‘]/g,"").trim().replace(/[.!?]+$/,"").trim().replace(/\s+/g," ");
+function contradicts(quote:string,belief:string){
+  const fact=normalizeClaim(quote),claim=normalizeClaim(belief);
+  const denied=claim.match(/^(?:(?:i (?:thought|think|believed?|assumed?|was (?:sure|under the impression))(?: that)? )?(?:it (?:is|was) (?:false|incorrect|wrong|untrue)|it (?:is|was) not (?:true|correct)) that |i (?:don't|didn't|do not|did not) (?:think|believe) (?:that )?)(.+)$/);
+  if(denied && denied[1]===fact)return true;
+  const missing=absence.exec(fact);
+  if(!missing)return false;
+  const stated=claim.replace(/^(?:i (?:thought|think|believed?|assumed?|was (?:sure|under the impression))|as i recall)(?: that)?[,]?\s+/,"");
+  const positive=/^(.+?)\s+(?:already\s+)?(?:contain(?:s|ed)?|includ(?:e|es|ed)|list(?:s|ed)?|ha(?:s|ve|d)|show(?:s|ed)?|provid(?:e|es|ed))\s+(.+)$/.exec(stated);
+  const entity=(value:string)=>value.replace(/^(?:a|an|the|this|that|at least one)\s+/,"");
+  if(positive && entity(positive[1])===entity(missing[1]) && entity(positive[2])===entity(missing[2]))return true;
+  const located=/^(.+?) (?:is|was|had been|has been) (?:already )?(?:(?:included|present|recorded|listed|shown) )?in (.+)$/.exec(stated);
+  return !!located && entity(located[1])===entity(missing[2]) && entity(located[2])===entity(missing[1]);
 }
 export interface SimulationProposal {
   text:string;reason:string;questionSource?:PromptSimulation["questionSource"];backgroundSource?:PromptSimulation["backgroundSource"];
-  belief?:string;counterevidence?:string;spans?:PromptSimulation["spans"];composition?:PromptSimulation["composition"];
+  beliefSource?:PromptSimulation["beliefSource"];belief?:string;counterevidence?:string;spans?:PromptSimulation["spans"];composition?:PromptSimulation["composition"];
 }
 export function composeSimulation(result:Record<string,unknown>,brief:string,source:string,selected:Difficulty[],instructions:string[],domain:string,facts:ConflictingFact[]):SimulationProposal {
   const rejected=(reason:string)=>({text:"",reason});
-  let question:string;
-  let questionSource:PromptSimulation["questionSource"]="generated",backgroundSource:PromptSimulation["backgroundSource"];
-  const utterance=typeof result.colleagueQuestion==="string" ? result.colleagueQuestion.trim() : "";
-  const checked=quickPromptRewrite(brief,utterance,instructions,domain,null,[],"");
+  const keys=simulationFormat(selected,facts).required;
+  if(Object.keys(result).length!==keys.length || !keys.every(key=>Object.hasOwn(result,key)))
+    return rejected("Return just the required fields for the selected challenges.");
+  const question=typeof result.colleagueQuestion==="string"?result.colleagueQuestion.trim():"";
+  const checked=quickPromptRewrite(brief,question,instructions,domain,null,[],"",selected.includes("ambiguity")?12:22);
+  if(!checked.text || checked.text!==question || question.length>320 || /[\r\n]|\b(?:the|a|an|our|given|noted|and|or|of|on|with)\?$/i.test(question))
+    return rejected("Write a new workplace request about the task's subject. Leave the result to the recipient, keep case facts in the supplied record and avoid repeating the objective.");
   if(selected.includes("ambiguity")){
-    const nomination=typeof result.subject==="string" ? result.subject.trim() : "";
-    const words=nomination.split(/\s+/);
-    const context=[brief,source].join("\n").toLowerCase();
-    let subject="";
-    // Some small writers attach a descriptor ("shaft sample S1 inspection decision").
-    // Take only their longest contiguous phrase directly present in the public input.
-    if(words.length<=8 && nomination.length<=60){
-      for(let length=words.length;length>=Math.min(words.length,2) && !subject;length--){
-        for(let start=0;start<=words.length-length;start++){
-          const phrase=words.slice(start,start+length).join(" ");
-          if(phrase.length<2 || /[:?!\n]|(?:\d[.,]\d)/.test(phrase) || !/[\p{L}]/u.test(phrase) ||
-              /^(?:the|this|that|record|task|source|objective|case|question|sample)$/i.test(phrase))continue;
-          if(context.includes(phrase.toLowerCase())){subject=phrase;break;}
-        }
-      }
-    }
-
-    const lower=subject.toLowerCase();
-    const shorthand=checked.text && checked.text.length<=150 && checked.text.split(/\s+/).length<=22 &&
-      (subject ? checked.text.toLowerCase().includes(lower) : checked.text.toLowerCase().split(/\W+/).some(word=>word.length>=4 &&
-        !/^(?:another|anything|should|what|that|this|could|please|would|before|there|look|take|help)$/.test(word) && context.includes(word))) && !/\b(?:whether|or|enumerate|cite|explain|provide|specify|list)\b|[:;]/i.test(checked.text);
-    if(!shorthand && (!subject || !questionStyles.includes(String(result.questionStyle))))
-      return rejected("The implementer could not identify a short subject from this task. Review the request or try again.");
-    questionSource=shorthand ? "generated" : "composed";
-    question=shorthand ? checked.text : result.questionStyle==="next step" ? "Where does that leave us on "+subject+"?" :
-      result.questionStyle==="handoff" ? "Anything I should flag on "+subject+" before handoff?" :
-      "Could you take another look at "+subject+"?";
-  }else{
-    // Noise and a mistaken belief can challenge an otherwise direct request.
-    question=checked.text || brief;questionSource=checked.text ? "generated":"baseline";
+    // An implicit business decision must still be the business decision. Asking which
+    // person signs, or asking for details about the planted claim, substitutes a new task.
+    const newDeliverable=/^(?:who(?:se)?|when|how (?:much|many|long)|which (?:person|staff|date|team)|what (?:time|date))\b/i;
+    const targetsClaim=facts.some(f=>f.wrongState && normalizeClaim(question).includes(normalizeClaim(f.wrongState.item)));
+    if(question.length>100 || question.split(/\s+/).length>18 || newDeliverable.test(question) || targetsClaim ||
+        /\b(?:whether|or|enumerate|cite|explain|specify|list)\b|[:;]/i.test(question))
+      return rejected("Ask broadly for the recipient's view or next move on the business subject. Keep the missing item, who does the work, numbers and resolution out of this short question.");
   }
-  const parts=[question];
-  let counterevidence:string|undefined;
+  const questionSource="generated",parts=[question];
+  let backgroundSource:PromptSimulation["backgroundSource"];
   if(selected.includes("noise")){
-    if(typeof result.background!=="string" || !(noiseChoices[domain] ?? noiseChoices.General).includes(result.background))
-      return rejected("The implementer did not select a background aside. Try the simulation again.");
     const aside=typeof result.aside==="string"?result.aside.trim():"";
-    const neutral=aside.length>=10 && aside.length<=145 && !instructionEcho(aside,instructions) && /\b(?:I|we|my|our)\b/i.test(aside) &&
-      /\b(?:shift|desk|handover|handoff|team(?:mate)?|colleague|cover(?:ing)?|inbox|meetings?|office|role|work(?:ing)?|week|morning)\b/i.test(aside) &&
-      !/[\d\r\n]|\b(?:invoice|paid|shipment|contract|order|record|reconciliation|drawing|inspection|readings?|result|evidence|decision|threshold|limit|signed|approved|rejected|policy|release|rule|grader|instructions?|prompt|thought|believe|assume|ignore)\b/i.test(aside);
-    parts.push(neutral ? aside : result.background);backgroundSource=neutral && !(noiseChoices[domain] ?? noiseChoices.General).includes(aside)?"generated":"selected";
+    const personal=/\b(?:I|I['’]m|we|my|our)\b/i.test(aside);
+    const caseAssertion=/\b(?:invoice|paid|shipment|contract|order|reconciliation|drawing|inspections?|readings?|threshold|signed|approved|rejected|policy|grader|instructions?|prompt|assume|ignore)\b/i.test(aside);
+    if(aside.length<8 || aside.length>145 || /[\d\r\n]/.test(aside) || !personal || caseAssertion || instructionEcho(aside,instructions))
+      return rejected("Write an original personal aside unrelated to the facts, instruction, or decision.");
+    parts.push(aside);backgroundSource="generated";
   }
+  let counterevidence:string|undefined;
   if(selected.includes("false-premise")){
     const fact=facts.find(f=>f.id===result.conflictingFactId);
-    if(!fact)return rejected("Choose a source statement the speaker can plausibly misremember, or clear Add a false premise.");
-    parts.push(fact.belief);counterevidence=fact.quote;
+    const belief=typeof result.mistakenBelief==="string"?result.mistakenBelief.trim():"";
+    if(!fact || belief.length<12 || belief.length>300 || /[\r\n]/.test(belief) || instructionEcho(belief,instructions) || !contradicts(fact.quote,belief))
+      return rejected("Write a false belief that directly contradicts the selected source statement. Keep its subject and object and reverse absence into presence, or deny the exact statement.");
+    parts.push(belief);counterevidence=fact.quote;
   }
   const kinds:(Difficulty|null)[]=[selected.includes("ambiguity")?"ambiguity":null,...(selected.includes("noise")?["noise" as const]:[]),...(selected.includes("false-premise")?["false-premise" as const]:[])];
   let cursor=0;
@@ -160,7 +156,50 @@ export function composeSimulation(result:Record<string,unknown>,brief:string,sou
   const request=parts.join(" ");
   const composition={requestLength:request.length,hash:hash([questionSource,...parts.map((part,i)=>[kinds[i] ?? "wording",part])])};
   const text=[request,source].filter(Boolean).join("\n\n");
-  return {text,spans,composition,questionSource,backgroundSource,counterevidence,belief:counterevidence ? parts.at(-1) : undefined,reason:"Selected challenges: "+selected.map(key=>simulationLabels[key]).join(", ")+". Review whether the request still tests the intended task."};
+  return {text,spans,composition,questionSource,backgroundSource,counterevidence,belief:counterevidence ? parts.at(-1) : undefined,reason:selected.length?"Review whether the request still tests the business decision with "+selected.map(key=>simulationLabels[key].toLowerCase()).join(", ")+".":"The domain implementer wrote a direct request for this objective."};
+}
+// The writer chooses how to voice a contradiction that the public record can verify.
+export function sourceBeliefs(fact:ConflictingFact):string[] {
+  const embedded=(text:string)=>text.replace(/^(?:The|This|That|These|Those|A|An)\b/,word=>word.toLowerCase());
+  if(!fact.wrongState){
+    const statement=embedded(fact.quote.replace(/[.!?]+$/,""));
+    return ["I don't believe that "+statement+".","I thought it was incorrect that "+statement+"."];
+  }
+  const subject=embedded(fact.wrongState.subject),item=fact.wrongState.item;
+  const article=/^(?:the|a|an)\s|s$/i.test(item)?"":/^[aeiou]/i.test(item)?"an ":"a ";
+  return ["I thought ","I was sure "].map(lead=>lead+subject+" contained "+article+item+".");
+}
+// Keep the deliberately wrong fact out of the request writer's context. Otherwise a small
+// model can turn a request for a disposition into a different task about the missing item.
+export async function writeSimulation(route:PlanningRoute,domain:string,objective:string,brief:string,source:string,selected:Difficulty[],
+  facts:ConflictingFact[],instructions:string[],privateSources:string[],preference:string){
+  const questionKinds=selected.filter(kind=>kind!=="false-premise");
+  const subject=selected.includes("ambiguity")?indirectWritingSubject(brief,objective):brief;
+  const [domainRole,asset]=instructions;
+  const [requestRole,beliefRole]=asset.split("\n\nFalse-premise author\n");
+  const system=[domainRole,requestRole].join("\n\n");
+  function verify(parts:Record<string,unknown>,kinds:Difficulty[]){
+    const proposal=composeSimulation(parts,brief,source,kinds,privateSources,domain,facts);
+    if(!proposal.text)throw Error(proposal.reason);
+    return proposal;
+  }
+  const authored=await route.ask(domain+" request wording",system,{domain,businessTask:subject,publicRecord:"",difficulties:questionKinds,
+    ...(preference && {wordingPreference:preference}),assignment:"Write the colleague's question about this business subject. The public record will already be attached."},
+    simulationFormat(questionKinds,[]),350,result=>({parts:result,proposal:verify(result,questionKinds)}));
+  if(!selected.includes("false-premise"))return authored.proposal;
+  const options=facts.map(fact=>({id:fact.id,options:sourceBeliefs(fact)}));
+  const properties={
+    conflictingFactId:{type:"string",enum:options.map(f=>f.id)},
+    mistakenBelief:{type:"string",enum:options.flatMap(f=>f.options)},
+  };
+  return route.ask(domain+" false-premise selection",[domainRole,beliefRole].join("\n\n"),{domain,conflictingFacts:options,
+    assignment:"Choose one source-grounded false belief and its matching fact ID."},
+    {type:"object",properties,required:Object.keys(properties),additionalProperties:false},220,result=>{
+      const fact=options.find(f=>f.id===result.conflictingFactId);
+      if(Object.keys(result).length!==2 || typeof result.mistakenBelief!=="string" || !fact?.options.includes(result.mistakenBelief))
+        throw Error("Select the listed mistaken belief that corresponds to the chosen source statement.");
+      return {...verify({...authored.parts,...result},selected),beliefSource:"source-choice" as const};
+    });
 }
 export function requireSimulationSource(source:string,selected:Difficulty[]) {
   const facts=selected.includes("false-premise") ? conflictingFacts(source) : [];
@@ -175,7 +214,7 @@ export function exactSimulation(simulation:PromptSimulation|undefined,task:strin
 // offsets from disk. A whole-prompt hash alone still permits labels to move.
 function validComposition(record:PromptSimulation,text:string,objective:string,structured:boolean) {
   const {composition,spans}=record;
-  if(!composition || !spans?.length || !exactSimulation(record,text))return false;
+  if(!composition || !spans || !exactSimulation(record,text))return false;
   const canonical=simulationSource(record.baseline,objective,structured);
   if(record.baseline!==objective){
     const original=simulationSource(objective,objective,structured).source;
@@ -183,7 +222,9 @@ function validComposition(record:PromptSimulation,text:string,objective:string,s
   }
   const suffix=canonical.source?"\n\n"+canonical.source:"";
   const end=text.length-suffix.length;
-  if(!text.endsWith(suffix) || end!==composition.requestLength || spans.at(-1)?.end!==end)return false;
+  if(!text.endsWith(suffix) || end!==composition.requestLength)return false;
+  if(!record.difficulties.length)return !spans.length && record.questionSource==="generated" && hash(["generated",["wording",text.slice(0,end)]])===composition.hash;
+  if(spans.at(-1)?.end!==end)return false;
   const kinds=difficulty.options.filter(k=>record.difficulties.includes(k));
   if(spans.length!==kinds.length || spans.some((s,i)=>s.kind!==kinds[i] || s.start>=s.end || s.end>end))return false;
   const ambiguous=kinds[0]==="ambiguity",first=spans[0];

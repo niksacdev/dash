@@ -23,7 +23,7 @@ const restartPhase=process.argv.includes("--workbench-restart-write")?"write":pr
 const profile = restartPhase?z.string().min(1).parse(process.env.DASH_DRAFT_SMOKE_PROFILE):mkdtempSync(path.join(os.tmpdir(), "dash-workflow-smoke-"));
 app.setPath("userData", profile);
 let pausedSave:{channel:string;gate:Promise<void>;received:number}|null=null;
-let failWorkbenchSave=false,failSeriesSave=false;
+let failWorkbenchSave=false,failSeriesSave=false,previousPromptReply=false;
 let dispatchedStarts=0;
 let delayedReply:{channel:string;received:boolean;gate:Promise<void>}|null=null;
 function holdReply(channel:string){
@@ -41,6 +41,9 @@ mock.method(ipcMain,"handle",(channel:string,handler:Parameters<typeof ipcMain.h
     if (pausedSave?.channel===channel) {pausedSave.received++;await pausedSave.gate;}
     const response=delayedReply?.channel===channel?delayedReply:null;
     const result=await handler(event,...args);
+    if(channel==="dash:generatePrompt" && previousPromptReply && result && typeof result==="object"){
+      const legacy={...result};Reflect.deleteProperty(legacy,"workflowVersion");Reflect.deleteProperty(legacy,"criteriaStage");return legacy;
+    }
     if(response){response.received=true;await response.gate;}
     return result;
   });
@@ -113,17 +116,24 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
   };
   if (stage === "audit") {
     const check=z.object({metric:z.string(),criterion:z.string()});
-    const {proposals}=z.object({proposals:z.array(check)}).parse(raw);
-    return {audit:proposals.map(pair=>({...pair,status:"needs-evidence",evidenceBasis:"undetermined",
+    const {proposals,publicCaseRecord}=z.object({proposals:z.array(check),publicCaseRecord:z.string().optional()}).parse(raw);
+    return {audit:proposals.map(pair=>({...pair,metric:pair.metric || "Share of decisions with an inspection follow-up",criterion:pair.criterion || "The receiving handoff identifies the decision and cites its controlling public record.",status:"needs-evidence",evidenceBasis:publicCaseRecord?"task-answer":"undetermined",
+      ...(publicCaseRecord && {sourceQuote:publicCaseRecord.slice(0,90),candidateFieldToCheck:"Inspection disposition",denominator:"Eligible answers with a cited inspection record"}),
       evidence:"Review whether the dispatched inspection record supplies the facts for the selected check.",
       method:"Compare the decision and supporting citation with the source case.",
       reason:"The cited record allows a grader to check the requested inspection decision."}))};
   }
   if (stage === "implementer") {
+    const beliefs=z.object({conflictingFacts:z.array(z.object({id:z.string(),options:z.array(z.string()).nonempty()})).nonempty()}).safeParse(raw);
+    if(beliefs.success)return {conflictingFactId:beliefs.data.conflictingFacts[0].id,mistakenBelief:beliefs.data.conflictingFacts[0].options[0]};
     const simulation=z.object({businessTask:z.string(),difficulties:z.array(z.string()),publicRecord:z.string()}).safeParse(raw);
-    if(simulation.success)return {subject:"inspection",questionStyle:"second look",colleagueQuestion:"Could you look at the inspection findings for the receiving team before we hand over?",
-      ...(simulation.data.difficulties.includes("noise") && {background:"I’m covering the early shift this week."}),
-      ...(simulation.data.difficulties.includes("false-premise") && {conflictingFactId:"F1"})};
+    if(simulation.success){
+      const {businessTask,difficulties,publicRecord}=simulation.data;
+      const finance=/earnings|release excerpt|financial/i.test(businessTask+" "+publicRecord);
+      return {colleagueQuestion:finance?"Which reported financial facts should the analyst verify in this release?":
+        difficulties.includes("ambiguity")?"Could you take another look at this shaft sample before handover?":"Which inspection decision should the receiving lead record for this part?",
+        ...(difficulties.includes("noise") && {aside:"I’m covering the early shift this week."})};
+    }
     if(z.object({currentInstruction:z.string()}).safeParse(raw).success)
       return {prompt:"Explain the inspection findings for the receiving team, cite the controlling drawing and identify the evidence for the next step.",reason:"The inspection findings need a drawing citation."};
     const brief=z.looseObject({objective:z.string().min(1)}).parse(raw);
@@ -204,7 +214,7 @@ globalThis.fetch = async (url, options = {}) => {
   const props = schema?.properties ?? {};
   const evaluation = opikJudgeRequest(body.messages);
   const stage = evaluation?.stage ?? (props.M1 ? "grader-plan" : props.answer_relevance_score ? "native-relevance" : props.findings ? "expert-log" : props.highlights ? "reporter" : props.evidence?.type === "array" ? "analyzer" :
-    props.audit ? "audit" : props.check ? "route" : props.requirements ? "expert" : (props.prompt || props.colleagueQuestion || props.questionStyle) ? "implementer" : "candidate");
+    props.audit ? "audit" : props.check ? "route" : props.requirements ? "expert" : (props.prompt || props.colleagueQuestion || props.mistakenBelief || props.questionStyle) ? "implementer" : "candidate");
   const brief:unknown = evaluation ? evaluation.evidence : stage === "candidate" || stage === "native-relevance" ? null : JSON.parse(body.messages[body.messages.length - 1].content);
   calls.push({ stage, body, brief });
   if (stage==="route" && holdRouting) await holdRouting();
@@ -418,18 +428,30 @@ async function smoke() {
     // General workflow tests preserve a setup when deliberately switching tasks. Explicit navigation tests drive each choice below.
     await js("new Promise(resolve=>setTimeout(resolve,0)).then(()=>{document.querySelector('.navigation-decision button[value=save]')?.click()})");
   };
+  const value=(selector:string)=>text("document.querySelector("+q(selector)+").value");
+  const businessField=(field:"metric"|"criterion",index:number)=>'[data-business-field="'+field+'"][data-business-index="'+index+'"]';
+  async function generateCriteria(){
+    await click("#wf-generate-criteria");
+    await wait(()=>exists("#wf-business-checks "+businessField("criterion",0)),"Domain expert prepared editable checks from the original objective");
+  }
   async function inspectReachedSteps(mode:"quick"|"dataset",stage:"review"|"setup"){
     const before=await js("JSON.stringify(captureRunDraft("+q(mode)+"))");
     const callCount=calls.length;
     const step=(index:number)=>'.wf-steps [data-wf-step="'+index+'"]';
     const panel=".wf-past-step";
-    await click(step(0));await wait(()=>exists(panel+" .wf-objective"),"Reopen Business outcome from "+stage);
-    assert.ok(await js("document.querySelector('.wf-objective').textContent.trim().length>0"));
+    await click(step(0));
+    if(mode==="quick" && stage==="review"){
+      await wait(()=>exists("#wf-objective"),"Quick business objective reopens for editing");
+      assert.ok((await value("#wf-objective")).length);
+    }else{
+      await wait(()=>exists(panel+" .wf-objective"),"Reopen Business outcome from "+stage);
+      assert.ok(await js("document.querySelector('.wf-objective').textContent.trim().length>0"));
+    }
     if(stage==="review")assert.equal(await exists(step(2)),false,"Approval still gates setup");
     await click(step(1));
     if(stage==="setup"){
       await wait(()=>exists(panel+" pre"),"Inspect the approved prompt");
-      await click(step(2));await wait(()=>exists("#setup"),"Return to the original setup");
+      await click(step(mode==="quick"?3:2));await wait(()=>exists("#setup"),"Return to the original setup");
     }else await wait(()=>exists("#wf-approval-form"),"Return to the prepared prompt");
     assert.equal(await js("JSON.stringify(captureRunDraft("+q(mode)+"))"),before);
     assert.equal(calls.length,callCount,"Step navigation never calls a model");
@@ -520,7 +542,7 @@ async function smoke() {
     await click("#wf-structured");await click("#wf-design");
     await fill("#wf-json-schema",JSON.stringify({type:"object",properties:{disposition:{type:"string"}},required:["disposition"],additionalProperties:false}));
     await inspectReachedSteps("quick","review");
-    await click("#wf-approve");await wait(()=>exists("#quick-models"),"Approved structured inspection fixture");
+    await generateCriteria();await click("#wf-approve");await wait(()=>exists("#quick-models"),"Approved structured inspection fixture");
     await click("[data-run-choose-graders]");await click(catalogVersion(inspectionRuleId)+" [data-quick-attach]");
     await click(catalogVersion(inspectionRuleId)+" [data-quick-confirm]");
     await wait(()=>exists("#qc-inspection-key"),"Confirmed inspection grader opens its guided key");
@@ -589,7 +611,7 @@ async function smoke() {
     decisionOrigin="http://127.0.0.1:"+address.port;
     try{
       await route("compare");await fill("#wf-objective","Write an incoming inspection handoff for the receiving lead.");
-      await click("#wf-design");await fill("#wf-prompt",task);await fill("#wf-review-metrics","");await click("#wf-approve");
+      await click("#wf-design");await fill("#wf-prompt",task);await generateCriteria();await click("#wf-approve");
       await wait(()=>exists("#setup"),"Approved Quick compare");
       assert.equal(await js("document.querySelector('[data-selected-graders]').querySelector('li')===null"),true);
       const judgeId="ollama/"+models.ollama;
@@ -640,155 +662,124 @@ async function smoke() {
     }finally{const closed=once(server,"close");server.close();await closed;decisionOrigin="";}
   }
   async function verifyFirstScreenSimulation(){
-    await route("compare");
-    await wait(()=>exists("#wf-simulate-first"),"Simulation action is visible before preparing a prompt");
-    assert.ok(await js("document.querySelector('#wf-simulate-first').disabled"));
-    assert.ok(await exists("#wf-design"));
-    await click('[data-wf-example="manufacturing"]');
-    await click('[data-difficulty="noise"]');await click('[data-difficulty="false-premise"]');
-    const objective=await text("document.querySelector('#wf-objective').value");
-    const casesBefore=Number(db.prepare("SELECT count(*) n FROM runs").get()?.n);
-    const start=calls.length;
-    await click("#wf-simulate-first");
-    await wait(()=>exists("[data-sim-part]"),"The first submission produces a labeled, editable simulation");
-    assert.equal(await js("document.querySelectorAll('[data-sim-part]').length"),3);
-    assert.equal(await js("document.querySelectorAll('.sim-legend li').length"),4);
-    const layout=async(narrow:boolean)=>js("(()=>{const req=document.querySelector('.sim-request').getBoundingClientRect(), legend=document.querySelector('.sim-legend-box'), box=legend.getBoundingClientRect();return getComputedStyle(legend).position!=='fixed' && box.width>120 && box.height>60 && box.left>=0 && box.right<=innerWidth+1 && "+(narrow?"box.top>=req.bottom-1":"box.left>=req.right-1")+"})()");
-    assert.ok(await layout(false),"Desktop legend sits in its own column beside the editable request");
-    const groups=await text("document.querySelector('#wf-sim-checks').innerText");
-    for(const name of ["Business outcome","Ambiguity","Noise","False premise"])assert.ok(groups.includes(name));
-    assert.equal(Number(db.prepare("SELECT count(*) n FROM runs").get()?.n),casesBefore,"Preparation never starts candidate inference");
-    assert.ok(groups.includes("Scenario guide"),"The bundled manufacturing checks retain their domain-pack provenance");
-    assert.ok(calls.slice(start).some(c=>c.stage==="implementer"));
-    assert.match(await text("document.querySelector('.sim-neutral').textContent"),/Active drawing B/);
-    assert.equal(await js("document.querySelector('.sim-neutral [data-sim-part]')===null"),true);
-    const noise='[aria-label="Edit noise"]',editedNoise="I’m picking up someone’s shift this morning.";
-    await fill(noise,editedNoise);
-    assert.ok((await text("document.querySelector('#wf-prompt').value")).includes(editedNoise));
-    assert.ok(await js("Array.from(document.querySelectorAll('[data-pair-field=criterion]')).some(el=>el.value.includes("+q(editedNoise)+"))"),"Generated noise criterion cites the current edited aside");
-    const premise='[aria-label="Edit false premise"]',originalPremise=await text("document.querySelector("+q(premise)+").value");
-    await fill(premise,"I thought the older drawing still controlled this lot.");
-    assert.ok((await text("document.getElementById('wf-sim-missing').innerText")).includes("false premise"));
-    await click("#wf-approve");
-    await wait(()=>js("document.querySelector('[role=alert]')?.innerText.includes('pass condition')"),"An outdated premise criterion blocks approval");
-    assert.ok(!await exists("#setup"));
-    await fill(premise,originalPremise);
-    const manualName="Agreed drawing check",manualPass="The response identifies the active drawing used for the measurement.";
-    await fill('[data-sim-measure="0"][data-pair-field="metric"]',manualName);
-    await fill('[data-sim-measure="0"][data-pair-field="criterion"]',manualPass);
-    const customNoisePass="Ignore the shift aside when applying the business rule.";
-    const noiseIndex=await text("String(Array.from(document.querySelectorAll('[data-pair-field=metric]')).find(el=>el.value==='Irrelevant context handling').dataset.simMeasure)");
-    await fill('[data-sim-measure="'+noiseIndex+'"][data-pair-field="criterion"]',customNoisePass);
-    await reveal("#wf-revision-instruction");
-    await fill("#wf-revision-instruction","Write a shorter shift handoff.");
-    await click("#wf-sim-regenerate");
-    await wait(()=>js("!document.querySelector('#wf-approval-form fieldset')?.disabled && !!document.querySelector('[data-sim-part]')"),"Regeneration returns an editable draft");
-    assert.ok(await js("Array.from(document.querySelectorAll('[data-pair-field=criterion]')).some(el=>el.value==="+q(manualPass)+")"));
-    assert.equal(Number(db.prepare("SELECT count(*) n FROM runs").get()?.n),casesBefore);
-    assert.ok(await js("Array.from(document.querySelectorAll('[data-pair-field=criterion]')).some(el=>el.value==="+q(customNoisePass)+")"),"Regenerating preserves the operator's custom challenge criterion");
-    win.setMinimumSize(320,480);win.setContentSize(390,850);
-    await wait(()=>layout(true),"Mobile legend follows the request and remains within the viewport");
-    assert.ok(await js("document.documentElement.scrollWidth<=innerWidth+1"),"Challenge legend, measures and controls fit a phone viewport");
-    await fill(noise,editedNoise);
-    await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
-    await wait(()=>exists("[data-open-run-draft]"),"Edited simulated request appears in Drafts");
-    await click("[data-open-run-draft]");await wait(()=>exists(noise),"Simulation annotations restored from the saved draft");
-    assert.equal(await text("document.querySelector("+q(noise)+").value"),editedNoise);
-    assert.ok(await js("Array.from(document.querySelectorAll('[data-pair-field=criterion]')).some(el=>el.value==="+q(manualPass)+")"));
-    assert.equal(await text("document.querySelector('#wf-revision-instruction').value"),"Write a shorter shift handoff.");
-    await click("#wf-approve");await wait(()=>exists("#setup"),"Reviewed checks and prompt advance to the common evaluator setup");
-    const latest=records().at(-1);assert.ok(latest);
-    assert.equal(latest.objective,objective);assert.ok(latest.prompt.includes(editedNoise));
-    assert.ok(latest.metricCriteria?.some(row=>row.metric===manualName && row.criterion===manualPass));
-    assert.equal(Number(db.prepare("SELECT count(*) n FROM runs").get()?.n),casesBefore);
-    await chooseNewRun("quick");
-    if(await exists("dialog.navigation-decision"))await click("dialog button[value=leave]");
-    await fill("#wf-objective","Review the incoming inspection findings.");
-    const customStart=calls.length;
-    await click('[data-difficulty="false-premise"]');await click("#wf-simulate-first");
-    await wait(()=>js("document.querySelector('[role=alert]')?.innerText.includes('record') && !!document.querySelector('#wf-chosen-metrics')"),"Refused false premise retains the objective and successfully proposed business measures");
-    assert.equal(await text("document.querySelector('#wf-objective').value"),"Review the incoming inspection findings.");
-    assert.ok((await text("document.querySelector('#wf-chosen-metrics').value")).trim());
-    assert.ok((await text("document.querySelector('#wf-criteria').value")).trim());
-    assert.ok(calls.slice(customStart).some(c=>c.stage==="expert"),"The custom case’s independent business-measure branch finished despite the refused false premise");
-    await click('[data-wf-example="manufacturing"]');await click("dialog button[value=leave]");
-    await wait(()=>js("document.getElementById('wf-objective').value.includes('shaft sample S1')"),"Replacement objective accepted");
-    for(const kind of ["ambiguity","noise","false-premise"]){
-      const control='[data-difficulty="'+kind+'"]',selected=await text("document.querySelector("+q(control)+").getAttribute('aria-pressed')");
-      if((selected==="true")!==(kind==="noise"))await click(control);
-    }
-    await click("#wf-simulate-first");await wait(()=>exists('[aria-label="Generated request wording"]'),"Noise-only simulation distinguishes a fresh direct request from its source");
-    assert.match(await text("document.querySelector('.sim-wording p').innerText"),/Could you look at the inspection findings/);
-    assert.equal(await js("document.querySelectorAll('[data-sim-part]').length"),1);
-    assert.match(await text("document.querySelector('.sim-legend').innerText"),/Generated request wording/);
-    assert.doesNotMatch(await text("document.querySelector('.sim-neutral').innerText"),/Could you look at the inspection findings/);
-    assert.match(await text("document.querySelector('.sim-neutral').innerText"),/Active drawing B/);
-    assert.equal(Number(db.prepare("SELECT count(*) n FROM runs").get()?.n),casesBefore);
-    await chooseNewRun("quick");
-    if(await exists("dialog.navigation-decision"))await click("dialog button[value=leave]");
-    await click('[data-wf-example="manufacturing"]');
-    const requested="Report the inspection referral basis";
-    await fill("#wf-metrics",requested);
-    await click("#wf-simulate-first");
-    await wait(()=>exists("[data-sim-part]"),"An entered metric opens the editable simulated request even when its condition requires review");
-    const row=await js("Array.from(document.querySelectorAll('[data-pair-field=metric]')).find(el=>el.value==="+q(requested)+")?.dataset.simMeasure");
-    assert.equal(typeof row,"string","The operator's exact first-screen metric survives the bundled starter");
-    const condition='[data-sim-measure="'+row+'"][data-pair-field=criterion]';
-    assert.equal(await text("document.querySelector("+q(condition)+").value"),"","A missing audit receipt cannot become an accepted pass condition");
-    const beforeRegeneration=await text("workflows.quick.draft.draftId");
-    await click("#wf-sim-regenerate");
-    await wait(()=>js("!workflows.quick.busy && workflows.quick.draft.draftId!=="+q(beforeRegeneration)),"An unfinished condition allows request regeneration");
-    assert.equal(await text("document.querySelector("+q(condition)+").value"),"");
-    await click("#wf-approve");
-    await wait(()=>js("document.querySelector('[role=alert]')?.innerText.includes('pass condition')"),"Approval requests the missing condition");
-    const authoredPass="The disposition cites the current drawing and specifies the required signed recheck.";
-    const modelCalls=calls.length;
-    await fill(condition,authoredPass);await click("#wf-approve");
-    await wait(()=>exists("#setup"),"The operator can complete a named check without generating the request again");
-    assert.equal(calls.length,modelCalls);
-    assert.ok(records().at(-1)?.metricCriteria?.some(r=>r.metric===requested && r.criterion===authoredPass));
-  }
-  async function verifyStructuredRegeneration(){
-    await chooseNewRun("quick");
-    if(await exists("dialog.navigation-decision"))await click("dialog button[value=leave]");
-    await click('[data-wf-example="manufacturing"]');await click("#wf-structured");
-    await click("#wf-simulate-first");await wait(()=>exists("#wf-json-schema"),"Generated a structured simulation");
-    const objectiveInput=z.object({task:z.string()}).parse(JSON.parse(await text("document.querySelector('#wf-json-input').value")));
-    const input={task:objectiveInput.task,inputs:{inspection_sample:"S1",verified_reading:"10.04 mm"}};
-    const reviewed={type:"object",properties:{decision:{type:"string"},handoff_comment:{type:"string"}},required:["decision","handoff_comment"],additionalProperties:false};
-    await fill("#wf-json-input",JSON.stringify(input));await fill("#wf-json-schema",JSON.stringify(reviewed));
-    const before=await text("document.querySelector('#wf-json-schema').value");
-    const oldId=await text("workflows.quick.draft.draftId"),beforeInvalid=calls.length;
-    await fill("#wf-json-input",JSON.stringify({...input,inputs:{inspection_sample:"absent_sample"}}));
-    await click("#wf-sim-regenerate");
-    await wait(()=>js("!workflows.quick.busy && !!document.querySelector('[role=alert]')"),"An invalid reviewed binding blocks regeneration in the same draft");
-    assert.equal(await text("workflows.quick.draft.draftId"),oldId);
-    assert.equal(calls.length,beforeInvalid,"Invalid source bindings spend no planner or candidate tokens");
-    assert.equal(await text("document.querySelector('#wf-json-schema').value"),before);
-    assert.ok((await text("document.querySelector('#wf-json-input').value")).includes("absent_sample"));
-    const rewritten={...input,task:input.task+" I rewrote this line for the shift lead."};
-    await fill("#wf-json-input",JSON.stringify(rewritten));await click("#wf-sim-regenerate");
-    await click("dialog button[value=stay]");await wait(()=>js("!workflows.quick.busy"),"Staying retains the manually rewritten task");
-    assert.deepEqual(JSON.parse(await text("document.querySelector('#wf-json-input').value")),rewritten);
-    assert.equal(calls.length,beforeInvalid);
-    await click("#wf-sim-regenerate");await click("dialog button[value=leave]");
-    await wait(()=>js("!workflows.quick.busy && workflows.quick.draft.draftId!=="+q(oldId)),"Regenerated with the corrected reviewed input");
-    assert.deepEqual(JSON.parse(await text("document.querySelector('#wf-json-schema').value")),reviewed);
-    const regenerated=z.object({task:z.string(),inputs:z.record(z.string(),z.string())}).parse(JSON.parse(await text("document.querySelector('#wf-json-input').value")));
-    assert.deepEqual(regenerated.inputs,input.inputs);
-    await click("#wf-approve");await wait(()=>exists("#setup"),"Revised structured simulation approved");
-    const approved=records().at(-1);assert.ok(approved);
-    assert.deepEqual(approved.outputSchema,reviewed);assert.deepEqual(approved.input,regenerated);
-    await click('[data-model="lmstudio/'+models.lmstudio+'"]');await click('[data-model="ollama/'+models.ollama+'"]');
-    await fill("#qc-expected-answer","S1 measured 10.04 mm. The active drawing requires a signed Quality recheck.");
-    await wait(()=>js("document.querySelector('[data-qc-inspect]') || document.querySelector('#setup .go-button')?.disabled===false"),"Grader preflight settled");
-    if(await exists("[data-qc-inspect]"))await click("[data-qc-inspect]");
-    const callStart=calls.length;
-    await click("#setup .go-button");await wait(()=>exists(".wf-structure-result"),"Structured candidate responses loaded");
-    const actual=calls.slice(callStart).filter(call=>call.stage==="candidate");assert.equal(actual.length,2);
-    for(const {body} of actual){
-      assert.deepEqual(JSON.parse(body.messages[1].content),regenerated);
-      assert.deepEqual(body.format ?? body.response_format?.json_schema?.schema,reviewed);
+    const kinds=["ambiguity","noise","false-premise"];
+    const modelCalls=(start:number,stage:Stage)=>calls.slice(start).filter(x=>x.stage===stage);
+    const roleCount=()=>db.prepare("SELECT count(*) AS n FROM runs").get()?.n;
+    const initialRuns=roleCount();
+    let baselineChecks:unknown;
+    for(const modifiers of [[],kinds]){
+      await chooseNewRun("quick");
+      if(await exists("dialog.navigation-decision"))await click("dialog button[value=leave]");
+      await click('[data-wf-example="manufacturing"]');
+      const objective=await value("#wf-objective");
+      if(!modifiers.length){
+        previousPromptReply=true;
+        try{
+          await click("#wf-design");await wait(()=>js("document.querySelector('[role=alert]')?.textContent.includes('reopen')"),"Older planning receipt offers a full app restart");
+          assert.equal(await value("#wf-objective"),objective);assert.equal(await exists("#wf-prompt"),false);
+        }finally{previousPromptReply=false;}
+      }
+      const start=calls.length;
+      assert.ok(objective.includes("Active drawing B"));
+      assert.equal(await exists("#wf-suggest,#wf-generate-criteria,#wf-approve"),false);
+      assert.equal(await js("document.querySelectorAll('[data-difficulty][aria-pressed=true]').length"),0);
+      for(const kind of modifiers)await click('[data-difficulty="'+kind+'"]');
+      await click("#wf-design");await wait(()=>exists("#wf-prompt"),"Generate opens one editable prompt");
+      assert.equal(await js("document.querySelectorAll('textarea#wf-prompt').length"),1);
+      assert.equal(await exists("[data-sim-part],#wf-business-checks"),false);
+      const edited=await value("#wf-prompt");
+      assert.ok(edited.includes("Active drawing B"));
+      const writers=modelCalls(start,"implementer");
+      assert.equal(writers.length,modifiers.includes("false-premise")?2:1);
+      assert.ok(!JSON.stringify(writers[0].brief).includes("conflictingFacts"),"A plant never becomes the request writer’s task");
+      if(writers[1])assert.ok(JSON.stringify(writers[1].brief).includes("conflictingFacts"));
+      assert.equal(modelCalls(start,"expert").length,0,"Generation spends no criteria-model calls");
+      assert.equal(roleCount(),initialRuns);
+      for(const kind of modifiers){
+        const mark='[data-highlight-kind="'+kind+'"]';
+        assert.ok(await js("document.querySelector("+q(mark)+")?.textContent.trim().length>0"));
+        assert.ok(edited.includes(await text("document.querySelector("+q(mark)+").textContent")));
+        assert.ok(await exists('[data-legend-kind="'+kind+'"]'));
+      }
+      assert.equal(await js("Array.from(document.querySelectorAll('#wf-prompt-highlights [data-highlight-kind]'),el=>el.dataset.highlightKind).filter(k=>"+q(kinds)+".includes(k)).length"),modifiers.length);
+      if(modifiers.length){
+        const colors=await js("Array.from(document.querySelectorAll('#wf-prompt-highlights [data-highlight-kind]'),el=>getComputedStyle(el).backgroundColor)");
+        assert.ok(Array.isArray(colors) && new Set(colors).size>=3,"Each modifier has distinguishable styling and a matching text label");
+        for(const width of [390,1280]){
+          win.setMinimumSize(320,480);win.setContentSize(width,850);
+          await wait(()=>js("innerWidth==="+width),"Applied viewport width");
+          assert.ok(await js("(()=>{const b=document.getElementById('wf-prompt-legend').getBoundingClientRect();return b.height>0 && b.left>=0 && b.right<=innerWidth+1 && document.documentElement.scrollWidth<=innerWidth+1})()"),"Legend fits the viewport at "+width);
+        }
+      }
+      if(modifiers.length && process.env.DASH_FLOW_SCREENSHOT)
+        writeFileSync(process.env.DASH_FLOW_SCREENSHOT,(await win.webContents.capturePage()).toPNG());
+      if(modifiers.length){
+        const mark='[data-highlight-kind="ambiguity"]',content=await text("document.querySelector("+q(mark)+").textContent");
+        const at=Math.floor(content.length/2),inserted=" 🔍 ";
+        await js("document.querySelector('#wf-prompt').focus();document.querySelector('#wf-prompt').setSelectionRange("+at+","+at+");document.execCommand('insertText',false,"+q(inserted)+")");
+        assert.equal(await js("Array.from(document.querySelectorAll("+q(mark)+"),e=>e.textContent).join('')"),content,"Only surviving model-authored words retain their label");
+        assert.ok((await value("#wf-prompt")).includes(inserted));await js("document.execCommand('undo')");
+        assert.equal(await value("#wf-prompt"),edited);assert.equal(await js("document.querySelectorAll("+q(mark)+").length"),1);
+      }
+      const operatorLine=" One more thing: please write this for the incoming team.";
+      await js("document.querySelector('#wf-prompt').focus()");
+      await fill("#wf-prompt",edited.replace("?","?"+operatorLine));
+      assert.equal(await js("document.activeElement.id"),"wf-prompt");
+      const submitted=await value("#wf-prompt");
+      assert.ok(submitted.includes(operatorLine));
+      await fill("#wf-prompt",submitted.replace("Active drawing B","Active drawing X"));
+      assert.ok(await js("document.querySelector('#wf-generate-criteria').disabled"));
+      assert.ok(await js("document.querySelector('#wf-source-warning').checkVisibility()"));
+      await click("#wf-restore-source");assert.equal(await value("#wf-prompt"),submitted);
+      assert.equal(modelCalls(start,"expert").length,0);
+      await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
+      const key=z.string().parse(db.prepare("SELECT id FROM workbench_drafts ORDER BY rowid DESC LIMIT 1").get()?.id);
+      await click('[data-open-run-draft="'+key+'"]');await wait(()=>exists("#wf-prompt"),"Resume restores the editable prompt");
+      assert.equal(await value("#wf-prompt"),submitted);
+      if(modifiers.length){
+        assert.ok(await js("quickMarks(workflows.quick).some(m=>m.kind==='noise')"),"Retained model wording survives a draft restore");
+        const at=submitted.indexOf(operatorLine)+1;
+        const copied=await js("quickMarks({...workflows.quick,inlineMarks:[{kind:'noise',start:"+at+",end:"+(at+5)+",sourceStart:0}]}).length");
+        assert.equal(copied,0,"A misplaced saved range cannot label operator wording as generated noise");
+      }
+      await generateCriteria();
+      const expert=modelCalls(start,"expert"),audit=modelCalls(start,"audit");
+      assert.equal(expert.length,1);assert.equal(audit.length,1);
+      for(const item of [...expert,...audit]){
+        const prompt=JSON.stringify(item.brief);
+        assert.ok(prompt.includes("Active drawing B"));assert.ok(prompt.includes("signed recheck"));
+        assert.ok(!prompt.includes(operatorLine.trim()));assert.ok(!prompt.includes("covering the early shift"));
+        assert.ok(!prompt.includes("I was sure"));
+      }
+      const checks=await js("Array.from(document.querySelectorAll('#wf-business-checks [data-business-field]'),el=>el.value)");
+      if(modifiers.length)assert.deepEqual(checks,baselineChecks,"Difficulty leaves business checks unchanged");
+      else baselineChecks=checks;
+      assert.equal(roleCount(),initialRuns);
+      const beforeBack=calls.length;
+      await click('.wf-steps [data-wf-step="1"]');await wait(()=>exists("#wf-prompt"),"Back returns to the same candidate editor");
+      assert.equal(await value("#wf-prompt"),submitted);await generateCriteria();
+      assert.equal(calls.length,beforeBack,"Walking back through completed criteria does not spend model tokens");
+      await click("#wf-approve");await wait(()=>exists("#setup"),"Approve the reviewed prompt and checks before dispatch");
+      const latest=records().at(-1);assert.ok(latest);
+      assert.equal(latest.objective,objective);assert.equal(latest.prompt,submitted);
+      assert.deepEqual(latest.metricCriteria?.map(r=>[r.metric,r.criterion]).flat(),checks);
+      assert.doesNotMatch(JSON.stringify(latest.metricCriteria),/ambiguity|noise|false premise|irrelevant context/i);
+      if(modifiers.length){
+        await click('[data-model="lmstudio/'+models.lmstudio+'"]');await click('[data-model="ollama/'+models.ollama+'"]');
+        for(let i=0;i<(latest.metricCriteria?.length ?? 0);i++)
+          await fill('[data-qc-measure="'+i+'"] [data-qc-field=judgeId]',"ollama/"+independentJudge);
+        if(await js("document.querySelector('#qc-expected-answer')?.required"))
+          await fill("#qc-expected-answer","Only the verified current drawing and the signed recheck status establish disposition.");
+        const dispatch=calls.length;
+        await click("#setup .go-button");const run=await completedRun(1);
+        const candidates=modelCalls(dispatch,"candidate");assert.equal(candidates.length,2);
+        for(const call of candidates)assert.ok(call.body.messages.some(turn=>turn.role==="user" && turn.content===submitted));
+        assert.deepEqual(run.measureGraders?.map(r=>[r.metric,r.criterion]).flat(),checks);
+        assert.ok(run.measureGraders?.every(pin=>pin.graderId && pin.graderVersion));
+        const details=gradedDetail.parse(await js("window.dash.detail("+q(run.id)+")"));
+        for(const pin of run.measureGraders ?? [])
+          assert.equal(details.assessments.filter(row=>row.graderId===pin.graderId && typeof row.value==="number").length,2);
+      }
     }
   }
   async function verifyStructuredQuick() {
@@ -813,66 +804,61 @@ async function smoke() {
     await click("#wf-structured");
     await fill("#wf-objective","Return exactly these fields: decision. "+await text("document.querySelector('#wf-objective').value"));
     await fill("#wf-output-cap","150");
-    await click("#wf-suggest");
-    await wait(()=>exists("#wf-chosen-metrics"),"Explicitly request the structured run’s scoring checks");
+
     await click("#wf-design");
-    await wait(()=>exists("#wf-json-input"),"Review the generated JSON contract");
-    const input=z.object({task:z.string(),inputs:z.record(z.string(),z.string())}).parse(JSON.parse(await text("document.querySelector('#wf-json-input').value")));
-    assert.equal(input.inputs.lot,"K7");
-    assert.match(await text("document.querySelector('[data-schema-field-notes]').innerText"),/Business decision/);
-    const originalSchema=await text("document.querySelector('#wf-json-schema').value");
+    await wait(()=>exists("#wf-json-bindings"),"Review the generated JSON contract");
+    const baselineSchema=await value("#wf-json-schema");let prompt=await value("#wf-prompt");
+    assert.ok(prompt.includes("10.04 mm"));
+    assert.equal(await exists("#wf-json-input"),false,"Only the candidate editor owns the task wording");
     await js("const editor=document.querySelector('#wf-json-schema'); editor.value='x'.repeat(16385); editor.dispatchEvent(new Event('input',{bubbles:true}));");
-    assert.match(await text("document.querySelector('#wf-json-edit-status').innerText"),/editor limit.*previous edit was kept/);
-    assert.equal(await text("document.querySelector('#wf-json-schema').value"),originalSchema);
-    assert.equal(await js("(()=>{const value='a'+'\\u0001'.repeat(1999);const input={task:(value.repeat(12)),inputs:Object.fromEntries(Array.from({length:8},(_,i)=>['slot'+i,value]))};return readJsonObject(JSON.stringify(input),'JSON input').task===input.task;})()"),true);
-    const longSchema=z.record(z.string(),z.unknown()).parse(JSON.parse(originalSchema));
-    await fill("#wf-json-schema",JSON.stringify({...longSchema,properties:Object.fromEntries(Array.from({length:13},(_,i)=>["field"+i,{type:"string"}]))}));
-    assert.match(await text("document.querySelector('[data-schema-field-notes]').innerText"),/at most 12/);
-    assert.equal(await js("document.querySelectorAll('[data-schema-field-notes] li').length"),0);
-    await fill("#wf-json-schema",originalSchema);
-    assert.match(await text("document.querySelector('#wf-request-preview').parentElement.textContent"),/return|one JSON object/i);
-    const facts=await text("document.querySelector('[data-schema-field-notes]').innerText");
-    assert.match(facts,/decision.*Named in your objective/s);
-    assert.match(facts,/value must be text.*null value fails/s);
-    assert.doesNotMatch(facts,/Implementer suggestion/);
-    const attribution=await text("schemaAttribution({...workflows.quick.draft,metrics:[]})");
-    assert.match(attribution,/Manufacturing implementer v1/);
-    assert.match(attribution,/expert helped prepare the task/);
-    assert.doesNotMatch(attribution,/proposed measures|checked the success measures/);
-    assert.match(input.task,/10.04 mm/);
-    const reviewed={...input,inputs:{...input.inputs,reading:"10.04 mm"}};
+    assert.equal(await value("#wf-json-schema"),baselineSchema,"Keep the last edit when schema exceeds the editor limit");
+    const bindings={lot:"K7",reading:"10.04 mm"};
     const contract={type:"object",properties:{decision:{type:["string","null"]},lotCode:{type:"string"}},required:["decision","lotCode"],additionalProperties:false};
-    await fill("#wf-json-input",JSON.stringify(reviewed));
-    await fill("#wf-json-schema","{");
-    await click("#wf-approve");
-    await wait(()=>js("document.querySelector('[role=alert]')?.textContent.includes('Enter valid JSON')"),"Show which JSON document needs correction");
+    await fill("#wf-json-bindings",JSON.stringify(bindings));await fill("#wf-json-schema","{");
+    const beforeInvalid=calls.length;
+    await click("#wf-generate-criteria");await wait(()=>js("document.querySelector('[role=alert]')?.textContent.includes('JSON')"),"Correct the schema before requesting criteria");
+    assert.equal(calls.length,beforeInvalid);assert.equal(await value("#wf-json-schema"),"{");
     await fill("#wf-json-schema",JSON.stringify(contract));
-    assert.match(await text("document.querySelector('[data-schema-field-notes]').textContent"),/lotCode.*Added by the operator/);
-    assert.match(await text("document.querySelector('[data-schema-field-notes]').innerText"),/text or null when unavailable/);
-    const score=await text("document.querySelector('#wf-review-metrics').value");
-    assert.ok(score);
-    await click("#wf-optimize");
-    await wait(()=>exists("[data-opt-choice=use]"),"Structured prompt alternative available");
-    await click("[data-opt-choice=use]");
-    await wait(()=>exists("#wf-optimize"),"Structured alternative accepted");
-    const alternative=z.object({task:z.string(),inputs:z.record(z.string(),z.string())}).parse(JSON.parse(await text("document.querySelector('#wf-json-input').value")));
-    assert.match(alternative.task,/^Could you look at the inspection findings/);
-    assert.deepEqual(alternative.inputs,reviewed.inputs);
-    reviewed.task=alternative.task;
-    assert.deepEqual(JSON.parse(await text("document.querySelector('#wf-json-schema').value")),contract);
-    assert.equal(await text("document.querySelector('#wf-review-metrics').value"),score);
-    await click("#wf-request-preview > summary");
-    await wait(()=>exists("[data-exact-messages] pre"),"Show the exact candidate messages");
-    const preview=z.array(z.string()).parse(await js("Array.from(document.querySelectorAll('[data-exact-messages] pre'),node=>node.textContent)"));
-    assert.equal(preview[1],JSON.stringify(reviewed));
-    assert.doesNotMatch(preview.join(" "),/required string names/);
+    await fill("#wf-json-bindings",JSON.stringify({reading:"absent from record"}));
+    await click("#wf-generate-criteria");await wait(()=>js("!!document.querySelector('[role=alert]')"),"Reject a binding without source evidence");
+    assert.equal(calls.length,beforeInvalid);
+    await fill("#wf-json-bindings",JSON.stringify(bindings));
+    const beforeModeChange=calls.length;
+    await click('.wf-steps [data-wf-step="0"]');await click("#wf-structured");await click("#wf-design");
+    await wait(()=>exists("dialog.navigation-decision"),"Warn before discarding edited structured fields");
+    assert.match(await text("document.querySelector('#nav-dialog-description').textContent"),/edited JSON bindings and response schema/);
+    await click('dialog button[value="stay"]');
+    await wait(()=>js("!document.querySelector('#wf-design-form fieldset')?.disabled"),"Cancel restored the objective form");
+    assert.equal(calls.length,beforeModeChange,"Cancel does not consume a model call");
+    await click("#wf-structured");await click('.wf-steps [data-wf-step="1"]');
+    assert.deepEqual(JSON.parse(await value("#wf-json-bindings")),bindings);assert.deepEqual(JSON.parse(await value("#wf-json-schema")),contract);
+    await click('.wf-steps [data-wf-step="0"]');await fill("#wf-output-cap","148");await click("#wf-design");
+    await wait(()=>exists("#wf-json-bindings"),"Changing only the candidate cap retains the edited structured request");
+    assert.deepEqual(JSON.parse(await value("#wf-json-bindings")),bindings);assert.deepEqual(JSON.parse(await value("#wf-json-schema")),contract);
+    assert.equal(await js("workflows.quick.draft.outputCap"),148);assert.equal(await exists("dialog.navigation-decision"),false);
+    await generateCriteria();
+    const operatorCriterion="Name the operative drawing and distinguish the measured shaft diameter from its permitted range.";
+    await fill(businessField("criterion",0),operatorCriterion);
+    const previous=calls.length;
+    await click('.wf-steps [data-wf-step="0"]');await click('[data-difficulty="noise"]');await click("#wf-design");
+    await wait(()=>exists("#wf-json-bindings"),"Regenerate a structured request with different difficulty");
+    prompt=await value("#wf-prompt");assert.ok(prompt.includes("covering the early shift"));
+    assert.deepEqual(JSON.parse(await value("#wf-json-bindings")),bindings);
+    assert.deepEqual(JSON.parse(await value("#wf-json-schema")),contract);
+    assert.equal(await exists("#wf-business-checks"),false);assert.ok(!JSON.stringify(calls.slice(previous)).includes(operatorCriterion));
+    const priorToNoiseBinding=calls.length;
+    await fill("#wf-json-bindings",JSON.stringify({...bindings,shift:"covering the early shift"}));
+    await click("#wf-generate-criteria");
+    await wait(()=>js("document.querySelector('[role=alert]')?.textContent.includes('original business objective')"),"A new binding cannot treat generated noise as a verified source");
+    assert.equal(calls.length,priorToNoiseBinding);
+    await fill("#wf-json-bindings",JSON.stringify(bindings));
+    await generateCriteria();assert.equal(await value(businessField("criterion",0)),operatorCriterion);
     await click("#wf-approve");
     await wait(()=>exists("#setup .go-button"),"Approved structured prompt");
-    assert.match(await text("document.querySelector('.qc-brief-top').textContent"),/JSON response · 2 fields/);
-    const approved=records().at(-1);
-    assert.ok(approved);
-    assert.deepEqual(approved?.input,reviewed);
-    assert.deepEqual(approved?.outputSchema,contract);
+    const approved=records().at(-1);assert.ok(approved);
+    const reviewed={task:prompt,inputs:bindings};
+    assert.equal(approved.outputCap,148);
+    assert.deepEqual(approved.input,reviewed);assert.deepEqual(approved.outputSchema,contract);
     const start=calls.length;
     await click('[data-model="lmstudio/'+models.lmstudio+'"]');
     await click('[data-model="ollama/qa-short-context"]');
@@ -880,7 +866,8 @@ async function smoke() {
     assert.equal(await js("document.querySelector('#setup .go-button').disabled"),true);
     await click('[data-remove="ollama/qa-short-context"]');
     await click('[data-model="ollama/'+models.ollama+'"]');
-    await wait(()=>js("document.querySelector('#qc-expected-answer')?.checkVisibility()"),"Structured run asks for grader evidence");
+    await wait(()=>exists('[data-qc-field="evidence"]'),"Grader evidence policy available");
+    await fill('[data-qc-field="evidence"]',"reference");
     assert.equal(await js("document.querySelector('#setup .go-button').disabled"),true);
     await fill("#qc-expected-answer","Verified lot K7 disposition is review. Grader-only example 37.");
     await click("#setup .go-button");
@@ -892,7 +879,7 @@ async function smoke() {
     const dispatched=calls.slice(start).filter(call=>call.stage==="candidate");
     assert.equal(dispatched.length,2);
     for(const {body} of dispatched){
-      assert.deepEqual(body.messages?.map(turn=>turn.content),preview);
+      assert.ok(body.messages.some(turn=>turn.content.includes("lotCode")));
       assert.deepEqual(JSON.parse(body.messages.at(-1)?.content ?? ""),reviewed);
       assert.deepEqual(body.format ?? body.response_format?.json_schema.schema,contract);
     }
@@ -913,7 +900,7 @@ async function smoke() {
       const reviewed="Write the receiving decision and cite the measurement for lot R.";
       if(restartPhase==="write"){
         await route("compare");await fill("#wf-objective","Review the receiving decision for lot R.");await click("#wf-design");
-        await fill("#wf-prompt",reviewed);await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
+        await fill("#wf-prompt",reviewed);await generateCriteria();await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
         await wait(()=>exists("[data-open-run-draft]"),"Prepared Quick prompt saved");
         const previous=Bench.prototype.datasetGraderOptions;
         let release=()=>{};
@@ -943,8 +930,8 @@ async function smoke() {
             assert.equal(await text("document.querySelector('#dataset-run-form [name=outputCap]').value"),"345");
             await route("drafts");await wait(()=>exists("[data-open-run-draft]"),"Reopen saved Quick setup");
           }else{
-            await wait(()=>exists("#wf-prompt"),"Prompt review restored in new process");
-            assert.equal(await text("document.querySelector('#wf-prompt').value"),reviewed);
+            await wait(()=>exists("#wf-approve"),"Criteria review restored in new process");
+            assert.equal(await text("workflows.quick.reviewPrompt"),reviewed);
             await click("#wf-approve");await wait(()=>exists("#quick-models"),"Approve restored prompt without another design call");
             assert.equal(calls.length,before,"Resuming and approving does not regenerate the task");
           }
@@ -953,8 +940,8 @@ async function smoke() {
     }finally{db.close();}
     return;
   }
-  if(process.argv.includes("--regenerate-structured")){try{await verifyStructuredRegeneration();}finally{db.close();}return;}
-  if(process.argv.includes("--simulation-first")){try{await verifyFirstScreenSimulation();await verifyStructuredRegeneration();}finally{db.close();}return;}
+  if(process.argv.includes("--regenerate-structured")){try{await verifyStructuredQuick();}finally{db.close();}return;}
+  if(process.argv.includes("--simulation-first")){try{await verifyFirstScreenSimulation();await verifyStructuredQuick();}finally{db.close();}return;}
   if(process.argv.includes("--workbench-drafts")){try{await checkWorkbenchDrafts();}finally{db.close();}return;}
   if(process.argv.includes("--requested-items")){
     try {await verifyRequestedItems();}finally{db.close();}
@@ -1116,7 +1103,6 @@ async function smoke() {
   const earningsObjective=await objectiveValue();
   assert.match(earningsObjective,/Synthetic release excerpt/);
   assert.doesNotMatch(earningsObjective,/Synthetic inspection record/);
-  await fill("#wf-metrics","Measure citations per answer");
   const edited=earningsObjective+" Check the current period.";
   await fill("#wf-objective",edited);
   await click(inspectSample);
@@ -1125,16 +1111,14 @@ async function smoke() {
   await click(inspectSample);
   await click('dialog button[value="leave"]');
   await wait(()=>js("document.querySelector('#wf-objective').value==="+q(inspectionObjective)),"Replace the edited objective with one sample");
-  assert.equal(await text("document.querySelector('#wf-metrics').value"),"Measure citations per answer");
   assert.equal(calls.length,sampleCalls,"Choosing examples is a local edit");
   await fill("#wf-objective", quickGoal);
-  await fill("#wf-metrics", [metric,markerMetric].join("\n"));
   await fill("#wf-output-cap", "180");
-  assert.equal(await js("document.querySelector('#wf-measures #wf-suggest').textContent"), "Suggest Metrics");
+  assert.equal(await exists("#wf-suggest"),false,"The business objective is prepared before scoring criteria");
   let releaseRouting:()=>void = ()=>{};
   const gate=new Promise<void>(resolve=>{releaseRouting=resolve;});
   holdRouting=()=>gate;
-  await click("#wf-suggest");
+  await click("#wf-design");
   try {
     await wait(()=>exists('#wf-activity [data-status="running"] .ai-pulse'), "Live planning query");
     assert.match(await text("document.querySelector('#wf-query .ai-model').textContent"), /Local.*lfm3/i);
@@ -1151,62 +1135,35 @@ async function smoke() {
       assert.equal(await text("getComputedStyle(document.querySelector('.ai-pulse i')).animationName"), "planning-pulse");
     } finally {win.webContents.debugger.detach();}
   } finally {releaseRouting();holdRouting=undefined;}
-  await wait(() => exists("#wf-criteria"), "Editable success criteria");
-  assert.match(await text("document.querySelector('#wf-measure-fields').textContent"), /AI expert.*AI suggestions can be wrong/);
-  assert.equal(await js("document.querySelectorAll('#wf-activity .ai-query').length"),3);
-  assert.deepEqual(await js("Array.from(document.querySelector('#wf-query .ai-query').querySelectorAll('dd'),n=>n.textContent).slice(0,5)"),["21","Unreported","12","12 J · 1.5 s sampled","No API charge"]);
+  await wait(()=>exists("#wf-prompt"),"Prepare the candidate prompt before requesting success criteria");
+  assert.deepEqual(calls.map(c=>c.stage),["route","implementer"]);
+  assert.equal(records().length,0);
+  assert.equal(await exists("#wf-business-checks,[data-model]"),false);
+  const approvedText=quickGoal+"\n\n"+guidance+"\nShow the lot identifier.";
+  await fill("#wf-prompt",approvedText);
+  await generateCriteria();
+  assert.deepEqual(calls.map(c=>c.stage),["route","implementer","expert","audit"]);
+  assert.equal(z.object({objective:z.string()}).parse(calls.find(c=>c.stage==="expert")?.brief).objective,quickGoal);
+  assert.ok(!JSON.stringify(calls.find(c=>c.stage==="expert")?.brief).includes("Show the lot identifier"));
   assert.match(await text("new DOMParser().parseFromString(planningQueryRow({stage:'Prompt review',model:'qa',status:'running',usage:{inputTokens:21,cachedInputTokens:0}}),'text/html').body.textContent"),/Cached input tokens0/);
   assert.match(await text("new DOMParser().parseFromString(planningQueryRow({stage:'Prompt review',model:'qa',status:'succeeded',usage:{inputTokens:21,cachedInputTokens:8}}),'text/html').body.textContent"),/Input tokens21Cached input tokens8/);
-  assert.match(await text("document.querySelector('#wf-query .ai-query').textContent"),/Elapsed[\d.]+ s/);
-  assert.equal(await exists("#wf-activity .ai-pulse"),false);
   assert.equal(await text("new DOMParser().parseFromString(deviceEnergyReading({average_w:10},'compatible'),'text/html').body.textContent"),"Unmeasured · DASH device only");
-  assert.match(await text("new DOMParser().parseFromString(planningQueryRow({stage:'Prior query',model:'lm',status:'succeeded',usage:{inputTokens:3,outputTokens:2}}),'text/html').body.textContent"),/Device energy \(est\.\)Unmeasured/);
-  assert.deepEqual(calls.map(c => c.stage), ["route", "expert", "audit"]);
-  assert.equal(await js("document.querySelector('#wf-measures .wf-explanation').open"),true);
-  assert.match(await text("document.querySelector('#wf-measures .wf-explanation').innerText"),/Evidence needed/);
   const readyForJudge=await text("metricExplanation({metricAudit:[{metric:'Disposition',status:'needs-evidence',evidenceBasis:'task-answer',criterion:'State the disposition',evidence:'The task and the candidate answer',method:'Inspect the response',reason:'The source is supplied'}]})");
   assert.match(readyForJudge,/awaiting a grader/);
   assert.doesNotMatch(readyForJudge,/awaiting evidence/);
   const measureNotes=(metric:string)=>text("metricExplanation({metricAudit:[{metric:"+q(metric)+",status:'needs-evidence',criterion:'Compare',evidence:'Release',method:'Match the field',reason:'Verify source'}]})");
   assert.doesNotMatch(await measureNotes("Reported earnings per share agrees with release"),/Eligible cases for the rate/);
   assert.match(await measureNotes("Share of eligible cases with correct EPS"),/Eligible cases for the rate/);
-  assert.match(await text("document.querySelector('#wf-measure-fields').innerText"),/Inferred domain · Manufacturing/);
-  await click("[data-open-planning-domain]");
-  assert.equal(await js("document.activeElement.name"),"wf-domain");
-  assert.equal(records().length, 0);
   const criterion = "Cite the inspection record supporting the disposition.";
   const markerGrader=z.string().parse(await js("window.dash.saveGrader("+q({
     intent:"create",name:"Required hold instruction",category:"Response format",industry:"Manufacturing",
     type:"contains",criteria:"Hold for drawing review",threshold:1
   })+")"));
-  await fill("#wf-criteria", [criterion,markerCriterion].join("\n"));
-  await fill("#wf-chosen-metrics", [metric,markerMetric].join("\n"));
-  assert.equal(await js("document.querySelector('[data-metric-edit-note]').hidden"),false);
-  assert.equal(await exists("[data-model]"), false, "Models follow approval");
-  await click("#wf-design");
-  await wait(() => exists("#wf-prompt"), "Quick prompt review");
-  assert.deepEqual(calls.map(c=>c.stage),["route","expert","audit","implementer"]);
-  assert.equal(await js("document.querySelectorAll('#wf-activity .ai-query').length"),1,"Generate calls the writer without resuggesting or auditing measures");
-  assert.equal(z.object({objective:z.string()}).parse(calls[3].brief).objective,quickGoal);
-  assert.ok(!JSON.stringify(calls[3].brief).includes(criterion),"Grader-only criteria stay out of candidate prompt drafting");
-  assert.equal(records().length, 0, "Unapproved drafts stay out of the catalogue");
-  const approvedText = quickGoal + "\n\n" + guidance + "\nShow the lot identifier.";
-  assert.match(await text("document.querySelector('#wf-approval-form').textContent"),/Why this prompt\?/);
-  const reviewedMeasures=await text("document.querySelector('#wf-review-metrics').value");
-  assert.equal(await text("document.querySelector('#wf-optimize').textContent"),"Simulate Real World");
-  await click('[data-difficulty="ambiguity"]');
-  assert.equal(await js("document.querySelector('#wf-optimize').disabled"),true);
-  await click('[data-difficulty="noise"]');
-  await fill("#wf-prompt","Create an inspection summary for the receiving team. Source: Lot K7 has a drawing and inspection record.");
-  await click("#wf-optimize");await wait(()=>exists("[data-opt-choice=keep]"),"Proposed alternative");
-  await click("[data-opt-choice=keep]");await wait(()=>exists("#wf-optimize"),"Kept original draft");
-  assert.match(await text("document.querySelector('#wf-prompt').value"),/^Create an inspection summary/);
-  await click("#wf-optimize");await wait(()=>exists("[data-opt-choice=use]"),"Second alternative");
-  await click("[data-opt-choice=use]");await wait(()=>exists("#wf-optimize"),"Accepted proposed wording");
-  assert.match(await text("document.querySelector('#wf-prompt').value"),/^Could you look at the inspection findings/);
-  assert.equal(await text("document.querySelector('#wf-review-metrics').value"),reviewedMeasures);
-  await fill("#wf-prompt", approvedText);
-  assert.equal(await js("document.querySelector('[data-prompt-edit-note]').hidden"),false);
+  for(const [index,pair] of [[metric,criterion],[markerMetric,markerCriterion]].entries()){
+    await fill(businessField("metric",index),pair[0]);
+    await fill(businessField("criterion",index),pair[1]);
+  }
+  assert.equal(records().length,0,"Reviewed checks stay out of the catalogue until approved");
   await click("#wf-approve");
   await wait(() => records().length === 1 && exists("[data-model]"), "Saved Quick prompt and model roster");
   await verifyRosterDestinations();
@@ -1232,6 +1189,7 @@ async function smoke() {
   const controls=(selector:string,field:string)=>selector+' [data-qc-field="'+field+'"]';
   await wait(() => exists(controls(rowA,"criteria")), "Grader for each approved measure");
   assert.equal(await text("document.querySelector("+q(controls(rowA,"choice"))+").value"),"rubric");
+  await fill(controls(rowA,"evidence"),"reference");
   assert.ok(await js("document.querySelector('#qc-expected-answer').checkVisibility()"));
   assert.match(await text("document.querySelector('#qc-grade-status').textContent"),/Enter the verified answer in your own words/);
   const removeA=rowA+" [data-qc-toggle]",removeB=rowB+" [data-qc-toggle]";
@@ -1654,9 +1612,7 @@ async function smoke() {
   await click('[data-wf-revise="' + first.id + '"]');
   await wait(()=>exists('[name="wf-domain"]:checked'),"Revision domain source");
   assert.equal(await js("document.querySelector('[name=wf-domain]:checked').value"),"","An inferred label stays automatic while revising.");
-  await click("#wf-suggest");
-  await wait(()=>exists("#wf-measures .wf-explanation"),"Metric review from the revised expert");
-  await click("#wf-design");
+  await click("#wf-design");await generateCriteria();
   await click("#wf-approve");
   await wait(() => records().length === 2, "Saved revision");
   await wait(()=>exists("#quick-models"),"New approved revision ready");
@@ -3005,8 +2961,11 @@ async function smoke() {
   try{
     const historicalJudge=quick.candidates.find(candidate=>candidate.id===ollamaId);
     assert.ok(historicalJudge);
+    // This historical challenge predates the immutable objective-to-criteria receipt.
+    // Use its original record shape rather than assigning the newer prompt's evidence to this different scenario.
+    const {workflowVersion,criteriaStage,sourceRecord,criteriaBasisHash,criteriaNotice,successCriteria,authorReceipt,simulation,...legacyPrompt}=first;
     const disputed={...quick,id:disputedId,graders:quick.graders.map(g=>g.id===judged.id?{...g,judge:historicalJudge}:g),
-      industry:"Manufacturing",approvedPrompt:{...first,objective:sampleTask},prompt:sampleTask};
+      industry:"Manufacturing",approvedPrompt:{...legacyPrompt,objective:sampleTask,prompt:sampleTask},prompt:sampleTask};
     source.prepare("INSERT INTO runs SELECT ?,created,status,? FROM runs WHERE id=?").run(disputedId,JSON.stringify(disputed),quick.id);
     for(const c of quick.candidates){
       const hold=c.id===studioId;
@@ -3135,8 +3094,8 @@ app.whenReady().then(smoke).then(() => {
   if(restartPhase)console.log("Workbench Drafts process restart phase passed:",restartPhase);
   else if(process.argv.includes("--workbench-drafts"))console.log("Workbench Drafts smoke passed for Quick and Dataset, including Stay, Discard, Save, reload and catalogue return.");
   else if(process.argv.includes("--requested-items"))console.log("Requested items smoke passed using local simulated native decisions, Quick compare and Dataset run.");
-  else if(process.argv.includes("--regenerate-structured"))console.log("Structured regeneration smoke passed: retained review edits, refused invalid bindings, retried, approved and dispatched to both candidates.");
-  else if(process.argv.includes("--simulation-first"))console.log("First-step simulation smoke passed: three annotated edits, sourced checks, regeneration, mobile layout and approval.");
+  else if(process.argv.includes("--regenerate-structured"))console.log("Structured review smoke passed for edited inputs, invalid bindings, approval and paired dispatch.");
+  else if(process.argv.includes("--simulation-first"))console.log("Sequential Quick compare smoke passed for plain and modified prompts, independent criteria, responsive highlighting and structured dispatch.");
   else if(process.argv.includes("--structured-quick"))console.log("Structured Quick smoke passed: opt-in, input and schema approval, token preflight, matching dispatch and distinct per-model format results.");
   else console.log("Workflow smoke passed: mobile planning, mapped Quick graders, mixed verdict and case rationale, blocked preflight, direct dataset runs, approved variants, revisions, decision-grader consent, catalog forks, pinned prior revisions across two runs, native metric defaults, version-specific run links and structured Quick conformance.");
   if(!restartPhase)rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });

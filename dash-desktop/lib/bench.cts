@@ -224,6 +224,14 @@ export class Bench {
       return this.workflow.design(request, { ...context, onStage }, purpose);
     });
   }
+  generateQuickPrompt(raw:unknown,onStage?:DesignContext["onStage"]) {
+    const request=decodeRequest(raw,"simulate");
+    return this.withPromptPlanning(()=>this.workflow.generateQuickPrompt(raw,{onStage,
+      ...(request.sourceRunId && {priorRun:this.refinementEvidence(request.sourceRunId,request.parentId)})}));
+  }
+  generateSuccessCriteria(raw:unknown,onStage?:DesignContext["onStage"]) {
+    return this.withPromptPlanning(()=>this.workflow.generateSuccessCriteria(raw,{onStage}));
+  }
   generateSimulation(raw:unknown,onStage?:DesignContext["onStage"]) {
     const request=decodeRequest(raw,"simulate");
     return this.withPromptPlanning(()=>this.workflow.generateSimulation(raw,{onStage,
@@ -283,7 +291,7 @@ export class Bench {
   }
   private sourcedInspection(approved:ApprovedPrompt|null) {
     if(approved?.mode!=="quick" || approved.domain!=="Manufacturing")return false;
-    return hasInspectionSource(candidateMessages({prompt:approved.prompt,approvedPrompt:approved},{}),approved.objective,approved.simulation);
+    return hasInspectionSource(candidateMessages({prompt:approved.prompt,approvedPrompt:approved},{}),approved.objective,approved.simulation,approved);
   }
   private sourceGraders(approved:ApprovedPrompt){
     return [inspectionRuleId,inspectionRangeId].map(id=>this.graders.get(id)).filter(g=>!inspectionSchemaIssue(g,approved.outputSchema,starterInspectionV1));
@@ -1326,7 +1334,7 @@ export class Bench {
       hasInspectionReference:!!inspectionReference(key?.inspection),
       hasInspectionRangeReference:!!inspectionRangeReference(key?.inspection),
       hasSourcedInspectionDecision:manifest.industry==="Manufacturing" && detail.results.length>0 &&
-        detail.results.every(r=>hasInspectionSource(r.dispatchedMessages,manifest.approvedPrompt?.objective,manifest.approvedPrompt?.simulation)),
+        detail.results.every(r=>hasInspectionSource(r.dispatchedMessages,manifest.approvedPrompt?.objective,manifest.approvedPrompt?.simulation,manifest.approvedPrompt)),
     } : {};
     const reviewGraders=terminal && report ? [...this.graders.list(),...manifest.graders] : [];
     const conflictingReviewGraderIds=reviewGraders.length ? Object.keys(judgeConflictMap(reviewGraders,this.servers.flatMap(s=>s.models),manifest.candidates).judgeCandidateConflicts) : undefined;

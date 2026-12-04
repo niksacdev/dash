@@ -110,14 +110,19 @@ export function inputsFromTask(raw:unknown,objective:string):Record<string,strin
   return Object.fromEntries(entries);
 }
 
-export function decodeQuickTaskInput(raw:unknown,task:string):QuickTaskInput {
+export function decodeQuickTaskInput(raw:unknown,task:string,originalSources?:readonly string[]):QuickTaskInput {
   if (!isRecord(raw) || !exactKeys(raw,["task","inputs"]) || raw.task!==task || !isRecord(raw.inputs))
     throw Error("The JSON input must contain the approved task text and a named inputs object.");
   const entries=Object.entries(raw.inputs);
   if (entries.length>8 || entries.some(([name,value])=>!validName(name) || typeof value!=="string" ||
       !value.trim() || value.length>2000 || !task.includes(value)))
     throw Error("Use up to eight named source values copied exactly from the approved task.");
-  return {task,inputs:Object.fromEntries(entries.map(([name,value])=>[name,String(value)]))};
+  const inputs=Object.fromEntries(entries.map(([name,value])=>[name,String(value)]));
+  if(originalSources){
+    const unsourced=Object.entries(inputs).find(([,value])=>!originalSources.some(source=>source.includes(value)));
+    if(unsourced)throw Error('The named input "'+unsourced[0]+'" must quote the original business objective or public case record. Choose a source value before continuing.');
+  }
+  return {task,inputs};
 }
 
 export const quickSchemaInstruction="Complete the task in the JSON input. Return a single JSON object conforming to this schema.\n";

@@ -15,6 +15,8 @@ const form=z.strictObject({
   mode:z.enum(["quick","dataset"]),datasetId:z.string().max(256),approvedId:id.nullable(),preparedId:z.uuid().nullable(),parentId:id.nullable(),sourceRunId:id.nullable(),
   objective:text,metrics:text,domain:z.string().max(120),chosenMetrics:text.nullable(),criteria:text,inputCap:z.string().max(12),outputCap:z.string().max(12),
   difficulties:z.array(z.enum(["ambiguity","noise","false-premise"])).max(3).refine(v=>new Set(v).size===v.length).optional(),
+  quickStep:z.union([z.literal(0),z.literal(1),z.literal(2)]).optional(),sourceOffset:z.int().min(0).max(24000).optional(),reviewBindings:z.string().max(64000).optional(),
+  inlineMarks:z.array(z.strictObject({kind:z.enum(["ambiguity","noise","false-premise"]),start:z.int().min(0).max(24000),end:z.int().min(0).max(24000),sourceStart:z.int().min(0).max(24000).optional()})).max(12000).optional(),
   simulationEdits:z.array(text).max(3).optional(),revisionInstruction:z.string().max(400).optional(),viewedStep:z.union([z.literal(0),z.literal(1)]).optional(),
   reviewPairs:z.array(simulationMeasures.element.extend({metric:z.string().max(2000),criterion:z.string().max(2000)})).max(8).optional(),
   structuredOutput:z.boolean(),variant:z.boolean(),reviewPrompt:text,reviewMetrics:text,reviewSchema:z.string().max(64000),reviewInput:z.string().max(64000),
@@ -52,7 +54,10 @@ export class WorkbenchDrafts {
     for(const p of [approved,prepared])if(p && (p.mode!==body.mode || (p.datasetId ?? "")!==body.datasetId))
       throw Error("The referenced prompt belongs to a different dataset or run type.");
     const reached=approved || (body.mode==="dataset" && !body.variant) ? 2 : prepared ? 1 : 0;
-    const stage=["Task objective","Prompt review","Run setup"][Math.min(body.viewedStep ?? reached,reached)];
+    const staged=prepared?.workflowVersion===2 || approved?.workflowVersion===2;
+    const quickReached=approved?3:prepared?.criteriaStage==="review"?2:prepared?1:0;
+    const stage=staged?["Task objective","Prompt review","Success criteria","Run setup"][Math.min(body.quickStep ?? quickReached,quickReached)]:
+      ["Task objective","Prompt review","Run setup"][Math.min(body.viewedStep ?? reached,reached)];
     const row={id,revision:revision+1,mode:body.mode,title:(approved?.title || prepared?.title || body.objective.trim() || String(snapshot?.name || "Quick compare")).slice(0,140),
       snapshot:snapshot?String(snapshot.name)+" · "+String(snapshot.version ?? body.datasetId.slice(-8)):"",stage,updated:new Date().toISOString()};
     const trusted=prepared?JSON.stringify(prepared):null;

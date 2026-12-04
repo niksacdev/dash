@@ -73,6 +73,9 @@ export function graderEvidence(manifest:GradingManifest, row:CaseRow, result:Run
     completenessChecklist:completenessChecklist(row.messages && result.dispatchedMessages ? {input:result.dispatchedMessages} :
       manifest.pack ? {row,pack:manifest.pack,approved:manifest.approvedPrompt} : {approved,input}),
     ...(catalogContext && approved?.simulation && {simulation:approved.simulation}),
+    ...(catalogContext && approved?.workflowVersion===2 && {approvedQuickSource:{
+      workflowVersion:approved.workflowVersion,prompt:approved.prompt,sourceRecord:approved.sourceRecord,
+    }}),
     ...(catalogContext && approved?.outputSchema && {quickOutputSchema:approved.outputSchema}),
     ...(catalogContext && {finishReason:result.reportedFinishReason ?? null}),
     ...(catalogContext && manifest.pack && manifest.pack.kind !== "reference" && {caseContext:{pack:manifest.pack,row}}),

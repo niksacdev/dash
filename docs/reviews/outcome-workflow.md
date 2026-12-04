@@ -165,6 +165,16 @@ An incoming inspector wants to evaluate whether two models read the controlling 
 
 ### Simulate a request from the business outcome
 
+The following describes ADR 0064 and earlier saved drafts. New Quick evaluations follow the [sequential prompt workflow](#prepare-an-editable-request-before-defining-success).
+
 A receiving lead writes a quick question about releasing a lot. The initial Quick compare screen offers ordinary drafting and a simulated request with independent ambiguity, noise and false-premise choices. One submission prepares the request and its business measures. The review groups business and robustness measures with their per-answer pass conditions. A reviewer can change the wording, request an improvement, retain their business criteria, or generate another version. Trace specific generated portions by label and color and keep public evidence visually neutral. Repeated words in the source do not inherit the color of the operator's additions.
 
 Creating a draft spends planning inference only. Approval and GO remain explicit. Neither branch may discard a successful sibling or existing operator edits if a planner fails. The reviewer can retry the simulation or enter measurable checks; require a business check and one check per selected challenge before approving this workflow. Keep direct Generate, manual measures, Dataset and grader preparation available through their established paths. See [ADR 0064](../adr/0064-simulate-from-business-outcome.md).
+
+## Prepare an editable request before defining success
+
+The receiving lead must decide whether sample S1 can be released. Start with the Manufacturing sample or write the objective and case facts. Select any combination of ambiguity, noise and a false premise, including none. One **Generate prompt** action calls the configured writer. Display one editable candidate prompt with additions marked in the text. Preserve original public evidence and show which markings still apply after an edit.
+
+**Generate success criteria** is a second, explicit action. Give the Manufacturing expert the original objective and case facts. For S1 the reviewer should verify the controlling drawing, measured diameter, disposition and signed recheck. Test a clean and a noisy handoff against the same facts. The expert must not see the edited aside, injected belief, candidate answer or grader key. Show a usable explanation and retain the editor when a planner fails. Require a reviewed business condition before approval. Map the approved measures to graders in the shared setup. No candidate inference occurs until the operator launches the evaluation.
+
+Verification includes zero and three modifiers, a custom objective, a partial or unavailable author, editing across highlight boundaries, changing the authoritative source, Back/Discard and saved-draft restoration. Compare the actual candidate messages and the private scoring inputs. A wrong disposition and a correct disposition on the same immutable record must have different scores under the pinned disposition rule. The first run is the baseline and a subsequent revision preserves its parent.

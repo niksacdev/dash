@@ -22,8 +22,8 @@ type RunStep = 0|1|2;
 function reachedStep(w:UiWorkflow):RunStep {
   return w.approved ? 2 : w.draft ? 1 : 0;
 }
-function workflowSteps(w:UiWorkflow, displayed:RunStep, reached:RunStep) {
-  const labels=["Business outcome","Review prompt","Set up evaluation"];
+function workflowSteps(w:UiWorkflow, displayed:number, reached:number, sequential=false) {
+  const labels=sequential?["Business outcome","Review prompt","Success criteria","Set up evaluation"]:["Business outcome","Review prompt","Set up evaluation"];
   return '<nav aria-label="Evaluation steps"><ol class="wf-steps">'+labels.map((label,index)=>{
     const current=index===displayed;
     const marker='<span aria-hidden="true">'+(index<reached && !current?"✓":index+1)+'</span>';
@@ -47,13 +47,24 @@ function previousStep(w:UiWorkflow,step:0|1) {
   return '<section class="wf-panel wf-past-step"><div class="wf-section-head"><h2>'+(outcome?"Business outcome":"Review prompt")+'</h2>'+
     (w.approved?tag("Approved · v"+w.approved.version):tag("Prepared prompt"))+'</div>'+details+
     '<div class="wf-actions">'+edit+'<button type="button" data-wf-step="'+next+'">'+
-    (next===1?"Review prompt":"Set up evaluation")+' →</button></div></section>';
+    (next===1?"Review prompt":sequentialQuick(w)?"Review success criteria":"Set up evaluation")+' →</button></div></section>';
 }
 function workflowPage(mode:UiMode) {
   const w = workflows[mode];
   if (mode === "dataset" && !w.draft && !w.approved && !w.busy && !w.parentId) w.datasetId = dataset()?.id || "";
   if (mode === "dataset" && !w.approved && !w.draft && !w.parentId && !w.variant)
     return savedDraftControls(mode)+runVersionContext(w)+datasetRunPage(w);
+  if(sequentialQuick(w)){
+    const reached=quickReached(w),step=Math.min(w.quickStep ?? reached,reached);
+    let body:string;
+    if(step===3)body=workflowReady(w);
+    else if(w.approved){
+      if(step===2)body='<section class="wf-panel"><h2>Approved success criteria</h2>'+metricList((w.approved.metricCriteria ?? []).map(row=>row.metric+' — '+row.criterion))+'<button type="button" data-wf-step="3">Set up evaluation →</button></section>';
+      else body=previousStep(w,step===0?0:1);
+    }else body=step===0?workflowCompose(w):quickStagedReview(w,step===2);
+    return savedDraftControls(mode)+runVersionContext(w)+'<section class="wf-page"><div class="wf-title"><h1>'+modeName(mode)+'</h1>'+workflowSteps(w,step,reached,true)+'</div>'+
+      (w.error?'<div role="alert" class="wf-error">'+esc(w.error)+'</div>':'')+body+'</section>';
+  }
   const reached=reachedStep(w);
   const step=w.viewedStep!==undefined && w.viewedStep<reached ? w.viewedStep : reached;
   return savedDraftControls(mode)+runVersionContext(w)+'<section class="wf-page"><div class="wf-title"><h1>' + modeName(mode) + '</h1>' + workflowSteps(w,step,reached) + '</div>' +
@@ -129,7 +140,9 @@ function suggestionEdited(w:UiWorkflow) {
 }
 function planningDetails(p:UiPrompt, promptEdited=false, metricsEdited=false) {
   if (!p.agents?.length) return "";
-  return (p.simulation ? '<p><strong>Real-world simulation</strong> · '+esc(p.simulation.difficulties.map(id=>challengeChoices.find(c=>c.id===id)?.label).join(" · "))+'</p>' : "")+metricExplanation(p,metricsEdited) + promptExplanation(p,promptEdited) + '<details class="wf-options"><summary>How the agents prepared this prompt</summary><div class="wf-options-body"><p>' + esc(planningDomainLabel(p.domain,p.domainSource)) + '</p>' +
+  const receipt=p.authorReceipt;
+  const original=receipt?'<details class="wf-options"><summary>Original model wording before your edits</summary><div class="wf-options-body"><p>'+esc(receipt.simulation.difficulties.map(kind=>difficultyNames[kind]).join(" · "))+'</p><pre>'+esc(receipt.prompt)+'</pre></div></details>':"";
+  return original+(p.simulation?.difficulties.length ? '<p><strong>Real-world simulation</strong> · '+esc(p.simulation.difficulties.map(id=>challengeChoices.find(c=>c.id===id)?.label).join(" · "))+'</p>' : "")+metricExplanation(p,metricsEdited) + promptExplanation(p,promptEdited) + '<details class="wf-options"><summary>How the agents prepared this prompt</summary><div class="wf-options-body"><p>' + esc(planningDomainLabel(p.domain,p.domainSource)) + '</p>' +
     '<p>'+esc(p.agents.map(a=>(a.role==="expert"?"Industry expert":"Industry implementer")+" v"+a.version).join(" → "))+
     (p.designer?.model?' · '+esc(p.designer.model):'')+'</p><h3>Success criteria</h3>'+metricList(p.requirements)+plannerAttempts(p)+refinementSummary(p.priorRun,p.sourceRunId)+'</div></details>';
 }
@@ -171,7 +184,8 @@ function invalidateSuggestions(w:UiWorkflow) {
 function workflowCompose(w:UiWorkflow, grader=false) {
   const busy = !!w.busy;
   const quick=w.mode==="quick";
-  const generate='<button class="'+(quick && !grader?"quiet":"yellow")+'" id="wf-design" type="submit">'+(w.busy==="design" ? "Generating prompt…" : grader ? "Draft evaluation prompt →" : "Generate prompt →")+'</button>';
+  const sequential=quick && !grader;
+  const generate='<button class="yellow" id="wf-design" type="submit"'+(sequential && !w.objective.trim()?' disabled':'')+'>'+(w.busy==="design" ? "Generating prompt…" : grader ? "Draft evaluation prompt →" : "Generate prompt →")+'</button>';
   const objectiveHint = w.mode === "dataset" ? "What decision should these cases help you make?" : "What should a successful response help you do?";
   return '<form id="wf-design-form" class="wf-panel"><fieldset class="wf-fields"' + (busy ? ' disabled' : '') + '>' +
     '<h2>Define the business outcome</h2>' +
@@ -180,14 +194,15 @@ function workflowCompose(w:UiWorkflow, grader=false) {
     '<label class="field wf-primary"><span>Task objective</span><textarea id="wf-objective" required maxlength="12000" placeholder="' +
     objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + (grader?'':outcomeExamples(w)) +
     (quick && grader ? '<div class="wf-actions">'+generate+'</div>' : '') +
-    (!grader && w.mode==="quick" ? '<label class="wf-json-toggle"><input type="checkbox" id="wf-structured" '+(w.structuredOutput?'checked':'')+'><span>Structured output (JSON)<small>Review the input fields and required response format before either model runs.</small></span></label>' : '') +
-    (quick && !grader ? simulateStart(w,generate) : "") +
-    '<section class="wf-measures" id="wf-measures" aria-label="Success measures">' + measuresSection(w) + '</section>' +
-    '<details class="wf-options"><summary>Domain and token budgets</summary><div class="wf-options-body">' + domainControl(w) + '<div class="cols"><label class="field"><span>Input token limit</span><input type="number" min="1" max="1000000" step="1" id="wf-input-cap" value="' +
+    (sequential ? '<section class="quick-modifiers"><h3>Real-world conditions <small>Optional</small></h3>'+challengePicker(w)+'</section>' : '')+
+    (!sequential ? '<section class="wf-measures" id="wf-measures" aria-label="Success measures">'+measuresSection(w)+'</section>' : '')+
+    '<details class="wf-options"><summary>'+(sequential?'Advanced options':'Domain and token budgets')+'</summary><div class="wf-options-body">'+
+    (sequential ? '<label class="wf-json-toggle"><input type="checkbox" id="wf-structured" '+(w.structuredOutput?'checked':'')+'><span>Structured output (JSON)<small>Review the input fields and required response format before either model runs.</small></span></label>' : '') +
+    domainControl(w) + '<div class="cols"><label class="field"><span>Input token limit</span><input type="number" min="1" max="1000000" step="1" id="wf-input-cap" value="' +
     esc(w.inputCap) + '" placeholder="Runtime default"></label><label class="field"><span>Output token limit</span><input type="number" min="1" max="1000000" step="1" id="wf-output-cap" value="' +
     esc(w.outputCap) + '" placeholder="Runtime default"></label></div><p class="muted">A hard input limit requires exact token counting for the selected runtime. DASH stops before inference if it cannot verify every case against the limit.</p></div></details>' +
     '<div class="wf-actions"><span class="wf-hint">' + (w.sourceRunId?'Revising from run '+esc(w.sourceRunId.slice(0,8))+'. Changing domain starts fresh preparation.':w.parentId?'Revising a saved prompt version.':'The domain agents draft a prompt for your review.') +
-    '</span>'+(quick ? '' : '<button class="yellow" id="wf-design" type="submit">'+(w.busy === 'design' ? 'Drafting prompt…' : 'Draft evaluation prompt →')+'</button>')+'</div></fieldset></form>' +
+    '</span>'+(quick ? (sequential?generate:'') : '<button class="yellow" id="wf-design" type="submit">'+(w.busy === 'design' ? 'Drafting prompt…' : 'Draft evaluation prompt →')+'</button>')+'</div></fieldset></form>' +
     planningActivity(w) +
     (!grader && w.mode === "dataset" ? fixtureControl(w) : '');
 }
@@ -345,11 +360,11 @@ const challengeChoices:ReadonlyArray<{id:UiDifficulty;label:string;hint:string}>
   {id:"noise",label:"Add noise",hint:"Include irrelevant background from the person asking."},
   {id:"false-premise",label:"Add a false premise",hint:"Include a mistaken belief the public record can disprove."},
 ];
-function selectedChallenges(w:UiWorkflow):UiDifficulty[]{return w.difficulties ?? w.draft?.simulation?.difficulties ?? ["ambiguity"];}
+function selectedChallenges(w:UiWorkflow):UiDifficulty[]{return w.difficulties ?? w.draft?.simulation?.difficulties ?? [];}
 function simulationAttribution(s:NonNullable<UiPrompt["simulation"]>) {
   const question={generated:"The implementer wrote the question.",composed:"DASH composed the question from the implementer’s selected subject and speaking style.",baseline:"DASH kept your direct question."}[s.questionSource];
   const aside=s.backgroundSource==="generated"?" The implementer wrote the aside.":s.backgroundSource==="selected"?" The implementer selected a neutral aside.":"";
-  return question+aside;
+  return question+aside+(s.beliefSource==="source-choice"?" The implementer selected a claim that contradicts the case record.":"");
 }
 function optimizationControl(w:UiWorkflow) {
   const opt=pendingOptimization(w);
@@ -646,7 +661,7 @@ document.addEventListener("input", e => {
   if (!textInput(e.target)) return;
 
   const w = activeWorkflow();
-  if(w && !w.busy && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) && onSimulationReviewInput(w,e.target))return;
+  if(w && !w.busy && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) && (onQuickEditorInput(w,e.target,e) || onSimulationReviewInput(w,e.target)))return;
   if(w && !w.busy && w.draft?.outputSchema) {
     const field=e.target.id==="wf-json-input" ? "JSON input" : e.target.id==="wf-json-schema" ? "Required output schema" : null;
     if (field) {
@@ -699,6 +714,7 @@ document.addEventListener("input", e => {
     }
     if (key === "objective") {
       if (changed) invalidateSuggestions(w);
+      const generate=dashElement("#wf-design",HTMLButtonElement);if(generate && w.mode==="quick" && !owner)generate.disabled=!w.objective.trim();
       const suggest = dashElement("#wf-suggest",HTMLButtonElement);
       if (suggest) suggest.disabled = !w.objective.trim();
       const simulate=dashElement("#wf-simulate-first",HTMLButtonElement);if(simulate)simulate.disabled=!w.objective.trim() || !selectedChallenges(w).length;
@@ -750,35 +766,59 @@ document.addEventListener("submit", async e=>{
   if (!design && form.id!=="wf-approval-form") return;
   e.preventDefault();
   const w=activeWorkflow();
-  if (!w || w.busy || !form.reportValidity()) return;
+  const retryCriteria=e.submitter instanceof HTMLButtonElement && e.submitter.value==="retry-criteria";
+  if (!w || w.busy || (!retryCriteria && !form.reportValidity())) return;
   if (design && !w.objective.trim()) {$("#wf-objective",form).focus();return;}
   if (!design && !w.draft?.outputSchema && !w.reviewPrompt.trim()) {$("#wf-prompt",form).focus();return;}
   const intent=e.submitter instanceof HTMLButtonElement ? e.submitter.value : "";
   const suggest=design && intent==="suggest";
   const optimize=!design && intent==="simulate" && w.mode==="quick";
+  const criteria=!design && !activeGraderPlanning() && w.draft?.workflowVersion===2 && (retryCriteria || intent==="generate-criteria" || (intent==="" && (w.quickStep ?? quickReached(w))===1));
+  const reuseCriteria=criteria && !retryCriteria && w.draft?.criteriaStage==="review";
   const firstSimulation=intent==="simulate-first" && w.mode==="quick" && !activeGraderPlanning();
   w.error="";
   const grader=activeGraderPlanning();
-  if (design || optimize || firstSimulation) {
+  if (design || optimize || firstSimulation || (criteria && !reuseCriteria)) {
     w.activity={requestId:crypto.randomUUID(),startedAt:Date.now(),calls:[]};
     planningRequests.set(w.activity.requestId,w);
   }
   const submittedId=w.activity?.requestId;
-  const inputIdentity=()=>JSON.stringify([workflowDesignInput(w),w.draft?.draftId,w.difficulties,w.reviewPrompt,w.reviewInput,w.reviewSchema,w.reviewPairs,w.revisionInstruction]);
+  const inputIdentity=()=>JSON.stringify([workflowDesignInput(w),w.draft?.draftId,w.difficulties,w.reviewPrompt,w.reviewInput,w.reviewSchema,w.reviewPairs,w.revisionInstruction,w.reviewBindings,w.quickStep]);
   const submittedInput=inputIdentity();
   const stillCurrent=()=>activeWorkflow()===w && w.activity?.requestId===submittedId && inputIdentity()===submittedInput;
-  w.busy=suggest ? "suggest" : firstSimulation ? "simulate" : optimize ? "optimize" : design ? "design" : "approve";
+  w.busy=reuseCriteria ? "review" : suggest || criteria ? "suggest" : firstSimulation ? "simulate" : optimize ? "optimize" : design ? "design" : "approve";
   requireElement("fieldset",HTMLFieldSetElement,form).disabled=true;
   const refreshPreparation=async()=>{
     if(grader)repaintGradeDesigner(workspaceGradeScope,true);
     else await render();
   };
   void refreshPreparation().then(() => {
-    if ((design || optimize || firstSimulation) && showCurrentWorkflow(w) && w.busy)
+    if ((design || optimize || firstSimulation || (criteria && !reuseCriteria)) && showCurrentWorkflow(w) && w.busy)
       document.getElementById("wf-activity")?.scrollIntoView({block:"nearest"});
   });
   try {
-    if (suggest) {
+    if(criteria && w.draft){
+      if(!reuseCriteria && !api.generateSuccessCriteria)throw Error("Save the draft, quit DASH and reopen it to generate success criteria.");
+      if(sourceChanged(w))throw Error("Restore the original case facts or edit the objective before generating success criteria.");
+      if(!w.reviewPrompt.trim())throw Error("Enter the candidate prompt before generating success criteria.");
+      const contract=quickStructuredApproval(w);
+      if(contract.input && contract.outputSchema){
+        // This local serialization check uses the same validator as dispatch, without inference.
+        await api.previewStructuredPrompt({input:contract.input,outputSchema:contract.outputSchema});
+        if(!stillCurrent())return;
+      }
+      if(reuseCriteria){w.quickStep=undefined;return;}
+      const prior=quickBusinessRows(w).filter(row=>(retryCriteria || row.source==="operator") && (row.metric.trim() || row.criterion.trim())).map(row=>({
+        metric:row.metric,criterion:retryCriteria && row.source==="scenario"?"":row.criterion,
+      }));
+      if(prior.some(row=>!row.metric.trim()))throw Error("Give the edited pass condition a measure name on the Success criteria step before generating again.");
+      const draft=await api.generateSuccessCriteria({draftId:w.draft.draftId,requestId:submittedId,...(prior.length && {measures:prior})});
+      if(!stillCurrent())return;
+      if(draft.workflowVersion!==2 || draft.criteriaStage!=="review" || !draft.successCriteria || draft.successCriteria.some(row=>row.kind!=="business"))
+        throw Error("The planning service returned an incompatible criteria draft. Save your prompt, quit DASH and reopen it to continue.");
+      if(w.activity && draft.planningAttempts)w.activity.calls=draft.planningAttempts.filter(call=>call.requestId===submittedId);
+      w.draft=draft;syncReviewPairs(w,draft.successCriteria);w.quickStep=undefined;
+    } else if (suggest) {
       if (!api.suggestMetrics) throw Error("Reopen DASH to use Suggest Metrics.");
       const task=workflowDesignInput(w);
       delete task.suggestionId;
@@ -832,14 +872,37 @@ document.addEventListener("submit", async e=>{
         if(w.activity && draft.planningAttempts)w.activity.calls=draft.planningAttempts.filter(call=>call.requestId===submittedId);
       }
     } else if (design) {
-      if (!api.designPrompt) throw Error("The planning service is unavailable in this session. Reopen DASH to load the domain agents.");
-      if(w.mode==="quick" && !grader && !api.generatePrompt)throw Error("Save your edits and reopen DASH to generate a prompt separately from its measures.");
-      const draft=w.mode==="quick" && !grader ? await api.generatePrompt(workflowDesignInput(w)) : await api.designPrompt(workflowDesignInput(w));
+      const sequential=w.mode==="quick" && !grader;
+      if(!sequential && !api.designPrompt)throw Error("The planning service is unavailable in this session. Reopen DASH to load the domain agents.");
+      if(sequential && !api.generatePrompt)throw Error("Save your edits and reopen DASH to generate a prompt separately from its measures.");
+      const request=workflowDesignInput(w);
+      if(sequential){delete request.measures;delete request.suggestionId;request.metrics="";}
+      const prior=w.draft;
+      const reuseContract=prior?.workflowVersion===2 && sameQuickContractBasis(w,prior);
+      if(sequential && prior?.workflowVersion===2){
+        const newBasis=w.objective.trim()!==prior.objective.trim() || w.domain!==(prior.domainSource==="user"?prior.domain:"");
+        const losses=[
+          w.reviewPrompt!==prior.prompt && "your edits to the generated prompt wording",
+          !reuseContract && editedQuickContract(w,prior) && "your edited JSON bindings and response schema",
+          newBasis && quickBusinessRows(w).some(row=>row.source==="operator") && "the success criteria for the previous objective",
+        ].filter(Boolean);
+        if(losses.length && (!await confirmNavigationLoss(losses.join(" and "),"Generate a new prompt") || !stillCurrent()))return;
+      }
+      const contract=reuseContract && prior.outputSchema?quickStructuredApproval(w):{};
+      const draft=sequential ? await api.generatePrompt({...request,workflowVersion:2,difficulties:selectedChallenges(w),
+        ...(reuseContract && {priorDraftId:prior.draftId}),...(contract.input && contract.outputSchema && {reviewedContract:{input:contract.input,outputSchema:contract.outputSchema}})}) : await api.designPrompt(request);
       if(!stillCurrent())return;
+      if(sequential && (draft.workflowVersion!==2 || draft.criteriaStage!=="pending"))throw Error("Save your objective, quit DASH and reopen it to use the sequential Quick workflow.");
+      if(contract.input && (!sameReviewedJson(contract.input.inputs,draft.input?.inputs) || !sameReviewedJson(contract.outputSchema,draft.outputSchema)))
+        throw Error("The regenerated prompt returned different JSON bindings or schema. Your reviewed draft is still here. Save it, quit DASH and reopen it before retrying.");
       delete w.optimization;
       if (w.activity && draft.planningAttempts) w.activity.calls=draft.planningAttempts.filter(a=>a.requestId===w.activity?.requestId);
       w.reviewInput=draft.input ? JSON.stringify(draft.input,null,2) : undefined;
       w.reviewSchema=draft.outputSchema ? JSON.stringify(draft.outputSchema,null,2) : undefined;
+      if(sequential){
+        w.quickStep=undefined;w.sourceOffset=undefined;w.inlineMarks=undefined;w.reviewPairs=carriedBusinessEdits(w,draft);
+        w.reviewBindings=draft.input?JSON.stringify(draft.input.inputs,null,2):undefined;
+      }
       w.draft=draft; w.reviewPrompt=draft.prompt; w.reviewMetrics=draft.metrics.join("\n");
     } else if(optimize && w.draft) {
       if(!api.simulateDraft)throw Error("Save your draft, quit DASH completely and reopen it to use Simulate Real World.");
@@ -852,10 +915,17 @@ document.addEventListener("submit", async e=>{
       if (!w.draft) throw Error("No draft is available to approve.");
       const rows=w.draft.simulationMeasures ? currentReviewPairs(w) : undefined;
       if(rows && missingSimulationChecks(w))throw Error(missingSimulationChecks(w));
-      const approved=await api.approvePrompt({draftId:w.draft.draftId,prompt:w.reviewPrompt.trim(),metrics:metricLines(w.reviewMetrics),
-        ...(rows && {metricCriteria:rows.map(({metric,criterion})=>({metric,criterion})),simulationMeasures:rows}),...structuredApproval(w)});
+      const sequential=w.draft.workflowVersion===2 && !grader;
+      const business=sequential?quickBusinessRows(w):undefined;
+      if(sequential){
+        if(w.draft.criteriaStage!=="review" || sourceChanged(w))throw Error("Review the original case facts and generate success criteria before approving.");
+        const issue=quickCriteriaError(w);if(issue)throw Error(issue);
+      }
+      const approved=await api.approvePrompt({draftId:w.draft.draftId,prompt:sequential?w.reviewPrompt:w.reviewPrompt.trim(),metrics:business?business.map(row=>row.metric):metricLines(w.reviewMetrics),
+        ...(business && {successCriteria:business,metricCriteria:business.map(({metric,criterion})=>({metric,criterion}))}),
+        ...(rows && {metricCriteria:rows.map(({metric,criterion})=>({metric,criterion})),simulationMeasures:rows}),...(sequential?quickStructuredApproval(w):structuredApproval(w))});
       if(!stillCurrent())return;
-      w.approved=approved;
+      w.approved=approved;w.quickStep=undefined;
       if(grader){
         if(!state.prompts.some(p=>p.id===w.approved?.id))state.prompts=[w.approved,...state.prompts];
         await proposeReviewedGraders(grader);
@@ -871,7 +941,10 @@ document.addEventListener("submit", async e=>{
     w.busy="";
     if (showCurrentWorkflow(w)) {
       await refreshPreparation();
-      (w.error ? document.querySelector('[role="alert"]') : document.querySelector(firstSimulation?"#wf-sim-annotations, #wf-simulate-first":optimize?"#wf-opt-control":suggest?"#wf-measures":w.approved?(grader?"[data-gd-scope] .gd-proposals":"#setup"):"#wf-prompt, #wf-json-input"))?.scrollIntoView({block:"nearest"});
+      if(!w.error && !grader && w.draft?.workflowVersion===2 && !w.approved){
+        document.querySelector<HTMLElement>(criteria?'[data-business-field="metric"], #wf-add-business':'#wf-prompt')?.focus({preventScroll:true});
+      }
+      (w.error ? document.querySelector('[role="alert"]') : document.querySelector(criteria?"#wf-business-checks, #wf-generate-criteria":firstSimulation?"#wf-sim-annotations, #wf-simulate-first":optimize?"#wf-opt-control":suggest?"#wf-measures":w.approved?(grader?"[data-gd-scope] .gd-proposals":"#setup"):"#wf-prompt, #wf-json-input"))?.scrollIntoView({block:"nearest"});
     }
   }
 });
@@ -920,10 +993,22 @@ document.addEventListener("click", async e=>{
   if(stepButton){
     const mode=workflowMode();
     const step=Number(stepButton.dataset.wfStep);
-    if(!mode || (step!==0 && step!==1 && step!==2))return;
-    const w=workflows[mode],reached=reachedStep(w);
+    if(!mode || (step!==0 && step!==1 && step!==2 && step!==3))return;
+    const w=workflows[mode];
+    if(sequentialQuick(w)){
+      if(w.busy || step>quickReached(w))return;
+      if(!w.approved && step>0 && w.quickStep===0 && w.draft && (!sameQuickObjectiveSettings(w,w.draft) ||
+        !sameReviewedJson([...(w.difficulties ?? [])].sort(),[...(w.draft.simulation?.difficulties ?? [])].sort()))){
+        w.error="Generate a prompt for the changes you made to the objective or its settings.";await render();return;
+      }
+      if(!w.approved && step===2 && sourceChanged(w)){w.error="Restore the original facts before reviewing success criteria.";await render();return;}
+      w.error="";w.quickStep=step<quickReached(w) && step!==3?step:undefined;
+      await render(true);document.getElementById(step===0?"wf-objective":step===1?"wf-prompt":step===2?"wf-approve":"setup")?.focus({preventScroll:true});
+      return;
+    }
+    const reached=reachedStep(w);
     if(w.busy || step>reached || !await allowPageReplacement("Leave this step") || !stepButton.isConnected)return;
-    w.viewedStep=step<reached && step!==2 ? step : undefined;
+    w.viewedStep=step<reached && (step===0 || step===1) ? step : undefined;
     await render(true);
     const current=document.querySelector<HTMLElement>(".wf-steps [aria-current]");
     if(current){current.tabIndex=-1;current.focus({preventScroll:true});}

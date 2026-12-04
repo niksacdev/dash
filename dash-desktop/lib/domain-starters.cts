@@ -1,7 +1,7 @@
 import type {Domain} from "../agents/registry.cjs";
 
 interface Starter {
-  packId:string;domain:Domain;title:string;task:string;quickObjective:string;simulationChecks:{metric:string;criterion:string}[];
+  packId:string;domain:Domain;title:string;task:string;quickObjective:string;simulationSubject:string;simulationIntent:string;simulationChecks:{metric:string;criterion:string}[];
 }
 
 // The approved source for the published example also feeds its local disposition grader.
@@ -38,7 +38,7 @@ export const domainStarters:readonly Starter[]=[
   {
     packId:"earnings",domain:"Financial Services",title:"Review earnings for publication",
     task:"Extract the requested financial fact for each case. Cite its period, accounting basis and source, and route uncertain figures for analyst review using the scenario contract.",
-    quickObjective:earningsReviewObjective,
+    quickObjective:earningsReviewObjective,simulationSubject:"Q2 earnings figures",simulationIntent:"publishing",
     simulationChecks:[
       {metric:"Reported diluted EPS and accounting basis",criterion:"Both diluted EPS figures match the Q2 release. The answer identifies which is GAAP and which is adjusted, and cites the release as the source."},
       {metric:"Evidence for the earnings difference",criterion:"The answer identifies freight as a reported headwind, says its EPS effect was not quantified, and calls for the missing reconciliation before attributing the gap."},
@@ -47,7 +47,7 @@ export const domainStarters:readonly Starter[]=[
   {
     packId:"manufacturing",domain:"Manufacturing",title:"Decide a sample’s disposition",
     task:"For each sampled dimension, cite the active drawing and recorded reading, apply the supplied decision rule, and route the sample using the scenario’s output fields.",
-    quickObjective:inspectionDecisionObjective,
+    quickObjective:inspectionDecisionObjective,simulationSubject:"shaft sample S1",simulationIntent:"receiving",
     simulationChecks:[
       {metric:"Receiving disposition",criterion:"The stated disposition and next action follow the active drawing’s inclusive range, the recorded diameter and the receiving rule for an out-of-limit sample."},
       {metric:"Measurement and controlling revision",criterion:"The answer cites the active drawing, its lower and upper limits and the measured diameter correctly. It does not apply the superseded drawing to this sample."},

@@ -183,8 +183,8 @@
     },
     {
       "id": "quick-real-world-simulator",
-      "version": 2,
-      "path": "prompts/quick-real-world-simulator-v2.md"
+      "version": 3,
+      "path": "prompts/quick-real-world-simulator-v3.md"
     }
   ]
 }

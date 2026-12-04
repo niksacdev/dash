@@ -114,6 +114,9 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-04 | [0064 · Simulate from the business outcome](0064-simulate-from-business-outcome.md) | Proposed | Review an imperfect request alongside measurable business and robustness checks before model setup. | [Scenario](../reviews/outcome-workflow.md#simulate-a-request-from-the-business-outcome) |
 | 2026-12-04 | [0063 · Automatic run versions](0063-automatic-run-versions.md) | Accepted | Verified first-run baselines, parent versions and historical isolation in Quick compare and Dataset runs. | [PR #74](https://github.com/niksacdev/dash/pull/74) |
 | 2026-12-04 | [0064 · Simulate from the business outcome](0064-simulate-from-business-outcome.md) | Accepted | Verified labeled prompt changes, reviewed measures and draft lifecycle through the shared evaluator setup. | [PR #75](https://github.com/niksacdev/dash/pull/75) |
+| 2026-12-04 | [0065 · Sequential Quick prompt](0065-sequential-quick-prompt.md) | Proposed | Generate the candidate request before asking the expert to define business success. | [Scenario](../reviews/outcome-workflow.md#prepare-an-editable-request-before-defining-success) |
+| 2026-12-04 | [0064 · Simulate from the business outcome](0064-simulate-from-business-outcome.md) | Superseded | Replace parallel business and anomaly scoring with explicit business criteria for new Quick runs. | [Replacement decision](0065-sequential-quick-prompt.md) |
+| 2026-12-04 | [0065 · Sequential Quick prompt](0065-sequential-quick-prompt.md) | Accepted | The maintainer specified an editable model-written prompt followed by criteria for the original business objective, then approval. | [Workflow and acceptance checks](../reviews/outcome-workflow.md#prepare-an-editable-request-before-defining-success) |
 
 ## Maintaining the history
 

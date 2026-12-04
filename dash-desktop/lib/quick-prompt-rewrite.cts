@@ -33,7 +33,7 @@ function dictatesChoice(proposal:string):boolean {
 }
 const assertedResult=/\b(?:explain why|justify (?:the |its )?(?:acceptance|release|approval|rejection|publication)|(?:tell|state|confirm|report|declare|certify|assure)\b[^.!?]{0,65}\bthat\b[^.!?]{0,65}\b(?:complete[d]?|passed|failed|accepted|approved|rejected|ready|safe))\b/i;
 
-export function quickPromptRewrite(objective:string, generated:string, sources:string[], domain:string, rationale:unknown, obsoleteFields:readonly string[]=[], reviewTail?:string):Rewrite {
+export function quickPromptRewrite(objective:string, generated:string, sources:string[], domain:string, rationale:unknown, obsoleteFields:readonly string[]=[], reviewTail?:string,minimumLength=32):Rewrite {
   const retain=(reason:string):Rewrite=>({text:"",reason,omitted:1,reasons:[reason]});
   const {brief,evidence}=reviewTail===undefined ? splitQuickObjective(objective) : {brief:objective,evidence:""};
   // A small planner may append its own authoring notes after a complete task.
@@ -51,7 +51,7 @@ export function quickPromptRewrite(objective:string, generated:string, sources:s
   if(proposal.length>=880 && !/[.!?]$/.test(proposal))return retain("The proposed instruction was cut short. Edit the task here or try again.");
   const briefWords=new Set(wordList(brief));
   const terms=new Set([...briefWords].filter(w=>w.length>2 && !common.has(w)));
-  if(proposal.length<32 || !wordList(proposal).some(w=>terms.has(w)) || instructionEcho(proposal,sources))
+  if(proposal.length<minimumLength || !wordList(proposal).some(w=>terms.has(w)) || instructionEcho(proposal,sources))
     return retain("The proposal did not describe this business task specifically enough. Edit the task here or try again.");
   // Identifiers such as Q2 and S1 may name the case. Quantities, limits and
   // policy belong in the original evidence, never in an invented instruction.

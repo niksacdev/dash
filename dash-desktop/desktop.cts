@@ -103,7 +103,8 @@ function initialize():void {
   bind("guidePrompt",value=>bench.active || bench.modelLoading ? {status:"busy"} : bench.withRuntimeUse(()=>guide.suggest(value)));
   bind("cancelGuide",()=>guide.cancel());
   const onStage=(stage:UiPlanningEvent)=>win?.webContents.send("dash:planningStage",stage);
-  bind("generatePrompt",value=>{guide.cancel();return bench.designPrompt(value,onStage,"generate");});
+  bind("generatePrompt",value=>{guide.cancel();return isRecord(value) && value.workflowVersion!==undefined ? bench.generateQuickPrompt(value,onStage) : bench.designPrompt(value,onStage,"generate");});
+  bind("generateSuccessCriteria",value=>{guide.cancel();return bench.generateSuccessCriteria(value,onStage);});
   bind("generateSimulation",value=>{guide.cancel();return bench.generateSimulation(value,onStage);});
   bind("simulateDraft",value=>{guide.cancel();return bench.optimizeDraft(value,onStage,true);});
   bind("optimizeDraft",value=>{guide.cancel();return bench.optimizeDraft(value,onStage);});
