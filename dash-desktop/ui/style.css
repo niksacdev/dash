@@ -217,6 +217,14 @@ header {
 }
 .breadcrumb { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .header-actions { display: flex; align-items: center; gap: 12px; flex: none; margin-left: 8px; }
+#repository-link {
+  display: inline-grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 6px;
+}
+#repository-link:hover { background: var(--surface-soft); }
+#repository-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+#repository-link img { display: block; object-fit: contain; }
+:root[data-appearance="dark"] #repository-link img { filter: invert(1); }
+@media (pointer: coarse) { #repository-link { width: 44px; height: 44px; } }
 #new-run-trigger {anchor-name:--new-run-trigger}
 #new-run-choices {
   position:fixed;inset:auto;position-anchor:--new-run-trigger;top:anchor(bottom);right:anchor(right);
@@ -262,6 +270,18 @@ header {
   .app-version { min-inline-size: 8ch; max-inline-size: 13ch; white-space: normal; overflow-wrap: anywhere; line-height: 1.15; }
   #appearance b { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   #appearance label > span { min-width: 32px; min-height: 32px; padding: 0; }
+}
+@media (max-width: 420px) {
+  .desk > header {
+    display: grid; grid-template-columns: minmax(0,1fr) auto auto;
+    height: auto; padding: 3px 8px 6px; gap: 2px 6px;
+  }
+  .desk > header .header-actions { display: contents; }
+  .breadcrumb { grid-area: 1 / 1 / 2 / 3; }
+  #repository-link { grid-area: 1 / 3; justify-self: end; }
+  .app-version { grid-area: 2 / 1; min-inline-size: 0; }
+  #appearance { grid-area: 2 / 2; }
+  #new-run-trigger { grid-area: 2 / 3; padding-inline: 8px; }
 }
 @media (pointer: coarse) {
   #appearance label > span { min-width: 44px; min-height: 44px; }

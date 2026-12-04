@@ -191,6 +191,7 @@ interface DashBridge {
  savePlannerFallback(request:{model:string;enabled:boolean;key:string}):Promise<UiPlannerFallback>;
  guidePrompt(draft:string):Promise<UiGuideResult>;cancelGuide():Promise<void>;power(detailed?:boolean):Promise<UiPower>;
  saveEndpoint(request:{section:string;model:string;baseUrl:string;key:string;cacheScenarioInstructions?:boolean}):Promise<string>;openCacheGuide():Promise<void>;
+ openRepository():Promise<void>;
  designGraders(request:UiDesignGraderRequest):Promise<UiGraderDesign>;confirmGraders(request:UiPlanApproval):Promise<string[]>;
  listDecisionModels(baseUrl:string,protocol?:UiDecisionProtocol):Promise<string[]>;
  saveGrader(request:UiGraderSave|{presetId:UiCompletenessPreset["id"];decision:{provider:"local";endpoint:string;protocol:UiDecisionProtocol;model:string;failAt:number};threshold:number}):Promise<string>;graderSamples():Promise<UiAssessment[]>;

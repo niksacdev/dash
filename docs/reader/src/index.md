@@ -16,6 +16,8 @@ Use the banner arrows on **Overview** to walk through the seven slides in order.
 6. **Hardware in the Loop**, labeled **FUTURES**, illustrates a planned test. A real controller sends commands to a simulated motor, which returns speed feedback for the next control step.
 7. **Where models run** explains the hosting labels you see when choosing a model. Local runs on your device, a frontier closed API runs with its provider, and private hosted runs on your infrastructure. [Connect models](models.md)
 
+The GitHub mark in the top-right toolbar opens the [DASH repository](https://github.com/niksacdev/dash) in your default browser. Your place in the workbench is preserved.
+
 **New to DASH?** [Start with a recorded earnings case](first-run.md). See why a recorded answer fails the scenario grader before choosing a live model.
 
 | What do you want to learn? | Where to start |

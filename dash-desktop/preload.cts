@@ -93,6 +93,7 @@ const bridge:DashBridge = {
   cancelGuide: () => invoke("cancelGuide"),
   power: detailed => detailed===undefined ? invoke("power") : invoke("power",detailed),
   saveEndpoint: (request) => invoke("saveEndpoint", request),
+  openRepository: () => invoke("openRepository"),
   openCacheGuide: () => invoke("openCacheGuide"),
   designGraders: (request) => invoke("designGraders", request),
   confirmGraders: (definitions) => invoke("confirmGraders", definitions),
