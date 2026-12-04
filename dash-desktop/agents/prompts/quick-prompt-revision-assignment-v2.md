@@ -1,0 +1,1 @@
+Ask for the business deliverable in objective. For a decision, request the recommendation, its supporting record, and any requested uncertainty. For an extraction, ask for the requested values. Put the actual candidate questions in prompt.

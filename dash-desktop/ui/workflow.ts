@@ -235,7 +235,7 @@ function schemaFieldNotes(p:UiPrompt,currentSchema:unknown,currentTask:string) {
   let missingNotes=!review;
   const items=Object.entries(fields).map(([name,field])=>{
     const proposal=review?.fields.find(f=>f.name===name);
-    const origin=!review ? "Saved contract" : !proposal ? "Added by the operator" : proposal.interval ? "Aligned by DASH" : review.declaredKeys ? "Named in your objective" : "Suggested by the implementer";
+    const origin=!review ? "Saved contract" : !proposal ? "Added by the operator" : proposal.interval || proposal.aligned ? "Aligned by DASH" : review.declaredKeys ? "Named in your objective" : "Suggested by the implementer";
     const heading='<strong>'+esc(name)+'</strong> · '+origin+'<p>'+esc(fieldContractFact(field,required.includes(name)))+'</p>';
     if (!proposal || !review) return '<li>'+heading+'</li>';
     const original=proposal.nullable ? [proposal.type,"null"] : proposal.type;
@@ -254,7 +254,12 @@ function schemaFieldNotes(p:UiPrompt,currentSchema:unknown,currentTask:string) {
     return '<li>'+heading+change+(note ? '<p>Implementer suggestion · '+esc(note.explanation)+'</p><small>Original objective · “'+esc(note.quote)+'”</small>' : "")+'</li>';
   });
   const removed=review?.fields.filter(f=>!Object.hasOwn(fields,f.name)).map(f=>f.name) ?? [];
-  return '<ul class="wf-metric-list">'+items.join("")+'</ul>'+
+  const decision=review?.decisionField;
+  const decisionHint=decision===undefined ? "" :
+    decision && required.includes(decision) && isRecord(fields[decision]) && fields[decision].type==="string"
+      ? '<p><strong>Business decision</strong> · Each model states its recommendation in <code>'+esc(decision)+'</code>.</p>'
+      : '<p role="status"><strong>Check the decision field.</strong> The task asks for a recommendation. Confirm which field in your custom schema will carry it, or add a required text field named <code>decision</code>.</p>';
+  return decisionHint+'<ul class="wf-metric-list">'+items.join("")+'</ul>'+
     (removed.length ? '<p>Removed by the operator · '+esc(removed.join(", "))+'</p>' : '')+
     (missingNotes ? '<small>Only recorded suggestions with a matching task excerpt are shown. The field rules come directly from the contract.</small>' : '');
 }

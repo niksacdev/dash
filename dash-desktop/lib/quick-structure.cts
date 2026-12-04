@@ -36,9 +36,9 @@ export const plannerFieldNotesSchema={
 };
 const intervalEndpoint=z.enum(["lower","upper","text"]);
 export type IntervalEndpoint=z.infer<typeof intervalEndpoint>;
-export const schemaReviewRecord=z.strictObject({taskEdited:z.boolean(),declaredKeys:z.boolean().optional(),
+export const schemaReviewRecord=z.strictObject({taskEdited:z.boolean(),declaredKeys:z.boolean().optional(),decisionField:z.string().refine(validName).nullable().optional(),
   fields:z.array(z.strictObject({name:z.string().refine(validName),type:z.enum(primitives),nullable:z.boolean(),
-    note:fieldNote.pick({quote:true,explanation:true}).nullable(),interval:intervalEndpoint.optional()})).min(1).max(maxQuickOutputFields)});
+    aligned:z.boolean().optional(),note:fieldNote.pick({quote:true,explanation:true}).nullable(),interval:intervalEndpoint.optional()})).min(1).max(maxQuickOutputFields)});
 export type SchemaReview=z.infer<typeof schemaReviewRecord>;
 
 export function reviewProposedFields(schema:QuickOutputSchema,raw:unknown,objective:string,declaredKeys=false,intervals:ReadonlyMap<string,IntervalEndpoint>=new Map()):SchemaReview {

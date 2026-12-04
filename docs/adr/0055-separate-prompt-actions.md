@@ -1,6 +1,6 @@
 # 0055 · Separate prompt generation, revision and metric suggestions
 
-**Status** Proposed
+**Status** Accepted
 
 Nik requested separate generation and optional optimization on 2026-12-03. Extends [0054](0054-quick-prompt-optimization.md).
 

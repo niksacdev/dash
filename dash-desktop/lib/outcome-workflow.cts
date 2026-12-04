@@ -1,3 +1,4 @@
+import {asksForDecision,decisionField,proposeDecisionField,withDecisionEvidence} from "./quick-decision.cjs";
 import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
 import {quickStarterFor} from "./domain-starters.cjs";
 import {alignIntervalProposal,declaredOutputKeys,declaredPlannerFields,proposedOutputSchema} from "./quick-declaration.cjs";
@@ -317,7 +318,8 @@ export class OutcomeWorkflow {
       const guidance = await ask(domain + " implementer", (quick ? implementer.instructions : grounding(implementer)) +
         "\n" + author.instructions,
         implementerTask,
-        structuredOutput ? objectSchema({...implementerSchema.properties,fields:declaredKeys ? declaredPlannerFields(declaredKeys) : plannerFieldsSchema,inputs:plannerInputsSchema,fieldNotes:plannerFieldNotesSchema}) : implementerSchema,
+        structuredOutput ? objectSchema({...implementerSchema.properties,fields:declaredKeys ? declaredPlannerFields(declaredKeys) :
+          asksForDecision(objective) ? {...plannerFieldsSchema,maxItems:plannerFieldsSchema.maxItems-1} : plannerFieldsSchema,inputs:plannerInputsSchema,fieldNotes:plannerFieldNotesSchema}) : implementerSchema,
         structuredOutput ? 2200 : 650, result => {
           // Audit wording may contain held-out targets. Use it locally for field cardinality only.
           const proposed=structuredOutput ? proposedOutputSchema(result.fields,declaredKeys) : undefined;
@@ -376,10 +378,25 @@ export class OutcomeWorkflow {
         implementerSchema,550,result=>quickPromptRewrite(objective,required(result.prompt,"Revised prompt",1500),
           [...authorSources,revision.instructions,revisionAssignment.instructions],domain,result.reason,("obsoleteFields" in guidance ? guidance.obsoleteFields : undefined))) : guidance;
       const prompt=quick ? authored.text || objective : [objective,guidance.text].filter(Boolean).join("\n\n");
+      let outputSchema=guidance.outputSchema;
+      let schemaReview=guidance.schemaReview;
+      if (outputSchema && schemaReview && (asksForDecision(objective) || asksForDecision(prompt))) {
+        outputSchema=proposeDecisionField(outputSchema,!!declaredKeys);
+        if (!declaredKeys) outputSchema=withDecisionEvidence(outputSchema,[objective,prompt]);
+        const originalFields=schemaReview.fields;
+        const fields=Object.entries(outputSchema.properties).map(([name,property])=>{
+          const existing=originalFields.find(field=>field.name===name);
+          const nullable=Array.isArray(property.type);
+          const type=Array.isArray(property.type) ? property.type[0] : property.type;
+          if (existing && existing.type===type && existing.nullable===nullable) return existing;
+          return {name,type,nullable,note:null,aligned:true};
+        });
+        schemaReview={...schemaReview,fields,decisionField:decisionField(outputSchema)};
+      }
       const boundInputs=Object.fromEntries(Object.entries(guidance.inputs ?? {}).filter(([,value])=>prompt.includes(value)));
       const draft:PromptDraft = {
         draftId:randomUUID(), mode:request.mode, objective, requestedMetrics, metrics, inputCap, outputCap,
-        ...(guidance.outputSchema && {outputSchema:guidance.outputSchema,schemaReview:guidance.schemaReview,input:{task:prompt,inputs:boundInputs}}),
+        ...(outputSchema && {outputSchema,schemaReview,input:{task:prompt,inputs:boundInputs}}),
         ...(generate && {metricCriteria:scoring.filter(row=>row.criterion).map(({metric,criterion})=>({metric,criterion}))}),
         metricAudit,...(context.coverage && {auditCoverage:{...context.coverage}}),...(auditDesigner && {auditAgent:agentPin(auditor),auditDesigner}),promptRationale:{original:objective,addition:quick ? "" : guidance.text,reason:authored.reason,...(quick && {kind:authored.text ? "rewritten" as const : "retained" as const})},
         domain, domainSource, title:findings.title, requirements,
@@ -423,10 +440,12 @@ export class OutcomeWorkflow {
         event=>onStage?.({mode:"quick",...event}),requestId);
       const proposal=await route.ask("Optimize reviewed prompt",editor.instructions,
         {domain:previous.domain,currentInstruction:brief,requiredResponseFields:schema?.required,
-          assignment:"Write the revised candidate task. Ask what decision the evidence supports and which source supports it. Leave the answer to the reviewer."},
+          assignment:"Revise the wording of the requested deliverable within the approved response fields. For a decision, ask for the recommendation and its basis. For extraction, ask for the requested facts."},
         implementerSchema,650,result=>quickPromptRewrite(brief,required(result.prompt,"Proposed instruction",1500),
           [editor.instructions],previous.domain,result.reason,[],preserved));
       if(!proposal.text)return {draft:null,reason:proposal.reason};
+      if (schema && asksForDecision(proposal.text) && !decisionField(schema) && !previous.schemaReview?.declaredKeys)
+        return {draft:null,reason:"The proposed wording asks for a decision. Add a required text field named decision to the response schema, or keep the current draft."};
       if(proposal.text.length>24000 || Object.values(input?.inputs ?? {}).some(value=>!proposal.text.includes(value)))
         return {draft:null,reason:"The revision would change a bound source value or exceed the prompt length limit. Your current draft is still available."};
       const draft:PromptDraft={...previous,draftId:randomUUID(),prompt:proposal.text,
@@ -478,6 +497,18 @@ export class OutcomeWorkflow {
       const finalMetrics=approvedMetrics ?? draft.metrics;
       const outputSchema=approvedSchema(draft.outputSchema);
       const taskInput=approvedInput(draft.input);
+      let schemaReview=draft.schemaReview;
+      if (schemaReview && outputSchema) {
+        if (asksForDecision(approvedText) || (approvedText===draft.prompt && asksForDecision(draft.objective))) {
+          const field=decisionField(outputSchema);
+          if (!field && !schemaReview.declaredKeys && hash(outputSchema)===hash(draft.outputSchema))
+            throw Error("This task asks for a decision. Add a required, non-null text field named decision to the response schema, or edit the task to ask only for the recorded facts.");
+          schemaReview={...schemaReview,decisionField:field};
+        } else {
+          const {decisionField:_previous,...review}=schemaReview;
+          schemaReview=review;
+        }
+      }
       const {metricAudit,promptRationale,...record}=draft;
       const sameMetrics=JSON.stringify(finalMetrics)===JSON.stringify(draft.metrics);
       // Edited metrics may be reordered, renamed, or newly authored. Only carry a
@@ -491,7 +522,7 @@ export class OutcomeWorkflow {
       const addition=approvedText.startsWith(draft.objective+"\n\n") ? approvedText.slice(draft.objective.length+2) : "";
       const finalRationale=unchanged ? promptRationale : promptRationale?.kind ? {kind:"edited" as const,original:draft.objective,addition:"",reason:"The operator edited the candidate prompt before approving this version."} : addition ? {original:draft.objective,addition,reason:"The operator edited the added instructions before approval."} : undefined;
       const entry = {
-        ...record,...(draft.schemaReview && {schemaReview:{...draft.schemaReview,taskEdited:draft.schemaReview.taskEdited || !unchanged}}),...(outputSchema && {outputSchema,input:taskInput}),...(finalRationale && {promptRationale:finalRationale}),
+        ...record,...(schemaReview && {schemaReview:{...schemaReview,taskEdited:schemaReview.taskEdited || !unchanged}}),...(outputSchema && {outputSchema,input:taskInput}),...(finalRationale && {promptRationale:finalRationale}),
         ...(metricAudit && unchanged && sameMetrics && {metricAudit}), id, familyId:parent?.familyId ?? id, version:parent ? parent.version + 1 : 1,
         prompt:approvedText, metrics:finalMetrics, requirements:finalRequirements,
         metricCriteria:finalMetrics.flatMap(metric=>{

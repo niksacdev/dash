@@ -627,6 +627,7 @@ async function smoke() {
     await wait(()=>exists("#wf-json-input"),"Review the generated JSON contract");
     const input=z.object({task:z.string(),inputs:z.record(z.string(),z.string())}).parse(JSON.parse(await text("document.querySelector('#wf-json-input').value")));
     assert.equal(input.inputs.lot,"K7");
+    assert.match(await text("document.querySelector('[data-schema-field-notes]').innerText"),/Business decision/);
     const originalSchema=await text("document.querySelector('#wf-json-schema').value");
     await js("const editor=document.querySelector('#wf-json-schema'); editor.value='x'.repeat(16385); editor.dispatchEvent(new Event('input',{bubbles:true}));");
     assert.match(await text("document.querySelector('#wf-json-edit-status').innerText"),/editor limit.*previous edit was kept/);
