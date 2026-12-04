@@ -1,6 +1,8 @@
 # 0064. Generate simulated requests from the business outcome
 
-**Status** Proposed
+**Status** Accepted
+
+Adopted on 2026-12-04 in [PR #75](https://github.com/niksacdev/dash/pull/75) at `c2726ae`.
 
 Extends [ADR 0061](0061-real-world-prompt-simulation.md). An operator previously had to prepare a clean draft before discovering the simulation controls, and could reach model selection without measures for the challenge they introduced.
 

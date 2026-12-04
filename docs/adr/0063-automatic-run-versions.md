@@ -1,6 +1,8 @@
 # 0063 · Version evaluations from their first run
 
-**Status** Proposed
+**Status** Accepted
+
+Adopted on 2026-12-04 in [PR #74](https://github.com/niksacdev/dash/pull/74) at `bb6c501`.
 
 ## Decision
 
