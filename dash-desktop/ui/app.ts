@@ -452,7 +452,7 @@ function providersPage() {
     heading(
       "Workspace",
       "Local runtimes",
-      "Load a downloaded LM Studio chat model here, or inspect the models available from Ollama.",
+      "Load a local model, inspect your runtimes, or connect an externally managed Hermes agent.",
     ) +
     '<div class="bar"><h2>Connections</h2>' +
     btn("Refresh models", "refresh") +
@@ -479,7 +479,7 @@ function providersPage() {
           "</div>",
       )
       .join("") +
-    "</div>"
+    "</div>" + agentConnections()
   );
 }
 function table(cols:string[], rows:unknown[][]) {
@@ -602,9 +602,12 @@ function executionProgress(run:UiRunDetail) {
   const grades=run.assessments.length;
   const total=manifest.candidates.length*manifest.caseIds.length;
   const estimates=total*manifest.graders.length;
-  let activity=run.status==="queued" ? "Waiting to start" : "Checking model token budgets";
+  const waiting=active.find(lane=>agentWaitingAction(lane.agentProgress?.status));
+  let activity=run.status==="queued" ? "Waiting to start" :
+    manifest.candidates.some(item=>item.kind==="agent")?"Checking candidate readiness":"Checking model token budgets";
   if (manifest.fixture && !part) activity="Preparing recorded answers";
   if (run.partial?.stage) activity="Preparing the evaluation report · "+run.partial.stage;
+  else if (waiting) activity=(manifest.candidates.find(c=>c.id===waiting.candidateId)?.model ?? waiting.candidateId)+" · "+agentWaitingAction(waiting.agentProgress?.status);
   else if (active.length>1) activity=active.length+" candidate lanes active";
   else if (candidate && part?.grading) activity="Scoring "+displayModel(candidate.model)+" · "+part.grading.name+" v"+part.grading.version;
   else if (candidate) activity=saved.some(r=>r.candidateId===candidate.id && r.caseId===part?.caseId)
@@ -662,7 +665,9 @@ async function runPage(id:string, record:string|undefined, seq:number) {
       (r.error ? box(observationLabel(r) ?? "Runtime error", r.error) : "") +
       (r.gradingError ? '<p class="note">'+esc(r.gradingError)+'</p>' : "") +
       (r.score ? box("Score explanation", r.score) : "") +
-      '</div></div><details class="card spacer"><summary>Case trace and telemetry</summary>' +
+      '</div></div>'+agentTracePanel(r.agent,m.candidates.find(candidate=>candidate.id===r.candidateId))+
+      (r.agent && r.dispatchedMessages?'<details class="card spacer"><summary>Public input sent to Hermes</summary>'+box("Request",r.dispatchedMessages)+'</details>':"")+
+      '<details class="card spacer"><summary>Case trace and telemetry</summary>' +
       box("Trace", r.trace) +
       box("Collected telemetry", r.telemetry) +
       "</details>" + guardrailDetails(r.guardrail) + workflowCaseSummary(m,r) + caseGrading(run,r,responseIndex,row)

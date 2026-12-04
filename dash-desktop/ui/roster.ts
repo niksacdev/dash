@@ -7,10 +7,10 @@ const selectedModels = (mode:UiMode = "quick") => modelSelections[mode].lanes.fi
 function resetModelSelection(mode:UiMode) {
   modelSelections[mode] = emptySelection();
 }
-const rosterModels=()=>[...models(),...(state.endpoints||[])];
-const modelSection=(c:UiModel)=>c.section || "Local";
+const rosterModels=()=>[...models(),...(state.endpoints||[]),...(state.agentEndpoints||[])];
+const modelSection=(c:UiModel)=>isAgentLane(c)?"Agents":c.section || "Local";
 function rosterMark(c:UiModel){
-  const f=modelFamily(c.model);
+  const f=isAgentLane(c)?null:modelFamily(c.model);
   return '<span class="model-logo">'+(f?'<img alt="" src="assets/model-logos/'+f+'.svg">':svg("candidate-i"))+'</span>';
 }
 function modelCapacityNote(c:UiModel) {
@@ -21,6 +21,7 @@ function modelCapacityNote(c:UiModel) {
     max && max!==active ? max.toLocaleString()+" model maximum" : "", output ? output.toLocaleString()+" max output" : ""].filter(Boolean).join(" · ");
 }
 function capacityIssue(c:UiModel, approved:UiApproved|null) {
+  if (isAgentLane(c) && (approved?.inputCap || approved?.outputCap)) return "Hermes manages this agent’s token limits. Revise the approved limits or choose a model.";
   if (approved?.inputCap && (c.provider!=="lmstudio" || c.loaded!==true))
     return "This strict input limit requires a loaded LM Studio model. Choose one or revise the input limit.";
   if (approved?.outputCap && c.maxOutputTokens && approved.outputCap>c.maxOutputTokens)
@@ -63,6 +64,7 @@ function laneBudgetMarkup(model:UiModel, approved:UiApproved|null) {
 }
 function quickBudgetContent(budget:UiLaneBudget,model:UiModel) {
   if(budget.status==="blocked")return laneBudgetText(budget,model);
+  if(isAgentLane(model))return "Agent-managed inference settings";
   return '<details><summary>Token limits</summary><small>'+esc(modelCapacityNote(model))+'</small>'+laneBudgetText(budget,model)+'</details>';
 }
 function paintBudgetPreviews() {
@@ -94,7 +96,7 @@ function scheduleBudgetPreview() {
     clearBudgetPreviews();
     budgetPreviews.promptId=approved.id;
   }
-  const selected=selectedModels();
+  const selected=selectedModels().filter(id=>!state.agentEndpoints?.some(agent=>agent.id===id));
   for (const id of budgetPreviews.lanes.keys()) if (!selected.includes(id)) budgetPreviews.lanes.delete(id);
   const missing=selected.filter(id=>!budgetPreviews.lanes.has(id));
   if (!missing.length) return;
@@ -125,7 +127,7 @@ function quickLaunchIssue() {
   if (state.active) return "Wait for the active run to finish.";
   if (workflows.quick.busy || gradeDesignerDraft("prompt:"+approved.id).busy) return "Wait for the current preparation to finish.";
   const models=selectedModels();
-  if (models.length!==2) return models.length ? "Choose a second model." : "Choose two models from the roster.";
+  if (models.length!==2 && !singleQuickAgent()) return models.length ? "Choose a second model." : "Choose two models or a connected agent from the roster.";
   const blocked=rosterModels().find(c=>models.includes(c.id) && laneBudgetState(c,approved).status==="blocked");
   if (blocked) return "Resolve the token limit for "+displayModel(blocked.model)+" or choose another model.";
   const issue=candidateSamplingIssue("quick");
@@ -135,7 +137,7 @@ function quickLaunchIssue() {
     const {pins,readiness}=workflows.quick.repeat;
     if(!pins || !readiness)return "Verify the original run setup before starting.";
     for(const grader of pins.graders){
-      const issue=readiness.setupIssues[grader.id] || judgeOverlap("quick",readiness.judgeCandidateConflicts,grader.id);
+      const issue=agentTraceIssue("quick",grader) || readiness.setupIssues[grader.id] || judgeOverlap("quick",readiness.judgeCandidateConflicts,grader.id);
       if(issue)return grader.name+" · "+issue;
     }
     if(models.some(id=>!rosterModels().some(c=>c.id===id && !c.needsKey)))return "Reconnect or replace the unavailable candidate.";
@@ -151,21 +153,22 @@ function lineSlots(mode:UiMode){
     const id=lanes[i],model=roster.find(c=>c.id===id);
     if((mode==="dataset" || workflows.quick.repeat) && id && (!model || model.needsKey))return '<div class="grid-slot occupied"><div><small>Lane '+(i+1)+'</small><strong>'+esc(model?displayModel(model.model):id)+'</strong><small>Unavailable · reconnect or replace this model</small></div><button type="button" class="remove-model" data-remove="'+esc(id)+'" aria-label="'+esc("Remove "+id)+'">×</button></div>';
     return '<div class="grid-slot '+(model?'occupied':'')+'"><div><small>Lane '+(i+1)+'</small>'+
-      (model?'<strong>'+esc(displayModel(model.model))+'</strong>':'<button class="choose-slot" type="button" data-choose-slot="'+i+'">Choose a model <span aria-hidden="true">↗</span></button>')+(model?'<small>'+esc(model.endpoint || (model.provider==="lmstudio"?"LM Studio":model.provider==="ollama"?"Ollama":model.provider))+'</small>' + (mode==="quick" ? laneBudgetMarkup(model,workflows.quick.approved) : '<small>'+esc(modelCapacityNote(model))+'</small>'):'')+'</div>'+
+      (model?'<strong>'+esc(displayModel(model.model))+'</strong>':'<button class="choose-slot" type="button" data-choose-slot="'+i+'">Choose a candidate <span aria-hidden="true">↗</span></button>')+(model?'<small>'+esc((isAgentLane(model)?[model.endpoint,model.revision].filter(Boolean).join(" · "):model.endpoint) || (model.provider==="lmstudio"?"LM Studio":model.provider==="ollama"?"Ollama":model.provider))+'</small>' + (mode==="quick" ? laneBudgetMarkup(model,workflows.quick.approved) : '<small>'+esc(isAgentLane(model)?"Agent-managed inference settings":modelCapacityNote(model))+'</small>'):'')+'</div>'+
       (model?'<button type="button" class="remove-model" data-remove="'+esc(model.id)+'" aria-label="Remove '+esc(model.model)+'">×</button>':'')+'</div>';
   }).join("");
 }
 function rosterGroups(mode:UiMode){
   const selection=modelSelections[mode];
   const search=selection.search.trim().toLowerCase(), all=rosterModels();
-  return gridSections.map(section=>{
+  const sections=state.agentEndpoints?.length?[...gridSections,"Agents"]:gridSections;
+  return sections.map(section=>{
     const group=all.filter(c=>modelSection(c)===section);
     const items=group.filter(c=>(c.model+" "+c.provider+" "+section+" "+(c.endpoint||"")).toLowerCase().includes(search));
     return '<section class="roster-group"><div class="group-name"><strong>'+esc(section)+'</strong><small>'+items.length+'</small></div><div class="roster-list">'+
       (items.length ? items.map(c=>{
         const entered=selection.lanes.includes(c.id);
-        const runtime=c.endpoint?new URL(c.endpoint).host:(c.provider==="lmstudio"?"LM Studio":c.provider==="ollama"?"Ollama":c.provider);
-        const status=c.needsKey?"Enter session key":c.loaded===true?"Loaded":c.loaded===false?"On disk":"";
+        const runtime=c.endpoint?(isAgentLane(c)?"Hermes · ":"")+new URL(c.endpoint).host:(c.provider==="lmstudio"?"LM Studio":c.provider==="ollama"?"Ollama":c.provider);
+        const status=c.needsKey?"Enter session key":isAgentLane(c)?[c.revision,c.toolEvents?"Tool events":"Final answers"].filter(Boolean).join(" · "):c.loaded===true?"Loaded":c.loaded===false?"On disk":"";
         return '<button type="button" class="roster-model" data-model="'+esc(c.id)+'" aria-pressed="'+entered+'" '+
           ((selectedModels(mode).length===2&&!entered)||c.needsKey?'disabled':'')+' title="'+esc(c.model)+'">'+rosterMark(c)+'<span><b>'+esc(displayModel(c.model))+'</b>'+
           '<small>'+esc([runtime,status].filter(Boolean).join(" · "))+'</small></span><i aria-hidden="true">'+(entered?'✓':'+')+'</i></button>';
@@ -177,11 +180,11 @@ function modelPicker(mode:UiMode) {
   const selection=modelSelections[mode],available=rosterModels();
   if(mode==="quick" && !workflows.quick.repeat)selection.lanes=selection.lanes.map(id=>available.some(c=>c.id===id && !c.needsKey)?id:null);
   return '<section class="model-picker" data-picker-mode="'+mode+'" id="'+mode+'-models"><div class="qc-launch-row">'+
-    '<div class="picker-heading"><h2>Models</h2><span id="pick-count" role="status">'+selectedModels(mode).length+' / 2 selected</span></div></div>'+
-    '<h3 class="qc-line-label">Starting line</h3><p class="wf-hint">'+(mode==="quick"?"Choose two models to compare.":"Choose one or two models for the dataset.")+' Remove a model from its lane to replace it.</p><div class="starting-grid">'+lineSlots(mode)+'</div>'+
+    '<div class="picker-heading"><h2>Evaluation candidates</h2><span id="pick-count" role="status">'+selectedModels(mode).length+' / 2 selected</span></div></div>'+
+    '<h3 class="qc-line-label">Starting line</h3><p class="wf-hint">'+(mode==="quick"?"Choose one agent for a baseline or two candidates to compare.":"Choose one or two models or agents for the dataset.")+' Remove a candidate from its lane to replace it.</p><div class="starting-grid">'+lineSlots(mode)+'</div>'+
     '<button class="qc-grade-jump" type="button" data-qc-grade-jump>Review graders ↓</button>'+
-    '<section class="compare-roster" aria-labelledby="roster-heading"><div class="picker-heading"><h2 id="roster-heading">Model roster</h2>'+btn("Refresh","refresh","quiet")+'</div>'+
-    '<label class="field"><span>Search models</span><input type="search" id="model-search" value="'+esc(selection.search)+'" placeholder="Find a model or runtime"></label>'+
+    '<section class="compare-roster" aria-labelledby="roster-heading"><div class="picker-heading"><h2 id="roster-heading">Model and agent roster</h2>'+btn("Refresh","refresh","quiet")+'</div>'+
+    '<label class="field"><span>Search models and agents</span><input type="search" id="model-search" value="'+esc(selection.search)+'" placeholder="Find a model or runtime"></label>'+
     '<div id="roster-groups">'+rosterGroups(mode)+'</div></section>'+samplingControls(mode)+'</section>';
 }
 function datasetCaseCount() {
@@ -192,15 +195,19 @@ function datasetLaunchIssue() {
   if(state.active)return "Wait for the active run to finish.";
   if(workflows.dataset.busy || gradeDesignerDraft(activeDatasetGraderScope()).busy)return "Wait for the current preparation to finish.";
   const count=selectedModels("dataset").length;
-  if(selectedModels("dataset").some(id=>!rosterModels().some(m=>m.id===id && !m.needsKey)))return "Reconnect or remove the unavailable model.";
-  return candidateSamplingIssue("dataset") || referenceScoringIssue() || scorecardIssue("dataset") || (count ? "" : "Choose one or two models.");
+  if(selectedModels("dataset").some(id=>!rosterModels().some(m=>m.id===id && !m.needsKey)))return "Reconnect or remove the unavailable candidate.";
+  for(const agent of selectedAgentLanes("dataset")){
+    const problem=capacityIssue(agent,workflows.dataset.approved);
+    if(problem)return problem;
+  }
+  return candidateSamplingIssue("dataset") || referenceScoringIssue() || scorecardIssue("dataset") || (count ? "" : "Choose one or two models or agents.");
 }
 function runSetupControls(mode:UiMode) {
   const quick=mode==="quick";
   // The picker reconciles ordinary Quick selections with the latest runtime inventory.
   const picker=modelPicker(mode);
   const issue=quick ? quickLaunchIssue() : datasetLaunchIssue();
-  const message=issue || (quick?"Ready to evaluate both answers.":"Ready to evaluate "+datasetCaseCount()+".");
+  const message=issue || (quick?quickReadyLabel():"Ready to evaluate "+datasetCaseCount()+".");
   const count=quick ? quickSetupCounts(quickGradeSummary().coverage) : datasetCaseCount();
   return '<div class="qc-setup-columns">'+picker+'<div class="qc-grader-column">'+
     (quick && workflows.quick.repeat ? repeatGradingPanel(workflows.quick.repeat) : (quick?quickGradePicker():graderPicker())+launchScorecard(mode))+'</div></div>'+
@@ -249,7 +256,7 @@ function endpointForm(){
     '<label class="field"><span>Model identifier</span><input name="model" required maxlength="240"></label></div>'+
     '<label class="field"><span>OpenAI-compatible API base</span><input name="baseUrl" type="url" required placeholder="https://your-server.example/v1"></label>'+
     '<label class="field"><span>API key for this session (optional)</span><input type="password" name="key" autocomplete="off"></label>'+cacheOption+
-    '<button>Save endpoint</button><p class="muted">Starting a run sends its inputs to the model destinations shown on the starting line.</p></form></details>';
+    '<button>Save endpoint</button><p class="muted">Starting a run sends its inputs to the model destinations shown on the starting line.</p></form></details>'+agentConnections();
 }
 function updateEndpointCache(form:HTMLFormElement) {
   const policy = state.scenarioCacheSupport, control = dashElement("[name=cacheScenarioInstructions]",HTMLInputElement,form);

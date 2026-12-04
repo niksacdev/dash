@@ -98,6 +98,7 @@ const bridge:DashBridge = {
   guidePrompt: (draft) => invoke("guidePrompt", draft),
   cancelGuide: () => invoke("cancelGuide"),
   power: detailed => detailed===undefined ? invoke("power") : invoke("power",detailed),
+  connectAgent: request => invoke("connectAgent", request),
   saveEndpoint: (request) => invoke("saveEndpoint", request),
   openRepository: () => invoke("openRepository"),
   openCacheGuide: () => invoke("openCacheGuide"),

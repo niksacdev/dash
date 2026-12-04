@@ -1,3 +1,4 @@
+import {AgentCredentialExposure} from "./runtime-types.cjs";
 import {historicalOpenFailure,historicalOpenExplanation,judgeReadinessReasons,skippedJudgeReason,type JudgeIssue} from "./judge-readiness.cjs";
 import {invalidCheckpointVerdict,missingExpectedAnswer} from "./grading-errors.cjs";
 import {graderRequiredEvidence,type RecordedAssessment} from "./grader-types.cjs";
@@ -6,11 +7,21 @@ import {httpGuidance,operatorProviderMessage,templateAdvice} from "./provider-er
 
 const opaqueProviderError="Model endpoint did not return a confirmed successful response.";
 const knownMessages=new Set([
-  templateAdvice,
+  templateAdvice,new AgentCredentialExposure().message,
   "Preparation canceled before candidate inference was sent.",
   "Observation canceled after dispatch. The final candidate response is unknown.",
   "Observation interrupted after dispatch. The final candidate response is unknown.",
   "Dispatch was checkpointed without a final response. The final candidate response is unknown.",
+  "Agent dispatch was recorded without a final answer. Check the saved host run before starting another attempt.",
+  "DASH could not confirm the agent’s final answer. Inspect the host run before starting another attempt.",
+  "The agent ended without a completed answer. Inspect the host run and its observed tool actions.",
+  "The agent completed with an empty response.",
+  "Hermes refused this profile key. Check the registered profile address and its key.",
+  "Hermes is at its concurrent-run limit. Wait for a lane to finish before starting another evaluation.",
+  "Hermes needs a fresh case session and a public task within 1 MiB.",
+  "The Hermes profile or its tool-event capability changed. Refresh its registration before running.",
+  "The Hermes gateway could not be reached. Check its address and profile key.",
+  "Enter this Hermes profile’s bearer key before connecting.",
   "Provider completed without visible response content.",
   "The runtime reported input usage above the approved cap.",
   "The local runtime could not verify the input token count. Check its connection and model template.",
@@ -83,6 +94,8 @@ const knownGradingFailures=new Set([
   "Judge returned an invalid score or rationale.","The Opik judge returned no rationale.",
   "This rubric requires a case reference. The case is unscored.",
   "This rubric requires an observed agent trajectory. The case is unscored.",
+  "The agent reported the same model as the pinned judge. Choose an independent judge and regrade the saved answer.",
+  "The agent host did not supply a complete tool history. The final answer can be graded separately.",
   "Hallucination requires a nonempty case reference for grounding.",
   "Allow this operation to send grading evidence to OpenRouter first.",
   "This decision criterion requires a reference answer. The case has none.",

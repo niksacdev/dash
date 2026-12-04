@@ -17,6 +17,7 @@ const servers: Record<LocalProvider,string> = {
   ollama: "http://127.0.0.1:11434", lmstudio: "http://127.0.0.1:1234",
 };
 const titles = { ollama: "Ollama", lmstudio: "LM Studio" };
+export {invokeHermes as invokeAgent,checkHermesAgent as checkAgent} from "./hermes-provider.cjs";
 export const settings = { temperature: 0, maxTokens: 2048 };
 
 function entries(value: unknown): Record<string, unknown>[] {

@@ -6,6 +6,7 @@ type UiSampling=Partial<Record<UiSamplingKey,number>>;
 type UiSamplingForm=Partial<Record<UiSamplingKey,string>>;
 interface UiModelIdentity { model:string; provider:string; revision?:string|null }
 interface UiModel extends UiModelIdentity {
+  kind?:"model"|"agent"|"fixture"; toolEvents?:boolean;
   samplingControls?:UiSamplingKey[];
   nativeKey?:string; id: string; revision?: string | null; quantization?: string | null; loaded?: boolean | null;
   contextTokens?: number | null; maxContextTokens?: number | null; maxOutputTokens?: number | null;
@@ -126,7 +127,12 @@ interface UiTelemetry {
   start_evidence?:UiStartEvidence; guardrail_ms?:number; residency_check_ms?:number; template_check_ms?:number;
   provider_first_token_ms?:number|null; load_ms?:number|null; load_ns?:number|null; prompt_ns?:number|null; generation_ns?:number|null;
   latency_ms?:number|null;first_token_ms?:number|null;input_tokens?:number|null;cached_input_tokens?:number|null;output_tokens?:number|null;device_power?:(UiDeviceEnergy & {average_w?:number|null})|null}
-interface UiResult {dispatchedMessages?:{role:string;content:string}[];structuredOutputCheck?:{valid:boolean;message:string};gradingError?:string;candidateId:string;caseId:string;dispatchState?:"pending"|"canceled"|"interrupted";error?:string|null;output?:string|null;score?:UiScore|null;telemetry?:UiTelemetry|null;
+interface UiAgentReceipt {
+  provider:"hermes";sessionKey:string;remoteRunId?:string;status:string;traceCoverage:"complete"|"partial"|"unavailable";
+  actions:{seq:number;tool:string;phase:"started"|"completed"|"failed";durationMs?:number}[];
+  runtime?:{provider?:string;model?:string};
+}
+interface UiResult {agent?:UiAgentReceipt;dispatchedMessages?:{role:string;content:string}[];structuredOutputCheck?:{valid:boolean;message:string};gradingError?:string;candidateId:string;caseId:string;dispatchState?:"pending"|"canceled"|"interrupted";error?:string|null;output?:string|null;score?:UiScore|null;telemetry?:UiTelemetry|null;
   trace?:unknown;guardrail?:UiGuardrail|null;inputBudget?:{tokens:number;cap:number|null;source:string}|null}
 interface UiRunSummary {lineage?:UiRunLineage;id:string;mode:UiMode;status:string;title:string;created:string;fixture:boolean|number;industry?:string|null;datasetId?:string|null}
 interface UiManifest {
@@ -151,6 +157,7 @@ interface CandidateUsage {
 interface CandidateUsageSample extends CandidateUsage { revision:number }
 type UiRunProgress = {kind:"unchanged";usage?:CandidateUsageSample}|{kind:"refresh"}|{kind:"append";candidateId:string;text:string;usage?:CandidateUsageSample};
 interface UiRunPartial {
+  agentProgress?:{status:string;remoteRunId?:string;lastTool?:string;lastPhase?:"started"|"completed"|"failed"};
   stage?:string;candidateId?:string;caseId?:string;text?:string;startedAt?:string;checkedInputTokens?:number;
   usage?:CandidateUsageSample;grading?:{name:string;version:number;startedAt?:string};
 }
@@ -170,7 +177,7 @@ interface UiPower {at:string;watts:number|null;source:string|null;
 interface UiPlannerFallback {scopeReviewer?:string;model:string;enabled:boolean;hasKey:boolean}
 interface UiCompletenessPreset {id:"dash/semantic-completeness/v1";name:string;criteria:string;category:string;industry:string}
 interface UiState {rubricCheckpointVersion?:1;runLineageVersion?:1;graderInstructionsVersion?:1;quickRepeatVersion?:1;completenessPreset?:UiCompletenessPreset;generalGraderDefaults:string[];opikLibraryTemplates:readonly UiOpikLibraryTemplate[];packs:UiPack[];datasets:UiDataset[];runs:UiRunSummary[];prompts:UiApproved[];domainRoles:UiRole[];plannerFallback:UiPlannerFallback;servers:UiServer[];
-  scenarioCacheSupport?:{baseUrl:string;models:readonly string[];guideUrl:string}; endpoints:UiModel[];graders:UiGrader[];scorecardVersion?:1;opikReady:boolean;active:string|null;device:string;fixtureId:string}
+  scenarioCacheSupport?:{baseUrl:string;models:readonly string[];guideUrl:string}; agentEndpoints?:UiModel[]; endpoints:UiModel[];graders:UiGrader[];scorecardVersion?:1;opikReady:boolean;active:string|null;device:string;fixtureId:string}
 interface UiLaneBudget {candidateId?:string;status:"pending"|"verified"|"blocked"|"unverified";message?:string;inputTokens?:number|null;contextTokens?:number|null;outputReserve?:number|null}
 interface UiStartRun extends UiTokenCaps {
  sampling?:UiSampling;
@@ -219,6 +226,7 @@ interface DashBridge {
  saveDomainRole(request:{domain:string;role:string;instructions:string;expectedVersion:number}):Promise<UiRole>;
  savePlannerFallback(request:{model:string;enabled:boolean;key:string;scopeReviewer?:string}):Promise<UiPlannerFallback>;
  guidePrompt(draft:string):Promise<UiGuideResult>;cancelGuide():Promise<void>;power(detailed?:boolean):Promise<UiPower>;
+ connectAgent(request:{baseUrl:string;key:string;revision?:string}):Promise<string>;
  saveEndpoint(request:{section:string;model:string;baseUrl:string;key:string;cacheScenarioInstructions?:boolean}):Promise<string>;openCacheGuide():Promise<void>;
  openRepository():Promise<void>;
  designGraders(request:UiDesignGraderRequest):Promise<UiGraderDesign>;confirmGraders(request:UiPlanApproval):Promise<string[]>;

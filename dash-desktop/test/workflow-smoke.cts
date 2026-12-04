@@ -18,6 +18,7 @@ import {Bench} from "../lib/bench.cjs";
 import {domainStarters} from "../lib/domain-starters.cjs";
 import {inspectionRuleId,inspectionRangeId} from "../lib/inspection-decision.cjs";
 import {verifyDiscardedSetups} from "./navigation-discard-smoke.cjs";
+import {verifyHermesWorkflow} from "./hermes-workflow-smoke.cjs";
 import {verifyLiveRace} from "./live-race-fixture.cjs";
 
 const restartPhase=process.argv.includes("--workbench-restart-write")?"write":process.argv.includes("--workbench-restart-read")?"read":null;
@@ -184,7 +185,7 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
 
 // Only this dedicated loopback listener can receive real HTTP in the smoke test.
 const localFetch=globalThis.fetch;
-let decisionOrigin="", hostedGrades=0;
+let decisionOrigin="",agentOrigin="",hostedGrades=0;
 const decisionQuestion=z.object({model:z.string(),state:z.string(),questions:z.object({criterion:z.object({type:z.literal("noul"),instructions:z.string()})})});
 function decisionAnswer(model:string,probability:number){
   return {model,answers:{criterion:{type:"noul",noul:probability}},usage:{input_tokens:12,output_tokens:0}};
@@ -196,7 +197,7 @@ const streamedQuick:{armed:boolean; send?:(part:0|1|2)=>void}={armed:false};
 // streaming response parsing and all Electron IPC handlers remain in use.
 globalThis.fetch = async (url, options = {}) => {
   const target = new URL(url instanceof Request ? url.url : url);
-  if(decisionOrigin && target.origin===decisionOrigin)return localFetch(url,options);
+  if(target.origin===decisionOrigin || target.origin===agentOrigin)return localFetch(url,options);
   if(target.href==="https://openrouter.ai/api/alpha/decisions"){
     assert.equal(new Headers(options.headers).get("authorization"),"Bearer synthetic-workflow-smoke-key");
     assert.ok(typeof options.body==="string");
@@ -1220,6 +1221,15 @@ async function smoke() {
           }
         }
       }
+    }finally{db.close();}
+    return;
+  }
+  if(process.argv.includes("--external-agents")){
+    try{
+      await verifyHermesWorkflow({route,click,fill,js,text,wait,exists,reveal,generateCriteria,completedRun,profile,
+        allowOrigin:url=>{agentOrigin=url;},reload:async()=>{
+          const loaded=once(win.webContents,"did-finish-load");win.webContents.reload();await loaded;
+        }});
     }finally{db.close();}
     return;
   }
@@ -3451,6 +3461,7 @@ app.whenReady().then(smoke).then(() => {
   if(restartPhase)console.log("Workbench Drafts process restart phase passed:",restartPhase);
   else if(process.argv.includes("--workbench-drafts"))console.log("Workbench Drafts smoke passed for Quick and Dataset, including Stay, Discard, Save, reload and catalogue return.");
   else if(process.argv.includes("--requested-items"))console.log("Requested items smoke passed using local simulated native decisions, Quick compare and Dataset run.");
+  else if(process.argv.includes("--external-agents"))console.log("Hermes agent workflow passed for discovery, single and paired runs, tool grading, and reopened case history.");
   else if(process.argv.includes("--regenerate-structured"))console.log("Structured review smoke passed for edited inputs, invalid bindings, approval and paired dispatch.");
   else if(process.argv.includes("--robotics-starter"))console.log("Robotics Quick sample picker smoke passed.");
   else if(process.argv.includes("--simulation-first"))console.log("Sequential Quick compare smoke passed for plain and modified prompts, independent criteria, responsive highlighting and structured dispatch.");

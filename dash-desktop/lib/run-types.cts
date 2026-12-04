@@ -1,6 +1,6 @@
 import type {CandidateSampling} from "./candidate-sampling.cjs";
 import type { StructuredOutputCheck } from "./quick-structure.cjs";
-import type { Candidate, ChatTurn, InferenceTelemetry } from "./runtime-types.cjs";
+import type { Candidate, ChatTurn, AgentRunReceipt, InferenceTelemetry } from "./runtime-types.cjs";
 import type { Guardrail } from "./guardrail.cjs";
 import type { StoredPower } from "./run-decode.cjs";
 import type { GraderSpec, RecordedAssessment } from "./graders.cjs";
@@ -35,6 +35,7 @@ export type StoredGuardrail=Omit<Guardrail,LaterGuardrailFields> & Partial<Pick<
 export type StoredMetadata=Omit<DatasetMetadata,"industry"> & {industry?:string};
 export interface TraceStep {at:string; action:string; guardrail?:StoredGuardrail;}
 export interface RunResult {
+  agent?:AgentRunReceipt;
   finalizedIndex?:number;
   structuredOutputCheck?:StructuredOutputCheck;
   candidateId:string; caseId:string; output:string|null; error:string|null; score:CaseScore|null; gradingError?:string; finishReason?:string|null; reportedFinishReason?:string|null;
@@ -43,7 +44,8 @@ export interface RunResult {
   dispatchState?:"pending"|"canceled"|"interrupted";
   guardrail?:StoredGuardrail; dispatchedMessages?:ChatTurn[]; inputBudget?:{cap:number|null;tokens:number;source:string};
 }
-export interface RunCandidatePartial {candidateId:string;caseId:string;text:string;startedAt:string;checkedInputTokens?:number;usage?:CandidateUsageSample;grading?:{name:string;version:number;startedAt:string}}
+export interface AgentProgress {status:AgentRunReceipt["status"];remoteRunId?:string;lastTool?:string;lastPhase?:AgentRunReceipt["actions"][number]["phase"]}
+export interface RunCandidatePartial {agentProgress?:AgentProgress;candidateId:string;caseId:string;text:string;startedAt:string;checkedInputTokens?:number;usage?:CandidateUsageSample;grading?:{name:string;version:number;startedAt:string}}
 export type RunPartial = Omit<RunCandidatePartial,"startedAt"|"grading"> & {grading?:{name:string;version:number}} | {stage:string;text:string};
 export interface RunLaneCursor {candidateId:string;caseId:string;offset:number;usageRevision:number}
 export type RunLaneProgress={kind:"refresh"}|{kind:"lanes";updates:{candidateId:string;caseId:string;text?:string;usage?:CandidateUsageSample}[]};

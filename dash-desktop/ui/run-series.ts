@@ -28,14 +28,15 @@ function seriesScoreSummary(series:UiRunSeries,selected?:string) {
       esc(e.baseline?"Reference":e.factors.join(" · ") || "Same recorded configuration")];
   });
   const grid=(entries:UiSeriesEntry[])=>table(["Candidate","Across measures",name,"Change vs "+base.model+(series.automatic?" (v1)":""),"What changed"],rows(entries));
+  const comparisonHeading=[base,...series.entries].some(e=>e.provider==="hermes")?"Candidates on the same task":"Models on the same task";
   const alternatives=series.entries.filter(e=>e.modelComparison);
   const progression=series.entries.filter(e=>e.runId!==base.runId);
   const scope=series.pages>1?' · Page '+series.page+' of '+series.pages:'';
   return '<section class="panel series-overview"><label class="field">Measure<select data-series-measure>'+metricKeys.map(([key,label])=>opt(key,label,measure)).join("")+'</select></label>'+
     '<h3>Progress across runs'+scope+'</h3>'+
     (progression.length?grid([base,...progression]):'<p>Changes appear after another version has recorded candidate scores.</p>')+
-    '<h3>Models on the same task'+scope+'</h3>'+
-    (alternatives.length?grid([base,...alternatives]):'<p>Add another candidate evaluated with the baseline prompt, case evidence and grading rules to compare models here.</p>')+'</section>';
+    '<h3>'+comparisonHeading+scope+'</h3>'+
+    (alternatives.length?grid([base,...alternatives]):'<p>Add another candidate evaluated with the baseline prompt, case evidence and grading rules to compare their scores here.</p>')+'</section>';
 }
 function seriesMarks(entry:UiSeriesEntry,reference?:string) {
   if(!entry.marks.length)return '<p>No business grades were recorded.</p>';

@@ -128,6 +128,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-04 | [0070 · Authored simulation challenges](0070-authored-simulation.md) | Proposed | Generate and independently review selected difficulty passages from the operator’s public case. | [Acceptance](../reviews/outcome-workflow.md#author-challenges-from-a-new-business-task) |
 | 2026-12-04 | [0070 · Authored simulation challenges](0070-authored-simulation.md) | Accepted | The maintainer requested case-specific planning and drafting across industries, with clarification and operator review. | [Decision](0070-authored-simulation.md) |
 | 2026-12-04 | [0066 · Workflow noise](0066-workflow-noise.md) | Superseded | New simulations use the authored passages defined in ADR 0070. | [Replacement](0070-authored-simulation.md) |
+| 2026-12-04 | [0071 · External agent inference](0071-external-agent-inference.md) | Proposed | Connect owner-deployed Hermes profiles to the common candidate runner and preserve separate answer and tool evidence. | [Release scenarios](../reviews/agent-runs-feasibility.md#first-provider-implementation) |
+| 2026-12-04 | [0071 · External agent inference](0071-external-agent-inference.md) | Accepted | The maintainer requested direct inference against externally managed agent endpoints, with local Hermes as an eligible first harness and case-level results and traces. | [Native two-profile verification](../reviews/agent-runs-feasibility.md#native-verification-on-december-4-2026) |
 
 ## Maintaining the history
 

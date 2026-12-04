@@ -749,4 +749,38 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   sameSnapshot.manifest={...sameSnapshot.manifest,datasetMetadata:{...metadata,source:"New publisher"}};
   const exact=await publishFromFresh(sameSnapshot);
   assert.equal(exact.datasetId,receipt.datasetId);assert.equal(exact.versionId,receipt.versionId);
+  const agentSaved=familyRun("agent-tool-opik");
+  const source=present(agentSaved.results[0]);
+  const candidate={id:"hermes/docs",kind:"agent" as const,provider:"hermes" as const,model:"docs",revision:"r1",toolEvents:true,
+    endpoint:"http://127.0.0.1:8642",keyRequired:true};
+  agentSaved.manifest={...agentSaved.manifest,candidates:[candidate],parameters:{}};
+  agentSaved.results=[{...source,candidateId:candidate.id,trace:{...source.trace,candidateId:candidate.id,runId:agentSaved.manifest.id},
+    agent:{provider:"hermes",sessionKey:"secret-session-handle",remoteRunId:"secret-host-handle",status:"completed",traceCoverage:"complete",runtime:{provider:"lmstudio",model:"test-3b"},
+      actions:[{seq:1,tool:"lookup",phase:"started"},{seq:2,tool:"lookup",phase:"completed",at:"2026-01-01T00:00:00.080Z",durationMs:40}]} } ];
+  const nativeAgent=await new OpikExperiments(bench(db,agentSaved),{env}).sync(agentSaved.manifest.id);
+  const agentLink=present([...links.values()].find(link=>link.experiment_id===nativeAgent.experiments[0].id));
+  const trace=present(traces.get(agentLink.trace_id));
+  assert.equal(trace.metadata.agent_trace_coverage,"complete");
+  assert.equal(trace.metadata.agent_runtime_provider,"lmstudio");assert.equal(trace.metadata.agent_runtime_model,"test-3b");
+  assert.ok(!JSON.stringify(trace).includes("secret-"));
+  assert.equal(trace.metadata.candidate_sampling,undefined);
+  const recordedSpans=[...spans.values()].filter(span=>span.trace_id===trace.id);
+  const agentSpan=present(recordedSpans.find(span=>span.type==="general")),toolSpan=present(recordedSpans.find(span=>span.type==="tool"));
+  assert.equal(toolSpan.parent_span_id,agentSpan.id);
+  assert.equal(toolSpan.name,"lookup");assert.equal(toolSpan.start_time,"2026-01-01T00:00:00.040Z");
+  assert.equal(toolSpan.end_time,"2026-01-01T00:00:00.080Z");
+  assert.equal(recordedSpans.length,2);
+  const privateProfile="/Users/synthetic-owner/agents/reviewer",privateCheckpoint="/Users/synthetic-owner/models/test-3b.gguf";
+  const localFiles=familyRun("agent-path-privacy");
+  const sourceFiles=present(localFiles.results[0]);
+  localFiles.manifest={...localFiles.manifest,candidates:[{...candidate,model:privateProfile,revision:"~/synthetic-owner/agent-rev"}],parameters:{}};
+  localFiles.results=[{...sourceFiles,candidateId:candidate.id,trace:{...sourceFiles.trace,runId:localFiles.manifest.id,candidateId:candidate.id},
+    agent:{provider:"hermes",sessionKey:"qa-private-files",status:"completed",traceCoverage:"complete",runtime:{provider:"lmstudio",model:privateCheckpoint},actions:[]}}];
+  const syncedFiles=await new OpikExperiments(bench(db,localFiles),{env}).sync(localFiles.manifest.id);
+  const experiment=present(experiments.get(syncedFiles.experiments[0].id));
+  const linked=present([...links.values()].find(link=>link.experiment_id===experiment.id));
+  const fileTrace=present(traces.get(linked.trace_id));
+  assert.match(String(fileTrace.metadata.agent_runtime_model),/^local-file-/);
+  assert.equal(fileTrace.metadata.agent_runtime_provider,"lmstudio");
+  assert.doesNotMatch(JSON.stringify([experiment,fileTrace,[...spans.values()].filter(span=>span.trace_id===fileTrace.id)]),/synthetic-owner/);
 });

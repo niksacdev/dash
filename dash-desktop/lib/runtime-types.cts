@@ -1,3 +1,4 @@
+import {z} from "zod";
 import {samplingKeys, type CandidateSampling, type SamplingKey} from "./candidate-sampling.cjs";
 
 /** Carries only an operator-facing diagnostic constructed by DASH. */
@@ -6,6 +7,10 @@ export class ProviderFailure extends Error {}
 export class ProviderPreflightError extends ProviderFailure {}
 /** An explicit provider rejection with a known outcome. Other dispatch errors may follow an accepted request. */
 export class ProviderRejectedError extends ProviderFailure {}
+/** Safe to surface even when the final host output itself must be withheld. */
+export class AgentCredentialExposure extends ProviderFailure {
+  constructor(){super("The agent response contained the profile credential. DASH withheld that answer from grading and history. Rotate the credential in Hermes and use a long, unique bearer key.");}
+}
 
 export type LocalProvider = "lmstudio" | "ollama";
 export type EndpointSection = "Frontier Labs" | "Fine-tuned" | "Hosted";
@@ -41,12 +46,47 @@ export interface CompatibleCandidate extends CandidateIdentity {
   cacheScenarioInstructions?: boolean;
   needsKey?: boolean;
 }
+/** The deployment owns its model, tools, memory and prompt. */
+export interface AgentCandidate extends CandidateIdentity {
+  kind:"agent";
+  provider:"hermes";
+  endpoint:string;
+  keyRequired:boolean;
+  needsKey?:boolean;
+  toolEvents:boolean;
+}
+const agentIdentifier=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
+const hostModel=z.string().min(1).max(240).regex(/^[^\u0000-\u001f\u007f]+$/);
+export const agentRunReceiptSchema=z.strictObject({
+  provider:z.literal("hermes"),
+  sessionKey:agentIdentifier,remoteRunId:agentIdentifier.optional(),
+  status:z.enum(["accepted","running","completed","failed","cancelled","interrupted","unknown","waiting-for-approval","waiting-for-input"]),
+  traceCoverage:z.enum(["complete","partial","unavailable"]),
+  actions:z.array(z.strictObject({
+    seq:z.number().int().nonnegative(),tool:agentIdentifier,
+    phase:z.enum(["started","completed","failed"]),
+    at:z.iso.datetime().optional(),durationMs:z.number().nonnegative().finite().optional(),callId:agentIdentifier.optional(),
+  })).max(256),
+  runtime:z.strictObject({provider:hostModel,model:hostModel}).optional(),
+});
+export type AgentRunReceipt=z.infer<typeof agentRunReceiptSchema>;
+export interface AgentInvokeOptions {
+  signal:AbortSignal;
+  apiKey?:string;
+  sessionKey:string;
+  idempotencyKey:string;
+  /** Store the remote admission before reading results or grading. */
+  onReceipt:(receipt:AgentRunReceipt)=>void;
+  /** Durably record the verified final answer before optional trace or usage reads. */
+  onConfirmedAnswer?:(answer:string,receipt:AgentRunReceipt)=>void;
+}
+export type AgentInferenceResult=InferenceResult & {agent:AgentRunReceipt};
 export interface FixtureCandidate extends CandidateIdentity {
   provider: "fixture";
   kind: "fixture";
 }
 export type ModelCandidate = LocalCandidate | CompatibleCandidate;
-export type Candidate = ModelCandidate | FixtureCandidate;
+export type Candidate = ModelCandidate | AgentCandidate | FixtureCandidate;
 
 export interface RuntimeInstance {
   model: string;
@@ -142,6 +182,8 @@ export class ConfirmedInputMismatch extends Error {
 }
 export type ModelLoadReceipt = {status:"already-loaded"|"loaded";instanceId:string}|{status:"unconfirmed"};
 export interface RuntimeAdapters {
+  checkAgent?(candidate:AgentCandidate,apiKey:string|undefined,signal:AbortSignal):Promise<void>;
+  invokeAgent?(candidate:AgentCandidate,input:string,options:AgentInvokeOptions):Promise<AgentInferenceResult>;
   probeChatJudge?(judge:LocalCandidate,signal:AbortSignal):Promise<void>;
   loadLocalModel?(nativeKey:string):Promise<ModelLoadReceipt>;
   discover(): Promise<RuntimeInventory[]>;
@@ -203,6 +245,7 @@ export function isCandidate(value: unknown): value is Candidate {
     if (value[field] != null && !isPositiveInteger(value[field])) return false;
   }
   if(value.samplingControls!==undefined && (!Array.isArray(value.samplingControls) || !value.samplingControls.every(k=>samplingKeys.some(key=>key===k))))return false;
+  if (value.provider === "hermes")return value.kind==="agent" && typeof value.endpoint==="string" && typeof value.keyRequired==="boolean" && typeof value.toolEvents==="boolean" && (value.needsKey===undefined || typeof value.needsKey==="boolean");
   if (value.provider === "fixture") return value.kind === "fixture";
   if (value.kind !== "model") return false;
   if (value.provider === "lmstudio" || value.provider === "ollama") return true;
@@ -213,5 +256,5 @@ export function isCandidate(value: unknown): value is Candidate {
 }
 
 export function isModelCandidate(value: unknown): value is ModelCandidate {
-  return isCandidate(value) && value.provider !== "fixture";
+  return isCandidate(value) && value.kind === "model";
 }

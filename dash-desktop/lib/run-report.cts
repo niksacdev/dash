@@ -144,7 +144,8 @@ function gradeDecision(grader:DecisionGrader, a:RecordedAssessment,checklistHash
 function gradeAt(result:RunResult|undefined, assessment:RecordedAssessment|undefined, builtIn:boolean, grader:GraderSpec|undefined,checklistHash?:string,verifyThreshold=false,skipped?:JudgeIssue):Omit<z.infer<typeof scoreValue>,"candidateId"> {
   const missing = (reason:string) => ({ score: null, pass: null, reason });
   if (!result) return missing("No response was recorded.");
-  if (grader?.type!=="catalog" || !isInformationalRule(grader.ruleKey)) {
+  const observedAction=grader?.type==="trajectory" && !!result.agent?.remoteRunId;
+  if (!observedAction && (grader?.type!=="catalog" || !isInformationalRule(grader.ruleKey))) {
     if (result.error) return missing(String(result.error));
     if (typeof result.output !== "string" || !result.output.trim()) return missing("No output was available for scoring.");
   }
@@ -331,9 +332,9 @@ export class RunReports {
       const grader = selected.get(a.graderId);
       if (!matchesGrader(grader, a)) continue;
       const key = JSON.stringify([a.graderId, a.candidate, a.caseId]);
-      if (!ids.has(key)) ids.set(key, a.id);
+      if (!ids.has(key)) ids.set(key, a.judgeConflict ? a.id+":non-independent" : a.id);
     }
-    return createHash("sha256").update(JSON.stringify([2, run.status, run.results.length, [...ids.values()],...(run.manifest.scorecard?[run.manifest.scorecard.id]:[])])).digest("hex");
+    return createHash("sha256").update(JSON.stringify([run.manifest.candidates.some(c=>c.kind==="agent")?3:2, run.status, run.results.length, [...ids.values()],...(run.manifest.scorecard?[run.manifest.scorecard.id]:[])])).digest("hex");
   }
   save(run:RunData, report:RunReport|null, signature = this.signature(run)) {
     try {

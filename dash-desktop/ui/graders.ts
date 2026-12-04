@@ -53,6 +53,8 @@ function judgeOverlap(mode:UiMode,map:Record<string,string[]>|undefined,id:strin
   return (lane?.model ?? overlap)+" is on the starting line. Choose an independent judge or a different grader.";
 }
 function savedJudgeIssue(mode:UiMode,options:UiGraderOptions|null,g:UiGrader) {
+  const traceIssue=agentTraceIssue(mode,g);
+  if(traceIssue)return traceIssue;
   if(!g.judge && g.type!=="decision")return "";
   return judgeOverlap(mode,options?.judgeCandidateConflicts,g.id);
 }

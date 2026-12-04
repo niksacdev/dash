@@ -78,6 +78,9 @@ export interface GraderEvidence {
   quickOutputSchema?:import("./quick-structure.cjs").QuickOutputSchema;
   input:unknown; reference:unknown; output:string; inputSource?:z.infer<typeof inputSource>;
   finishReason?:string|null; caseContext?:{pack:ScoredPack;row:CaseRow};
+  agentRuntime?:{provider:string;model:string};
+  agentTraceIncomplete?:boolean;
+  agentFinalOutputConfirmed?:true;
   trajectory?:readonly unknown[]; rubric?:string; sme_rationale?:string;
   evaluationBrief?:{objective:string;metrics:readonly string[];criteria:readonly string[]};
 }

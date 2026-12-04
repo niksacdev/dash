@@ -56,3 +56,32 @@ DASH should own the run, assessments and case-level evidence locally. Opik or Op
 5. Add OpenClaw through the same contract. Its final-answer-only path must remain useful with partial tool visibility. Add cloud adapters once a real owner deployment and suitable test credentials are available.
 
 **Decision.** Prioritize the Hermes vertical slice ahead of a multi-cloud connector gallery. The meaningful milestone is reopening a domain regression and showing which agent behavior changed it.
+
+
+Further hosted options, trace APIs, and acceptance tests are documented in the [hosted endpoint survey](hosted-agent-endpoints.md).
+
+## First provider implementation
+
+Use the shared Quick compare and Dataset run setup to evaluate one registered Hermes profile or compare two deployments on identical public cases. A QA engineer with two externally configured document reviewers wants to find out whether each consulted the current commissioning checklist. Register the profile's HTTP origin and optional profile path, discover the served identity without inference, and select it in the roster. The first successful run establishes a baseline. Keep host model configuration, prompt template, retrieval, tool permissions and memory policy in Hermes.
+
+For a lookup-dependent case, send the same packet identifier to both agents. Keep the index and inventory in a read-only lookup owned by the sample harness. Retain the verified answer in DASH. Each case and lane has a fresh session. Record the actual public request, returned run ID, terminal answer and provider-observed tool events. A lookup that starts can fail. A missing or interrupted trace must stay distinguishable from an observed empty trajectory. Trend the answer and grade under the pinned deployment and grader versions using the existing history and report.
+
+Before release, test an unavailable or misidentified endpoint, an ambiguous submission, a dropped event stream, case isolation, cancellation and a restart. Verify candidate-only sending, bounded provider payloads, same-origin credentials, absence of secret tokens in saved evidence and missing measurements. Verify the same shared roster in both normal workflows. Use native Hermes polling or replay after an accepted submission. Explicitly preserve uncertainty when remote completion cannot be established. Keep operator-supplied labels distinct from provider-reported identities. Local sample profiles must use synthetic records, explicit local model routing and read-only fixture lookups.
+
+### Native verification on December 4, 2026
+
+Two owner-configured Hermes profiles ran the same public question about synthetic commissioning packet RC-17. The task required a JSON disposition and shift handoff. Both agents had the same read-only packet tool, and the owner configured both to use the same local LM Studio Gemma model. DASH submitted each case once, with separate sessions. An independent status read from each gateway matched the final answer and token counts in the reopened DASH database.
+
+| Confirmed result | Packet review v1 | Packet review v2 |
+| --- | --- | --- |
+| Disposition and format | HOLD inside a Markdown code fence | HOLD in a bare JSON object |
+| JSON field grader | 0 / 1 | 1 / 1 |
+| Ordered action grader | 1 / 1, completed `lookup_packet` | 1 / 1, completed `lookup_packet` |
+| Input / output tokens | 3,603 / 396 | 3,681 / 646 |
+| Observed request duration | 30.11 s | 48.61 s |
+
+Version 2 met the output format on this case. Both reached the same business decision. The gateway omitted the serving checkpoint, cache count and cost in both receipts. DASH labels these measurements unavailable. The model identification above comes from the owner’s configuration.
+
+A separate native run failed after Hermes confirmed a successful lookup. Regrading that saved receipt with the deterministic action rule earned 1. A required action absent from the interrupted task remained unscored, as did the unavailable final answer. Regrading used zero candidate requests. In two additional fresh-session probes, neither profile repeated the previous ticket. Owners also control persistent memory and tool state across sessions. A fresh DASH session alone cannot isolate those systems.
+
+The automated checks exercise delayed approval and clarification, a lost event stream, denied or late discovery, cancellation, and reopening SQLite. The Electron check also quits while a synthetic gateway holds an accepted run. It verifies one stop request and preserves the last observed host state when the gateway cannot confirm interruption. Each registration discovers the profile served at its configured URL. Private reasoning, tool arguments and raw retrieval results remain at the gateway. [Reproduce the two-profile run](../reader/src/agent-fixtures.md)

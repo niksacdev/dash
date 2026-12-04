@@ -152,6 +152,7 @@ export async function scoreCatalogRule(key:string,e:GraderEvidence,version=1):Pr
   const unscored = (reason:string):RuleScore => ({value:null,reason,evaluator});
   if (!catalogRules.some(rule=>rule.key===key && rule.version===version)) return unscored("This catalog rule revision is unavailable.");
   if (key==="completion") {
+    if(e.agentFinalOutputConfirmed)return {value:1,reason:"The agent host confirmed completion and returned the final answer.",evaluator};
     switch (e.finishReason) {
       case "stop": case "end_turn": case "stop_sequence": case "eos_token": case "eosFound": case "stopStringFound":
         return {value:1,reason:"The runtime recorded a normal stop ("+e.finishReason+").",evaluator};
