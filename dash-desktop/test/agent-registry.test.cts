@@ -30,6 +30,21 @@ test("local planning requires an explicit saved opt-in before using available Op
   assert.equal(new PlannerSettings(db,endpoints,env).fallback(),null);
 });
 
+test("the local scope reviewer survives restart and older preference writes, and clearing it restores ordinary planning",t=>{
+  const db=new DatabaseSync(":memory:");t.after(()=>db.close());
+  db.exec("CREATE TABLE planner_fallback(singleton INTEGER PRIMARY KEY,enabled INTEGER NOT NULL,model TEXT NOT NULL)");
+  db.prepare("INSERT INTO planner_fallback VALUES(1,0,'stored-model')").run();
+  const endpoints={list:()=>[],keys:new Map<string,string>()},load=()=>new PlannerSettings(db,endpoints,{});
+  assert.equal(load().status().scopeReviewer,undefined);
+  const id="lmstudio/my org/reviewer:2";
+  load().save({model:"test",enabled:false,scopeReviewer:id});assert.equal(load().status().scopeReviewer,id);
+  load().save({model:"other",enabled:false});assert.equal(load().scopeReviewer(),id);
+  assert.throws(()=>load().save({model:"other",enabled:false,scopeReviewer:"https://example.invalid/external"}),/local reviewer/i);
+  load().save({model:"other",enabled:false,scopeReviewer:""});assert.equal(load().scopeReviewer(),undefined);
+  db.prepare("UPDATE planner_fallback SET scope_reviewer=?").run("PRIVATE_CORRUPT_VALUE");
+  assert.throws(()=>load().scopeReviewer(),/^Error: Choose a model from the local reviewer list\.$/);
+});
+
 import { bundledAgents,readAgentRegistry } from "../agents/registry.cjs";
 import { OutcomeWorkflow } from "../lib/outcome-workflow.cjs";
 

@@ -7,7 +7,8 @@ import type {RuntimeAdapters, RuntimeInventory, LocalCandidate, ChatTurn, Output
 import {readProviderJson} from "./provider-response.cjs";
 import type {FallbackConfig} from "./planner-settings.cjs";
 export type PlannerAdapters = Pick<RuntimeAdapters,"discover"|"invoke">;
-export interface PlannerOptions {powerSampler?:typeof startPower;fetch?:typeof fetch;openaiFallback?:()=>FallbackConfig|null|Promise<FallbackConfig|null>}
+interface PinnedReviewer {id:string;model?:LocalCandidate}
+export interface PlannerOptions {scopeReviewer?:()=>string|undefined;powerSampler?:typeof startPower;fetch?:typeof fetch;openaiFallback?:()=>FallbackConfig|null|Promise<FallbackConfig|null>}
 export interface PlannerIdentity { provider:string; model:string; revision:string|null }
 export interface PlanningAttempt extends PlannerIdentity {energy?:Pick<PowerSummary,"scope"|"source"|"sampled_seconds"|"estimated_energy_j">;stage:string;requestId:string;queryId:string;attempt:number;status:"succeeded"|"failed"|"running"|"canceled";usage?:PlanningUsage;startedAt?:number;elapsedMs?:number;discoveryMs?:number;firstTokenMs?:number;tokensPerSecond?:number;progress?:PlanningProgress;fallbackReason?:string;reason?:string}
 type Progress = (event:PlanningAttempt)=>void;
@@ -99,10 +100,14 @@ export class PlanningRoute {
   readonly attempts:PlanningAttempt[] = [];
   designer:PlannerIdentity|null = null;
   constructor(private readonly adapters:PlannerAdapters, private readonly local:LocalCandidate|undefined,
-    private readonly options:PlannerOptions, private readonly signal:AbortSignal, private readonly progress:Progress, private readonly requestId:string, private readonly discoveryUnavailable=false, private readonly discoveryMs?:number) {}
+    private readonly options:PlannerOptions, private readonly signal:AbortSignal, private readonly progress:Progress, private readonly requestId:string, private readonly discoveryUnavailable=false, private readonly discoveryMs?:number,private readonly reviewer?:PinnedReviewer) {}
   /** Share the selected runtime and cancellation boundary, keeping concurrent stages' receipts separate. */
   fork():PlanningRoute {
-    return new PlanningRoute(this.adapters,this.local,this.options,this.signal,this.progress,this.requestId,this.discoveryUnavailable);
+    return new PlanningRoute(this.adapters,this.local,this.options,this.signal,this.progress,this.requestId,this.discoveryUnavailable,undefined,this.reviewer);
+  }
+  checkScopeReviewer(){
+    if(this.reviewer && !this.reviewer.model)
+      throw Error("The local Noise reviewer "+this.reviewer.id+" is unavailable. Load it in Local runtimes, choose another reviewer in Domain agents, or turn off Noise.");
   }
   private notify(event:PlanningAttempt) {
     // A window may close mid-call. Presentation failures must never redispatch inference.
@@ -117,10 +122,16 @@ export class PlanningRoute {
       discoveryUnavailable=inventory.length>0 && inventory.every(server=>!server.online);
     } catch { inventory=[]; discoveryUnavailable=true; }
     signal.throwIfAborted();
-    return new PlanningRoute(adapters, selectLocalPlanner(inventory), options, signal, progress, requestId, discoveryUnavailable, Math.round(performance.now()-start));
+    const id=options.scopeReviewer?.();
+    const reviewer=id?{id,model:inventory.filter(server=>server.online).flatMap(server=>server.models)
+      .find(candidate=>candidate.id===id && candidate.loaded===true && (candidate.provider==="lmstudio" || candidate.provider==="ollama"))}:undefined;
+    return new PlanningRoute(adapters, selectLocalPlanner(inventory), options, signal, progress, requestId, discoveryUnavailable, Math.round(performance.now()-start),reviewer);
   }
   async ask<T>(stage:string, instructions:string, payload:unknown, schema:OutputSchema, maxTokens:number, validate:Validator<T>,
-    hosted?:{payload:unknown;schema:OutputSchema;validate:Validator<T>}, output?:{advisoryMetrics:true}):Promise<T> {
+    hosted?:{payload:unknown;schema:OutputSchema;validate:Validator<T>}, output?:{advisoryMetrics?:true;scopeReview?:true}):Promise<T> {
+    const pinned=output?.scopeReview && this.reviewer;
+    if(pinned)this.checkScopeReviewer();
+    const local=pinned?pinned.model:this.local;
     const before = this.attempts.length;
     let invalidLocalReply=false, unconfirmedLocalDispatch=false;
     const tryModel = async (candidate:LocalCandidate|{provider:'openai';model:string;revision:null}, apiKey:string|null, fallbackReason:string|null):Promise<T|null> => {
@@ -222,12 +233,12 @@ export class PlanningRoute {
       }
       return null;
     };
-    if (this.local) {
-      const result = await tryModel(this.local, null, null);
+    if (local) {
+      const result = await tryModel(local, null, null);
       if (result !== null) return result;
     }
     this.signal.throwIfAborted();
-    const fallback = unconfirmedLocalDispatch ? null : await this.options.openaiFallback?.();
+    const fallback = pinned || unconfirmedLocalDispatch ? null : await this.options.openaiFallback?.();
     if (typeof fallback?.apiKey === "string" && fallback.apiKey.trim() && typeof fallback.model === "string" && fallback.model.trim()) {
       const reason = this.local ? this.attempts.at(-1)?.reason || "Local planning was unavailable" : "No loaded LFM3 chat model";
       const result = await tryModel({provider:"openai",model:fallback.model.trim(),revision:null}, fallback.apiKey, reason);
@@ -235,7 +246,10 @@ export class PlanningRoute {
     }
     const failures = this.attempts.slice(before).filter(a => a.status === "failed");
     const summary = [...new Set(failures.map(a => a.model + " — " + a.reason))].join(". ");
-    const recovery = failures.some(a => a.provider === "openai")
+    const recovery = pinned?
+      "Check the selected local Noise reviewer in Local runtimes or choose another in Domain agents."+
+      (unconfirmedLocalDispatch?" Completion was unconfirmed. Check the server activity before starting another request.":""):
+      failures.some(a => a.provider === "openai")
       ? "Review the failed OpenAI step in Planning activity and check the configured model and key."
       : this.local
         ? (invalidLocalReply ? (this.local.provider==="lmstudio" ? "LM Studio" : "Ollama")+" responded, but its planning output failed validation." :

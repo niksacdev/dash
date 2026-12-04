@@ -325,3 +325,7 @@ aside {overflow-y:auto}
 .quick-business-row button {align-self:center;}
 @media(max-width:700px){.quick-business-row{grid-template-columns:minmax(0,1fr);} .quick-business-row button{justify-self:start;}}
 @media(forced-colors:active){.quick-prompt-editor textarea {background:Canvas;} #wf-prompt-legend i {border:1px solid CanvasText;}}
+
+.wf-clarification {border-inline-start:3px solid var(--accent);background:var(--surface-soft);padding:.75rem 1rem;border-radius:4px;overflow-wrap:anywhere}
+.wf-clarification strong {color:var(--accent)}
+.wf-clarification p {margin:.3rem 0 0;color:var(--ink)}

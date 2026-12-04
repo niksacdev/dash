@@ -9,7 +9,7 @@ import {createServer} from "node:http";
 import {once} from "node:events";
 import {app,dialog,ipcMain} from "electron";
 import {z} from "zod";
-import {offeredNoise} from "./noise-fixture.cjs";
+import {acceptedNoiseReview,earningsAside,inspectionRecollection,earningsRecollection,fixtureScene,inspectionBackground,roboticsBackground,roboticsPublicRecord,roboticsObjective} from "./noise-fixture.cjs";
 import {opikJudgeRequest} from "./opik-judge-fixture.cjs";
 import {decodeApprovedPrompt} from "../lib/outcome-contracts.cjs";
 import {decodeManifest} from "../lib/run-decode.cjs";
@@ -66,7 +66,7 @@ const request = z.looseObject({
   options: z.looseObject({num_predict:z.number().optional()}).optional(),
   max_tokens: z.number().optional(),
 });
-type Stage = "grader-plan" | "audit" | "native-relevance" | "expert" | "implementer" | "route" | "analyzer" | "reporter" | "expert-log" | "candidate" | "geval-score" | "geval-steps";
+type Stage = "noise-review" | "scene-plan" | "grader-plan" | "audit" | "native-relevance" | "expert" | "implementer" | "route" | "analyzer" | "reporter" | "expert-log" | "candidate" | "geval-score" | "geval-steps";
 let inlineDesignerFixture=false;
 let graderDesignGate:Promise<void>|undefined;
 let holdDiscovery:(()=>Promise<void>)|undefined;
@@ -93,6 +93,8 @@ const guidance = "Cite the inspection record and identify the next review step."
 const roleEdit = "Trace the inspection record to the incoming lot.";
 
 function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
+  if(stage==="scene-plan")return fixtureScene(raw);
+  if(stage==="noise-review")return acceptedNoiseReview(raw);
   if(stage==="grader-plan") {
     const {goals,automatic}=z.object({goals:z.array(z.object({key:z.string(),metric:z.string()})),
       automatic:z.array(z.object({option:z.string(),name:z.string()}))}).parse(raw);
@@ -109,7 +111,11 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
       threshold:i ? .8 : .9,reason:"A local judge can evaluate the supplied answer."}]));
   }
   if(stage==="native-relevance")return {answer_relevance_score:.9,reason:"The synthetic response addresses the supplied task."};
-  if (stage === "route") return { check:"Check manufacturing processes, parts, lots or quality" };
+  if (stage === "route") {
+    const {objective}=z.object({objective:z.string()}).parse(raw);
+    return {check:/\b(?:financial|earnings)\b/i.test(objective)
+      ?"Check financial figures, disclosures, accounting or risk":"Check manufacturing processes, parts, lots or quality"};
+  }
   if (stage === "expert") return {
     title: "Triage incoming parts",
     metrics: ["Share of cases with cited evidence",...(z.object({objective:z.string()}).parse(raw).objective===quickGoal?[markerMetric]:[])],
@@ -125,15 +131,23 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
       reason:"The cited record allows a grader to check the requested inspection decision."}))};
   }
   if (stage === "implementer") {
-    const beliefs=z.object({conflictingFacts:z.array(z.object({id:z.string(),options:z.array(z.string()).nonempty()})).nonempty()}).safeParse(raw);
-    if(beliefs.success)return {conflictingFactId:beliefs.data.conflictingFacts[0].id,mistakenBelief:beliefs.data.conflictingFacts[0].options[0]};
-    const simulation=z.object({businessTask:z.string(),difficulties:z.array(z.string()),publicRecord:z.string(),noiseOptions:offeredNoise.optional()}).safeParse(raw);
+    const noise=z.object({domain:z.string(),scene:z.object({subject:z.string(),workContext:z.string()})}).safeParse(raw);
+    if(noise.success){
+      if(noise.data.scene.subject==="Nacre wrist"){
+        const {perspective}=z.object({perspective:z.object({kind:z.string()})}).parse(raw);
+        return {aside:roboticsBackground(noise.data.scene,perspective.kind)};
+      }
+      return {aside:noise.data.domain==="Financial Services"?earningsAside:inspectionBackground(raw)};
+    }
+    const belief=z.object({domain:z.string(),memories:z.array(z.object({id:z.string()})).nonempty()}).safeParse(raw);
+    if(belief.success)return {memoryId:belief.data.memories[0].id,recollection:belief.data.domain==="Financial Services"
+      ?earningsRecollection:inspectionRecollection};
+    const simulation=z.object({domain:z.string(),businessTask:z.string(),difficulties:z.array(z.string())}).safeParse(raw);
     if(simulation.success){
-      const {businessTask,difficulties,publicRecord}=simulation.data;
-      const finance=/earnings|release excerpt|financial/i.test(businessTask+" "+publicRecord);
-      return {colleagueQuestion:finance?"Which reported financial facts should the analyst verify in this release?":
-        difficulties.includes("ambiguity")?"Could you take another look at this shaft sample before handover?":"Which inspection decision should the receiving lead record for this part?",
-        ...(simulation.data.noiseOptions && {aside:simulation.data.noiseOptions[0].id})};
+      const {domain,difficulties,businessTask}=simulation.data;
+      if(businessTask.includes("Nacre wrist"))return {colleagueQuestion:"Can the Nacre wrist at Kestrel station go back into service?"};
+      return {colleagueQuestion:domain==="Financial Services"?"Which reported financial facts should the analyst verify in this release?":
+        difficulties.includes("ambiguity")?"Could you take another look at this shaft sample before handover?":"Which inspection decision should the receiving lead record for this part?"};
     }
     if(z.object({currentInstruction:z.string()}).safeParse(raw).success)
       return {prompt:"Explain the inspection findings for the receiving team, cite the controlling drawing and identify the evidence for the next step.",reason:"The inspection findings need a drawing citation."};
@@ -214,8 +228,8 @@ globalThis.fetch = async (url, options = {}) => {
   const schema = body.format ?? body.response_format?.json_schema?.schema;
   const props = schema?.properties ?? {};
   const evaluation = opikJudgeRequest(body.messages);
-  const stage = evaluation?.stage ?? (props.M1 ? "grader-plan" : props.answer_relevance_score ? "native-relevance" : props.findings ? "expert-log" : props.highlights ? "reporter" : props.evidence?.type === "array" ? "analyzer" :
-    props.audit ? "audit" : props.check ? "route" : props.requirements ? "expert" : (props.prompt || props.colleagueQuestion || props.mistakenBelief || props.questionStyle) ? "implementer" : "candidate");
+  const stage = evaluation?.stage ?? (props.workContext ? "scene-plan" : props.scope ? "noise-review" : props.M1 ? "grader-plan" : props.answer_relevance_score ? "native-relevance" : props.findings ? "expert-log" : props.highlights ? "reporter" : props.evidence?.type === "array" ? "analyzer" :
+    props.audit ? "audit" : props.check ? "route" : props.requirements ? "expert" : (props.prompt || props.colleagueQuestion || props.aside || props.recollection || props.questionStyle) ? "implementer" : "candidate");
   const brief:unknown = evaluation ? evaluation.evidence : stage === "candidate" || stage === "native-relevance" ? null : JSON.parse(body.messages[body.messages.length - 1].content);
   calls.push({ stage, body, brief });
   if (stage==="route" && holdRouting) await holdRouting();
@@ -810,6 +824,32 @@ async function smoke() {
     const roleCount=()=>db.prepare("SELECT count(*) AS n FROM runs").get()?.n;
     const initialRuns=roleCount();
     let baselineChecks:unknown;
+    await chooseNewRun("quick");
+    if(await exists("dialog.navigation-decision"))await click("dialog button[value=leave]");
+    const thin="Test our robot",startThin=calls.length,initialPrompts=records().length;
+    await fill("#wf-objective",thin);await click('[data-difficulty="noise"]');await click("#wf-design");
+    await wait(()=>exists("#wf-clarification"),"A thin task asks one question in the business objective editor");
+    assert.equal(await value("#wf-objective"),thin);
+    const clarification=await text("document.getElementById('wf-clarification').textContent");
+    assert.equal((clarification.match(/\?/g) ?? []).length,1);
+    assert.ok(await js("document.activeElement.id==='wf-objective' && document.activeElement.getAttribute('aria-describedby').split(/\\s+/).includes('wf-clarification')"));
+    assert.equal(await exists("#wf-prompt,[role=alert]"),false);assert.equal(calls.length,startThin);
+    await fill("#wf-objective",roboticsObjective);await click("#wf-design");
+    await wait(()=>exists("#wf-another-variation"),"Answering the clarification generates a reviewable request");
+    const firstVariant=await value("#wf-prompt");
+    assert.ok(firstVariant.endsWith("\n\n"+roboticsPublicRecord));
+    const firstSteps=calls.slice(startThin).map(call=>call.stage);
+    assert.deepEqual(firstSteps.filter(stage=>stage!=="route"),["scene-plan","implementer","implementer","noise-review"]);
+    const firstId=await text("workflows.quick.draft.draftId"),again=calls.length;
+    await click("#wf-another-variation");
+    await wait(()=>js("workflows.quick.draft?.draftId!=="+q(firstId)+" && !workflows.quick.busy && document.querySelector('#wf-prompt')?.value===workflows.quick.draft.prompt"),"Generate another variation from the review panel");
+    const nextVariant=await value("#wf-prompt");
+    assert.notEqual(nextVariant,firstVariant);assert.ok(nextVariant.endsWith("\n\n"+roboticsPublicRecord));
+    assert.deepEqual(calls.slice(again).map(c=>c.stage).filter(stage=>stage!=="route"),["implementer","implementer","noise-review"]);
+    assert.equal(records().length,initialPrompts);assert.equal(roleCount(),initialRuns);
+    await click('#work a[href="#home"]');await click("dialog button[value=leave]");
+    await wait(()=>exists(".hero"),"Discard the unapproved variation");
+
     for(const modifiers of [[],kinds]){
       await chooseNewRun("quick");
       if(await exists("dialog.navigation-decision"))await click("dialog button[value=leave]");
@@ -833,24 +873,35 @@ async function smoke() {
       const edited=await value("#wf-prompt");
       assert.ok(edited.includes("Active drawing B"));
       const writers=modelCalls(start,"implementer");
-      assert.equal(writers.length,modifiers.includes("false-premise")?2:1);
-      assert.ok(!JSON.stringify(writers[0].brief).includes("conflictingFacts"),"A plant never becomes the request writer’s task");
-      if(writers[1])assert.ok(JSON.stringify(writers[1].brief).includes("conflictingFacts"));
+      assert.equal(writers.length,modifiers.length?3:1);
+      assert.equal(modelCalls(start,"scene-plan").length,modifiers.length?1:0);
+      const source=objective.slice(objective.indexOf("Synthetic inspection record:"));
+      const question=z.object({difficulties:z.array(z.string())}).parse(writers[0].brief);
+      assert.deepEqual(question.difficulties,modifiers.filter(kind=>kind==="ambiguity"));
+      assert.doesNotMatch(JSON.stringify(writers[0].brief),/memories|neighboringIdentifiers|10\.04/);
+      if(modifiers.length){
+        const scene=z.object({scene:z.object({subject:z.string(),workContext:z.string()})}).parse(writers[1].brief).scene;
+        assert.ok(objective.includes(scene.subject));assert.ok(objective.includes(scene.workContext));
+        assert.doesNotMatch(JSON.stringify(writers[1].brief),/memories|10\.04|contains no signed recheck/);
+        const evidence=z.object({memories:z.array(z.strictObject({id:z.string(),subject:z.string(),relation:z.string(),object:z.string()}))}).parse(writers[2].brief);
+        assert.deepEqual(evidence.memories,[{id:"F1",subject:"The record",relation:"contains",object:"signed recheck"}]);
+      }
+      assert.ok(edited.endsWith("\n\n"+source));
       assert.equal(modelCalls(start,"expert").length,0,"Generation spends no criteria-model calls");
-      assert.equal(roleCount(),initialRuns);
+      assert.equal(modelCalls(start,"audit").length,0);assert.equal(roleCount(),initialRuns);
       const selectedNoise=modifiers.includes("noise")?await text("document.querySelector('[data-highlight-kind=noise]').textContent"):"";
       if(selectedNoise){
-        const options=z.object({noiseOptions:offeredNoise}).parse(writers[0].brief).noiseOptions;
-        assert.ok(options.some(option=>option.category==="neighboring record"));
-        assert.ok(!JSON.stringify(writers[0]).includes(selectedNoise),"Only DASH knows which concrete aside each ID represents");
+        assert.equal(selectedNoise,inspectionBackground(writers[1].brief));
+        assert.ok(!JSON.stringify(writers[1]).includes(selectedNoise),"The model wrote this sentence without a supplied phrase.");
         assert.ok(!objective.includes(selectedNoise));
-        assert.doesNotMatch(selectedNoise,/coffee|early shift|covering for a colleague/i);
       }
       for(const kind of modifiers){
         const mark='[data-highlight-kind="'+kind+'"]';
         assert.ok(await js("document.querySelector("+q(mark)+")?.textContent.trim().length>0"));
         assert.ok(edited.includes(await text("document.querySelector("+q(mark)+").textContent")));
-        assert.ok(await exists('[data-legend-kind="'+kind+'"]'));
+        const legend='[data-legend-kind="'+kind+'"]';
+        assert.ok(await exists(legend));
+        assert.match(await text("document.querySelector("+q(legend)+").textContent"),/model[-‑ ]written/i);
       }
       assert.equal(await js("Array.from(document.querySelectorAll('#wf-prompt-highlights [data-highlight-kind]'),el=>el.dataset.highlightKind).filter(k=>"+q(kinds)+".includes(k)).length"),modifiers.length);
       if(modifiers.length){
@@ -900,7 +951,7 @@ async function smoke() {
         const prompt=JSON.stringify(item.brief);
         assert.ok(prompt.includes("Active drawing B"));assert.ok(prompt.includes("signed recheck"));
         assert.ok(!prompt.includes(operatorLine.trim()));if(selectedNoise)assert.ok(!prompt.includes(selectedNoise));
-        assert.ok(!prompt.includes("I was sure"));
+        assert.ok(!prompt.includes(inspectionRecollection));
       }
       const checks=await js("Array.from(document.querySelectorAll('#wf-business-checks [data-business-field]'),el=>el.value)");
       if(modifiers.length)assert.deepEqual(checks,baselineChecks,"Difficulty leaves business checks unchanged");
@@ -913,6 +964,14 @@ async function smoke() {
       await click("#wf-approve");await wait(()=>exists("#setup"),"Approve the reviewed prompt and checks before dispatch");
       const latest=records().at(-1);assert.ok(latest);
       assert.equal(latest.objective,objective);assert.equal(latest.prompt,submitted);
+      assert.ok(latest.workflowAgents?.some(asset=>asset.id==="quick-real-world-simulator" && asset.version===5));
+      if(modifiers.length){
+        const receipt=latest.authorReceipt;
+        assert.equal(receipt?.prompt,edited);
+        assert.equal(receipt.simulation.backgroundSource,"generated");
+        assert.equal(receipt.simulation.beliefSource,"generated");
+        assert.equal(receipt.simulation.counterevidence,"The record contains no signed recheck.");
+      }
       assert.deepEqual(latest.metricCriteria?.map(r=>[r.metric,r.criterion]).flat(),checks);
       assert.doesNotMatch(JSON.stringify(latest.metricCriteria),/ambiguity|noise|false premise|irrelevant context/i);
       if(modifiers.length){
@@ -966,6 +1025,25 @@ async function smoke() {
           assert.equal(details.assessments.filter(row=>row.graderId===pin.graderId && typeof row.value==="number").length,2);
       }
     }
+    await chooseNewRun("quick");
+    if(await exists("dialog.navigation-decision"))await click("dialog button[value=leave]");
+    await click('[data-wf-example="manufacturing"]');await click('[data-difficulty="noise"]');
+    const approvedCount=records().length, before=calls.length;
+    const held=holdReply("generatePrompt");
+    try{
+      await js("window.heldSimulation=workflows.quick");
+      await click("#wf-design");await wait(held.pending,"A generated distraction awaits delivery");
+      await click('#work a[href="#home"]');await click("dialog button[value=leave]");
+      await wait(()=>exists(".hero"),"Discard the simulated request before it is shown");
+      await chooseNewRun("quick");await fill("#wf-objective","Review a different work order.");
+      held.release();await wait(()=>js("!window.heldSimulation.busy && planningRequests.size===0"),"Discarded simulation reply settles");
+      assert.equal(await value("#wf-objective"),"Review a different work order.");
+      assert.equal(await exists("#wf-prompt,[data-highlight-kind]"),false);
+      assert.equal(records().length,approvedCount);
+      assert.deepEqual(calls.slice(before).map(c=>c.stage),["scene-plan","implementer","implementer","noise-review"]);
+      await click('#work a[href="#home"]');await click("dialog button[value=leave]");
+      await wait(()=>exists(".hero"),"Leave the separate draft after checking late delivery");
+    }finally{held.release();}
   }
   async function verifyStructuredQuick() {
     await route("compare");
@@ -1041,6 +1119,19 @@ async function smoke() {
     assert.equal(calls.length,priorToNoiseBinding);
     await fill("#wf-json-bindings",JSON.stringify(bindings));
     await generateCriteria();assert.equal(await value(businessField("criterion",0)),operatorCriterion);
+    await click('.wf-steps [data-wf-step="1"]');
+    const currentDraft=await text("workflows.quick.draft.draftId");
+    const beforeVariation=calls.length,approvedCount=records().length;
+    await click("#wf-another-variation");
+    await wait(()=>js("workflows.quick.draft?.draftId!=="+q(currentDraft)+" && !workflows.quick.busy && document.querySelector('#wf-prompt')?.value===workflows.quick.draft.prompt"),"Another variation renders the new candidate request with the reviewed scorecard");
+    const variation=await value("#wf-prompt");assert.notEqual(variation,prompt);prompt=variation;
+    assert.deepEqual(JSON.parse(await value("#wf-json-bindings")),bindings);
+    assert.deepEqual(JSON.parse(await value("#wf-json-schema")),contract);
+    await generateCriteria();
+    assert.equal(await value(businessField("criterion",0)),operatorCriterion);
+    assert.ok(!JSON.stringify(calls.slice(beforeVariation)).includes(operatorCriterion));
+    assert.deepEqual(calls.slice(beforeVariation).map(call=>call.stage),["implementer","implementer","noise-review"]);
+    assert.equal(records().length,approvedCount);
     await click("#wf-approve");
     await wait(()=>exists("#setup .go-button"),"Approved structured prompt");
     const approved=records().at(-1);assert.ok(approved);
@@ -1329,13 +1420,13 @@ async function smoke() {
     } finally {win.webContents.debugger.detach();}
   } finally {releaseRouting();holdRouting=undefined;}
   await wait(()=>exists("#wf-prompt"),"Prepare the candidate prompt before requesting success criteria");
-  assert.deepEqual(calls.map(c=>c.stage),["route","implementer"]);
+  assert.deepEqual(calls.map(c=>c.stage),["route","scene-plan","implementer"]);
   assert.equal(records().length,0);
   assert.equal(await exists("#wf-business-checks,[data-model]"),false);
   const approvedText=quickGoal+"\n\n"+guidance+"\nShow the lot identifier.";
   await fill("#wf-prompt",approvedText);
   await generateCriteria();
-  assert.deepEqual(calls.map(c=>c.stage),["route","implementer","expert","audit"]);
+  assert.deepEqual(calls.map(c=>c.stage),["route","scene-plan","implementer","expert","audit"]);
   assert.equal(z.object({objective:z.string()}).parse(calls.find(c=>c.stage==="expert")?.brief).objective,quickGoal);
   assert.ok(!JSON.stringify(calls.find(c=>c.stage==="expert")?.brief).includes("Show the lot identifier"));
   assert.match(await text("new DOMParser().parseFromString(planningQueryRow({stage:'Prompt review',model:'qa',status:'running',usage:{inputTokens:21,cachedInputTokens:0}}),'text/html').body.textContent"),/Cached input tokens0/);
@@ -3096,10 +3187,12 @@ async function smoke() {
   await click("#endpoint-form button");
   await wait(()=>js("state.endpoints.find(c=>c.model==='anthropic/claude-sonnet-4.6')?.cacheScenarioInstructions!==true"),"Saved endpoint cache preference can be switched off");
   await route("roles");await reveal("#planner-fallback [name=model]");
+  await fill("#planner-fallback [name=scopeReviewer]","ollama/"+models.ollama);
   await fill("#planner-fallback [name=model]","test-fallback-only");await fill("#planner-fallback [name=key]","synthetic-only-fallback");
   await verifyWriteLock("#planner-fallback","savePlannerFallback","#planner-fallback button","leave");
   await wait(()=>exists(".overview"),"Leave after saving opens the originally chosen destination");
   await route("roles");await wait(()=>js("document.querySelector('#planner-fallback [name=model]')?.value==='test-fallback-only'"),"The saved fallback is durable after Leave");
+  await wait(()=>js("document.querySelector('#planner-fallback [name=scopeReviewer]')?.value==="+q("ollama/"+models.ollama)),"The selected local reviewer persists after leaving and reopening Domain agents");
   await wait(()=>js("document.querySelector('#planner-fallback [name=key]')?.value==='' && !document.querySelector('#planner-fallback button').disabled"),"Fallback settings saved without retaining the secret in the form");
   // Open an unused public Manufacturing prompt through the catalogue and accept its default business checks on GO.
   {

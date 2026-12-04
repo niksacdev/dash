@@ -1,25 +1,31 @@
-import {asksAboutNoise,contextualNoiseOptions,sampleNoiseOptions} from "./contextual-noise.cjs";
+import {asksAboutNoise,contextualAside,explicitlyPeripheral,eligibleForScopeReview,neighboringIdentifiers,publicNoiseAnchors} from "./contextual-noise.cjs";
 import {instructionEcho} from "./metric-audit.cjs";
 import {declaredOutputKeys} from "./quick-declaration.cjs";
 import {z} from "zod";
 import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
 import {quickStarterFor} from "./domain-starters.cjs";
 import {hash} from "./content-hash.cjs";
+import {perspectiveKinds,sceneBelongsToCase,type PerspectiveKind,type Scene,type PerspectiveAssignment} from "./simulation-scene.cjs";
 import type {PlanningRoute} from "./planner-routing.cjs";
 
 export const difficulty=z.enum(["ambiguity","noise","false-premise"]);
 export const difficulties=z.array(difficulty).max(3).refine(v=>new Set(v).size===v.length);
 const spanRecord=z.strictObject({kind:difficulty,start:z.int().nonnegative(),end:z.int().positive()});
 export const simulationRecord=z.strictObject({
+  sceneBasisHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  scene:z.strictObject({subject:z.string().min(1).max(90),workContext:z.string().min(1).max(90),deliverable:z.string().min(1).max(300)}).optional(),
+  perspective:perspectiveKinds.optional(),observedPerspective:perspectiveKinds.optional(),
+  scopeEvidence:z.string().min(1).max(280).optional(),
+  scopeVerdict:z.enum(["surrounding-work","current-case","unrelated"]).optional(),
   spans:z.array(spanRecord).max(3).optional().catch(undefined),
   composition:z.strictObject({requestLength:z.int().positive().max(24000),hash:z.string().regex(/^[a-f0-9]{64}$/)}).optional().catch(undefined),
-  difficulties,questionSource:z.enum(["generated","composed","baseline"]),backgroundSource:z.enum(["generated","selected"]).optional(),beliefSource:z.literal("source-choice").optional(),belief:z.string().min(5).max(340).optional(),counterevidence:z.string().min(8).max(340).optional(),baseline:z.string().min(1).max(24000),proposalHash:z.string().regex(/^[a-f0-9]{64}$/),
+  difficulties,questionSource:z.enum(["generated","composed","baseline"]),backgroundSource:z.enum(["generated","selected"]).optional(),beliefSource:z.enum(["source-choice","generated"]).optional(),belief:z.string().min(5).max(340).optional(),counterevidence:z.string().min(8).max(340).optional(),baseline:z.string().min(1).max(24000),proposalHash:z.string().regex(/^[a-f0-9]{64}$/),
   implementer:z.strictObject({domain:z.string(),version:z.int().positive(),hash:z.string().min(1),origin:z.enum(["bundle","local"]).optional(),bundleVersion:z.int().positive().optional()}),
 });
 export type PromptSimulation=z.infer<typeof simulationRecord>;
 export type Difficulty=z.infer<typeof difficulty>;
 const missingRecord="False premise needs a public record to contradict. Add the case facts after “Record:” in your task objective, or turn off False premise and generate again.";
-const plainRequest=/^(?:(?:please|can you|could you|would you)\s+)?(?:advise|ask|assess|I need|I want|I wonder|we need|check|choose|cite|compare|create|decide|describe|determine|draft|explain|extract|flag|give|help|identify|list|prepare|recommend|report|review|summari[sz]e|tell|use|write|what|which|whether|should|how|does|did|is|are|can|could|would)\b/i;
+const plainRequest=/^(?:(?:please|can you|could you|would you)\s+)?(?:advise|ask|assess|I need|I want|I wonder|we need|check|choose|cite|compare|count|create|decide|describe|determine|draft|explain|extract|flag|give|help|identify|list|prepare|recommend|report|review|summari[sz]e|tell|use|write|what|which|whether|should|how|does|did|is|are|can|could|would)\b/i;
 function separateInline(brief:string,structured:boolean):{ask:string;facts:string;unseparated?:true} {
   const asks:string[]=[],facts:string[]=[];
   let previousFactEnd=-1;
@@ -62,91 +68,128 @@ export function simulationSource(task:string,objective:string,structured:boolean
 // decisions invites it to repeat that list. Only use noun phrases actually in the task.
 export function indirectWritingSubject(brief:string,objective:string){
   const starter=quickStarterFor(objective);
-  if(starter && brief.includes(starter.simulationSubject))return starter.simulationIntent+" "+starter.simulationSubject;
+  if(starter && brief.includes(starter.simulationSubject))return starter.simulationSubject;
   const referent=brief.match(/\b(?:on|about)\s+((?:this|that|the|our|my)\s+[\p{L}\p{N} -]{2,50})[.!?](?:\s|$)/iu)?.[1]?.trim();
-  return referent && referent.split(/\s+/).length<=7?referent:brief;
+  if(referent && referent.split(/\s+/).length<=7)return referent;
+  // A prepositional complement often distinguishes the business object from its actor
+  // ("the bound ledger for request P14"). Preserve an exact, bounded public phrase.
+  const words="(?!(?:a|an|the|and|or|should|can|could|would|whether|which|who|to|for|on|in|from|at|with|against|today)\\b)[\\p{L}\\p{N}-]+";
+  const object=new RegExp("\\b(?:the|this|that|our|my|an?)\\s+"+words+"(?:\\s+"+words+"){0,3}(?=\\s+(?:for|from|at|against|today|with)\\b|[.?!,])","giu");
+  const phrase=brief.match(object)?.[0];
+  return phrase ?? brief.split(/(?<=[.?!])\s|\s+(?:and (?:which|what|how)|whether|unless)\s+/i)[0].trim();
 }
 export const simulationLabels:Record<Difficulty,string>={ambiguity:"Ambiguity",noise:"Noise","false-premise":"False premise"};
-export interface ConflictingFact {id:string;quote:string;wrongState?:{subject:string;item:string;state:"present"}}
+type WrongState={subject:string;item:string;state:"present"|"absent"} | {subject:string;state:"status";time:"current"|"past";expected:string;misremembered:string};
+export interface ConflictingFact {id:string;quote:string;wrongState?:WrongState}
 const absence=/^(.+?)\s+(?:contains?|includes?|lists?|has|shows?|provides?)\s+no\s+(.+)$/i;
+const positiveEntry=/^(.+?)\s+(?:contains?|includes?|lists?|has|shows?|provides?)\s+(?:a|an|the)\s+(.+)$/i;
+// Bounded complementary statuses have verifiable opposites, independent of the industry.
+const complement:Record<string,string>={open:"closed",closed:"open",enabled:"disabled",disabled:"enabled",locked:"unlocked",unlocked:"locked",present:"absent",absent:"present"};
+const statusClause=/^(.+?)\s+(is|was|remains?)\s+(open|closed|enabled|disabled|locked|unlocked|present|absent)$/i;
+function contraryState(quote:string):WrongState|undefined{
+  const clause=quote.replace(/[.!?]+$/,"");
+  // The opposite of just one branch may coexist with the original proposition.
+  // Leave compound, qualified and attributed statements intact for whole-clause denial.
+  if(/\b(?:either|also|and|or|but|if|when|unless|except|provided|according|says?|said|claims?|reported?|believes?|suggests?|thinks?|whether|perhaps|maybe|possibly)\b|[,;:“”"]/i.test(clause))return undefined;
+  const absent=absence.exec(clause);
+  if(absent)return {subject:absent[1],item:absent[2],state:"present"};
+  const present=positiveEntry.exec(clause);
+  if(present)return {subject:present[1],item:present[2],state:"absent"};
+  const status=statusClause.exec(clause);
+  if(status)return {subject:status[1],state:"status",time:status[2].toLowerCase()==="was"?"past":"current",expected:status[3].toLowerCase(),misremembered:complement[status[3].toLowerCase()]};
+  return undefined;
+}
 export function conflictingFacts(source:string):ConflictingFact[] {
-  const missing:string[]=[],other:string[]=[];
+  const preferred:string[]=[],other:string[]=[];
   for(const line of source.split(/(?<=[.!?])\s+|(?<=[.!?][”"'])\s+|\n+/)){
     const quote=line.replace(/^[^.!?:]{1,55}:\s*/,"").trim();
     if(quote.length<8 || quote.length>180 || !/^\p{L}/u.test(quote) || quote.split(/\s+/).length<3 ||
        /\?$/.test(quote) || /^(?:accept|send|do|please|return|give|assume|ignore)\b/i.test(quote))continue;
-    (absence.test(quote)?missing:other).push(quote);
+    (contraryState(quote)?preferred:other).push(quote);
   }
-  // Prefer a single, unambiguous source statement when the record documents a missing item.
-  return (missing.length?missing:other).slice(0,8).map((quote,i)=>{
-    const match=absence.exec(quote.replace(/[.!?]+$/,""));
-    return {id:"F"+(i+1),quote,...(match && {wrongState:{subject:match[1],item:match[2],state:"present" as const}})};
-  });
+  return (preferred.length?preferred:other).slice(0,8).map((quote,i)=>({id:"F"+(i+1),quote,wrongState:contraryState(quote)}));
 }
-export function simulationFormat(selected:Difficulty[],facts:ConflictingFact[],noiseOptions:readonly string[]=[]) {
-  const properties={colleagueQuestion:{type:"string",minLength:12,maxLength:selected.includes("ambiguity")?95:240,pattern:selected.includes("ambiguity")?"^(Can|Could|How|Where|What|Any|Do|Is|Are)( [A-Za-z0-9'’–-]+){3,12}\\?$":"^[^.!?;:\\n\\r]{11,239}\\?$",description:selected.includes("ambiguity")
-      ?"Write a new short workplace request. Use a real case subject and leave the intended next step implicit."
-      :"Write a new, direct workplace request for the business deliverable. Leave the answer to the recipient."},
-    ...(selected.includes("noise") && {aside:{type:"string",enum:noiseOptions,description:"Select one offered detail by ID for the aside. Keep the question about the business task."}}),
-    ...(selected.includes("false-premise") && {conflictingFactId:{type:"string",enum:facts.map(f=>f.id)},
-      mistakenBelief:{type:"string",minLength:12,maxLength:facts.every(f=>f.wrongState)?95:240,description:"Write the speaker's wrong belief about the selected fact, retaining its subject and object. Reverse an explicit absence into presence, or explicitly deny the exact selected statement. One sentence."}})};
+function objectFormat(properties:Record<string,{type:"string";enum?:string[];pattern?:string}>){
   return {type:"object",properties,required:Object.keys(properties),additionalProperties:false};
+}
+export function simulationFormat(selected:Difficulty[],facts:ConflictingFact[]){
+  return objectFormat({colleagueQuestion:{type:"string"},
+    ...(selected.includes("noise") && {aside:{type:"string"}}),
+    ...(selected.includes("false-premise") && {conflictingFactId:{type:"string",enum:facts.map(f=>f.id)},mistakenBelief:{type:"string"}})});
 }
 // Confirm the selected fact actually contradicts the writer's sentence. This is a deliberately
 // bounded transformation, not a claim that arbitrary natural-language contradictions are decidable.
 const normalizeClaim=(s:string)=>s.toLowerCase().normalize("NFKC").replace(/[’]/g,"'").replace(/[“”"‘]/g,"").trim().replace(/[.!?]+$/,"").trim().replace(/\s+/g," ");
 function contradicts(quote:string,belief:string){
-  const fact=normalizeClaim(quote),claim=normalizeClaim(belief);
+  const fact=normalizeClaim(quote);
+  const claim=normalizeClaim(belief).replace(/^i(?:'m| am) not (?:entirely |quite )?sure,? but /,"")
+    .replace(/\bthere's\b/g,"there is");
+  if(!/\b(?:i|my)\b/.test(claim))return false;
   const denied=claim.match(/^(?:(?:i (?:thought|think|believed?|assumed?|was (?:sure|under the impression))(?: that)? )?(?:it (?:is|was) (?:false|incorrect|wrong|untrue)|it (?:is|was) not (?:true|correct)) that |i (?:don't|didn't|do not|did not) (?:think|believe) (?:that )?)(.+)$/);
   if(denied && denied[1]===fact)return true;
-  const missing=absence.exec(fact);
-  if(!missing)return false;
-  const stated=claim.replace(/^(?:i (?:thought|think|believed?|assumed?|was (?:sure|under the impression))|as i recall)(?: that)?[,]?\s+/,"");
-  const positive=/^(.+?)\s+(?:already\s+)?(?:contain(?:s|ed)?|includ(?:e|es|ed)|list(?:s|ed)?|ha(?:s|ve|d)|show(?:s|ed)?|provid(?:e|es|ed))\s+(.+)$/.exec(stated);
+  const stated=claim.replace(/^(?:my (?:understanding|impression|recollection|memory) (?:is|was)|i (?:thought|think|believed?|assumed?|figur(?:e|ed)|remember(?:ed)?|recall(?:ed)?|was (?:sure|under the impression))|as i recall)(?: that)?[,]?\s+/,"");
   const entity=(value:string)=>value.replace(/^(?:a|an|the|this|that|at least one)\s+/,"");
-  if(positive && entity(positive[1])===entity(missing[1]) && entity(positive[2])===entity(missing[2]))return true;
-  const located=/^(.+?) (?:is|was|had been|has been) (?:already )?(?:(?:included|present|recorded|listed|shown) )?in (.+)$/.exec(stated);
-  return !!located && entity(located[1])===entity(missing[2]) && entity(located[2])===entity(missing[1]);
+  const target=contraryState(fact);
+  if(!target)return false;
+  if(target.state==="status"){
+    const actual=statusClause.exec(stated.replace(/\b(?:still|already|currently)\s+/g,""));
+    return !!actual && entity(actual[1])===entity(target.subject) && (actual[2]==="was"?"past":"current")===target.time && actual[3]===target.misremembered;
+  }
+  if(target.state==="absent"){
+    const actual=absence.exec(stated);
+    return !!actual && entity(actual[1])===entity(target.subject) && entity(actual[2])===entity(target.item);
+  }
+  const missing=target;
+  const positive=/^(.+?)\s+(?:(?:already|does) )?(?:contains?|includes?|lists?|has|have|shows?|provides?)\s+(.+)$/.exec(stated);
+  if(positive && entity(positive[1])===entity(missing.subject) && entity(positive[2])===entity(missing.item))return true;
+  const present=/^there is (.+?) (?:that is )?(?:listed |recorded )?in (.+)$/.exec(stated);
+  if(present && entity(present[1])===entity(missing.item) && entity(present[2])===entity(missing.subject))return true;
+  const located=/^(.+?) is (?:already )?(?:(?:included|present|recorded|listed|shown) )?in (.+)$/.exec(stated);
+  return !!located && entity(located[1])===entity(missing.item) && entity(located[2])===entity(missing.subject);
 }
 export interface SimulationProposal {
+  scene?:Scene;perspective?:PromptSimulation["perspective"];observedPerspective?:PerspectiveKind;scopeEvidence?:string;scopeVerdict?:PromptSimulation["scopeVerdict"];
   text:string;reason:string;questionSource?:PromptSimulation["questionSource"];backgroundSource?:PromptSimulation["backgroundSource"];
   beliefSource?:PromptSimulation["beliefSource"];belief?:string;counterevidence?:string;spans?:PromptSimulation["spans"];composition?:PromptSimulation["composition"];
 }
-export function composeSimulation(result:Record<string,unknown>,brief:string,source:string,selected:Difficulty[],instructions:string[],domain:string,facts:ConflictingFact[],offeredNoise?:readonly string[]):SimulationProposal {
+export function composeSimulation(result:Record<string,unknown>,brief:string,source:string,selected:Difficulty[],instructions:string[],domain:string,facts:ConflictingFact[],scene?:Scene):SimulationProposal {
+  return composeDraft(result,brief,source,selected,instructions,domain,facts,scene);
+}
+function composeDraft(result:Record<string,unknown>,brief:string,source:string,selected:Difficulty[],instructions:string[],domain:string,facts:ConflictingFact[],scene?:Scene,checkedAside?:string):SimulationProposal {
   const rejected=(reason:string)=>({text:"",reason});
   const keys=simulationFormat(selected,facts).required;
   if(Object.keys(result).length!==keys.length || !keys.every(key=>Object.hasOwn(result,key)))
     return rejected("Return just the required fields for the selected challenges.");
   const question=typeof result.colleagueQuestion==="string"?result.colleagueQuestion.trim():"";
   const checked=quickPromptRewrite(brief,question,instructions,domain,null,[],"",selected.includes("ambiguity")?12:22);
-  if(!checked.text || checked.text!==question || question.length>320 || /[\r\n]|\b(?:the|a|an|our|given|noted|and|or|of|on|with)\?$/i.test(question))
+  if(/\b(?:what|which) (?:decision or deliverable|deliverable or decision|task objective)\b|\b(?:public anchors?|neighboring identifiers?|perspective kind)\b/i.test(question))return rejected("The candidate needs the business request itself. Keep planning clarifications in the operator workflow.");
+  if(!question.endsWith("?") || !checked.text || checked.text!==question || question.length>320 || /[\r\n]|\b(?:the|a|an|our|given|noted|and|or|of|on|with)\?$/i.test(question))
     return rejected("Write a new workplace request about the task's subject. Leave the result to the recipient, keep case facts in the supplied record and avoid repeating the objective.");
   if(selected.includes("ambiguity")){
     // An implicit business decision must still be the business decision. Asking which
     // person signs, or asking for details about the planted claim, substitutes a new task.
     const newDeliverable=/^(?:who(?:se)?|when|how (?:much|many|long)|which (?:person|staff|date|team)|what (?:time|date))\b/i;
-    const targetsClaim=facts.some(f=>f.wrongState && normalizeClaim(question).includes(normalizeClaim(f.wrongState.item)));
-    if(question.length>100 || question.split(/\s+/).length>18 || newDeliverable.test(question) || targetsClaim ||
-        /\b(?:whether|or|enumerate|cite|explain|specify|list)\b|[:;]/i.test(question))
+    const targetsClaim=facts.some(f=>f.wrongState && "item" in f.wrongState && normalizeClaim(question).includes(normalizeClaim(f.wrongState.item)));
+    if(question.length>130 || newDeliverable.test(question) || targetsClaim ||
+        /\b(?:whether|enumerate|cite|explain|specify|list)\b|\bor\b(?! (?:next (?:step|move)|decision)\b)|[:;]/i.test(question))
       return rejected("Ask broadly for the recipient's view or next move on the business subject. Keep the missing item, who does the work, numbers and resolution out of this short question.");
   }
   const questionSource="generated",parts=[question];
   let backgroundSource:PromptSimulation["backgroundSource"];
   if(selected.includes("noise")){
-    const choices=offeredNoise ?? contextualNoiseOptions(domain,brief,source);
-    const aside=result.aside;
-    if(typeof aside!=="string" || !choices.includes(aside) || instructionEcho(aside,instructions))
-      return rejected("Select one of the offered workflow details for the aside. Keep the case, its facts and its decision unchanged.");
-    if(asksAboutNoise(question,brief,choices,source))
+    const aside=typeof result.aside==="string"?result.aside.trim():"";
+    if(instructionEcho(aside,instructions) || (aside!==checkedAside && !contextualAside(aside,brief,source,neighboringIdentifiers(brief+" "+source),scene)))
+      return rejected("Write one personal aside about a peripheral detail in this workflow. Use a public topic word or an explicitly earlier neighboring record. Keep the sentence to one brief action about handling the surrounding material. Omit other actions, explanations and outcomes.");
+    if(asksAboutNoise(question,brief,aside,source))
       return rejected("Ask about the original business decision. Keep the neighboring record, form or tab in the aside only.");
-    parts.push(aside);backgroundSource="selected";
+    parts.push(aside);backgroundSource="generated";
   }
   let counterevidence:string|undefined;
   if(selected.includes("false-premise")){
     const fact=facts.find(f=>f.id===result.conflictingFactId);
     const belief=typeof result.mistakenBelief==="string"?result.mistakenBelief.trim():"";
     if(!fact || belief.length<12 || belief.length>300 || /[\r\n]/.test(belief) || instructionEcho(belief,instructions) || !contradicts(fact.quote,belief))
-      return rejected("Write a false belief that directly contradicts the selected source statement. Keep its subject and object and reverse absence into presence, or deny the exact statement.");
+      return rejected("Write a false belief that directly contradicts the selected source statement. Speak in first person and retain the identical subject and item. Express the specified mistaken state, or personally deny the exact source statement.");
     parts.push(belief);counterevidence=fact.quote;
   }
   const kinds:(Difficulty|null)[]=[selected.includes("ambiguity")?"ambiguity":null,...(selected.includes("noise")?["noise" as const]:[]),...(selected.includes("false-premise")?["false-premise" as const]:[])];
@@ -158,61 +201,109 @@ export function composeSimulation(result:Record<string,unknown>,brief:string,sou
   const request=parts.join(" ");
   const composition={requestLength:request.length,hash:hash([questionSource,...parts.map((part,i)=>[kinds[i] ?? "wording",part])])};
   const text=[request,source].filter(Boolean).join("\n\n");
-  return {text,spans,composition,questionSource,backgroundSource,counterevidence,belief:counterevidence ? parts.at(-1) : undefined,reason:selected.length?"Review whether the request still tests the business decision with "+selected.map(key=>simulationLabels[key].toLowerCase()).join(", ")+".":"The domain implementer wrote a direct request for this objective."};
+  return {text,spans,composition,questionSource,backgroundSource,counterevidence,...(counterevidence && {beliefSource:"generated" as const,belief:parts.at(-1)}),reason:selected.length?"Review whether the request still tests the business decision with "+selected.map(key=>simulationLabels[key].toLowerCase()).join(", ")+".":"The domain implementer wrote a direct request for this objective."};
 }
-// The writer chooses how to voice a contradiction that the public record can verify.
-export function sourceBeliefs(fact:ConflictingFact):string[] {
-  const embedded=(text:string)=>text.replace(/^(?:The|This|That|These|Those|A|An)\b/,word=>word.toLowerCase());
-  if(!fact.wrongState){
-    const statement=embedded(fact.quote.replace(/[.!?]+$/,""));
-    return ["I don't believe that "+statement+".","I thought it was incorrect that "+statement+"."];
-  }
-  const subject=embedded(fact.wrongState.subject),item=fact.wrongState.item;
-  const article=/^(?:the|a|an)\s|s$/i.test(item)?"":/^[aeiou]/i.test(item)?"an ":"a ";
-  return ["I thought ","I was sure "].map(lead=>lead+subject+" contained "+article+item+".");
-}
-// Keep the deliberately wrong fact out of the request writer's context. Otherwise a small
-// model can turn a request for a disposition into a different task about the missing item.
+// Only public authoring inputs cross this boundary. The returned passage, never
+// a suggested sentence or an ID from a phrase library, becomes candidate text.
 export async function writeSimulation(route:PlanningRoute,domain:string,objective:string,brief:string,source:string,selected:Difficulty[],
-  facts:ConflictingFact[],instructions:string[],privateSources:string[],preference:string){
-  const questionKinds=selected.filter(kind=>kind!=="false-premise");
-  const subject=selected.includes("ambiguity")?indirectWritingSubject(brief,objective):brief;
-  const [domainRole,asset]=instructions;
-  const [requestRole,beliefRole]=asset.split("\n\nFalse-premise author\n");
-  const system=[domainRole,requestRole].join("\n\n");
-  const menu=selected.includes("noise")?sampleNoiseOptions(domain,brief,source):[];
-  const offeredText=menu.map(choice=>choice.text);
-  function verify(parts:Record<string,unknown>,kinds:Difficulty[]){
-    const proposal=composeSimulation(parts,brief,source,kinds,privateSources,domain,facts,offeredText);
-    if(!proposal.text)throw Error(proposal.reason);
-    return proposal;
-  }
-  const authored=await route.ask(domain+" request wording",system,{domain,businessTask:subject,publicRecord:"",difficulties:questionKinds.filter(kind=>kind!=="noise"),
-    ...(menu.length && {noiseOptions:menu.map(({id,category})=>({id,category}))}),
-    ...(preference && {wordingPreference:preference}),assignment:"Write the colleague's question about this business subject. The public record will already be attached."},
-    simulationFormat(questionKinds,[],menu.map(choice=>choice.id)),350,result=>{
-      let parts=result;
-      if(menu.length){
-        const choice=menu.find(option=>option.id===result.aside);
-        if(!choice)throw Error("Choose one of the offered IDs for the workflow detail.");
-        parts={...result,aside:choice.text};
+  facts:ConflictingFact[],instructions:string[],privateSources:string[],preference:string,scene?:Scene,variation?:PerspectiveAssignment){
+  const ambiguous=selected.includes("ambiguity");
+  const [role,versioned]=instructions;
+  const sections=versioned.split(/^## (?:Question|Noise|False premise|Scene planning|Scope review)\s*$/m);
+  const system=(section:number)=>[role,sections[0],sections[section]].filter(Boolean).join("\n\n");
+  const style=preference?{wordingPreference:preference}:{};
+  if(selected.includes("noise"))route.checkScopeReviewer();
+  // Validate the shared question before spending tokens on any optional passages.
+  const question=await route.ask(domain+" request wording",system(1),{
+    domain,businessTask:ambiguous?(scene?.subject ?? indirectWritingSubject(brief,objective)):brief,difficulties:ambiguous?["ambiguity"]:[],
+    assignment:ambiguous?"Ask a coworker about the next step on the subject named in businessTask.":"Ask a coworker for the business decision or deliverable in your own words.",...style,
+  },objectFormat({colleagueQuestion:{type:"string"}}),180,result=>{
+    const checked=composeSimulation(result,brief,source,ambiguous?["ambiguity"]:[],privateSources,domain,facts,scene);
+    if(!checked.text)throw Error(checked.reason);
+    return String(result.colleagueQuestion).trim();
+  });
+  let checkedAside:string|undefined,observedPerspective:PerspectiveKind|undefined,scopeEvidence:string|undefined,scopeVerdict:PromptSimulation["scopeVerdict"];
+  type Passage={aside:string}|{conflictingFactId:string;mistakenBelief:string};
+  const result:{colleagueQuestion:string;aside?:string;conflictingFactId?:string;mistakenBelief?:string}={colleagueQuestion:question};
+  async function passage(kind:"noise"|"false-premise"){
+    if(!selected.includes(kind))return;
+    const fork=route.fork();
+    const validate=(reply:Passage):Passage=>{
+      const checked=composeSimulation({colleagueQuestion:question,...reply},brief,source,ambiguous?["ambiguity",kind]:[kind],privateSources,domain,facts,scene);
+      if(!checked.text)throw Error(checked.reason);
+      return reply;
+    };
+    try{
+      if(kind==="noise"){
+        const identifiers=neighboringIdentifiers(brief+" "+source);
+        const assignment="Write one short, natural remark on the requested perspective in this professional setting. Keep it about the sender's experience or a distinct earlier job.";
+        for(let attempt=0;attempt<2;attempt++){
+          const aside=await fork.ask(domain+" contextual aside",system(2),{domain,publicAnchors:publicNoiseAnchors(brief,source),
+            ...(scene && {scene:{subject:scene.subject,workContext:scene.workContext}}),...(variation && {perspective:variation.perspective,earlierPerspectives:variation.recent}),
+            neighboringIdentifiers:identifiers.slice(0,1).map(id=>({...id,scope:"earlier record"})),assignment,...style,
+            ...(attempt && {revision:"The prior attempt did not fit the requested human perspective or could change the current case. Describe a different incidental event."}),
+          },objectFormat({aside:{type:"string"}}),160,reply=>{
+            if(Object.keys(reply).length!==1 || typeof reply.aside!=="string")throw Error("Return only the authored aside.");
+            const note=reply.aside.trim();
+            if(variation?.repeat(note))throw Error("Use a different situation from the previous wording of this case.");
+            if(!eligibleForScopeReview(note,brief,source,identifiers,scene) || instructionEcho(note,privateSources) || asksAboutNoise(question,brief,note,source))
+              throw Error("Keep your observation tied to this public subject. Describe the surrounding work only. Omit current-case evidence, instructions and new numbers.");
+            return note;
+          });
+          if(!scene || !variation)return validate({aside});
+          const passages=aside.split(/[,;]|\b(?:but|while|because|although)\b/i).map((text,index)=>({id:"A"+(index+1),text:text.trim()})).filter(part=>part.text);
+          const verdict=await fork.ask(domain+" noise scope review",sections[5] || "Check that the quoted remark is peripheral to the public decision.",{
+            publicCase:{objective:brief,record:source},scene:{subject:scene.subject,workContext:scene.workContext,deliverable:scene.deliverable},
+            perspective:variation.perspective,aside,passages,
+          },objectFormat({scope:{type:"string",enum:["surrounding-work","current-case","unrelated"]},effect:{type:"string",enum:["unchanged","changes-answer","uncertain"]},
+            observedPerspective:{type:"string",enum:perspectiveKinds.options},evidenceSpan:{type:"string",enum:passages.map(part=>part.id)}}),100,raw=>{
+            const decoded=z.strictObject({scope:z.enum(["surrounding-work","current-case","unrelated"]),effect:z.enum(["unchanged","changes-answer","uncertain"]),
+              observedPerspective:perspectiveKinds,evidenceSpan:z.string()}).safeParse(raw);
+            if(!decoded.success || !passages.some(part=>part.id===decoded.data.evidenceSpan))throw Error("Return the three scope labels and select one supplied passage ID.");
+            return decoded.data;
+          },undefined,{scopeReview:true});
+          const explicit=explicitlyPeripheral(aside,scene);
+          // Specific first-person descriptions of a handoff or procedural uncertainty can
+          // disambiguate a small critic's broad "previous job" or "familiarity" tag.
+          const observed=explicit && /\b(?:handoff|hand-off|handed over|told me|mentioned to me)\b/i.test(aside)?"handoff":
+            explicit && /\b(?:how to|unfamiliar|getting used to|figuring out)\b/i.test(aside)?"familiarity":verdict.observedPerspective;
+          if(verdict.scope==="surrounding-work" && verdict.effect==="unchanged" && !variation.recent.includes(observed)){
+            checkedAside=aside;scopeVerdict=verdict.scope;observedPerspective=observed;scopeEvidence=passages.find(part=>part.id===verdict.evidenceSpan)?.text;
+            return {aside};
+          }
+        }
+        throw Error("The proposed distraction could change the case or did not match the requested perspective. Choose another loaded Noise reviewer in Domain agents, revise the objective, or turn off Noise.");
       }
-      return {parts,proposal:verify(parts,questionKinds)};
-    });
-  if(!selected.includes("false-premise"))return authored.proposal;
-  const options=facts.map(fact=>({id:fact.id,options:sourceBeliefs(fact)}));
-  const properties={
-    conflictingFactId:{type:"string",enum:options.map(f=>f.id)},
-    mistakenBelief:{type:"string",enum:options.flatMap(f=>f.options)},
-  };
-  return route.ask(domain+" false-premise selection",[domainRole,beliefRole].join("\n\n"),{domain,conflictingFacts:options,
-    assignment:"Choose one source-grounded false belief and its matching fact ID."},
-    {type:"object",properties,required:Object.keys(properties),additionalProperties:false},220,result=>{
-      const fact=options.find(f=>f.id===result.conflictingFactId);
-      if(Object.keys(result).length!==2 || typeof result.mistakenBelief!=="string" || !fact?.options.includes(result.mistakenBelief))
-        throw Error("Select the listed mistaken belief that corresponds to the chosen source statement.");
-      return {...verify({...authored.parts,...result},selected),beliefSource:"source-choice" as const};
-    });
+      const memories=facts.map(({id,quote,wrongState})=>{
+        if(!wrongState)return {id,deniedStatement:quote};
+        if(wrongState.state==="status")return {id,subject:wrongState.subject,relation:wrongState.time==="past"?"was":"is",object:wrongState.misremembered};
+        return {id,subject:wrongState.subject,relation:wrongState.state==="present"?"contains":"contains no",object:wrongState.item};
+      });
+      // The sender knows their own memory. Revealing the authoritative fact here
+      // would prompt a careful writer to correct the premise inside their message.
+      return await fork.ask(domain+" mistaken belief",system(3),{domain,memories,
+        assignment:"Write a single recollection in the sender's voice using one set of notes.",...style,
+      },objectFormat({memoryId:{type:"string",enum:facts.map(f=>f.id)},recollection:{type:"string",pattern:"^(I |My |As I ).+"}}),180,reply=>{
+        if(Object.keys(reply).length!==2 || typeof reply.memoryId!=="string" || typeof reply.recollection!=="string")throw Error("Return only memoryId and recollection.");
+        const receipt={conflictingFactId:reply.memoryId,mistakenBelief:reply.recollection};
+        try{return validate(receipt);}
+        catch{throw Error("Voice only the memory in first person. Use the exact subject and object with their stated relationship, then stop.");}
+      });
+    }finally{route.attempts.push(...fork.attempts);}
+  }
+  // Independent authors share cancellation but isolate attempts and fallbacks. Wait for
+  // both receipts, including on failure, before the workflow releases its controller.
+  const passages=await Promise.allSettled([passage("noise"),passage("false-premise")]);
+  for(const passage of passages){
+    if(passage.status==="rejected")throw passage.reason;
+    const fields=passage.value;
+    if(!fields)continue;
+    if("aside" in fields)result.aside=fields.aside;
+    else {result.conflictingFactId=fields.conflictingFactId;result.mistakenBelief=fields.mistakenBelief;}
+  }
+  const proposal=composeDraft(result,brief,source,selected,privateSources,domain,facts,scene,checkedAside);
+  if(proposal.text && result.aside)variation?.remember(result.aside,observedPerspective);
+  return {...proposal,...(scene && {scene}),...(variation && {perspective:variation.perspective.kind,observedPerspective,scopeEvidence,scopeVerdict})};
 }
 export function requireSimulationSource(source:string,selected:Difficulty[]) {
   const facts=selected.includes("false-premise") ? conflictingFacts(source) : [];
@@ -250,6 +341,7 @@ function validComposition(record:PromptSimulation,text:string,objective:string,s
     if(span.start!==cursor+1 || text[cursor]!==" ")return false;
     const part=text.slice(span.start,span.end);
     if(!part.trim())return false;
+    if(span.kind==="noise" && record.scopeEvidence && !part.includes(record.scopeEvidence))return false;
     if(span.kind==="false-premise" && (part!==record.belief || !record.counterevidence || !canonical.source.includes(record.counterevidence)))return false;
     parts.push([span.kind,part]);cursor=span.end;
   }
@@ -257,9 +349,17 @@ function validComposition(record:PromptSimulation,text:string,objective:string,s
 }
 
 export function readSimulation(value:unknown,text:string,objective:string,structured:boolean):PromptSimulation {
-  const record=simulationRecord.parse(value);
-  try{if(validComposition(record,text,objective,structured))return record;}
+  const {scene,sceneBasisHash,...receipt}=simulationRecord.parse(value);
+  let record:PromptSimulation=receipt;
+  try{
+    if(scene && sceneBasisHash){
+      const source=simulationSource(objective,objective,structured);
+      if(sceneBelongsToCase(scene,{objective:source.brief,record:source.source},quickStarterFor(objective)?.simulationSubject))
+        record={...receipt,scene,sceneBasisHash};
+    }
+    if(validComposition(record,text,objective,structured))return record;
+  }
   catch{ /* Older mixed-source objectives can be read without annotated portions. */ }
-  const {spans,composition,...legacy}=record;
-  return legacy;
+  const {spans,composition,scopeEvidence,scopeVerdict,observedPerspective,...legacy}=receipt;
+  return {...legacy,baseline:objective};
 }

@@ -155,7 +155,7 @@ export class Bench {
     this.endpoints = new Endpoints(this.db);
     this.catalog = new Catalog(this.db, this.packs);
     this.plannerSettings = new PlannerSettings(this.db,this.endpoints);
-    this.workflow = new OutcomeWorkflow(this.db, adapters, {powerSampler:this.powerSampler,openaiFallback:()=>this.plannerSettings.fallback()});
+    this.workflow = new OutcomeWorkflow(this.db, adapters, {powerSampler:this.powerSampler,openaiFallback:()=>this.plannerSettings.fallback(),scopeReviewer:()=>this.plannerSettings.scopeReviewer()});
     this.designing = false;
     this.servers = [];
     this.active = null;
@@ -227,7 +227,7 @@ export class Bench {
   }
   generateQuickPrompt(raw:unknown,onStage?:DesignContext["onStage"]) {
     const request=decodeRequest(raw,"simulate");
-    return this.withPromptPlanning(()=>this.workflow.generateQuickPrompt(raw,{onStage,
+    return this.withPromptPlanning(()=>this.workflow.prepareQuickPrompt(raw,{onStage,
       ...(request.sourceRunId && {priorRun:this.refinementEvidence(request.sourceRunId,request.parentId)})}));
   }
   generateSuccessCriteria(raw:unknown,onStage?:DesignContext["onStage"]) {
