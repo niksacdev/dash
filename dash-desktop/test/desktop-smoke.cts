@@ -359,7 +359,8 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
         const label=rect('.app-version'),repo=rect('#repository-link'),action=rect('.header-actions .button'),count=rect('#overview-total-runs');
         return {overflow:document.documentElement.scrollWidth-viewport,left:hero.left-rect('aside').right,
           top:hero.top-rect('header').bottom,controlsFit:label.width>0 && label.left>=hero.left && label.right<=controls.left && repo.width>=38 &&
-          controls.right<=action.left && action.right<=repo.left && repo.right<=viewport,countFits:count.right<=viewport};
+          controls.right<=action.left && repo.bottom<=action.top && repo.left>=hero.left &&
+          action.right<=viewport && repo.right<=viewport,countFits:count.right<=viewport};
       })()`);
       assert.deepEqual(bounds,{overflow:0,left:0,top:0,controlsFit:true,countFits:true},"Overview controls at "+width+" px");
     }
