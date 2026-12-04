@@ -1,5 +1,5 @@
 "use strict";
-interface MountedDraft {key:string;info:WorkbenchDraftInfo|null;initial:WorkbenchDraftBody;prepared:UiDraft|null;edited:boolean;privateEdited:boolean;privateVersion:number;saving:boolean}
+interface MountedDraft {key:string;info:WorkbenchDraftInfo|null;initial:WorkbenchDraftBody;prepared:UiDraft|null;edited:boolean;privateEdited:boolean;privateVersion:number;saving:boolean;acceptedRun?:string}
 const mountedDrafts=new Map<UiMode,MountedDraft>();
 const recoveredDraftModes=new Set<UiMode>();
 const draftSessionKey=(mode:UiMode)=>"dash.workbenchDraft."+mode;
@@ -112,6 +112,23 @@ async function recoverNamedDraft(mode:UiMode,applies:()=>boolean){
   if(id)await restoreNamedDraft(id,applies);
   if(applies())recoveredDraftModes.add(mode);
 }
+// The runner advances a named draft's revision and next request ID in the run transaction.
+async function reconcileLaunchedDraft(w:UiWorkflow,m:MountedDraft) {
+  const run=m.acceptedRun,previous=m.info;
+  if(!run || !previous)return;
+  const saved=await api.openWorkbenchDraft(m.key);
+  if(workflows[w.mode]!==w || mountedDrafts.get(w.mode)!==m || m.acceptedRun!==run)return;
+  if(saved.info.revision===previous.revision+1 && saved.body.lineageParentId===run && saved.body.launchRequestId){
+    const advanced={...m.initial,lineageParentId:run,launchRequestId:saved.body.launchRequestId,
+      ...(m.initial.repeat && saved.body.repeat && {repeat:{sourceId:run,requestId:saved.body.repeat.requestId}})};
+    if(sameDraft(saved.body,advanced)){
+      m.info=saved.info;m.initial=saved.body;
+      w.launchRequestId=saved.body.launchRequestId;
+      if(w.repeat && saved.body.repeat)w.repeat={...w.repeat,...saved.body.repeat};
+    }
+  }
+  delete m.acceptedRun;
+}
 async function saveNamedDraft(mode:UiMode){
   establishDraft(mode);
   const m=mountedDrafts.get(mode);
@@ -120,6 +137,11 @@ async function saveNamedDraft(mode:UiMode){
   if(m.saving)throw Error("The draft is being saved. Wait for the save to finish.");
   m.saving=true;
   try{
+    if(m.acceptedRun){
+      const workflow=workflows[mode];
+      await reconcileLaunchedDraft(workflow,m);
+      if(mountedDrafts.get(mode)!==m || workflows[mode]!==workflow)return null;
+    }
     const body=captureRunDraft(mode),prepared=body.preparedId?workflows[mode].draft:null,privateVersion=m.privateVersion;
     const info=await api.saveWorkbenchDraft({id:m.key,revision:m.info?.revision ?? 0,body});
     if(mountedDrafts.get(mode)!==m)return null;

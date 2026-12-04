@@ -211,11 +211,6 @@ async function openNextDatasetVersion(id:string) {
   installScorecardDraft("dataset",scope,m.scorecard?{enabled:true,rows:m.scorecard.rows.map(row=>({...row,key:row.key===caseJudge?.id?"@case":row.key}))}:null);
   detachWorkbenchDraft("dataset");rememberDatasetSetup();navigateAfterDecision("new");
 }
-function acknowledgeDatasetLaunch(workflow:UiWorkflow,runId:string) {
-  workflow.launchRequestId=crypto.randomUUID();
-  workflow.lineageParentId=runId;
-  if(workflows.dataset===workflow)resetDatasetSetupReceipt();
-}
 document.addEventListener("click",async e=>{
   if (!(e.target instanceof Element)) return;
 
@@ -275,9 +270,9 @@ document.addEventListener("submit",async e=>{
     }
     const consent=graderConsentById(config.graderIds,"this dataset run of "+d.count+" cases across "+ids.length+" candidates");
     if(!consent)return;
+    const ownsSetup=launchOwnsSetup();
     const run=await api.start({...config,...consent,...samplingLaunch("dataset"),...launchWeights("dataset"),...versionLaunch(workflow)});
-    acknowledgeDatasetLaunch(workflow,run);
-    workflow.error=""; detachWorkbenchDraft("dataset");if(stillHere() && workflows.dataset===workflow){baseline="";navigateAfterDecision("run/"+run);}
+    workflow.error="";await finishRunLaunch(workflow,run,ownsSetup);
   } catch (err) {
     const msg=errorText(err);
     if (f.id==="dataset-run-form") {workflow.busy="";workflow.error=msg;if(stillHere() && workflows.dataset===workflow)await render();}

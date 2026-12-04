@@ -345,7 +345,7 @@ async function smoke() {
     await js("document.querySelector(" + q(selector) + ").click(); true");
   }
   const datasetGo='[data-picker-submit="dataset"]';
-  async function submitGoTwice(mode:"quick"|"dataset"){
+  async function submitGoTwice(mode:"quick"|"dataset",beforeAcknowledgement?:()=>Promise<void>){
     const button='[data-picker-submit="'+mode+'"]',before=dispatchedStarts;
     await wait(()=>js("document.querySelector("+q(button)+")?.disabled===false"),"GO is ready for "+mode);
     const response=holdReply("start");
@@ -353,6 +353,7 @@ async function smoke() {
       await js("(()=>{const go=document.querySelector("+q(button)+");const form=go.form;go.click();form.requestSubmit(go);return true;})()");
       await wait(response.pending,"GO submitted while the run acknowledgement is pending");
       assert.equal(dispatchedStarts,before+1,"Rapid button and keyboard submits dispatch a single "+mode+" evaluation");
+      await beforeAcknowledgement?.();
     }finally{response.release();}
   }
   async function verifyRosterDestinations() {
@@ -701,7 +702,28 @@ async function smoke() {
       assert.match(await text("document.querySelector('#qc-grade-status').textContent"),/starting line|independent judge/);
       assert.equal(decisions,0,"Self-grading blocks launch before any model assessment");
       await click(selectedGrader(pinned));await wait(async()=>!await exists(selectedGrader(pinned)),"Conflicting explicit grader removed");
-      await submitGoTwice("quick");await completedRun(1);
+      await fill("[data-sampling=temperature]","0.45");
+      await submitGoTwice("quick",async()=>{
+        await completedRun(1);
+        // Advance the browser history first, then deliver hashchange separately to control IPC ordering.
+        await js(`(()=>{
+          const oldURL=location.href;
+          history.pushState(null,"","#drafts");
+          const pending=new HashChangeEvent("hashchange",{oldURL,newURL:location.href});
+          window.addEventListener("release-test-hash",()=>window.dispatchEvent(pending),{once:true});
+        })()`);
+        assert.equal(await exists("dialog.navigation-decision"),false);
+      });
+      await wait(()=>js("workflows.quick.busy!==\"start\""),"Quick launch acknowledged before the native guard receives the destination");
+      assert.equal(await text("location.hash"),"#drafts");
+      await js('window.dispatchEvent(new Event("release-test-hash"))');
+      await wait(()=>exists("dialog.navigation-decision[open]"),"Native guard can still ask to save the Quick setup");
+      await click('dialog button[value="save"]');
+      await wait(()=>exists("[data-open-run-draft]"),"Quick setup saved before opening Drafts");
+      const nextQuick=db.prepare("SELECT json_extract(body,'$.approvedId') AS approved, json_extract(body,'$.lineageParentId') AS parent, json_extract(body,'$.graderIds[0]') AS grader FROM workbench_drafts WHERE mode='quick'").get();
+      assert.equal(nextQuick?.approved,records().at(-1)?.id);
+      assert.equal(nextQuick?.parent,(await completedRun(1)).id);
+      assert.equal(nextQuick?.grader,saved);
       assert.equal(decisions,4,"Two requested items for each of the two answers");
 
       const imported=path.join(profile,"deliverables.jsonl");
@@ -720,10 +742,42 @@ async function smoke() {
       await click("[data-run-requested-items]");await wait(()=>exists(catalogVersion(saved)+" [data-quick-attach]"),"Same saved version in Dataset run");
       await click(catalogVersion(saved)+" [data-quick-attach]");await click(catalogVersion(saved)+" [data-quick-confirm]");
       await wait(()=>exists(selectedGrader(saved)),"Dataset setup restored with native version attached");
-      await submitGoTwice("dataset");await completedRun(2);
+      await fill('#dataset-run-form [name=outputCap]',"240");
+      await submitGoTwice("dataset",async()=>{
+        await completedRun(2);
+        // Native navigation can start before the renderer receives the persisted run ID.
+        await js("location.hash='graders'");
+        await wait(()=>exists("dialog.navigation-decision[open]"),"Leaving dataset setup while its launch acknowledgement is held");
+      });
+      await wait(()=>js("workflows.dataset.busy!==\"start\""),"Launch acknowledgement delivered during navigation");
+      assert.equal(await text("location.hash"),"#graders","A late run acknowledgement respects the operator's destination");
+      await click('dialog button[value="save"]');
       assert.equal(decisions,6,"One candidate and two requested items in the dataset run");
-      await route("graders");await wait(()=>exists('[data-grade-version="'+saved+'"]'),"Same version in the standalone library");
+      await wait(()=>exists('[data-grade-version="'+saved+'"]'),"Same version in the standalone library");
       assert.ok(await exists("[data-requested-items-preset]"));
+      const nextDataset=db.prepare("SELECT id, json_extract(body,'$.datasetId') AS snapshot, json_extract(body,'$.lineageParentId') AS parent, json_extract(body,'$.outputCap') AS cap FROM workbench_drafts WHERE mode='dataset'").get();
+      assert.equal(nextDataset?.snapshot,datasetId);
+      assert.equal(nextDataset?.parent,(await completedRun(2)).id);
+      assert.equal(nextDataset?.cap,"240");
+      await route("drafts");await click('[data-open-run-draft="'+nextDataset?.id+'"]');
+      await fill('#dataset-run-form [name=outputCap]',"245");
+      await submitGoTwice("dataset",async()=>{
+        await completedRun(3);
+        await click('#work a[href="#drafts"]');await wait(()=>exists("dialog[open]"),"A departure choice for the resumed setup");
+        await click('dialog button[value="stay"]');assert.equal(await exists('dialog[open]'),false);
+      });
+      await wait(()=>js("workflows.dataset.busy!==\"start\""),"The resumed Dataset run was acknowledged after Stay");
+      await wait(()=>js("document.querySelector('#msg').textContent.includes('Run history')"),"Stay keeps the setup and points to the accepted run");
+      assert.equal(await text("location.hash"),"#new");
+      assert.equal(await value('#dataset-run-form [name=outputCap]'),"245");
+      const third=(await completedRun(3)).id;
+      await click("[data-save-run-draft]");
+      await wait(()=>db.prepare("SELECT json_extract(body,'$.outputCap') AS cap FROM workbench_drafts WHERE id=?").get(nextDataset?.id ?? "")?.cap==="245","Save after Stay updates the same durable draft");
+      assert.equal(db.prepare("SELECT count(*) AS n FROM workbench_drafts WHERE mode='dataset'").get()?.n,1);
+      await submitGoTwice("dataset");
+      const fourth=await completedRun(4);
+      assert.equal(fourth.parentId,third,"The next launch consumes a fresh request ID and follows the accepted run");
+      await wait(()=>js("location.hash==="+q("#run/"+fourth.id)+" && !!document.querySelector('.er-report')"),"An uninterrupted subsequent launch opens its own report");
     }finally{const closed=once(server,"close");server.close();await closed;decisionOrigin="";}
   }
   async function verifyFirstScreenSimulation(){
