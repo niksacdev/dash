@@ -1,6 +1,8 @@
 # 0062. Review trace-linked expert observations locally
 
-**Status** Proposed
+**Status** Accepted
+
+Adopted on 2026-12-04 in [PR #71](https://github.com/niksacdev/dash/pull/71) at `93b42ec`.
 
 A run can identify which rubric scored an answer below its threshold. Operators need a durable way to investigate those failures across scenarios and give developers reviewed findings.
 

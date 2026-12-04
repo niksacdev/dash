@@ -1,6 +1,8 @@
 # 0061. Simulate real-world requests during Quick prompt review
 
-**Status** Proposed
+**Status** Accepted
+
+Adopted on 2026-12-04 in [PR #72](https://github.com/niksacdev/dash/pull/72) at `8735a65`.
 
 Extends [separate prompt actions](0055-separate-prompt-actions.md) and [structured decision responses](0058-decision-response-contract.md).
 

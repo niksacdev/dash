@@ -108,6 +108,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-04 | [0059 · G-Eval judge task](0059-geval-instructions.md) | Accepted | Verified the task-specific judge instructions and evidence policy on main at `00a91c6`. | [PR #68](https://github.com/niksacdev/dash/pull/68) |
 | 2026-12-04 | [0061 · Real-world simulation](0061-real-world-prompt-simulation.md) | Proposed | Test a realistic handoff against the approved business criteria. | [Scenario](../reviews/outcome-workflow.md#simulate-a-real-world-request) |
 | 2026-12-04 | [0062 · Expert Log](0062-expert-log.md) | Proposed | Review case-level observations and proposed improvements against a local trace. | [Workflow review](../reviews/expert-log.md) |
+| 2026-12-04 | [0062 · Expert Log](0062-expert-log.md) | Accepted | Verified trace-linked observations and human-approved follow-up on main at `93b42ec`. | [PR #71](https://github.com/niksacdev/dash/pull/71) |
+| 2026-12-04 | [0061 · Real-world prompt simulation](0061-real-world-prompt-simulation.md) | Accepted | Verified the reviewed simulation and preserved scoring contract on main at `8735a65`. | [PR #72](https://github.com/niksacdev/dash/pull/72) |
 
 ## Maintaining the history
 
