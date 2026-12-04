@@ -2,6 +2,17 @@
 
 const scorePercent = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? (value * 100).toLocaleString(undefined,{maximumFractionDigits:2})+"%" : "Unscored";
 const scoreMethod = (method: UiReportMetric["method"]) => ({"deterministic":"Rule-based check","llm-judge":"LLM judge","opik-judge":"Opik G-Eval","opik-metric":"Opik metric","decision-model":"Decision model"}[method] || method);
+function candidateDecision(field:string|null|undefined,output:string|undefined|null) {
+  if (!field || !output) return "";
+  try {
+    const response:unknown=JSON.parse(output);
+    const value=isRecord(response) && Object.hasOwn(response,field) ? response[field] : undefined;
+    if (typeof value==="string" && value.trim()) return '<p><strong>Candidate decision</strong><br>'+esc(value)+'</p>';
+  } catch {
+    // The full saved response and its format check remain available below.
+  }
+  return '<p><strong>Candidate decision</strong><br>No decision was returned in <code>'+esc(field)+'</code>.</p>';
+}
 function missingGradeLabel(reason?:string):string {
   if(reason?.startsWith("Judge model unavailable"))return "Judge model unavailable";
   if(reason?.startsWith("Judge model on disk."))return "Judge model not loaded";
@@ -202,6 +213,7 @@ function responseComparison(run:UiRunDetail) {
     }).join("");
     return '<article class="er-response-card">'+racerHeader(run,c,candidates,caseId,result)+
       (partial?'<p><strong>'+esc(observed || "Final response unconfirmed")+'</strong> · Only the observed output is available.</p>':'')+
+      (!partial && !result?.error ? candidateDecision(run.manifest.approvedPrompt?.schemaReview?.decisionField,result?.output) : "")+
       (result?.output?'<pre tabindex="0" aria-label="'+outputLabel+'">'+esc(result.output)+'</pre>':'<p>No final answer was saved.</p>')+
       (result?.error?'<p>'+esc(result.error)+'</p>':'')+
       (!run.manifest.fixture ? responseTimings(result?.telemetry) : "")+

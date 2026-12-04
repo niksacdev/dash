@@ -27,7 +27,7 @@ interface UiPlanningReview { omitted:number; reasons:string[]; supplementSource?
 interface UiPriorRun {id:string; candidates:{candidate:string;responses:number;errors:number;passed:number;scored:number}[]; graders:{grader:string;version:number;candidate:string;passed:number;scored:number}[]}
 interface UiTaskInput {task:string;inputs:Record<string,string>}
 interface UiPrompt extends UiTokenCaps, UiReviewEvidence {
-  schemaReview?:{taskEdited:boolean;declaredKeys?:boolean;fields:{name:string;type:string;nullable:boolean;interval?:"lower"|"upper"|"text";note:{quote:string;explanation:string}|null}[]};
+  schemaReview?:{taskEdited:boolean;declaredKeys?:boolean;decisionField?:string|null;fields:{name:string;type:string;nullable:boolean;aligned?:boolean;interval?:"lower"|"upper"|"text";note:{quote:string;explanation:string}|null}[]};
   input?:UiTaskInput;outputSchema?:Record<string,unknown>;
   promptRationale?:{kind?:"rewritten"|"retained"|"edited";original:string;addition:string;reason:string};
   mode:UiMode; objective:string; domain:string; requestedMetrics?:string; title:string; prompt:string; metrics:string[]; requirements:string[];

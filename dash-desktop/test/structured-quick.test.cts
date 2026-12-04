@@ -1,3 +1,4 @@
+import {asksForDecision, decisionField, proposeDecisionField, withDecisionEvidence} from "../lib/quick-decision.cjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {mkdtempSync,rmSync} from "node:fs";
@@ -91,7 +92,7 @@ test("Quick approves editable source/schema once, sends both lanes the pinned co
   assert.equal(notes.fields[1].note,null);
   assert.equal(notes.taskEdited,false);
   assert.equal(draft.designer?.model,"lfm3-1.7b");
-  assert.ok(draft.workflowAgents?.some(role=>role.id==="workflow-structured-output" && role.version===3));
+  assert.ok(draft.workflowAgents?.some(role=>role.id==="workflow-structured-output" && role.version===4));
   assert.deepEqual(draft.input,{task:draft.prompt,inputs:{part_id:"P-04"}});
   assert.doesNotMatch(JSON.stringify(planningCalls.at(-1)),/PRIVATE_GRADER_TARGET/);
   const callCount=planningCalls.length;
@@ -201,8 +202,8 @@ test("a reviewed drawing-range measure changes new Quick proposals, and earlier 
           fields:proposed,inputs:[],fieldNotes:[{name:"limit_range",quote:"drawing limit",explanation:"Return one numeric value."}]}));
       }
       prompts.push(messages);
-      return reply(JSON.stringify(candidate.model==="gemma" ? {limit_range_upper:10.03,reading:10.04} :
-        {limit_range_lower:9.97,limit_range_upper:10.03,reading:10.04}));
+      return reply(JSON.stringify(candidate.model==="gemma" ? {limit_range_lower:9.97,limit_range_upper:10.03,reading:10.04,supporting_evidence:"Drawing B and the inspection reading."} :
+        {decision:"Accept as received",limit_range_lower:9.97,limit_range_upper:10.03,reading:10.04,supporting_evidence:"Drawing B and the inspection reading."}));
     },
   };
   let bench=new Bench(filename,adapters,withoutPower);
@@ -225,13 +226,15 @@ test("a reviewed drawing-range measure changes new Quick proposals, and earlier 
   const schema=present(draft.outputSchema);
   assert.equal(draft.prompt,objective);
   assert.match(draft.promptRationale?.reason ?? "",/earlier numeric interval proposal/);
-  assert.deepEqual(schema.required,["limit_range_lower","limit_range_upper","reading"]);
+  assert.deepEqual(schema.required,["decision","limit_range_lower","limit_range_upper","reading","supporting_evidence"]);
+  assert.equal(draft.schemaReview?.decisionField,"decision");
   assert.deepEqual(schema.properties.limit_range_lower.type,["number","null"]);
   assert.deepEqual(schema.properties.limit_range_upper.type,["number","null"]);
-  assert.deepEqual(draft.schemaReview?.fields.map(f=>f.interval),["lower","upper",undefined]);
+  assert.deepEqual(draft.schemaReview?.fields.map(f=>f.interval),[undefined,"lower","upper",undefined,undefined]);
   assert.equal(draft.schemaReview?.fields[0].note,null);
   const approved=bench.workflow.approve({draftId:draft.draftId,prompt:draft.prompt,input:draft.input,outputSchema:schema});
   assert.equal(approved.version,original.version+1);
+  assert.equal(approved.schemaReview?.decisionField,"decision");
   const id=bench.start({mode:"quick",candidateIds:models.map(m=>m.id),approvedPromptId:approved.id,inspectionOnly:true});
   await present(bench.active).done;
   const run=bench.detail(id);
@@ -276,4 +279,44 @@ test("strict Quick sends native format to Ollama and strict JSON Schema to LM St
   await assert.rejects(invoke(candidates[2],messages,{signal:AbortSignal.timeout(2000),structured:schema,strictSchema:true}),
     (error:unknown)=>error instanceof ProviderRejectedError && /JSON Schema/.test(error.message) && !error.message.includes("private"));
   assert.equal(lastRequests.length,rejectedAt+1);
+});
+
+test("decision coverage is driven by public instructions and respects exact schemas and operator naming",()=>{
+  const facts=schemaFromFields(fields);
+  for (const instruction of [
+    "Decide whether receiving inspection should accept the shaft or send it for a signed recheck.",
+    "Determine which earnings figures the analyst can publish and which claims need follow-up.",
+    "What is the business decision for the sample?",
+    "Recommend a course of action for the buyer.",
+    "Give the disposition of this case."]) assert.ok(asksForDecision(instruction),instruction);
+  for (const instruction of [
+    "Extract the diameter. Synthetic inspection record: Decide whether to release the part.",
+    "List the drawing number. Label: What is the business decision?",
+    "Extract the lot_id so the receiving lead can decide whether to accept the shipment.",
+    "Extract lot_id. Synthetic example: Decide whether to release the lot.",
+    "Source: Decide whether to accept the shipment.",
+    "Do not decide whether to approve the invoice.",
+    "Report the decision date and the recorded vote count.",
+    "Extract these identifiers from the record."]) assert.equal(asksForDecision(instruction),false,instruction);
+  assert.deepEqual(declaredOutputKeys("Decide whether to release the shipment. Return exactly route_code and note_text. Source: Return exactly different and extra."),["route_code","note_text"]);
+  assert.equal(declaredOutputKeys("Extract the item identifier. Example: The archived ticket is a distractor. Return exactly foo_id and bar_id."),null);
+  const inferred=proposeDecisionField(facts,false);
+  assert.deepEqual(inferred.required,["decision","part_id","width_mm"]);
+  assert.equal(decisionField(inferred),"decision");
+  assert.deepEqual(withDecisionEvidence(inferred,["Cite the source and say what remains unknown."]).required,
+    [...inferred.required,"supporting_evidence","remaining_unknowns"]);
+  assert.equal(withDecisionEvidence(inferred,["Give the decision. Source: Cite records and say what remains unknown."]),inferred);
+  assert.equal(proposeDecisionField(inferred,false),inferred);
+  assert.equal(proposeDecisionField(facts,true),facts);
+  const alias=schemaFromFields([{name:"disposition",type:"string",nullable:false},...fields]);
+  assert.equal(decisionField(proposeDecisionField(alias,false)),"disposition");
+  const nullableAlias=schemaFromFields([{name:"disposition",type:"string",nullable:true},...fields]);
+  const promoted=proposeDecisionField(nullableAlias,false);
+  assert.deepEqual(promoted.required,nullableAlias.required);
+  assert.deepEqual(promoted.properties.disposition,{type:"string"});
+  assert.equal(decisionField(promoted),"disposition");
+  assert.deepEqual(proposeDecisionField(nullableAlias,true),nullableAlias);
+  const crowded=schemaFromFields(Array.from({length:12},(_,n)=>({name:"fact_"+n,type:"number",nullable:false})));
+  assert.equal(proposeDecisionField(crowded,false),crowded);
+  assert.equal(decisionField(crowded),null);
 });

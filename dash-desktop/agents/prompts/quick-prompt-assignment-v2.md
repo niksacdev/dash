@@ -1,0 +1,1 @@
+Write the candidate-facing task. Use the operator’s requested deliverable and response format. A decision task asks for the recommendation and its basis. An extraction task requests the named facts. Keep the evidence intact and the outcome open. Return the instruction in prompt.

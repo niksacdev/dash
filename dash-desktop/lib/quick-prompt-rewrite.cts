@@ -3,13 +3,13 @@ import {instructionEcho} from "./metric-audit.cjs";
 import {candidateGuidance, type GuidanceReview} from "./prompt-fidelity.cjs";
 
 interface Rewrite extends GuidanceReview {reason:string}
-const sourceLabel=/(?:^|\s)(?=(?:(?:synthetic|supplied|source|inspection|earnings|release)\s+)*(?:source|excerpt|record|call|input|sample|context|release|transcript|evidence|data)\s*:)/i;
+const sourceLabel=/(?:^|\s)(?=(?:(?:synthetic|supplied|source|inspection|earnings|release)\s+)*(?:source|excerpt|record|call|input|sample|context|release|transcript|evidence|data|example|label|policy|receiving rule)\s*:)/i;
 const wordList=(text:string):string[]=>text.toLowerCase().match(/[\p{L}][\p{L}\p{N}_-]*/gu) ?? [];
 const common=new Set("the a an from by about each and to for with which when your their what how that this using task relevant use given information provide return response answer case source supplied record identify state write decision determine report based".split(" "));
 
 export function splitQuickObjective(objective:string) {
   const boundary=objective.search(sourceLabel);
-  return boundary>0 ? {brief:objective.slice(0,boundary).trimEnd(),evidence:objective.slice(boundary).trimStart()} :
+  return boundary>=0 ? {brief:objective.slice(0,boundary).trimEnd(),evidence:objective.slice(boundary).trimStart()} :
     {brief:objective,evidence:""};
 }
 

@@ -109,28 +109,28 @@
     },
     {
       "id": "quick-prompt-revision-assignment",
-      "version": 1,
-      "path": "prompts/quick-prompt-revision-assignment.md"
+      "version": 2,
+      "path": "prompts/quick-prompt-revision-assignment-v2.md"
     },
     {
       "id": "quick-prompt-revision",
-      "version": 1,
-      "path": "prompts/quick-prompt-revision.md"
+      "version": 2,
+      "path": "prompts/quick-prompt-revision-v2.md"
     },
     {
       "id": "quick-prompt-assignment",
-      "version": 1,
-      "path": "prompts/quick-prompt-assignment.md"
+      "version": 2,
+      "path": "prompts/quick-prompt-assignment-v2.md"
     },
     {
       "id": "quick-draft-editor",
-      "version": 1,
-      "path": "prompts/quick-draft-editor.md"
+      "version": 2,
+      "path": "prompts/quick-draft-editor-v2.md"
     },
     {
       "id": "quick-prompt-optimizer",
-      "version": 1,
-      "path": "prompts/quick-prompt-optimizer.md"
+      "version": 2,
+      "path": "prompts/quick-prompt-optimizer-v2.md"
     },
     {
       "id": "workflow-implementer",
@@ -167,8 +167,8 @@
     },
     {
       "id": "workflow-structured-output",
-      "version": 3,
-      "path": "prompts/workflow-structured-output-v3.md"
+      "version": 4,
+      "path": "prompts/workflow-structured-output-v4.md"
     },
     {
       "id": "workflow-metric-auditor",

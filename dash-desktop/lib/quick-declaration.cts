@@ -1,12 +1,20 @@
+import {splitReviewTask} from "./quick-prompt-rewrite.cjs";
 import {isRecord} from "./runtime-types.cjs";
 import {maxQuickOutputFields,plannerFieldsSchema,schemaFromFields,type IntervalEndpoint,type QuickOutputSchema} from "./quick-structure.cjs";
 
 const identifier=/^[A-Za-z][A-Za-z0-9_]{0,47}$/;
 
-// Recognize an explicit output declaration only in the leading task instruction. Text in
-// records and examples can contain other field names and imperative instructions.
+// Only operator instructions can declare output keys. A record can contain its own imperatives.
 export function declaredOutputKeys(objective:string):string[]|null {
-  const [first,second=""]=objective.trim().split(/(?<=[.!?])\s+|\n/,2);
+  const statements=splitReviewTask(objective).brief.split(/(?<=[.!?])\s+|\n/);
+  for (const [i,statement] of statements.entries()) {
+    const keys=declaredInStatement(statement,statements[i+1] ?? "");
+    if (keys) return keys;
+  }
+  return null;
+}
+
+function declaredInStatement(first:string,second:string):string[]|null {
   const verb=/^(?:please\s+)?(?:return|output|extract|produce|use)\s+/i;
   if (!verb.test(first)) return null;
   const statement=first.replace(verb,"").split(/\b(?:source|example|record|excerpt)\s*:/i,1)[0];

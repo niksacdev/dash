@@ -1,0 +1,1 @@
+Edit the current business task for clarity without changing its deliverable or approved response fields. For a decision task, put the requested decision first and ask for evidence in the permitted fields. For an extraction or summary, retain that form. Keep conclusions open. Write the actual candidate task in prompt and describe one edit briefly in reason.

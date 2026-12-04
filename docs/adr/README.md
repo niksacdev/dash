@@ -103,6 +103,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-03 | [0056 · Judge readiness](0056-judge-readiness.md) | Proposed | Check pinned judges before candidate requests. Keep the setup editable or explicitly continue without affected scores. | [Operator workflow](../reader/src/graders.md#when-a-judge-cannot-score) |
 | 2026-12-03 | [0057 · Repeat an approved Quick comparison](0057-repeat-quick-comparisons.md) | Accepted | Verified the original scoring setup, idempotent repeat request and linked series on main at `67ddf92`. | [Merged PR #63](https://github.com/niksacdev/dash/pull/63) |
 | 2026-12-03 | [0056 · Judge readiness](0056-judge-readiness.md) | Accepted | Verified the pinned judge preflight, explicit continuation with missing scores, and preservation of the first dataset edit on `main` at `1425b715`. | [Merged PR #64](https://github.com/niksacdev/dash/pull/64) |
+| 2026-12-03 | [0055 · Separate prompt actions](0055-separate-prompt-actions.md) | Accepted | Verified the generated draft, optional revision and explicit success-measure suggestions on main at `4a0d85e1`. | [Merged PR #65](https://github.com/niksacdev/dash/pull/65) |
+| 2026-12-03 | [0058 · Decision response contract](0058-decision-response-contract.md) | Proposed | Give structured business decisions a required response field and show its actual value. | [Scenario](../reviews/outcome-workflow.md#a-decision-must-fit-the-response-contract) |
 
 | 2026-12-04 | [0060 · Confirmed candidate token accounting](0060-confirmed-candidate-input-count.md) | Proposed | Grade a complete LM Studio candidate response after a one-token increase within all verified limits. Preserve both observations. | [Regression](../../dash-desktop/test/token-budget.test.cts) |
 
