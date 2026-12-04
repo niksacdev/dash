@@ -55,8 +55,10 @@ async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=
         const spec=requestProperties.parse(options.structured);
         assert.equal(z.object({maximum:z.number()}).parse(spec.properties.score).maximum,maxScore);
         judgeCalls.push(evidence);
-        const brief=z.object({metrics:z.array(z.string())}).parse(evidence.evaluationBrief);
-        const passed=paired && brief.metrics.includes(periodMetric) ? String(evidence.output).includes("June") : String(evidence.output).includes("GAAP EPS 1.24");
+        const criteriaPrompt=messages.at(-1)?.content ?? "";
+        const brief=z.object({metrics:z.array(z.string())}).optional().parse(evidence.evaluationBrief);
+        const checkPeriod=paired && (brief ? brief.metrics.includes(periodMetric) : criteriaPrompt.includes("Success measure: "+periodMetric));
+        const passed=checkPeriod ? String(evidence.output).includes("June") : String(evidence.output).includes("GAAP EPS 1.24");
         return reply(JSON.stringify({score:passed ? maxScore : 0, reason:echoReference && typeof evidence.reference==="string" ? "Checked against "+evidence.reference : "Checked the requested item in the answer."}));
       }
       candidateCalls.push(model.id);
@@ -192,9 +194,14 @@ test("Quick pins an independent revision per approved measure and scores both an
   assert.deepEqual(run.results.map(r=>r.output),["GAAP EPS 1.24","Adjusted EPS 1.80 for June."]);
   assert.deepEqual(run.results[0].dispatchedMessages,run.results[1].dispatchedMessages);
   assert.equal(judgeCalls.length,4);
-  const briefs=judgeCalls.map(e=>z.object({metrics:z.array(z.string()),criteria:z.array(z.string())}).parse(e.evaluationBrief));
-  for(const [metric,criterion] of [[epsMetric,epsCriterion],[periodMetric,periodCriterion]]) {
-    assert.equal(briefs.filter(b=>b.metrics.length===1 && b.metrics[0]===metric && b.criteria.length===1 && b.criteria[0]===criterion).length,2);
+  for(const judgeCall of judgeCalls){
+    assert.deepEqual(Object.keys(judgeCall).sort(),["input","output"]);
+    assert.deepEqual(judgeCall.input,run.results[0].dispatchedMessages);
+  }
+  for(const [index,grader] of graders.entries()){
+    assert.ok(grader.type==="opik");
+    assert.ok(grader.taskIntroduction?.includes(options[index].metric));
+    assert.ok(grader.criteria.includes(present(options[index].criterion)));
   }
   const revisedId=start({measureGraders:[{...choices[0],threshold:0.8},choices[1]]});
   await present(bench.active).done;
@@ -241,8 +248,20 @@ test("Quick collects private expected facts before dispatch, scores both lanes a
   const savedRef=present(pinned[1].graderId);
   assert.ok(bench.quickGraderOptions(approved.id).available.some(g=>g.id===savedRef));
   assert.throws(()=>start({graderIds:[savedRef]}),/expected answer/i);
-  const otherId=start({expectedAnswer:"Expert verified May.",measureGraders:[{metric:epsMetric,kind:"rubric",judgeId:models[2].id,threshold:1,evidence:"task-answer"},{metric:periodMetric,kind:"saved",graderId:savedRef}]});
+  const generated=bench.quickGraderOptions(approved.id).measures.find(row=>row.metric===epsMetric)?.generated;
+  assert.ok(generated?.type==="opik" && generated.taskIntroduction?.trim());
+  assert.ok(!present(generated.taskIntroduction).includes("June GAAP EPS 1.24"),"The case record belongs in the scoring request.");
+  const taskIntroduction="Grade the earnings extraction against the release supplied to this candidate.";
+  const otherId=start({expectedAnswer:"Expert verified May.",measureGraders:[{metric:epsMetric,kind:"rubric",judgeId:models[2].id,threshold:1,evidence:"task-answer",taskIntroduction},{metric:periodMetric,kind:"saved",graderId:savedRef}]});
   await present(bench.active).done;
+  const other=bench.detail(otherId);
+  const scoped=other.manifest.graders.find(g=>g.origin?.measure===epsMetric);
+  assert.ok(scoped?.type==="opik");assert.equal(scoped.evidenceView,"task-answer");assert.equal(scoped.taskIntroduction,taskIntroduction);
+  assert.deepEqual(other.assessments.filter(a=>a.graderId===scoped.id).map(a=>a.value).sort(),[0,1]);
+  for(const request of judgeCalls.slice(2).filter(request=>request.reference==null)){
+    assert.deepEqual(Object.keys(request).sort(),["input","output"]);
+    assert.ok(other.results.some(row=>row.output===request.output && JSON.stringify(row.dispatchedMessages)===JSON.stringify(request.input)));
+  }
   assert.equal(bench.exportRun(otherId).manifest.caseSetHash,bench.exportRun(id).manifest.caseSetHash);
   assert.equal(bench.quickExpectedAnswer(otherId),"Expert verified May.");
   assert.equal(judgeCalls.filter(c=>c.reference==="Expert verified May.").length,2);
@@ -271,6 +290,36 @@ test("Quick collects private expected facts before dispatch, scores both lanes a
   assert.equal(kpi.generated,null);
   assert.throws(()=>bench.graders.resolveMeasureGraders(external,[],[{metric:kpi.metric,kind:"saved",graderId:saved}],models),/outside this run/);
   assert.deepEqual(bench.graders.quickOptions({...approved,metricCriteria:undefined,metricAudit:undefined},models).measures,[]);
+});
+
+test("an explicitly audited reference cannot be hidden by a task-only measure or saved grader",async t=>{
+  const {bench,approved,models,save}=await setup(t,true);
+  const audit=present(approved.metricAudit).map(row=>row.metric===epsMetric ? {...row,evidenceBasis:"reference" as const} : row);
+  const withReference={...approved,metricAudit:audit};
+  const outcome=bench.graders.quickOptions(withReference,models).measures.find(row=>row.metric===epsMetric);
+  assert.equal(outcome?.referenceRequired,true);
+  const unsupported=save("Cites the release",{criteria:"GAAP"});
+  const independent={metric:periodMetric,kind:"skip"};
+  for(const choice of [{metric:epsMetric,kind:"rubric",judgeId:models[2].id,threshold:.8,evidence:"task-answer"},
+    {metric:epsMetric,kind:"saved",graderId:unsupported}])
+    assert.throws(()=>bench.graders.resolveMeasureGraders(withReference,[],[choice,independent],models),/reference|expected answer|verified/i);
+});
+
+test("legacy combined Quick judging enforces an explicitly reference-bound approved measure before dispatch",async t=>{
+  const {bench,approved,models,judgeCalls,candidateCalls,start}=await setup(t,true);
+  const source=present(approved.metricAudit?.find(row=>row.metric===epsMetric));
+  const criterion={metric:epsMetric,criterion:epsCriterion};
+  const single={...approved,metrics:[epsMetric],metricCriteria:[criterion],metricAudit:[{...source,evidenceBasis:"reference"}]};
+  bench.db.prepare("UPDATE outcome_prompts SET spec=? WHERE id=?").run(JSON.stringify(single),approved.id);
+  const judgeId=models[2].id;
+  assert.throws(()=>start({outcomeRubric:{judgeId}}),/expected answer|verified facts/i);
+  assert.throws(()=>start({outcomeRubric:{type:"judge",judgeId}}),/requires a verified reference/i);
+  assert.equal(candidateCalls.length,0);assert.equal(judgeCalls.length,0);
+  const run=start({outcomeRubric:{judgeId},expectedAnswer:"Synthetic verified EPS is 1.24."});
+  await present(bench.active).done;
+  const grade=bench.detail(run).manifest.graders.find(g=>g.type==="opik");
+  assert.ok(grade?.type==="opik");assert.deepEqual(grade.requiredEvidence,["reference"]);
+  assert.deepEqual(judgeCalls.map(e=>e.reference),["Synthetic verified EPS is 1.24.","Synthetic verified EPS is 1.24."]);
 });
 
 test("invalid or excessive measure assignments roll back generated revisions and the run",async t=>{

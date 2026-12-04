@@ -1,6 +1,6 @@
 import {independentJudgeIssue,servedJudgeConflict,type JudgeComparison} from "./judge-independence.cjs";
 import {activation,assessCompleteness,completenessPreset,isCompleteness} from "./semantic-completeness.cjs";
-import {measureOptions,measureGraderRequest,pinMeasure,rubricEvidenceInstruction,type PinnedMeasure} from "./measure-graders.cjs";
+import {measureOptions,measureTaskIntroduction,measureGraderRequest,pinMeasure,gevalEvidenceInstruction,rubricEvidenceInstruction,type PinnedMeasure} from "./measure-graders.cjs";
 import {isExternalOutcomeMetric} from "./metric-audit.cjs";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -17,7 +17,7 @@ import { hash,packField } from "./packs.cjs";
 import {hasExpectedAnswerFor,parseFieldRule} from "./grader-types.cjs";
 import {AssessmentStorageError,GradingIssue,missingExpectedAnswer} from "./grading-errors.cjs";
 import { ProviderFailure,isRecord,type LocalCandidate,type ModelCandidate,type RuntimeAdapters,type ChatTurn } from "./runtime-types.cjs";
-import {type DatasetCaseSource,type GraderProducer,rubricEvidenceView,graderEvidenceView,graderRequiredEvidence,requiredEvidence,decisionSettings,graderType,savedGrader,storedAssessment,type GraderLibrary,type GraderSpec,type GraderMethod,type GraderDefinition,type GraderEvidence,type GraderAssessment,type RecordedAssessment,type RubricOrigin,type QuickGraderChoices,type JudgeMethod} from "./grader-types.cjs";
+import {type DatasetCaseSource,type GraderProducer,taskIntroductionSchema,rubricEvidenceView,graderEvidenceView,graderRequiredEvidence,requiredEvidence,decisionSettings,graderType,savedGrader,storedAssessment,type GraderLibrary,type GraderSpec,type GraderMethod,type GraderDefinition,type GraderEvidence,type GraderAssessment,type RecordedAssessment,type RubricOrigin,type QuickGraderChoices,type JudgeMethod} from "./grader-types.cjs";
 import type {ApprovedPrompt} from "./outcome-workflow.cjs";
 export type {GraderSpec,GraderEvidence,GraderAssessment,RecordedAssessment,GraderDefinition} from "./grader-types.cjs";
 export const decodeGraderSpec = (value:unknown):GraderSpec => savedGrader.parse(value);
@@ -216,7 +216,7 @@ function outcomeRubric(approved:ApprovedPrompt, judges:LocalCandidate[], type:Ju
   const title = approved.title || approved.domain + " assessment";
   const criteria = [
     "Judge how well the answer fulfills the approved objective using the input shown to the candidate.",
-    rubricEvidenceInstruction,
+    type==="opik" ? gevalEvidenceInstruction : rubricEvidenceInstruction,
   ];
   // The complete approved brief is attached to the Quick judge call, including long criteria.
   const requirements = approved.requirements || [];
@@ -229,7 +229,8 @@ function outcomeRubric(approved:ApprovedPrompt, judges:LocalCandidate[], type:Ju
     type === "opik" ? "On the 0 to 10 scale, award 10 when every applicable check is satisfied, 5 for partial fulfillment, or 0 when the response misses the objective or conflicts with decisive evidence. Explain any criterion the evidence cannot establish." :
     "Award 1 when every applicable check is satisfied, 0.5 for partial fulfillment, or 0 when the response misses the objective or conflicts with decisive evidence. Explain any criterion the evidence cannot establish.");
   return { name:title.slice(0,78) + " · outcome rubric", industry:approved.domain, category:"Business outcome",
-    type, criteria:criteria.join("\n"), threshold:1, judgeId:preferred?.id ?? null };
+    type, ...(type==="opik" && {taskIntroduction:measureTaskIntroduction(approved.domain,approved.metrics.join(" · ") || "fulfillment of the approved task",
+      approved.metricAudit?.find(row=>row.candidateFieldToCheck)?.candidateFieldToCheck ?? approved.requirements[0])}), criteria:criteria.join("\n"), threshold:1, judgeId:preferred?.id ?? null };
 }
 function localJudges(models:ModelCandidate[]) { return models.filter((m):m is LocalCandidate => m.provider==="lmstudio" || m.provider==="ollama"); }
 function pinnedJudge(m:LocalCandidate):LocalCandidate {
@@ -381,7 +382,9 @@ export class Graders {
     const rubricEvidence=type==="opik" ? evidenceRequirements : undefined;
     const evidenceView=type==="opik"?rubricEvidenceView.optional().parse(input.evidenceView ?? graderEvidenceView(source)):undefined;
     if(evidenceView && evidenceView!=="case" && rubricEvidence?.length)throw Error("Choose case evidence for a rubric that requires a reference or observed agent steps.");
-    const definition={name,category,industry,type,criteria,threshold,judge,...(evidenceView && {evidenceView}),
+    const taskIntroduction=type==="opik" ? taskIntroductionSchema.optional().parse(
+      input.taskIntroduction ?? (source?.type==="opik" ? source.taskIntroduction : undefined)) : undefined;
+    const definition={name,category,industry,type,criteria,threshold,judge,...(taskIntroduction && {taskIntroduction}),...(evidenceView && {evidenceView}),
       ...(rubricEvidence?.length && {requiredEvidence:[...rubricEvidence].sort()}),
       ...(type==="opik" && (input.scoreScale==="binary" ||
         (source?.type==="opik" && source.scoreScale==="binary" && criteria===source.criteria)) && {scoreScale:"binary" as const}),
@@ -451,6 +454,8 @@ export class Graders {
       let grader:GraderSpec;
       if(choice.kind==="saved"){
         grader=this.get(choice.graderId);
+        if(option.referenceRequired && !graderRequiredEvidence(grader).includes("reference"))
+          throw Error("The approved measure requires a verified reference. Map a grader that checks it or leave the measure unscored.");
         if(isCompleteness(grader) && !option.canMapRequestedItems)throw Error("Requested items present can only grade an approved measure of named deliverable presence. Choose a separate grader for correctness or quality.");
         if(!inIndustry(grader,approved.domain) || !quickCompatible(grader,judges,approved))
           throw Error("Choose an applicable saved grader for this measure. This grader needs different evidence, a different industry, or an unavailable judge.");
@@ -458,11 +463,15 @@ export class Graders {
         const judge=judges.find(model=>model.id===choice.judgeId);
         if(!judge)throw Error("Choose an available local judge for this measure.");
         const origin:RubricOrigin={kind:"approved-outcome",promptId:approved.id,promptFamilyId:approved.familyId,promptVersion:approved.version,measure:option.metric};
+        if(option.referenceRequired && choice.evidence==="task-answer")
+          throw Error("The approved measure requires a verified reference. Supply it before starting or leave the measure unscored.");
         const criteria=choice.criteria ?? option.generated.criteria;
         const id=this.save({...option.generated,judgeId:judge.id,threshold:choice.threshold,
           criteria:choice.scoreScale==="binary"?criteria+"\nThis is a pass/fail requirement. Award only 0 or 10.":criteria,
           ...(choice.scoreScale==="binary" && {scoreScale:"binary"}),
-          ...(choice.evidence!==undefined && {requiredEvidence:choice.evidence==="reference" ? ["reference"] : []})},[pinnedJudge(judge)],origin);
+          ...(choice.taskIntroduction && {taskIntroduction:choice.taskIntroduction}),
+          ...(choice.evidence!==undefined && {requiredEvidence:choice.evidence==="reference" ? ["reference"] : [],
+            evidenceView:choice.evidence==="reference" ? "case" : "task-answer"})},[pinnedJudge(judge)],origin);
         grader=this.get(id);
       }
       if(used.has(grader.id))throw Error("Choose a distinct grader version for each separately scored measure.");
@@ -482,10 +491,16 @@ export class Graders {
     if (!isRecord(requested) || (requested.type!=null && requested.type!=="opik" && requested.type!=="judge"))
       throw Error("Choose a local LLM or Opik outcome rubric.");
     if (onlyExternalMeasures(approved)) throw Error("Add an observable success measure before enabling an outcome judge.");
+    const requiresReference=approved.metricAudit?.some(row=>approved.metrics.includes(row.metric) &&
+      row.evidenceBasis==="reference" && row.status!=="external");
+    if(requiresReference && requested.type==="judge")
+      throw Error("This approved measure requires a verified reference. Use an Opik rubric or map a reference-based grader.");
     const defaults = outcomeRubric(approved, judges, requested.type==="judge"?"judge":"opik");
     const judge = judges.find(m => m.id === requested.judgeId);
     if (!judge) throw Error("Select an available local model to judge the outcome rubric.");
     const input = { ...defaults, type:requested.type || defaults.type, judgeId:judge.id,
+      ...(requiresReference && {requiredEvidence:["reference"],evidenceView:"case"}),
+      ...(requested.taskIntroduction!==undefined && {taskIntroduction:requested.taskIntroduction}),
       criteria:requested.criteria ?? defaults.criteria, threshold:requested.threshold ?? defaults.threshold };
     const origin:RubricOrigin = { kind:"approved-outcome", promptId:approved.id, promptFamilyId:approved.familyId, promptVersion:approved.version };
     const id = this.save(input, [pinnedJudge(judge)], origin);
@@ -556,7 +571,7 @@ export class Graders {
           const answerOnly=g.evidenceView==="answer-only";
           const evidence=answerOnly?{output:e.output}:g.evidenceView==="task-answer"?{input:e.input,output:e.output}:disclosedEvidence(e);
           const metric=new GEval({name:g.name,trackMetric:false,temperature:0,
-            taskIntroduction:answerOnly?"Grade only what the candidate wrote in the JSON output field. The rubric describes what to look for. It is never candidate evidence. Cite the candidate's own words for each required element. If an element is absent, apply the omission rule. Return the rubric's integer score from 0 to 10 with a concise reason.":"Grade the candidate output against the approved rubric. Use the supplied input and output as evidence. A trajectory field contains observed agent actions when supplied. Do not infer tool use from the answer. Score on the integer scale from 0 to 10. Give 10 for full credit, 5 for half credit, and 0 for no credit. For a binary requirement, give 10 if met or 0 if missed. Convert any rubric-specific scale to this scale. Give a one-sentence reason citing the decisive evidence.",
+            taskIntroduction:g.taskIntroduction ?? (answerOnly?"Grade only what the candidate wrote in the JSON output field. The rubric describes what to look for. It is never candidate evidence. Cite the candidate's own words for each required element. If an element is absent, apply the omission rule. Return the rubric's integer score from 0 to 10 with a concise reason.":"Grade the candidate output against the approved rubric. Use the supplied input and output as evidence. A trajectory field contains observed agent actions when supplied. Do not infer tool use from the answer. Score on the integer scale from 0 to 10. Give 10 for full credit, 5 for half credit, and 0 for no credit. For a binary requirement, give 10 if met or 0 if missed. Convert any rubric-specific scale to this scale. Give a one-sentence reason citing the decisive evidence."),
             evaluationCriteria:g.criteria,model:new DashJudgeModel(g.judge,adapters,signal)});
           ({value,reason}=await metric.score({output:JSON.stringify(evidence)}));
           if (g.scoreScale==="binary" && value!==0 && value!==1)

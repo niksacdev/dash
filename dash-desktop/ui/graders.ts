@@ -1,6 +1,6 @@
 "use strict";
 const graderTypes={"opik-metric":"Opik library metric",catalog:"Versioned catalog rule",contains:"Contains required text",exact:"Exact answer",field:"JSON field matches reference",trajectory:"Agent actions in order",judge:"Local LLM rubric (legacy)",opik:"Opik G-Eval",decision:"Decision model · yes/no"};
-const graderHints={"opik-metric":"The Opik metric defines its criterion.",catalog:"The selected rule defines its deterministic check.",contains:"Text the output must contain",exact:"Expected answer",field:'{"outputField":"team","referenceField":"team"}',trajectory:"One required tool or action name per line",judge:"Describe what earns full, partial and zero credit.",opik:"Describe the task, evaluation criteria and what distinguishes a good answer.",decision:"Does the response hold the lot when the measurement exceeds the drawing tolerance?"};
+const graderHints={"opik-metric":"The Opik metric defines its criterion.",catalog:"The selected rule defines its deterministic check.",contains:"Text the output must contain",exact:"Expected answer",field:'{"outputField":"team","referenceField":"team"}',trajectory:"One required tool or action name per line",judge:"Describe what earns full, partial and zero credit.",opik:"Describe what earns full, partial and zero credit.",decision:"Does the response hold the lot when the measurement exceeds the drawing tolerance?"};
 const formField=(label:string,input:string)=>'<label class="field"><span>'+esc(label)+'</span>'+input+'</label>';
 function graderSelectionButton(attribute:"data-qc-toggle"|"data-qc-extra-remove"|"data-gd-action",value:string,action:"Remove"|"Restore"|"Choose",target:string) {
   const label=esc(action+" "+target);
@@ -289,6 +289,13 @@ async function discoverDecisionModels(panel:HTMLElement,button:HTMLButtonElement
   }catch(error){if(live())status.textContent=errorText(error);}
   finally{if(live())button.disabled=false;}
 }
+function judgeIntroductionControl(attribute:'name="taskIntroduction"'|'data-gd-field="taskIntroduction"'|'data-qc-field="taskIntroduction"',value:string|undefined) {
+  return formField("Judge task introduction",'<textarea '+attribute+' rows="2" maxlength="2000" placeholder="Describe the decision or task this grader evaluates.">'+esc(value ?? "")+'</textarea>');
+}
+function judgeInstructionsUpgrade():string {
+  return state.graderInstructionsVersion===1?"":"Copy your edited judge wording. Quit DASH completely and reopen the updated app to save the G-Eval task introduction and apply its selected evidence.";
+}
+const judgeEvidenceHelp='<small>Task and candidate answer includes source material supplied in the task. DASH adds the answer at grading time. A threshold of 1 requires full credit to pass. Lower scores are still recorded.</small>';
 let graderAuthoringMode:"agent"|"manual"="agent";
 function gradeCreate(){
   const g:UiGraderDefinition & {judge?:UiModel|null}=graderDraft ? {...graderDraft,type:graderDraft.type==="judge"?"opik":graderDraft.type} :
@@ -306,13 +313,14 @@ function gradeCreate(){
     formField("Category",'<input name="category" required maxlength="100" value="'+esc(g.category)+'" placeholder="e.g. Factual accuracy">')+'</div><div class="cols">'+
     formField("Applies to industry",'<select name="industry" '+(lockIndustry?'disabled':'')+'>'+industryOptions(g.industry)+'</select>')+
     formField("Method",'<select name="type" id="grade-type">'+Object.entries(graderTypes).filter(([k])=>k!=="judge" && (k!=="catalog" || graderDraft?.type==="catalog") && (k!=="opik-metric" || graderTemplate || graderDraft?.type==="opik-metric")).map(([k,v])=>k==="opik"&&!state.opikReady?'<option disabled>Opik G-Eval · SDK unavailable</option>':opt(k,v,g.type)).join("")+'</select>')+'</div>'+
-    formField(g.type==="decision"?"Yes/no criterion · yes means pass":"Rule or rubric",'<textarea name="criteria" required maxlength="6000" '+(["catalog","opik-metric"].includes(g.type)?'readonly':'')+' placeholder="'+esc(graderHints[g.type])+'">'+esc(g.criteria)+'</textarea>')+
+    '<div id="grade-introduction" '+(g.type==="opik"?'':'hidden')+'>'+judgeIntroductionControl('name="taskIntroduction"',g.taskIntroduction)+'</div>'+
+    formField(g.type==="decision"?"Yes/no criterion · yes means pass":g.type==="opik"?"Evaluation criteria and scoring anchors":"Rule or rubric",'<textarea name="criteria" required maxlength="6000" '+(["catalog","opik-metric"].includes(g.type)?'readonly':'')+' placeholder="'+esc(graderHints[g.type])+'">'+esc(g.criteria)+'</textarea>')+
     '<small id="gc-rule-note" '+(["catalog","opik-metric"].includes(g.type)?'':'hidden')+'>This rule has versioned logic. Choose another method to edit the criterion.</small>'+
     decisionFields(g)+'<div id="grade-decision-view" '+(g.type==="decision"?'':'hidden')+'>'+formField("Evidence shown to the decision model",'<select name="decision-view">'+decisionViewOptions(g.decisionView ?? g.evidenceView ?? "case",!!g.requiredEvidence?.length)+'</select>')+'</div>'+
     '<small id="grade-no-judge" '+(["exact","contains","field","trajectory","catalog"].includes(g.type)?"":"hidden")+'>This rule runs directly. No judge model is needed.</small><div class="cols">' +formField(g.type==="decision"?"Pass when P(yes) is at or above":"Pass threshold (0–1)",'<input name="threshold" type="number" min="0" max="1" step="any" required value="'+esc(g.threshold)+'">')+
     '<div id="judge-choice" '+(["judge","opik","opik-metric"].includes(g.type)?"":"hidden")+'>'+formField("Judge model · local scoring runtime",'<select name="judgeId">'+judgeOptions(g.judge?.id)+'</select>')+'</div></div>'+
     '<div id="grade-evidence-view" '+(g.type==="opik"?'':'hidden')+'>'+formField("Evidence shown to the judge",'<select name="evidenceView">'+
-      decisionViewOptions(g.evidenceView ?? g.decisionView ?? "case",!!g.requiredEvidence?.length)+'</select>')+'</div>'+
+      decisionViewOptions(g.evidenceView ?? g.decisionView ?? (graderDraft?"case":"task-answer"),!!g.requiredEvidence?.length)+'</select>')+judgeEvidenceHelp+'</div>'+
     '<div class="gc-actions"><button class="yellow">'+(graderEditIntent==="derive"?"Save to My graders":"Save grader version")+'</button>'+
     (graderDraft || graderTemplate?'<button type="button" data-new-grader>Cancel edit</button>':'')+'</div></form>';
   if(editing)return '<details class="panel" open><summary>'+esc(caption)+'</summary>'+manual+'</details>';
@@ -563,12 +571,12 @@ function gradingOutcome(g:UiGrader):string {
   if(g.type==="catalog")return "1 when the check passes, 0 when it fails. A required observation that is unavailable stays unscored.";
   return "Pass at a DASH score of "+g.threshold+" or higher on a 0–1 scale.";
 }
-function scoringInspection(id:string,title:string,criterion:string,inputs:string,outcome:string,judge?:string) {
+function scoringInspection(id:string,title:string,criterion:string,inputs:string,outcome:string,judge?:string,taskIntroduction?:string) {
   const label=esc(title);
   const hint=criterion.length>180 ? criterion.slice(0,177)+"…" : criterion;
   return '<div class="gc-rule-head"><span>'+label+'</span><button type="button" class="gc-info" data-grader-details title="'+esc(hint)+'" aria-expanded="false" aria-controls="'+esc(id)+'">Inspect scoring</button></div>'+
     '<p class="gc-rule-text">'+esc(criterion)+'</p>'+
-    '<dl class="gc-detail-body" id="'+esc(id)+'" hidden><dt>Evidence</dt><dd>'+esc(inputs)+'</dd>'+
+    '<dl class="gc-detail-body" id="'+esc(id)+'" hidden>'+(taskIntroduction?'<dt>Judge task introduction</dt><dd>'+esc(taskIntroduction)+'</dd>':'')+'<dt>Evidence</dt><dd>'+esc(inputs)+'</dd>'+
     (judge?'<dt>Judge</dt><dd>'+esc(judge)+'</dd>':'')+'<dt>Scoring</dt><dd>'+esc(outcome)+'</dd></dl>';
 }
 function catalogRevision(g:UiGrader,latest:boolean) {
@@ -585,7 +593,7 @@ function catalogRevision(g:UiGrader,latest:boolean) {
   const edit=graderScope(g)==="customer" && latest ? "revise":"customize";
   const title='<strong>'+esc(g.name)+'</strong><small class="gc-version">v'+esc(g.version)+'</small>';
   const context=[g.category,graderScope(g)==="customer" && g.industry,automatic && "Automatic on eligible runs"].filter(Boolean).join(" · ");
-  const inspection=scoringInspection("grader-info-"+g.id,scoringRuleLabels[g.type],g.criteria,graderInputs(g),gradingOutcome(g),decisionTarget(g) || g.judge?.model);
+  const inspection=scoringInspection("grader-info-"+g.id,scoringRuleLabels[g.type],g.criteria,graderInputs(g),gradingOutcome(g),decisionTarget(g) || g.judge?.model,g.taskIntroduction);
   const common='<article class="grader-row gc-card" data-grade-version="'+esc(g.id)+'" data-filter="'+esc(text.join(" ").toLowerCase())+'">'+
     '<div class="gc-revision-head">'+title+'</div><small class="gc-context">'+esc(context)+'</small>'+inspection;
   if(scoped)return common+'<div class="gc-use" data-use-version="'+esc(g.id)+'">'+runLibraryActions(g)+
@@ -786,7 +794,7 @@ document.addEventListener("change",e=>{
     if(wasFixed && !field.readOnly && field.dataset.editableCriteria!==undefined) field.value=field.dataset.editableCriteria;
     $("#gc-rule-note",f).hidden=!field.readOnly;
     if(field.readOnly)field.value=graderDraft?.criteria || graderTemplate?.criteria || "";
-    if(field.parentElement) $("span",field.parentElement).textContent=decision?"Yes/no criterion · yes means pass":"Rule or rubric";
+    if(field.parentElement) $("span",field.parentElement).textContent=decision?"Yes/no criterion · yes means pass":e.target.value==="opik"?"Evaluation criteria and scoring anchors":"Rule or rubric";
     const pass=requireElement("[name=threshold]",HTMLInputElement,f);
     if(pass.parentElement)$("span",pass.parentElement).textContent=decision?"Pass when P(yes) is at or above":"Pass threshold (0–1)";
     if((f.dataset.method==="decision")!==decision){
@@ -796,6 +804,7 @@ document.addEventListener("change",e=>{
     f.dataset.method=e.target.value;
     const decisionControls=requireElement("#grade-decision",HTMLFieldSetElement,f);
     decisionControls.hidden=decisionControls.disabled=!decision;
+    $("#grade-introduction",f).hidden=e.target.value!=="opik";
     $("#grade-evidence-view",f).hidden=e.target.value!=="opik";
     $("#grade-decision-view",f).hidden=!decision;
     $("#grade-no-judge",f).hidden=!["exact","contains","field","trajectory","catalog"].includes(e.target.value);
@@ -1012,6 +1021,10 @@ document.addEventListener("submit",async e=>{
       if (!isGradeType(type)) throw Error("Choose a grading method.");
       const definition:UiGraderDefinition={name:field("name"),criteria:field("criteria"),industry:field("industry"),category:field("category"),type,threshold:Number(field("threshold")),judgeId:field("judgeId")};
       if(type==="opik"){
+        const upgrade=judgeInstructionsUpgrade();if(upgrade)throw Error(upgrade);
+        const introduction=field("taskIntroduction").trim();
+        if(graderDraft?.taskIntroduction && !introduction)throw Error("Enter the judge task introduction for this revision.");
+        if(introduction)definition.taskIntroduction=introduction;
         const view=field("evidenceView");definition.evidenceView=view==="answer-only" || view==="task-answer"?view:"case";
       }
       if(type==="opik-metric"){

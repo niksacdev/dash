@@ -32,7 +32,7 @@ test("the requested-items preset maps only to an audited explicit deliverable-co
 });
 
 const constraints=z.object({properties:z.record(z.string(),z.object({anyOf:z.array(z.object({
-  properties:z.object({choice:z.object({enum:z.array(z.string())})})
+  required:z.array(z.string()),properties:z.object({choice:z.object({enum:z.array(z.string())})})
 }))}))});
 const anchors={full:"Cites the requested value and its inspection evidence.",partial:"Cites the value without its evidence.",zero:"Omits or contradicts the value.",evidence:"response"};
 function allowedChoices(schema:unknown,goal:string) {
@@ -43,9 +43,10 @@ test("the designer proposes a minimal plan, then confirmation saves reusable ver
   const judge:LocalCandidate = {kind:"model",id:"ollama/lfm3-test",provider:"ollama",model:"lfm3-test",loaded:true,revision:"test-r1"};
   const selected:LocalCandidate={kind:"model",id:"ollama/qa-evaluator",provider:"ollama",model:"qa-evaluator",loaded:true,revision:"test-r2"};
   const servers = [inventory([judge,selected])];
+  const plannerIntro="Assess how the inspection handoff explains the measurement and its tolerance.";
   const proposed = [
     {name:"Hold wording",choice:"NEW:contains",criteria:"The response must contain the exact word HOLD",reason:"The contract specifies this literal.",threshold:1},
-    {name:"Evidence quality",choice:"NEW:judge",anchors,criteria:"Full credit requires the measured diameter and the tolerance. Partial credit for one; zero if both are absent.",reason:"Equivalent explanations are acceptable.",threshold:0.8},
+    {name:"Evidence quality",choice:"NEW:judge",taskIntroduction:plannerIntro,anchors,criteria:"Full credit requires the measured diameter and the tolerance. Partial credit for one; zero if both are absent.",reason:"Equivalent explanations are acceptable.",threshold:0.8},
   ];
   const judged:string[] = [];
   const adapters:RuntimeAdapters = {
@@ -57,6 +58,8 @@ test("the designer proposes a minimal plan, then confirmation saves reusable ver
         assert.equal(brief.industry,"Manufacturing");
         assert.match(brief.objective,/HOLD/);
         assert.deepEqual(brief.metrics,["Exact disposition","Evidence quality"]);
+        const semantic=constraints.parse(options.structured).properties.M2.anyOf.find(branch=>branch.properties.choice.enum.includes("NEW:judge"));
+        assert.ok(semantic?.required.includes("taskIntroduction"),"The designer requests an introduction in its structured judge proposal.");
         assert.deepEqual(allowedChoices(options.structured,"M1").filter(c=>c.startsWith("NEW:")),["NEW:contains","NEW:judge"]);
         return reply(JSON.stringify({M1:proposed[0],M2:proposed[1]}));
       }
@@ -79,8 +82,12 @@ test("the designer proposes a minimal plan, then confirmation saves reusable ver
   assert.deepEqual(proposal.checks.map(g=>g.type),["contains","opik"]);
   assert.deepEqual(proposal.checks.map(g=>g.measures),[["Exact disposition"],["Evidence quality"]]);
   assert.equal(customerCount(),0);
+  const generatedIntro=proposal.checks[1].taskIntroduction;
+  assert.equal(generatedIntro,plannerIntro,"The operator reviews the actual model-proposed G-Eval instructions.");
+  const reviewedIntro="Inspect the candidate's measurement citation for the receiving team.";
   const choices=proposal.checks.map((g,index)=>({index,action:"create",
-    definition:{name:g.name,category:g.category,criteria:g.criteria,threshold:g.threshold,judgeId:selected.id}}));
+    definition:{name:g.name,category:g.category,criteria:g.criteria,threshold:g.threshold,judgeId:selected.id,
+      ...(g.type==="opik" && {taskIntroduction:reviewedIntro})}}));
   assert.throws(()=>confirmGraderPlan(b,{draftId:proposal.draftId,choices:choices.map(c=>({...c,definition:{...c.definition,judgeId:null}}))}),/judge/i);
   assert.equal(customerCount(),0,"Partial confirmations must roll back");
   const approval={draftId:proposal.draftId,choices};
@@ -93,6 +100,7 @@ test("the designer proposes a minimal plan, then confirmation saves reusable ver
   assert.ok(scores.every(s=>s.evaluator?.startsWith("opik-js@")));
   assert.deepEqual(judged,[selected.id,selected.id]);
   const saved=b.graders.get(ids[1]);
+  assert.ok(saved.type==="opik");assert.equal(saved.taskIntroduction,reviewedIntro);
   assert.deepEqual([saved.judge?.id,saved.judge?.revision,saved.producer?.model.model],[selected.id,selected.revision,judge.model]);
   assert.throws(()=>confirmGraderPlan(b,{...approval,choices:[choices[0]]}),/already been approved/);
   const revised=b.graders.save({...choices[1].definition,type:"opik",industry:"Manufacturing",threshold:.9,judgeId:judge.id,intent:"revise",sourceGraderId:ids[1]},[judge]);
@@ -328,6 +336,7 @@ test("the earnings brief keeps aggregate gaps separate from an anchored task rub
   const inv=[inventory([model])];
   const objective="Identify earnings figures needing review. Cite the reported basis and period. Synthetic release: for the quarter ended June 30, diluted GAAP EPS was $0.74 and adjusted EPS was $0.85. No reconciliation was supplied.";
   const metric="Percentage of figures lacking a reconciliation across all releases";
+  const taskIntroduction="Evaluate the analyst handoff against the release and its verified reconciliation status.";
   let requests=0;
   const b=new Bench(":memory:",{discover:async()=>inv,invoke:async(_model,messages,options)=>{
     requests++;
@@ -340,7 +349,7 @@ test("the earnings brief keeps aggregate gaps separate from an anchored task rub
     }
     assert.equal(input.focus,"task-objective");
     assert.equal(input.automatic.length,0);
-    return reply(JSON.stringify({M1:{choice:"NEW:judge",name:"Reported EPS and review flag",criteria:"Compare the answer's EPS basis, period and reconciliation flag with the source.",
+    return reply(JSON.stringify({M1:{choice:"NEW:judge",name:"Reported EPS and review flag",taskIntroduction,criteria:"Compare the answer's EPS basis, period and reconciliation flag with the source.",
       threshold:0.8,reason:"Use the release to verify the accounting basis and identify the missing reconciliation.",
       anchors:{full:requests===2?"Both figures and bases from the 2025 release.":"Both figures and bases, the reported period and the missing reconciliation match the release.",
         partial:"Both figures and bases are correct but the period or review flag is omitted.",zero:"The answer swaps a basis or invents a reconciliation.",evidence:"reference"}}}));
@@ -348,7 +357,7 @@ test("the earnings brief keeps aggregate gaps separate from an anchored task rub
   t.after(()=>b.db.close());b.servers=inv;
   const ds=present(b.list().datasets.find(d=>d.pack==="earnings"));
   const plan=await designGraderPlan(b,{datasetId:ds.id,objective,metrics:metric});
-  assert.equal(requests,3);assert.equal(plan.agent.version,9);
+  assert.equal(requests,3);assert.equal(plan.agent.version,10);
   assert.deepEqual(plan.gaps,[{measure:metric,reason:"The denominator across all releases is unavailable."}]);
   const rule=present(plan.checks[0]);
   assert.equal(rule.type,"opik");assert.equal(rule.evidenceView,"case");
@@ -357,6 +366,7 @@ test("the earnings brief keeps aggregate gaps separate from an anchored task rub
   const [id]=confirmGraderPlan(b,{draftId:plan.draftId,choices:[{index:0,action:"create",definition:{
     name:rule.name,category:rule.category,threshold:rule.threshold,criteria:rule.criteria,judgeId:model.id}}]});
   const grader=b.graders.get(id);
+  assert.ok(grader.type==="opik");assert.equal(grader.taskIntroduction,taskIntroduction);
   const good="Quarter ended June 30: diluted GAAP EPS $0.74 and adjusted EPS $0.85. Flag the missing reconciliation.";
   const partial="Diluted GAAP EPS was $0.74 and adjusted EPS was $0.85.";
   const swap="For the quarter ended June 30, diluted GAAP EPS was $0.85 and adjusted EPS was $0.74. Flag missing reconciliation.";

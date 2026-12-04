@@ -108,6 +108,11 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 
 | 2026-12-04 | [0060 · Confirmed candidate token accounting](0060-confirmed-candidate-input-count.md) | Proposed | Grade a complete LM Studio candidate response after a one-token increase within all verified limits. Preserve both observations. | [Regression](../../dash-desktop/test/token-budget.test.cts) |
 
+| 2026-12-04 | [0059 · G-Eval judge task](0059-geval-instructions.md) | Proposed | Review and pin task-specific instructions, evaluation criteria, and the evidence submitted for each answer. | [Grader workflow](../reviews/grader-library.md#review-the-judge-task-and-evaluation-criteria) |
+
+| 2026-12-04 | [0060 · Confirmed candidate token count](0060-confirmed-candidate-input-count.md) | Accepted | Merged the candidate-only confirmed token-count rule to main at `ad58a44`. | [PR #66](https://github.com/niksacdev/dash/pull/66) |
+| 2026-12-04 | [0058 · Structured decision responses](0058-decision-response-contract.md) | Accepted | Merged the decision-preserving Quick response contract to main at `67833ab`. | [PR #67](https://github.com/niksacdev/dash/pull/67) |
+
 ## Maintaining the history
 
 Use the next unused four-digit identifier. Start a new ADR as **Proposed**. Include context, alternatives, the decision, consequences, evidence and its relationship to earlier records. Add a table row in the same PR and link the review. When an identified maintainer accepts or rejects the proposal, append the corresponding event and update the ADR’s status. The merged PR can serve as acceptance evidence when it adopts the decision on the default branch. Check the actual merge destination.

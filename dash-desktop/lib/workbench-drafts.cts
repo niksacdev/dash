@@ -12,7 +12,7 @@ const form=z.strictObject({
   mode:z.enum(["quick","dataset"]),datasetId:z.string().max(256),approvedId:id.nullable(),preparedId:z.uuid().nullable(),parentId:id.nullable(),sourceRunId:id.nullable(),
   objective:text,metrics:text,domain:z.string().max(120),chosenMetrics:text.nullable(),criteria:text,inputCap:z.string().max(12),outputCap:z.string().max(12),
   structuredOutput:z.boolean(),variant:z.boolean(),reviewPrompt:text,reviewMetrics:text,reviewSchema:z.string().max(64000),reviewInput:z.string().max(64000),
-  lanes:z.array(id.nullable()).length(2),graderIds:z.array(id).max(32),measures:z.array(z.strictObject({metric:text,customRubric:z.boolean(),editor})).max(8),
+  lanes:z.array(id.nullable()).length(2),graderIds:z.array(id).max(32),measures:z.array(z.strictObject({metric:text,customRubric:z.boolean(),customIntroduction:z.boolean().optional(),editor})).max(8),
   designed:z.boolean(),inspectionOnly:z.boolean(),scorer:z.enum(["scenario","case-judge","selected-graders","exact-reference"]).nullable(),
   caseJudgeId:z.string().max(500),weights:z.strictObject({enabled:z.boolean(),rows:z.array(points).max(32)}).nullable()
 }).refine(b=>!(b.preparedId && b.approvedId) && (b.mode==="quick" ? !b.datasetId : !!b.datasetId),"The run setup has conflicting references.");

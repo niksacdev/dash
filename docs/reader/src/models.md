@@ -12,7 +12,7 @@ Use **Save draft** while entering the objective, reviewing a proposed prompt, or
 
 Open **Workbench → Drafts** and select **Resume** to restore a saved setup on this device. Drafts shows the evaluation type, preparation stage, dataset snapshot and save time. Confirm proposed graders before saving to include them. Saving again updates the open draft. A different new evaluation can use the same prompt or dataset and have its own draft.
 
-Re-enter the private case answer key and any custom Quick grader rubric text. Saved grader versions reopen by ID. Reconnect endpoints that need a session key. The selected snapshot, prompt, grading weights and reference-case judge stay pinned. If the judge is unavailable, choose another before running. Starting a run creates a separate run record. Drafts can be reused.
+Re-enter the private case answer key and any custom Quick judge introduction or rubric wording. You can also restore the generated wording. Saved grader versions reopen by ID. Reconnect endpoints that need a session key. The selected snapshot, prompt, grading weights and reference-case judge stay pinned. If the judge is unavailable, choose another before running. Starting a run creates a separate run record. Drafts can be reused.
 
 Quick compare supports the same [weighted scenario rubric](graders.md#weight-a-scenario-rubric) as Dataset run. Map each approved measure to a grader before allocating points.
 

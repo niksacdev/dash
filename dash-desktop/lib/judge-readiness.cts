@@ -31,7 +31,7 @@ export function judgeSetupSignature(graders:readonly GraderSpec[]):string {
   // Generated rubric versions receive their permanent IDs only when the run is saved.
   return JSON.stringify(graders.flatMap(g=>{
     const route=judgeRouteKey(g);
-    return route ? [[route,g.name,g.type,g.version,g.criteria,g.threshold]] : [];
+    return route ? [[route,g.id,g.name,g.type,g.version,g.criteria,g.threshold]] : [];
   }));
 }
 type ReadinessAdapters=Pick<RuntimeAdapters,"discover"|"probeChatJudge">;

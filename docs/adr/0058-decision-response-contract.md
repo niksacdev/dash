@@ -1,6 +1,8 @@
 # 0058. Decision fields in structured Quick comparisons
 
-**Status** Proposed
+**Status** Accepted
+
+Merged to `main` at `67833ab`. [PR #67](https://github.com/niksacdev/dash/pull/67)
 
 Extends [0029](0029-approved-json-contract.md) and [0055](0055-separate-prompt-actions.md).
 

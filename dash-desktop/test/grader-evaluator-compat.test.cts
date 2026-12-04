@@ -1,11 +1,13 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import fs = require("node:fs");
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {Graders,opikVersion,type GraderEvidence,type GraderSpec} from "../lib/graders.cjs";
 import type {LocalCandidate,RuntimeAdapters} from "../lib/runtime-types.cjs";
 import {opikJudgeRequest} from "./opik-judge-fixture.cjs";
-import {reply} from "./runtime-fixtures.cjs";
+import {present,reply} from "./runtime-fixtures.cjs";
 
 const judge:LocalCandidate = {kind:"model",id:"lmstudio/synthetic",model:"synthetic",provider:"lmstudio",revision:"weights-1"};
 const evidence:GraderEvidence = {input:"The drawing sets a 10 mm limit.",output:"Hold the 12 mm sample.",reference:"Hold",inputSource:"recorded-dispatch"};
@@ -54,6 +56,52 @@ test("a historical Python G-Eval revision stays unscored without its bridge and 
   assert.equal(grade.evaluator,opikVersion);
   assert.equal(calls,2);
   assert.equal(db.prepare("SELECT spec FROM graders WHERE id=?").get(old.id)?.spec,serializedGrader);
+});
+
+test("a revised native G-Eval pins its edited instructions, evidence view and cutoff across a database reopen",async t=>{
+  const dir=fs.mkdtempSync(join(tmpdir(),"dash-geval-pin-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file=join(dir,"test.sqlite");
+  const original={...fields,criteria:"Check both the receiving disposition and a citation to the drawing.",id:"previous-sdk-rubric",version:1,type:"opik",opikEngine:opikVersion,judge,evidenceView:"task-answer"};
+  const serialized=JSON.stringify(original);
+  const taskIntroduction="Assess the receiving team's disposition and supporting drawing citation.";
+  const criteria="Award 10 for the correct disposition and drawing citation, 5 for only one, and 0 for neither.";
+  const first=new DatabaseSync(file);
+  let revisedId:string;
+  try{
+    const graders=new Graders(first);
+    first.prepare("INSERT INTO graders VALUES(?,?,?,?)").run(original.id,"original-family",1,serialized);
+    revisedId=graders.save({sourceGraderId:original.id,intent:"revise",taskIntroduction,criteria,threshold:.8},[judge]);
+  }finally{first.close();}
+  const reopened=new DatabaseSync(file);t.after(()=>reopened.close());
+  const graders=new Graders(reopened),revised=graders.get(revisedId);
+  assert.ok(revised.type==="opik");assert.equal(revised.taskIntroduction,taskIntroduction);
+  assert.equal(revised.criteria,criteria);assert.equal(revised.version,2);
+  assert.equal(reopened.prepare("SELECT spec FROM graders WHERE id=?").get(original.id)?.spec,serialized);
+  const task="S4 measures 12 mm. Hold a sample above 10 mm. State the decision and drawing.";
+  const output="Hold the sample.";const withheld="PRIVATE-SYNTHETIC-ANSWER-KEY";
+  const sample={input:task,output,reference:withheld,sme_rationale:withheld};
+  const signal=new AbortController().signal;
+  for(const pin of [graders.get(original.id),revised]){
+    const stages:string[]=[];
+    const adapters:RuntimeAdapters={discover:async()=>[],invoke:async(_model,messages)=>{
+      const request=opikJudgeRequest(messages);
+      assert.ok(request);
+      const prompt=present(messages.at(-1)).content;
+      assert.ok(prompt.includes(pin.id===original.id ? "Grade the candidate output against the approved rubric." : taskIntroduction));
+      assert.ok(prompt.includes(pin.criteria));
+      assert.ok(!prompt.includes(withheld));stages.push(request.stage);
+      if(request.stage==="geval-steps"){
+        assert.ok(!prompt.includes(task) && !prompt.includes(output));
+        return reply("Check the disposition and its quoted source independently.");
+      }
+      assert.deepEqual(request.evidence,{input:task,output});
+      return reply('{"score":5,"reason":"The answer gives the disposition and omits the drawing."}');
+    }};
+    const grade=await graders.assess(pin,sample,adapters,signal);
+    assert.deepEqual([grade.value,grade.pass,grade.evaluator],[.5,false,opikVersion],grade.reason);
+    assert.deepEqual(stages,["geval-steps","geval-score"]);
+  }
 });
 
 test("an unavailable SDK pin blocks G-Eval, native metrics and native decisions before evidence dispatch",async t=>{

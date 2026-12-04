@@ -1,5 +1,15 @@
 # Choose a grader for a run
 
+## Configure an Opik G-Eval rubric
+
+From an approved Quick compare or Dataset setup, open **Design graders** and review a proposed local Opik rubric. Quick compare also offers a generated rubric for each approved measure. **Judge task introduction** tells the judge what work to evaluate. **Evaluation criteria** describe what earns credit. Edit both before saving or launching. Inspect the pinned instructions in the grader library and run report. **Create a grader** also lets you enter them directly.
+
+For example, the candidate is asked to review a measurement against a drawing and give a receiving decision. The judge task can be “Evaluate whether the receiving recommendation follows the supplied drawing.” The criteria can give 10 for a correct decision with its supporting measurement, 5 for a correct decision without that support, and 0 for a wrong or missing decision. A response that only repeats the measurement earns 0 under this policy. A rubric measuring faithfulness alone would answer a different question.
+
+With **Task and candidate answer**, the judge receives the actual candidate task, including any supplied public source record, and that candidate’s answer when it becomes available. In prompt review, **awaiting a grader** means you can select a scoring rule for this evidence. Use a reference-based check when the comparison depends on a separately verified answer. An older or undetermined measure can initially suggest a reference. Choose **Task and candidate answer** when you verify the needed facts are in the task. A measure explicitly approved against a separate reference keeps that requirement. Use recorded actions to verify tool execution. The **pass threshold** only determines the verdict after scoring. G-Eval normalizes 5/10 to 0.5. With a threshold of 1 this is a scored failure. A missing required reference or a judge that could not run produces no numeric score.
+
+On a synthetic receiving check, the local LFM3 judge gave full credit to all four sample answers under the first rubric, including a wrong decision. With reviewed instructions that named the candidate’s `output` field and gave explicit omission and citation anchors, the same model returned 1 for a supported decision, 0.5 for a decision without the values, and 0 for both an omitted and a wrong decision. On a separate held-out task the unedited generated rubric gave all four answers full credit, even though the judge’s reason recognized the wrong decision. Missing a required separate reference produced no score and no judge call. Use your own positive, partial, wrong and missing-evidence examples to calibrate the judge and rubric you plan to use.
+
 ## Supply a case answer key
 
 A **case answer key** records what is true for one example. A **grader** is the reusable rule that scores each answer. For example, “use the active drawing” is a rule. “For this part, revision B allows 9.97–10.03 mm and the reading is 10.04 mm” is evidence for this case.
