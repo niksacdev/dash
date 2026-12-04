@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert = require("node:assert/strict");
-import { assessCase, lengthFailure, GuardrailError, reasoningPolicy, autoOutputTarget } from "../lib/guardrail.cjs";
+import { assessCase, confirmedInputFitsBudget, lengthFailure, GuardrailError, reasoningPolicy, autoOutputTarget } from "../lib/guardrail.cjs";
+import {reply} from "./runtime-fixtures.cjs";
 import type { ChatTurn, LocalCandidate, CompatibleCandidate, CheckInputBudget } from "../lib/runtime-types.cjs";
 
 const candidate: LocalCandidate = { id:"lmstudio/reasoner", kind:"model", model: "reasoner", provider: "lmstudio", loaded: true, maxContextTokens: 262144 };
@@ -27,6 +28,20 @@ test("auto allocation uses the measured active context and available output ceil
   const short = await assess({ checkInputBudget: async () => ({ tokens: 900, contextTokens: 1024, source: "live" }) });
   assert.equal(short.guardrail.outputReserve, 124);
   assert.equal(short.guardrail.maxOutputTokens, null);
+});
+
+test("the one-token completion allowance requires a verified receipt, normal stop and headroom for the full allocation",async()=>{
+  const {guardrail}=await assess({budget:{inputCap:751,outputCap:40}});
+  const normal={...reply("A complete response",{input_tokens:751,output_tokens:40},"stop"),reportedFinishReason:"stopStringFound"};
+  assert.ok(confirmedInputFitsBudget({...guardrail,contextTokens:791},normal));
+  assert.equal(confirmedInputFitsBudget({...guardrail,contextTokens:790},normal),false);
+  assert.equal(confirmedInputFitsBudget({...guardrail,requestedInputCap:750},normal),false);
+  assert.equal(confirmedInputFitsBudget({...guardrail,status:"unverified"},normal),false);
+  for(const invalid of [{input_tokens:null},{input_tokens:749},{input_tokens:752},{output_tokens:null},{output_tokens:41},{output_tokens:0}]){
+    assert.equal(confirmedInputFitsBudget(guardrail,{...normal,telemetry:{...normal.telemetry,...invalid}}),false);
+  }
+  for(const invalid of [{output:"  "},{finishReason:"length"},{reportedFinishReason:"toolCalls"},{reportedFinishReason:null}])
+    assert.equal(confirmedInputFitsBudget(guardrail,{...normal,...invalid}),false);
 });
 
 test("explicit caps are honored exactly or fail before dispatch with a reproducible reason", async () => {

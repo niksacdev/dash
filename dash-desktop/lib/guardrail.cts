@@ -1,6 +1,6 @@
 // A guardrail decision is per candidate and case. Only the local adapter can
 // establish the exact count of a templated request before generation.
-import { isPositiveInteger as positive, ProviderPreflightError, isRecord, finite, type Candidate, type ChatTurn, type CheckInputBudget, type OutputSchema, type TokenReceipt } from "./runtime-types.cjs";
+import { isPositiveInteger as positive, ProviderPreflightError, isRecord, finite, type Candidate, type InferenceResult, type ChatTurn, type CheckInputBudget, type OutputSchema, type TokenReceipt } from "./runtime-types.cjs";
 
 export const autoOutputTarget = 8192;
 interface ReasoningOptions {
@@ -144,6 +144,18 @@ export async function assessCase({ candidate, messages, serializedCaseInput = fa
   guardrail.status = "verified";
   guardrail.message = `Verified ${receipt.tokens} input tokens and reserved ${guardrail.outputReserve} output tokens within the ${receipt.contextTokens}-token active context.`;
   return { guardrail, receipt, preparedMessages };
+}
+
+// Two completed LM Studio predictions reported one more input token than the
+// fingerprinted template count. Accept only this observed direction and size.
+export function confirmedInputFitsBudget(check:Guardrail, response:InferenceResult):boolean {
+  const {input_tokens:actual,output_tokens:produced}=response.telemetry;
+  return check.status==="verified" && check.inputTokens!==null && check.contextTokens!==null &&
+    positive(actual) && actual===check.inputTokens+1 && positive(produced) && produced<=check.outputReserve &&
+    (check.requestedInputCap===null || actual<=check.requestedInputCap) &&
+    actual<=check.contextTokens-check.outputReserve &&
+    response.finishReason==="stop" && (response.reportedFinishReason==="eosFound" || response.reportedFinishReason==="stopStringFound") &&
+    response.output.trim().length>0;
 }
 
 export function lengthFailure(check: Guardrail, telemetry: { output_tokens?: number | null } | null | undefined): string {

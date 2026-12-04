@@ -49,6 +49,7 @@ const telemetry=z.object({
   latency_ms:num.optional(),first_token_ms:n.optional(),input_tokens:n.optional(),output_tokens:n.optional(),provider_first_token_ms:n.optional(),
   reasoning_tokens:n.optional(),tokens_per_second:n.optional(),load_ms:n.optional(),model_instance_id:nullable.optional(),load_ns:n.optional(),
   prompt_ns:n.optional(),generation_ns:n.optional(),runtime_stop_reason:str.optional(),reasoning_control:str.optional(),reasoning_content_present:z.boolean().optional(),
+  input_count_difference_within_budget:z.literal(true).optional().catch(undefined),
   device_power:power.nullable().optional(),cached_input_tokens:z.unknown().optional(),
 }).passthrough().transform(({cached_input_tokens,...rest})=>{
   if (cached_input_tokens===undefined) return rest;

@@ -104,6 +104,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-03 | [0057 · Repeat an approved Quick comparison](0057-repeat-quick-comparisons.md) | Accepted | Verified the original scoring setup, idempotent repeat request and linked series on main at `67ddf92`. | [Merged PR #63](https://github.com/niksacdev/dash/pull/63) |
 | 2026-12-03 | [0056 · Judge readiness](0056-judge-readiness.md) | Accepted | Verified the pinned judge preflight, explicit continuation with missing scores, and preservation of the first dataset edit on `main` at `1425b715`. | [Merged PR #64](https://github.com/niksacdev/dash/pull/64) |
 
+| 2026-12-04 | [0060 · Confirmed candidate token accounting](0060-confirmed-candidate-input-count.md) | Proposed | Grade a complete LM Studio candidate response after a one-token increase within all verified limits. Preserve both observations. | [Regression](../../dash-desktop/test/token-budget.test.cts) |
+
 ## Maintaining the history
 
 Use the next unused four-digit identifier. Start a new ADR as **Proposed**. Include context, alternatives, the decision, consequences, evidence and its relationship to earlier records. Add a table row in the same PR and link the review. When an identified maintainer accepts or rejects the proposal, append the corresponding event and update the ADR’s status. The merged PR can serve as acceptance evidence when it adopts the decision on the default branch. Check the actual merge destination.

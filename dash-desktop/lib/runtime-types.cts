@@ -105,6 +105,7 @@ export interface InferenceTelemetry {
   latency_ms: number;
   first_token_ms: number | null;
   input_tokens: number | null;
+  input_count_difference_within_budget?: true;
   cached_input_tokens?: number | null;
   output_tokens: number | null;
   provider_first_token_ms?: number | null;

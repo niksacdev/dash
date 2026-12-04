@@ -50,6 +50,11 @@ On a Dataset run, the marker shows how many case results have been recorded for 
 
 A live candidate can show **Input tokens** with the label **checked** when its local tokenizer measured the formatted prompt before dispatch. Quick compare and the active Dataset case show counts as the runtime reports them. The input total usually stays fixed for one request. A native LM Studio run can show a growing **≈** output count from its prediction fragments, including tokens spent on reasoning. Only the answer text is displayed. First visible output records the delay before answer text arrived. An endpoint that only supplies final usage leaves the running token count pending. Completed results use the provider’s final receipt. In **Run history → Resource usage**, each token column shows its per-model average and the number of measured responses. An unreported count stays out of its average.
 
+### Inspect a case’s token counts
+
+Open the candidate’s case detail. For example, LM Studio can count 394 input tokens before dispatch and report 395 at completion. DASH shows both counts beside the response when it accepts that one-token increase. The final count must fit any explicit input cap and leave room for the full output allocation in the verified context. The runtime must report a normal stop, visible output and an output count within its allocation. The selected graders then evaluate the answer. A missing final count or another input-count difference leaves the answer available for inspection without a business score. Previously recorded runs retain their original outcome.
+
+
 ## Compare two answers by business measure
 
 In Quick compare, the report pairs each approved measure with the criterion and grader version used on both answers. Inspect the two scores, the corresponding outputs and the assessment evidence. For example, one earnings answer might give the correct GAAP EPS and omit the reporting period. A second might cite the period and use adjusted EPS. If these are separate pass/fail checks, the scores are 1 and 0 for the EPS check, and 0 and 1 for the period check. The verdict is mixed. Use a labeled dataset when you need a pass rate over many cases.
