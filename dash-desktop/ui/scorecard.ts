@@ -84,7 +84,7 @@ function weightFields(criteria:ScoreCriterion[],rows:UiWeights){
 }
 function launchScorecard(mode:UiMode){
   const criteria=scoreCriteria(mode),d=draftCard(mode,criteria),hints=cardSuggestions.get(cardScope(mode));
-  return '<section class="panel sc-panel" data-card-mode="'+mode+'"><label><input type="checkbox" data-weight-toggle '+(d.enabled?'checked':'')+'> Weighted scenario rubric</label>'+
+  return '<section class="panel sc-panel" data-card-mode="'+mode+'"><div class="setup-help-heading"><label><input type="checkbox" data-weight-toggle '+(d.enabled?'checked':'')+'> Weighted scenario rubric</label>'+setupHelp(mode+"-weight","Explain grader weights and pass thresholds","A grader worth 40 points contributes 30 points when it earns 75% credit. With an 80% pass threshold the check still falls short. A mandatory check must pass on every case.")+'</div>'+
     (d.enabled?'<p>Allocate 100 points. A mandatory check must pass on every case.</p>'+weightFields(criteria,d.rows)+
       '<p role="status">'+esc(scorecardIssue(mode) || "100 points allocated")+'</p>'+
       '<button type="button" class="quiet" data-weight-reset>'+esc(hints?.size?"Apply suggested weights":"Split points equally")+'</button>'+

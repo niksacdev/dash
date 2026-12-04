@@ -123,6 +123,7 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-04 | [0068 · Candidate inference settings](0068-candidate-sampling.md) | Proposed | Iterate on an approved prompt and candidate sampling settings under the original baseline. | [Acceptance](../reviews/run-series.md#iterate-on-candidate-sampling) |
 | 2026-12-04 | [0067 · Checkpoint credit](0067-checkpoint-credit.md) | Accepted | Verified the reviewed grader revisions and responsive reports were merged to main at `ee5ceb2`. | [PR #79](https://github.com/niksacdev/dash/pull/79) |
 | 2026-12-04 | [0068 · Candidate inference settings](0068-candidate-sampling.md) | Accepted | The maintainer specified an iteration loop with sampling controls alongside prompt changes. | [Operator workflow](../reader/src/results.md#start-the-next-iteration) |
+| 2026-12-04 | [0069 · Accessible run help](0069-accessible-run-help.md) | Proposed | Keep setup requirements visible and make optional help available by keyboard, pointer and touch. | [Acceptance](../reviews/run-series.md#use-run-setup-by-keyboard-pointer-or-touch) |
 
 ## Maintaining the history
 

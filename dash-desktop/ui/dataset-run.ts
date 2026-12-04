@@ -115,10 +115,15 @@ function updateDatasetGradingControls() {
   if(preview)preview.innerHTML=datasetScoreReadiness();
   const note=document.getElementById("dataset-scoring-issue");
   if(note){const issue=referenceScoringIssue();note.textContent=issue;note.hidden=!issue;}
-  const status=document.getElementById("qc-launch-state");
-  if(status)status.textContent=datasetLaunchStatus();
+  updateDatasetLaunchControls();
+}
+function updateDatasetLaunchControls() {
   const go=dashElement("[data-picker-submit=dataset]",HTMLButtonElement);
-  if(go)go.disabled=!canStartDataset();
+  if(!go)return;
+  const status=document.getElementById("qc-launch-state");
+  const launchIssue=datasetLaunchIssue();
+  if(status)status.textContent=launchIssue || "Ready to evaluate "+datasetCaseCount()+".";
+  go.disabled=!!launchIssue;
 }
 function datasetScorerControl() {
   const d=dataset(),scenario=pack(),w=workflows.dataset;

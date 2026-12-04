@@ -153,3 +153,9 @@ Edit the category and proposed investigation, then choose **Approve for follow-u
 ## Read a partly correct answer
 
 Open **Responses and grader results** to read the original candidate output. In its grader results, compare the expected condition with the recorded judge reason. When a grader has equal-credit checkpoints, its evidence lists the points earned and missed. **25% credit** and **Below threshold** can both be true. A missing score means the grader could not establish a result. Use **Open response and trace** to inspect the saved case. **Review in Expert Log** opens a flagged observation when one exists. [Set up checkpoint grading](graders.md#score-independent-facts)
+
+### Find help during run setup
+
+In Quick compare or Dataset run, use **Search models** to find a candidate. Quick compare uses two lanes. Dataset run accepts one or two. Read the status beside the launch button to find out which setup step still needs attention.
+
+Focus, hover over or tap the help control for a sampling setting or the weighted rubric. For example, **Top-k** limits how many next-token options the runtime considers at each step. The output token budget limits the length of the whole answer. Press **Escape** to close the tip and continue where you were.

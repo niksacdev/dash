@@ -88,6 +88,11 @@ const heading = (over:string, title:string, desc = "") =>
   "</div>";
 const bar = (title:string, action = "") =>
   '<div class="bar"><h2>' + esc(title) + "</h2>" + action + "</div>";
+function setupHelp(id:string,label:string,example:string) {
+  const target=esc("setup-help-"+id);
+  return '<button type="button" class="setup-help-trigger" aria-label="'+esc(label)+'" aria-describedby="'+target+'" interestfor="'+target+'" popovertarget="'+target+'" popovertargetaction="show"><span aria-hidden="true">?</span></button>'+
+    '<span class="setup-help-content" id="'+target+'" role="tooltip" popover="hint">'+esc(example)+'</span>';
+}
 function runToolbar(status:string, actions:string) {
   return '<div class="workspace-toolbar"><div class="row run-metadata">'+status+
     '</div><div class="row run-actions">'+actions+'</div></div>';

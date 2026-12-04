@@ -96,7 +96,7 @@ function selectedJudgeNotice(chosen:Set<string>) {
 let lastRemovedGrader:{scope:string;id:string;metric?:string}|null=null;
 function runGraderHeader(mode:UiMode) {
   const path=runLibraryPath(mode);
-  return '<div class="qc-section-title"><h2>Graders</h2><a class="link" data-run-choose-graders href="#'+esc(path)+'">Choose graders</a></div>';
+  return '<div class="qc-section-title"><div class="setup-help-heading"><h2>Graders</h2>'+setupHelp(mode+"-graders","Explain grader selection","Automatic diagnostics can confirm that an answer arrived or parsed. Choose a business grader to check the answer against your success criteria, such as whether a measured part meets the active drawing.")+'</div><a class="link" data-run-choose-graders href="#'+esc(path)+'">Choose graders</a></div>';
 }
 function selectedRunGraders(mode:UiMode,scope:string,ids:Iterable<string>,mapped:ReadonlyMap<string,string>=new Map()) {
   const chosen=[...new Set(ids)],removed=lastRemovedGrader?.scope===scope?lastRemovedGrader.id:undefined;

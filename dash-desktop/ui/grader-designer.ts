@@ -158,8 +158,7 @@ function repaintGradeDesigner(scope:string,workspace:boolean) {
 }
 function syncGraderDesignLaunch() {
   if(document.getElementById("quick-models"))updateQuickGradingControls();
-  const ds=dashElement("[data-picker-submit=dataset]",HTMLButtonElement);
-  if (ds) ds.disabled=!canStartDataset();
+  else updateDatasetLaunchControls();
 }
 function activeDatasetGraderScope() {
   const p=workflows.dataset.approved;
