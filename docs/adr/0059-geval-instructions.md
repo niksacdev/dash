@@ -1,6 +1,8 @@
 # 0059. Review and pin the G-Eval judge task
 
-**Status** Proposed
+**Status** Accepted
+
+[PR #68](https://github.com/niksacdev/dash/pull/68), merged to `main` at `00a91c6`.
 
 ## Problem
 
