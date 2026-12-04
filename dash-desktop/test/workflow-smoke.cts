@@ -840,6 +840,7 @@ async function smoke() {
     await wait(()=>js("!document.querySelector('#wf-design-form fieldset')?.disabled"),"Cancel restored the objective form");
     assert.equal(calls.length,beforeModeChange,"Cancel does not consume a model call");
     await click("#wf-structured");await click('.wf-steps [data-wf-step="1"]');
+    await wait(()=>exists("#wf-json-bindings"),"Returning to Review prompt restores the structured editors");
     assert.deepEqual(JSON.parse(await value("#wf-json-bindings")),bindings);assert.deepEqual(JSON.parse(await value("#wf-json-schema")),contract);
     await click('.wf-steps [data-wf-step="0"]');await fill("#wf-output-cap","148");await click("#wf-design");
     await wait(()=>exists("#wf-json-bindings"),"Changing only the candidate cap retains the edited structured request");
