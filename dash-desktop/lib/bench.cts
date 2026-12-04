@@ -224,6 +224,11 @@ export class Bench {
       return this.workflow.design(request, { ...context, onStage }, purpose);
     });
   }
+  generateSimulation(raw:unknown,onStage?:DesignContext["onStage"]) {
+    const request=decodeRequest(raw,"simulate");
+    return this.withPromptPlanning(()=>this.workflow.generateSimulation(raw,{onStage,
+      ...(request.sourceRunId && {priorRun:this.refinementEvidence(request.sourceRunId,request.parentId)})}));
+  }
   optimizeDraft(raw:unknown,onStage?:DesignContext["onStage"],simulate=false) {
     return this.withPromptPlanning(()=>this.workflow.optimizeDraft(raw,onStage,simulate));
   }

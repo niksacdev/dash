@@ -1,6 +1,7 @@
-import {simulationRecord,type PromptSimulation} from "./quick-simulation.cjs";
+import {readSimulation,type PromptSimulation} from "./quick-simulation.cjs";
 import {decodeQuickOutputSchema, decodeQuickTaskInput, schemaReviewRecord, type SchemaReview, type QuickOutputSchema, type QuickTaskInput} from "./quick-structure.cjs";
 import {z} from "zod";
+import {proposedSimulationMeasures,simulationMeasures,type SimulationMeasure} from "./simulation-measures.cjs";
 import {cachedInputTokenCount} from "./runtime-types.cjs";
 import {isRecord,isDomain,decodeAgentPin,type AgentPin,type Domain} from "../agents/registry.cjs";
 import {decodeRoleSnapshot,type RoleSnapshot} from "./domain-profiles.cjs";
@@ -20,6 +21,9 @@ export interface ScenarioContract {
 }
 export interface EvidenceCoverage {cases:number;referenceCases:number;rubricCases:number}
 export interface DesignContext {
+  planningRoute?:import("./planner-routing.cjs").PlanningRoute;
+  groundSimulationMetrics?:boolean;
+  resolvedDomain?:{domain:Domain;source:PlanningDomainSource};
   coverage?:EvidenceCoverage;
   pack?:ScenarioContract; datasetId?:string; version?:string|null; split?:string|null; industry?:string|null;
   priorRun?:{id:string}; onStage?:(event:PlanningAttempt & {mode:RunMode;requestId:string})=>void;
@@ -43,7 +47,8 @@ export function cap(value:unknown,name:string):number|null {
     throw Error(name+" must be a whole number between 1 and 1,000,000 tokens.");
   return value;
 }
-export function decodeRequest(raw:unknown):DesignRequest {
+const draftConditions=z.array(z.string().trim().max(2000)).max(8);
+export function decodeRequest(raw:unknown,purpose:"planning"|"simulate"="planning"):DesignRequest {
   if (!isRecord(raw) || (raw.mode!=="quick" && raw.mode!=="dataset")) throw Error("Choose Quick compare or Dataset run.");
   if (raw.structuredOutput !== undefined && typeof raw.structuredOutput !== "boolean")
     throw Error("Structured outputs must be enabled or disabled.");
@@ -54,10 +59,11 @@ export function decodeRequest(raw:unknown):DesignRequest {
     domain:optional(raw.domain,"Planning domain",100),inputCap:cap(raw.inputCap,"Input budget"),outputCap:cap(raw.outputCap,"Output budget"),
     datasetId:optional(raw.datasetId,"Dataset snapshot",256)||null,parentId:optional(raw.parentId,"Parent prompt",256)||null,
     sourceRunId:optional(raw.sourceRunId,"Source run",256)||null,suggestionId:optional(raw.suggestionId,"Suggestion ID",256)||null,
-    measures:measures==null?null:{metrics:lines(measures.metrics,"Selected metrics",2000,0),criteria:lines(measures.criteria,"Success criteria",2000,0)}};
+    measures:measures==null?null:{metrics:lines(measures.metrics,"Selected metrics",2000,0),criteria:purpose==="simulate"?draftConditions.parse(measures.criteria):lines(measures.criteria,"Success criteria",2000,0)}};
 }
 interface PromptCore {
   simulation?:PromptSimulation;
+  simulationMeasures?:SimulationMeasure[];
   schemaReview?:SchemaReview;
   outputSchema?:QuickOutputSchema;
   input?:QuickTaskInput;
@@ -100,7 +106,7 @@ function savedPlanningCalls(raw:unknown):UiPlanningAttempt[]|undefined {
     return parsed.success ? [parsed.data] : [];
   });
 }
-export function decodeApprovedPrompt(raw:unknown):ApprovedPrompt {
+export function decodeApprovedPrompt(raw:unknown,state:"approved"|"draft"="approved"):ApprovedPrompt {
   if (!isRecord(raw) || typeof raw.id!=="string" || typeof raw.familyId!=="string" || typeof raw.version!=="number" ||
       !Number.isSafeInteger(raw.version)||raw.version<1||(raw.mode!=="quick"&&raw.mode!=="dataset")||!isDomain(raw.domain)||
       typeof raw.prompt!=="string"||typeof raw.objective!=="string") throw Error("Invalid approved prompt revision.");
@@ -114,13 +120,13 @@ export function decodeApprovedPrompt(raw:unknown):ApprovedPrompt {
   const agents=raw.agents, workflowAgents=raw.workflowAgents;
   if (agents!=null && !Array.isArray(agents)) throw Error("Invalid saved domain agent revisions.");
   if (workflowAgents!=null && !Array.isArray(workflowAgents)) throw Error("Invalid saved workflow agent revisions.");
-  const {simulation,domainSource,metricAudit,promptRationale,auditAgent,auditDesigner,auditCoverage,metricCriteria,outputSchema,input,schemaReview,...record}=raw;
+  const {simulation,simulationMeasures:preparedMeasures,domainSource,metricAudit,promptRationale,auditAgent,auditDesigner,auditCoverage,metricCriteria,outputSchema,input,schemaReview,...record}=raw;
   if ((outputSchema===undefined)!==(input===undefined)) throw Error("The saved structured prompt is missing its JSON input or output schema.");
   if (outputSchema!==undefined && raw.mode!=="quick") throw Error("A dataset prompt cannot override its scenario output contract.");
   const coverage=z.object({cases:z.int().nonnegative(),referenceCases:z.int().nonnegative(),rubricCases:z.int().nonnegative()}).refine(c=>c.referenceCases<=c.cases && c.rubricCases<=c.cases);
   const identity=z.object({provider:z.string(),model:z.string(),revision:z.string().nullable()});
   const attribution=planningDomainSource.safeParse(domainSource);
-  return {...record,...(simulation!==undefined && {simulation:simulationRecord.parse(simulation)}),...(attribution.success && {domainSource:attribution.data}),...(schemaReview!==undefined && {schemaReview:schemaReviewRecord.parse(schemaReview)}),...(outputSchema!==undefined && {outputSchema:decodeQuickOutputSchema(outputSchema),input:decodeQuickTaskInput(input,raw.prompt)}),...(metricCriteria!==undefined && {metricCriteria:z.array(z.object({metric:z.string().max(2000),criterion:z.string().max(2000)})).max(8).parse(metricCriteria)}),...(auditCoverage!==undefined && {auditCoverage:coverage.parse(auditCoverage)}),...(metricAudit!==undefined && {metricAudit:persistedAudit.parse(metricAudit)}),
+  return {...record,...(preparedMeasures!==undefined && {simulationMeasures:(state==="draft"?proposedSimulationMeasures:simulationMeasures).parse(preparedMeasures)}),...(simulation!==undefined && {simulation:readSimulation(simulation,raw.prompt,raw.objective,outputSchema!==undefined)}),...(attribution.success && {domainSource:attribution.data}),...(schemaReview!==undefined && {schemaReview:schemaReviewRecord.parse(schemaReview)}),...(outputSchema!==undefined && {outputSchema:decodeQuickOutputSchema(outputSchema),input:decodeQuickTaskInput(input,raw.prompt)}),...(metricCriteria!==undefined && {metricCriteria:z.array(z.object({metric:z.string().max(2000),criterion:z.string().max(2000)})).max(8).parse(metricCriteria)}),...(auditCoverage!==undefined && {auditCoverage:coverage.parse(auditCoverage)}),...(metricAudit!==undefined && {metricAudit:persistedAudit.parse(metricAudit)}),
     ...(promptRationale!==undefined && {promptRationale:rationaleSchema.parse(promptRationale)}),
     ...(auditAgent!==undefined && {auditAgent:decodeAgentPin(auditAgent)}),...(auditDesigner!==undefined && {auditDesigner:identity.parse(auditDesigner)}),planningAttempts:savedPlanningCalls(raw.planningAttempts),...(Array.isArray(agents) && {agents:agents.map(decodeRoleSnapshot)}),
     ...(Array.isArray(workflowAgents) && {workflowAgents:workflowAgents.map(decodeAgentPin)}),id:raw.id,familyId:raw.familyId,version:raw.version,mode:raw.mode,domain:raw.domain,prompt:raw.prompt,objective:raw.objective,

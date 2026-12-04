@@ -88,7 +88,8 @@ function confirmNavigationLoss(loss:string,action:string,draftMode?:UiMode|null)
   dialog.setAttribute("aria-describedby","nav-dialog-description");
   dialog.innerHTML='<form method="dialog"><h2 id="nav-dialog-title">Discard unsaved changes?</h2><p id="nav-dialog-description">Continuing will discard '+esc(loss)+'.</p><div><button value="stay" autofocus>Stay here</button><button value="leave">'+esc(action)+'</button></div></form>';
   if(draftMode){
-    dialog.innerHTML='<form method="dialog"><h2 id="nav-dialog-title">Save this evaluation draft?</h2><p id="nav-dialog-description">Resume it later in Workbench → Drafts. Save includes confirmed grader choices. Re-enter private case answer keys, custom grader rubric text and connection keys on resume.</p>'+
+    dialog.innerHTML='<form method="dialog"><h2 id="nav-dialog-title">Save this evaluation draft?</h2><p id="nav-dialog-description">Resume it later in Workbench → Drafts. Save includes confirmed grader choices. Re-enter private case answer keys, custom grader rubric text and connection keys on resume. Discard closes this working copy. Earlier saves remain in Drafts.</p>'+
+      (mountedDrafts.get(draftMode)?.saving?'<p>A save is in progress. Discard clears changes made after you submitted that save.</p>':"")+
       (loss?'<p>'+esc(loss)+' will be discarded if you leave.</p>':"")+
       '<p role="alert"></p><div><button value="stay" autofocus>Stay here</button><button value="leave">Discard changes</button><button value="save">Save and leave</button></div></form>';
   }
@@ -109,15 +110,19 @@ function confirmNavigationLoss(loss:string,action:string,draftMode?:UiMode|null)
       if(!draftMode || choice==="stay"){finish(choice==="leave");return;}
       pending=true;
       try{
-        if(mountedDrafts.get(draftMode)?.saving)throw Error("Wait for the current save to finish, then choose Save or Discard.");
-        if(workflows[draftMode].busy)throw Error("Wait for the current setup operation to finish, then choose Save or Discard.");
+        const workflow=workflows[draftMode];
+        if(workflow.busy && !cancelableDraftPlanning(workflow))throw Error("The evaluation setup is being submitted. Wait for its result before leaving.");
         if(choice==="save"){
+          if(workflow.busy)throw Error("Preparation is still running. Stay to save the result, or discard this working copy.");
           if(!await saveNamedDraft(draftMode) || mountedIsDirty(draftMode))throw Error("The setup changed while saving. Review it or save again to include the latest edits.");
           const saved=mountedDrafts.get(draftMode);
           if(saved)installDraft(saved.initial,saved.prepared);
         }else{
-          const m=mountedDrafts.get(draftMode);
-          if(m){installDraft(m.initial,m.prepared);m.edited=false;m.privateEdited=false;}
+          if(cancelableDraftPlanning(workflow)){
+            if(workflow.activity)await api.cancelDesign(workflow.activity.requestId);
+            if(workflows[draftMode]!==workflow)return finish(false);
+          }
+          clearActiveRun(draftMode);
         }
         finish(true);
       }catch(error){const status=dialog.querySelector('[role="alert"]');if(status)status.textContent=errorText(error);}
@@ -149,29 +154,19 @@ function navigateAfterDecision(hash:string) {
   allowedHash="#"+hash;location.hash=hash;
 }
 let rollingBack=false;
-async function startFreshRun(mode:UiMode) {
-  if(!state){message("The workspace is loading. Choose New run again when it opens.");return;}
-  const origin=currentDraftMode();
-  const resetScopes=new Set([cardScope(mode)]);
-  const nativeSnapshot=mode==="dataset"?dataset():undefined;
-  if(nativeSnapshot)resetScopes.add("dataset:"+nativeSnapshot.id);
-  const pendingScopes=new Set(resetScopes);
-  if(origin)pendingScopes.add(cardScope(origin));
-  const gradingPending=[...pendingScopes].some(scope=>graderDesignDrafts.get("run/"+scope)?.busy);
-  if(gradingPending || workflows[mode].busy || mountedDrafts.get(mode)?.saving ||
-      (origin && (workflows[origin].busy || mountedDrafts.get(origin)?.saving))){
-    message("Wait for the current setup operation to finish, then choose New run.");
-    return;
-  }
-  const stillHere=currentVisit();
-  const active=origin && mountedIsDirty(origin) ? origin : null;
-  const pendingPlan=[...resetScopes].some(scope=>graderDesignDrafts.get("run/"+scope)?.hasPlan);
-  const loss=[navigationLoss(),pendingPlan?"the unconfirmed grader plan":""].filter(Boolean).join(" and ");
-  if(!await confirmNavigationLoss(loss,"Discard and start a new run",active) || !stillHere())return;
-  // The menu can replace the current route, where no hashchange guard would run.
-  if(mode!==origin && mountedIsDirty(mode) &&
-      (!await confirmNavigationLoss("","Start a new run",mode) || !stillHere()))return;
-  for(const scope of resetScopes){
+function cancelableDraftPlanning(workflow:UiWorkflow):boolean {
+  return ["design","suggest","optimize","simulate"].includes(workflow.busy);
+}
+function runResetScopes(mode:UiMode) {
+  const scopes=new Set([cardScope(mode)]);
+  const snapshot=mode==="dataset"?dataset():undefined;
+  if(snapshot)scopes.add("dataset:"+snapshot.id);
+  return scopes;
+}
+function clearActiveRun(mode:UiMode) {
+  const workflow=workflows[mode];
+  if(workflow.activity)planningRequests.delete(workflow.activity.requestId);
+  for(const scope of runResetScopes(mode)){
     graderDesignDrafts.delete("run/"+scope);
     cardSuggestions.delete(scope);
   }
@@ -192,6 +187,29 @@ async function startFreshRun(mode:UiMode) {
       installScorecardDraft("dataset",scope,null);
     }
   }
+}
+async function startFreshRun(mode:UiMode, targetSetup:"new"|"dataset-instructions"="new") {
+  if(!state){message("The workspace is loading. Choose New run again when it opens.");return;}
+  const origin=currentDraftMode();
+  const resetScopes=runResetScopes(mode);
+  const pendingScopes=new Set(resetScopes);
+  if(origin)pendingScopes.add(cardScope(origin));
+  const gradingPending=[...pendingScopes].some(scope=>graderDesignDrafts.get("run/"+scope)?.busy);
+  if(gradingPending || [mode,origin].some(target=>target && workflows[target].busy && !cancelableDraftPlanning(workflows[target]))){
+    message("Wait for the current setup operation to finish, then choose New run.");
+    return;
+  }
+  const stillHere=currentVisit();
+  const parentRun=targetSetup==="dataset-instructions" ? workflows.dataset.lineageParentId : undefined;
+  const active=origin && hasDepartureChanges(origin) ? origin : null;
+  const pendingPlan=[...resetScopes].some(scope=>graderDesignDrafts.get("run/"+scope)?.hasPlan);
+  const loss=[navigationLoss(),pendingPlan?"the unconfirmed grader plan":""].filter(Boolean).join(" and ");
+  if(!await confirmNavigationLoss(loss,"Discard and start a new run",active) || !stillHere())return;
+  // The menu can replace the current route, where no hashchange guard would run.
+  if(mode!==origin && hasDepartureChanges(mode) &&
+      (!await confirmNavigationLoss("","Start a new run",mode) || !stillHere()))return;
+  clearActiveRun(mode);
+  if(parentRun){workflows.dataset.lineageParentId=parentRun;rememberDatasetSetup();}
   const target=modeRoute(mode);
   if(visibleHash==="#"+target){
     forgetNavigationEdits(document.body);

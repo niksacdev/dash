@@ -1,6 +1,7 @@
 import {randomUUID} from "node:crypto";
 import {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
+import {simulationMeasures} from "./simulation-measures.cjs";
 import type {OutcomeWorkflow} from "./outcome-workflow.cjs";
 
 const id=z.string().min(1).max(500), text=z.string().max(24000);
@@ -14,6 +15,8 @@ const form=z.strictObject({
   mode:z.enum(["quick","dataset"]),datasetId:z.string().max(256),approvedId:id.nullable(),preparedId:z.uuid().nullable(),parentId:id.nullable(),sourceRunId:id.nullable(),
   objective:text,metrics:text,domain:z.string().max(120),chosenMetrics:text.nullable(),criteria:text,inputCap:z.string().max(12),outputCap:z.string().max(12),
   difficulties:z.array(z.enum(["ambiguity","noise","false-premise"])).max(3).refine(v=>new Set(v).size===v.length).optional(),
+  simulationEdits:z.array(text).max(3).optional(),revisionInstruction:z.string().max(400).optional(),viewedStep:z.union([z.literal(0),z.literal(1)]).optional(),
+  reviewPairs:z.array(simulationMeasures.element.extend({metric:z.string().max(2000),criterion:z.string().max(2000)})).max(8).optional(),
   structuredOutput:z.boolean(),variant:z.boolean(),reviewPrompt:text,reviewMetrics:text,reviewSchema:z.string().max(64000),reviewInput:z.string().max(64000),
   lanes:z.array(id.nullable()).length(2),graderIds:z.array(id).max(32),measures:z.array(z.strictObject({metric:text,customRubric:z.boolean(),customIntroduction:z.boolean().optional(),editor})).max(8),
   designed:z.boolean(),inspectionOnly:z.boolean(),scorer:z.enum(["scenario","case-judge","selected-graders","exact-reference"]).nullable(),
@@ -48,8 +51,10 @@ export class WorkbenchDrafts {
     const prepared=body.preparedId?this.workflow.preparedForSave(body.preparedId):null;
     for(const p of [approved,prepared])if(p && (p.mode!==body.mode || (p.datasetId ?? "")!==body.datasetId))
       throw Error("The referenced prompt belongs to a different dataset or run type.");
+    const reached=approved || (body.mode==="dataset" && !body.variant) ? 2 : prepared ? 1 : 0;
+    const stage=["Task objective","Prompt review","Run setup"][Math.min(body.viewedStep ?? reached,reached)];
     const row={id,revision:revision+1,mode:body.mode,title:(approved?.title || prepared?.title || body.objective.trim() || String(snapshot?.name || "Quick compare")).slice(0,140),
-      snapshot:snapshot?String(snapshot.name)+" · "+String(snapshot.version ?? body.datasetId.slice(-8)):"",stage:approved || (body.mode==="dataset" && !body.variant)?"Run setup":prepared?"Prompt review":"Task objective",updated:new Date().toISOString()};
+      snapshot:snapshot?String(snapshot.name)+" · "+String(snapshot.version ?? body.datasetId.slice(-8)):"",stage,updated:new Date().toISOString()};
     const trusted=prepared?JSON.stringify(prepared):null;
     const saved=revision===0?this.db.prepare("INSERT INTO workbench_drafts("+columns+",body,prepared) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING")
       .run(id,row.revision,row.mode,row.title,row.snapshot,row.stage,row.updated,data,trusted):

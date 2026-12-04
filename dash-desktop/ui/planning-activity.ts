@@ -74,12 +74,18 @@ function planningActivityBody(w:Pick<UiWorkflow,"activity"|"busy">,pendingLabel=
   const calls = w.activity?.calls || [];
   const latest = calls.at(-1);
   if (!latest) return w.busy ? '<span class="wf-hint">'+esc(pendingLabel)+' '+planningClock(w.activity?.startedAt)+'</span>'+activityMeter(pendingLabel) : "";
+  if(w.busy==="simulate"){
+    const live=calls.filter(call=>call.status==="running");
+    const recent=live.length?live:[latest];
+    const complete=calls.filter(call=>!recent.includes(call));
+    return recent.map(planningQueryRow).join("")+(complete.length?'<details class="ai-earlier"><summary>Completed planning queries ('+complete.length+')</summary>'+complete.map(planningQueryRow).join("")+'</details>':'');
+  }
   return planningQueryRow(latest) + (calls.length > 1 ? '<details class="ai-earlier"><summary>Earlier queries ('+(calls.length-1)+
     ')</summary>'+calls.slice(0,-1).map(planningQueryRow).join("")+'</details>' : '');
 }
 function planningActivity(w:UiWorkflow) {
   if (!w.activity || (!w.busy && !w.activity.calls.length)) return "";
-  const busy = w.busy === "suggest" || w.busy === "design" || w.busy === "optimize";
+  const busy = w.busy === "suggest" || w.busy === "design" || w.busy === "optimize" || w.busy === "simulate";
   return '<section id="wf-activity" aria-label="AI planning activity"><div id="wf-progress" role="status" aria-atomic="true" class="visually-hidden">'+
     esc(w.activity.calls.at(-1)?.stage || "Finding a planning model")+'</div><div id="wf-query">'+planningActivityBody(w)+'</div>'+
     (busy ? '<button id="wf-cancel-design" type="button">Cancel preparation</button>' : '')+'</section>';

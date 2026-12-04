@@ -104,6 +104,7 @@ function initialize():void {
   bind("cancelGuide",()=>guide.cancel());
   const onStage=(stage:UiPlanningEvent)=>win?.webContents.send("dash:planningStage",stage);
   bind("generatePrompt",value=>{guide.cancel();return bench.designPrompt(value,onStage,"generate");});
+  bind("generateSimulation",value=>{guide.cancel();return bench.generateSimulation(value,onStage);});
   bind("simulateDraft",value=>{guide.cancel();return bench.optimizeDraft(value,onStage,true);});
   bind("optimizeDraft",value=>{guide.cancel();return bench.optimizeDraft(value,onStage);});
   bind("designPrompt",value=>{guide.cancel();return bench.designPrompt(value,onStage,"draft");});
@@ -121,7 +122,7 @@ function initialize():void {
   bind("openWorkbenchDraft",key=>drafts.open(key));
   bind("saveWorkbenchDraft",value=>drafts.save(value));
   bind("approvePrompt",value=>bench.workflow.approve(value));
-  bind("cancelDesign",()=>bench.workflow.cancel());
+  bind("cancelDesign",value=>bench.workflow.cancel(z.string().min(1).max(64).optional().parse(value)),0);
   bind("saveDomainRole",value=>bench.workflow.saveRole(value));
   bind("savePlannerFallback",value=>bench.plannerSettings.save(value));
   bind("saveEndpoint",value=>bench.endpoints.save(value));

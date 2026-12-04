@@ -4,7 +4,7 @@ An operator preparing an incoming-inspection run needs to check another part of 
 
 - Save during objective entry, after prompt generation, or after choosing components. Reopen the original snapshot, editable business text, approved or prepared prompt, model IDs, grader mappings and weights. Approved prompts and trusted generated drafts stay with their existing main-process owner. Saving does not approve a prompt.
 - Run-bound grader catalogue navigation is part of the same draft. Opening a standalone workspace page is a departure. A clean page and navigation to a successfully started run require no prompt.
-- Pin each saved setup independently. Discarding later edits restores the last saved version. Failure to save leaves the form and destination untouched.
+- Pin each saved setup independently. Discard closes the working copy and releases its saved-stage pointer. Sidebar entry and browser Back start fresh, including after reload. A previous explicit save remains available under Drafts. A late save or preparation reply must leave the next working copy untouched. Failure to save keeps the form and destination available.
 - Exclude held-out Quick reference answers and session credentials from storage. Explain the required re-entry when saving and resuming. Model discovery and score readiness still run before GO.
 - Check both run types through saved and cancelled navigation, reload, the catalogue round trip and approval after main-process restart. The restart test saves both modes, exits Electron, opens the same synthetic profile in a new process, and approves the previously reviewed prompt.
 

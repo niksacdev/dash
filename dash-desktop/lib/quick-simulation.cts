@@ -5,9 +5,12 @@ import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-pr
 import {quickStarterFor} from "./domain-starters.cjs";
 import {hash} from "./content-hash.cjs";
 
-const difficulty=z.enum(["ambiguity","noise","false-premise"]);
+export const difficulty=z.enum(["ambiguity","noise","false-premise"]);
 export const difficulties=z.array(difficulty).min(1).max(3).refine(v=>new Set(v).size===v.length);
+const spanRecord=z.strictObject({kind:difficulty,start:z.int().nonnegative(),end:z.int().positive()});
 export const simulationRecord=z.strictObject({
+  spans:z.array(spanRecord).max(3).optional().catch(undefined),
+  composition:z.strictObject({requestLength:z.int().positive().max(24000),hash:z.string().regex(/^[a-f0-9]{64}$/)}).optional().catch(undefined),
   difficulties,questionSource:z.enum(["generated","composed","baseline"]),backgroundSource:z.enum(["generated","selected"]).optional(),belief:z.string().min(5).max(340).optional(),counterevidence:z.string().min(8).max(340).optional(),baseline:z.string().min(1).max(24000),proposalHash:z.string().regex(/^[a-f0-9]{64}$/),
   implementer:z.strictObject({domain:z.string(),version:z.int().positive(),hash:z.string().min(1),origin:z.enum(["bundle","local"]).optional(),bundleVersion:z.int().positive().optional()}),
 });
@@ -92,7 +95,7 @@ export function simulationFormat(selected:Difficulty[],facts:ConflictingFact[],d
 }
 export interface SimulationProposal {
   text:string;reason:string;questionSource?:PromptSimulation["questionSource"];backgroundSource?:PromptSimulation["backgroundSource"];
-  belief?:string;counterevidence?:string;
+  belief?:string;counterevidence?:string;spans?:PromptSimulation["spans"];composition?:PromptSimulation["composition"];
 }
 export function composeSimulation(result:Record<string,unknown>,brief:string,source:string,selected:Difficulty[],instructions:string[],domain:string,facts:ConflictingFact[]):SimulationProposal {
   const rejected=(reason:string)=>({text:"",reason});
@@ -148,8 +151,16 @@ export function composeSimulation(result:Record<string,unknown>,brief:string,sou
     if(!fact)return rejected("Choose a source statement the speaker can plausibly misremember, or clear Add a false premise.");
     parts.push(fact.belief);counterevidence=fact.quote;
   }
-  const text=[parts.join(" "),source].filter(Boolean).join("\n\n");
-  return {text,questionSource,backgroundSource,counterevidence,belief:counterevidence ? parts.at(-1) : undefined,reason:"Selected challenges: "+selected.map(key=>simulationLabels[key]).join(", ")+". Review whether the request still tests the intended task."};
+  const kinds:(Difficulty|null)[]=[selected.includes("ambiguity")?"ambiguity":null,...(selected.includes("noise")?["noise" as const]:[]),...(selected.includes("false-premise")?["false-premise" as const]:[])];
+  let cursor=0;
+  const spans=parts.flatMap((part,i)=>{
+    const start=cursor,end=start+part.length;cursor=end+1;
+    const kind=kinds[i];return kind?[{kind,start,end}]:[];
+  });
+  const request=parts.join(" ");
+  const composition={requestLength:request.length,hash:hash([questionSource,...parts.map((part,i)=>[kinds[i] ?? "wording",part])])};
+  const text=[request,source].filter(Boolean).join("\n\n");
+  return {text,spans,composition,questionSource,backgroundSource,counterevidence,belief:counterevidence ? parts.at(-1) : undefined,reason:"Selected challenges: "+selected.map(key=>simulationLabels[key]).join(", ")+". Review whether the request still tests the intended task."};
 }
 export function requireSimulationSource(source:string,selected:Difficulty[]) {
   const facts=selected.includes("false-premise") ? conflictingFacts(source) : [];
@@ -158,4 +169,43 @@ export function requireSimulationSource(source:string,selected:Difficulty[]) {
 }
 export function exactSimulation(simulation:PromptSimulation|undefined,task:string):boolean {
   return !!simulation && simulation.proposalHash===hash(task);
+}
+
+// Reconstruct the authoring partition from the original public record before using
+// offsets from disk. A whole-prompt hash alone still permits labels to move.
+function validComposition(record:PromptSimulation,text:string,objective:string,structured:boolean) {
+  const {composition,spans}=record;
+  if(!composition || !spans?.length || !exactSimulation(record,text))return false;
+  const canonical=simulationSource(record.baseline,objective,structured);
+  if(record.baseline!==objective){
+    const original=simulationSource(objective,objective,structured).source;
+    if(original && !canonical.source.includes(original))return false;
+  }
+  const suffix=canonical.source?"\n\n"+canonical.source:"";
+  const end=text.length-suffix.length;
+  if(!text.endsWith(suffix) || end!==composition.requestLength || spans.at(-1)?.end!==end)return false;
+  const kinds=difficulty.options.filter(k=>record.difficulties.includes(k));
+  if(spans.length!==kinds.length || spans.some((s,i)=>s.kind!==kinds[i] || s.start>=s.end || s.end>end))return false;
+  const ambiguous=kinds[0]==="ambiguity",first=spans[0];
+  if(ambiguous ? first.start!==0 || record.questionSource==="baseline" : first.start<2 || record.questionSource==="composed")return false;
+  const question=text.slice(0,ambiguous?first.end:first.start-1);
+  if(!question.trim() || (record.questionSource==="baseline" && question!==canonical.brief))return false;
+  const parts=[[ambiguous?"ambiguity":"wording",question]];
+  let cursor=question.length;
+  for(const span of spans.slice(ambiguous?1:0)){
+    if(span.start!==cursor+1 || text[cursor]!==" ")return false;
+    const part=text.slice(span.start,span.end);
+    if(!part.trim())return false;
+    if(span.kind==="false-premise" && (part!==record.belief || !record.counterevidence || !canonical.source.includes(record.counterevidence)))return false;
+    parts.push([span.kind,part]);cursor=span.end;
+  }
+  return cursor===end && composition.hash===hash([record.questionSource,...parts]);
+}
+
+export function readSimulation(value:unknown,text:string,objective:string,structured:boolean):PromptSimulation {
+  const record=simulationRecord.parse(value);
+  try{if(validComposition(record,text,objective,structured))return record;}
+  catch{ /* Older mixed-source objectives can be read without annotated portions. */ }
+  const {spans,composition,...legacy}=record;
+  return legacy;
 }

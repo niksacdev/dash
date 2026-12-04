@@ -222,13 +222,9 @@ document.addEventListener("click",async e=>{
     finally{next.disabled=false;}
     return;
   }
-  if(e.target.closest("[data-new-dataset-setup]")){resetDatasetSetupReceipt();workflows.dataset=plannerState("dataset");resetModelSelection("dataset");await render();return;}
+  if(e.target.closest("[data-new-dataset-setup]")){await startFreshRun("dataset");return;}
+  if(e.target.closest("#dataset-native")){await startFreshRun("dataset","dataset-instructions");return;}
   if (e.target.closest("#wf-variant")) { workflows.dataset.variant=true; workflows.dataset.error=""; await render(); }
-  if (e.target.closest("#dataset-native")) {
-    const w=workflows.dataset,stillHere=currentVisit();
-    if(!await allowPageReplacement("Discard and use dataset instructions",unapprovedWorkflowLoss(w)) || !stillHere() || workflows.dataset!==w)return;
-    workflows.dataset=plannerState("dataset");workflows.dataset.lineageParentId=w.lineageParentId;await render(true);
-  }
 });
 document.addEventListener("input",e=>{
   if (!textInput(e.target)) return;
