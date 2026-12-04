@@ -100,6 +100,10 @@ export class PlanningRoute {
   designer:PlannerIdentity|null = null;
   constructor(private readonly adapters:PlannerAdapters, private readonly local:LocalCandidate|undefined,
     private readonly options:PlannerOptions, private readonly signal:AbortSignal, private readonly progress:Progress, private readonly requestId:string, private readonly discoveryUnavailable=false, private readonly discoveryMs?:number) {}
+  /** Share the selected runtime and cancellation boundary, keeping concurrent stages' receipts separate. */
+  fork():PlanningRoute {
+    return new PlanningRoute(this.adapters,this.local,this.options,this.signal,this.progress,this.requestId,this.discoveryUnavailable);
+  }
   private notify(event:PlanningAttempt) {
     // A window may close mid-call. Presentation failures must never redispatch inference.
     try { this.progress(event); } catch { /* The attempt still belongs to the preparation. */ }

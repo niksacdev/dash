@@ -935,3 +935,214 @@ test("a generated aside that copies local implementer instructions stays private
   assert.ok(result.text.includes(neutralAside));assert.ok(!result.text.includes(privateAside));
   assert.equal(result.backgroundSource,"selected");
 });
+
+const simulationSlots={colleagueQuestion:"Can you take another look at shaft sample S1 before handoff?",subject:"shaft sample S1",questionStyle:"second look",aside:"I’m covering the early shift this week.",background:"I’m covering the early shift this week.",conflictingFactId:"F1"};
+const simulationRequest={mode:"quick",objective:domainStarters[1].quickObjective,domain:"Manufacturing",difficulties:["ambiguity","noise","false-premise"]};
+const privateMeasure={metrics:["Case disposition"],criteria:["PRIVATE_TARGET: the disposition must agree with the verified inspection result."]};
+
+test("first-screen simulation grounds and marks exactly each selected challenge, keeps edited scoring private, and versions local implementers",async t=>{
+  const {work,calls,adapters,db}=fixture(t,{reply:()=>JSON.stringify(simulationSlots)});
+  const implementer=work.roles().find(r=>r.domain==="Manufacturing" && r.role==="implementer");
+  assert.ok(implementer);
+  const local=work.saveRole({...implementer,expectedVersion:implementer.version,instructions:"Use concise language from the local inspection guide."});
+  const record=simulationRequest.objective.slice(simulationRequest.objective.indexOf("Synthetic inspection record:"));
+  const kinds:Difficulty[]=["ambiguity","noise","false-premise"];
+  for(let mask=1;mask<8;mask++){
+    const selected=kinds.filter((_,i)=>Boolean(mask & (1<<i)));
+    const result=await work.generateSimulation({...simulationRequest,requestId:"case-"+mask,measures:privateMeasure,difficulties:selected});
+    const {draft,measures}=result;assert.ok(draft,result.reason);
+    assert.equal(draft.simulation?.implementer.hash,local.hash);
+    assert.ok(draft.workflowAgents?.some(asset=>asset.id==="quick-real-world-simulator" && asset.version===2));
+    assert.deepEqual(measures.map(row=>row.kind),["business",...selected]);
+    assert.equal(measures[0].criterion,privateMeasure.criteria[0]);
+    assert.equal(measures[0].source,"operator");
+    assert.equal(draft.prompt.substring(draft.prompt.indexOf("Synthetic inspection record:")),record);
+    assert.doesNotMatch(draft.prompt,/PRIVATE_TARGET|Ambiguous request resolution|False premise handling/);
+    assert.deepEqual(draft.simulation?.spans?.map(s=>s.kind),selected);
+    let previous=-1;
+    for(const span of draft.simulation?.spans ?? []){
+      assert.ok(span.start>previous && span.end>span.start && span.end<=draft.prompt.indexOf(record));previous=span.end;
+      const added=draft.prompt.slice(span.start,span.end);
+      const rubric=measures.find(m=>m.kind===span.kind)?.criterion ?? "";
+      assert.ok(added.trim().length>5 && rubric.includes(added),rubric);
+      assert.match(rubric,span.kind==="false-premise"?/record contains no signed recheck/:/controlling drawing/);
+    }
+    assert.doesNotMatch(calls.at(-1)?.messages[1].content ?? "",/PRIVATE_TARGET|Case disposition/);
+    if(mask===7){
+      assert.throws(()=>work.approve({draftId:draft.draftId,prompt:draft.prompt,metrics:[measures[0].metric],simulationMeasures:[measures[0]]}),/each selected challenge/);
+      const premise=draft.simulation?.belief;assert.ok(premise);
+      assert.throws(()=>work.approve({draftId:draft.draftId,prompt:draft.prompt.replace(premise,"I think the other line already confirmed it."),simulationMeasures:measures}),/assumption changed/);
+      const reviewed=measures.map(row=>row.kind==="business"?{...row,criterion:"The response cites the controlling drawing and signed recheck policy."}:row);
+      const input={draftId:draft.draftId,prompt:draft.prompt,simulationMeasures:reviewed,metricCriteria:reviewed.map(({metric,criterion})=>({metric,criterion})),metrics:reviewed.map(r=>r.metric)};
+      const saved=work.approve(input);
+      assert.deepEqual(saved.simulationMeasures,reviewed);
+      const restarted=new OutcomeWorkflow(db,adapters);
+      assert.deepEqual(restarted.get(saved.id).metricCriteria,input.metricCriteria);
+      assert.equal(restarted.approve(input).id,saved.id);
+      assert.throws(()=>restarted.approve({...input,metricCriteria:undefined,simulationMeasures:reviewed.map(row=>({...row,criterion:"Changed after approval."}))}),/already approved/);
+    }
+  }
+  assert.equal(calls.length,7);
+});
+
+const customSource={...simulationRequest,objective:simulationRequest.objective.replace("Decide whether receiving inspection should accept shaft sample S1 or send it to Quality for a signed recheck.","Review the disposition for shaft sample S1.")};
+const customEvidence={evidenceBasis:"task-answer",sourceQuote:"Active drawing B permits 9.97–10.03 mm inclusive."};
+test("first-screen simulation starts business planning and request writing independently and retains completed measures after a writing failure",async t=>{
+  const {work,adapters}=fixture(t,{audit:messages=>({audit:auditReply(messages).audit.map(row=>({...row,...customEvidence}))})});
+  let resume!:()=>void, observed!:()=>void;
+  const waitForRelease=new Promise<void>(done=>{resume=done;});
+  const bothRunning=new Promise<void>(done=>{observed=done;});
+  const original=adapters.invoke.bind(adapters);
+  let started=0;
+  t.mock.method(adapters,"invoke",async (...args:Parameters<typeof original>)=>{
+    const schema=planSchema.parse(args[2].structured).properties;
+    if(schema.colleagueQuestion || schema.requirements){started++;
+      if(started===2)observed();await waitForRelease;}
+    if(schema.colleagueQuestion)return inferenceReply(JSON.stringify({...simulationSlots,conflictingFactId:"NO_SUCH_FACT"}));
+    return original(...args);
+  });
+  const stages:PlanningAttempt[]=[];
+  const pending=work.generateSimulation({...customSource,requestId:"one-operation"},{onStage:event=>stages.push(event)});
+  let timer:NodeJS.Timeout|undefined;
+  const timeout=new Promise<false>(done=>{timer=setTimeout(()=>done(false),1500);});
+  try{assert.equal(await Promise.race([bothRunning.then(()=>true),timeout]),true,"Both model calls should enter before releasing either one.");}
+  finally{clearTimeout(timer);resume();}
+  const result=await pending;
+  assert.equal(result.draft,null);assert.match(result.reason,/source statement/);
+  assert.ok(result.measures.some(row=>row.kind==="business" && row.source==="expert" && row.criterion));
+  assert.ok(stages.every(a=>a.requestId==="one-operation"));
+  assert.equal(new Set(stages.filter(s=>s.status==="succeeded").map(s=>s.queryId)).size,3);
+});
+
+test("first-screen measure fallback distinguishes unavailable evidence, invalid expert drafts, and an operator-authored condition",async t=>{
+  const partial=fixture(t,{reply:r=>r.requirements?null:JSON.stringify(simulationSlots),audit:()=>({audit:[
+    {...audited("Sample disposition","Should the receiving inspection accept sample S1 or forward it for a signed recheck?"),...customEvidence},
+    {...audited("Drawing citation","The answer names the active drawing revision from the inspection record."),...customEvidence},
+    {...audited("Preferred shares","The answer computes EPS from preferred shares."),evidenceBasis:"task-answer",sourceQuote:"The record provides preferred share counts."},
+  ]})});
+  const mixed=await partial.work.generateSimulation(customSource);
+  assert.ok(mixed.draft,mixed.reason);
+  assert.ok(mixed.measures.some(m=>m.metric==="Drawing citation" && m.source==="expert"));
+  assert.ok(!mixed.measures.some(m=>m.criterion.endsWith("?") || m.criterion.includes("preferred shares")));
+  const broken=fixture(t,{reply:r=>r.requirements?"{}":JSON.stringify(simulationSlots),audit:()=>({audit:[]})});
+  const fallback=await broken.work.generateSimulation(customSource);
+  assert.ok(fallback.draft,fallback.reason);assert.equal(fallback.measures[0].source,"guidance");
+  assert.match(fallback.reason,/fallback/);assert.match(fallback.measures[0].criterion,/disposition/);
+  const ungrounded=await broken.work.generateSimulation({...simulationRequest,objective:"Decide whether a shipment can be released.",domain:"General",difficulties:["false-premise"],measures:privateMeasure});
+  assert.equal(ungrounded.draft,null);assert.match(ungrounded.reason,/Record:/);assert.equal(ungrounded.measures[0].source,"operator");
+  await assert.rejects(broken.work.generateSimulation({...simulationRequest,difficulties:[]}));
+});
+
+test("discard cancels both legs of its own simulation while a separate request remains active",async t=>{
+  const {work,adapters}=fixture(t);
+  let firstReady!:()=>void,secondReady!:()=>void;
+  const firstEntered=new Promise<void>(done=>{firstReady=done;});
+  const secondEntered=new Promise<void>(done=>{secondReady=done;});
+  const signals:AbortSignal[]=[];
+  t.mock.method(adapters,"invoke",(...args:Parameters<typeof adapters.invoke>)=>{
+    const signal=args[2].signal;assert.ok(signal);signals.push(signal);
+    if(signals.length===2)firstReady();
+    if(signals.length===4)secondReady();
+    return new Promise<never>((_,reject)=>signal.addEventListener("abort",()=>reject(signal.reason),{once:true}));
+  });
+  const first=work.generateSimulation({...customSource,requestId:"discarded"});
+  await firstEntered;
+  const second=work.generateSimulation({...customSource,requestId:"unrelated"});
+  try{
+    await secondEntered;work.cancel("discarded");await assert.rejects(first);
+    assert.deepEqual(signals.map(s=>s.aborted),[true,true,false,false]);
+  }finally{work.cancel();await Promise.allSettled([first,second]);}
+  assert.ok(signals.every(s=>s.aborted),"Window teardown cancels remaining requests");
+});
+
+test("the Financial Services starter preserves its source-backed scoring contract even if a judge might invent a reconciliation",async t=>{
+  const {work,calls}=fixture(t,{reply:()=>JSON.stringify({...simulationSlots,background:"I’m covering this desk while a colleague is away."})});
+  const starter=domainStarters[0];
+  const result=await work.generateSimulation({mode:"quick",objective:starter.quickObjective,difficulties:["false-premise"]});
+  assert.ok(result.draft,result.reason);
+  const checks=result.measures.filter(row=>row.kind==="business");
+  assert.deepEqual(checks.map(row=>row.source),["scenario","scenario"]);
+  assert.match(checks[0].criterion,/GAAP.*adjusted/);
+  assert.match(checks[1].criterion,/not quantified.*missing reconciliation/);
+  assert.doesNotMatch(JSON.stringify(checks),/preferred|one.time gains|total income/);
+  assert.equal(calls.length,1,"Reviewed pack conditions do not require an expert to infer them from scratch.");
+});
+test("structured simulations send the reviewed plain task and bound public inputs, with display segments and score targets kept outside the candidate envelope",async t=>{
+  const {work,adapters}=fixture(t);
+  const schemaReply={prompt:"Assess the sample for the receiving inspector against the current drawing.",fields:[{name:"decision",type:"string",nullable:false}],fieldNotes:[],inputs:[{name:"lot",value:"K7"}]};
+  t.mock.method(adapters,"invoke",(...args:Parameters<typeof adapters.invoke>)=>Promise.resolve(inferenceReply(JSON.stringify(
+    planSchema.parse(args[2].structured).properties.colleagueQuestion?simulationSlots:schemaReply))));
+  const result=await work.generateSimulation({...simulationRequest,structuredOutput:true,measures:privateMeasure});
+  assert.ok(result.draft,result.reason);
+  const d=result.draft;
+  assert.equal(d.input?.task,d.prompt);assert.equal(d.input?.inputs.lot,"K7");assert.ok(d.outputSchema?.required.includes("decision"));
+  const approved=work.approve({draftId:d.draftId,prompt:d.prompt,input:d.input,outputSchema:d.outputSchema,simulationMeasures:d.simulationMeasures});
+  assert.doesNotMatch(JSON.stringify(approved.input),/PRIVATE_TARGET|proposalHash|sourceQuote|Ambiguous request resolution/);
+  const missingRanges=decodeApprovedPrompt({...approved,simulation:{...d.simulation,spans:[{kind:"noise",start:0,end:999999}]}});
+  assert.equal(missingRanges.simulation?.spans,undefined);assert.equal(missingRanges.prompt,d.prompt);
+  const sim=approved.simulation;
+  assert.ok(sim?.composition && sim.spans);
+  assert.deepEqual(decodeApprovedPrompt(approved).simulation?.spans,sim.spans);
+  const start=d.prompt.indexOf("Active drawing B"),end=start+"Active drawing B".length;
+  assert.ok(start>sim.composition.requestLength);
+  const damaged=[
+    {...sim,spans:sim.spans.map(s=>s.kind==="noise"?{...s,start,end}:s)},
+    {...sim,difficulties:["noise"],spans:[{kind:"noise",start,end}],composition:{...sim.composition,requestLength:end}},
+    {...sim,spans:sim.spans.map(s=>({...s,kind:s.kind==="ambiguity"?"noise":s.kind==="noise"?"ambiguity":s.kind}))},
+    {...sim,spans:sim.spans.map(s=>s.kind==="noise"?{...s,start:s.start+1}:s)},
+    {...sim,composition:undefined},
+  ];
+  for(const candidate of damaged){
+    const readable=decodeApprovedPrompt({...approved,simulation:candidate});
+    assert.equal(readable.prompt,d.prompt);assert.equal(readable.simulation?.spans,undefined);
+    assert.equal(readable.simulation?.composition,undefined);
+  }
+});
+
+test("a name typed in the first Quick form supersedes starter checks; an unverified second name stays editable with the same request",async t=>{
+  const metric="Record the controlling drawing",unverified="Signed recheck completeness";
+  const criterion="The answer identifies drawing B as the controlling revision for sample S1.";
+  const {work,db,adapters,calls}=fixture(t,{reply:r=>r.requirements?null:JSON.stringify(simulationSlots),audit:()=>({audit:[
+    {...audited(metric,criterion),...customEvidence},
+  ]})});
+  for(const names of [{metrics:metric+"\n"+unverified},{measures:{metrics:[metric,unverified],criteria:[]}}]){
+    const result=await work.generateSimulation({...simulationRequest,...names});
+    assert.ok(result.draft,result.reason);const draft=result.draft;
+    assert.deepEqual(result.measures.filter(row=>row.kind==="business"),[
+      {kind:"business",source:"expert",metric,criterion},
+      {kind:"business",source:"operator",metric:unverified,criterion:""},
+    ]);
+    assert.match(result.reason,/Signed recheck completeness/);
+    assert.ok(draft.simulation?.spans?.length);assert.ok(!draft.requirements.includes(""));
+    assert.ok(!JSON.stringify(result).includes("Define a case-level test"));
+    assert.ok(draft.metricAudit?.some(r=>r.metric===metric && r.sourceQuote===customEvidence.sourceQuote));
+    assert.doesNotMatch(calls.find(c=>c.structured.properties.colleagueQuestion)?.messages[1].content ?? "",/Record the controlling drawing|Signed recheck completeness/);
+    assert.throws(()=>work.approve({draftId:draft.draftId,prompt:draft.prompt}),/pass condition/);
+    const reopened=new OutcomeWorkflow(db,adapters);
+    assert.deepEqual(reopened.restorePrepared(draft,draft.draftId,"quick","").simulationMeasures,result.measures);
+    const completed=result.measures.map(r=>r.metric===unverified?{...r,criterion:"The answer checks whether a signed recheck was recorded for this sample."}:r);
+    const count=calls.length;
+    const approved=reopened.approve({draftId:draft.draftId,prompt:draft.prompt,simulationMeasures:completed,metrics:completed.map(r=>r.metric)});
+    assert.equal(calls.length,count);assert.deepEqual(approved.simulationMeasures,completed);
+  }
+});
+
+test("regeneration preserves a cleared middle condition and its adjacent named pairs until explicit approval",async t=>{
+  const names=["Drawing revision agreement","Pending escalation rule","Recorded diameter agreement"];
+  const first="The answer identifies the active drawing.",third="The value matches the recorded sample diameter.";
+  const {work}=fixture(t,{reply:r=>r.requirements?null:JSON.stringify(simulationSlots),audit:()=>({audit:[]})});
+  const initial=await work.generateSimulation({...simulationRequest,measures:{metrics:names,criteria:[first,"Check the old escalation criterion.",third]}});
+  assert.ok(initial.draft,initial.reason);
+  const editedPairs={metrics:names,criteria:[first,"",third]};
+  const next=await work.generateSimulation({...simulationRequest,priorDraftId:initial.draft.draftId,revisionInstruction:"Shorten the handoff.",measures:editedPairs});
+  const draft=next.draft;assert.ok(draft,next.reason);assert.notEqual(draft.draftId,initial.draft.draftId);
+  const business=next.measures.filter(row=>row.kind==="business");
+  assert.deepEqual(business.map(r=>r.metric),names);
+  assert.deepEqual(business.map(r=>r.criterion),editedPairs.criteria);
+  assert.equal(initial.draft.simulationMeasures?.[1].criterion,"Check the old escalation criterion.");
+  assert.throws(()=>work.approve({draftId:draft.draftId,prompt:draft.prompt}),/pass condition/);
+  await assert.rejects(work.design({...simulationRequest,measures:editedPairs},{},"generate"),/Success criteria/);
+  const completed=next.measures.map(row=>row.metric===names[1]?{...row,criterion:"Identify whether the supplied rule requires a signed recheck."}:row);
+  const saved=work.approve({draftId:draft.draftId,prompt:draft.prompt,simulationMeasures:completed});
+  assert.deepEqual(saved.simulationMeasures?.filter(r=>r.kind==="business").map(r=>r.criterion),[first,completed[1].criterion,third]);
+});

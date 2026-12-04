@@ -3,6 +3,7 @@ import type {ScenarioContract, EvidenceCoverage} from "./outcome-contracts.cjs";
 export const auditRow = z.object({
   metric:z.string().trim().min(1).max(2000), criterion:z.string().trim().min(1).max(2000),
   status:z.enum(["proposed","needs-evidence","external"]),
+  sourceQuote:z.string().trim().min(5).max(180).optional(),
   candidateFieldToCheck:z.string().trim().max(240).optional(),
   denominator:z.string().trim().max(240).optional(),
   evidenceBasis:z.enum(["task-answer","reference","undetermined"]).optional(),

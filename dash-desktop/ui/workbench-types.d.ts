@@ -26,9 +26,12 @@ interface UiReviewEvidence {
 interface UiPlanningReview { omitted:number; reasons:string[]; supplementSource?:string }
 interface UiPriorRun {id:string; candidates:{candidate:string;responses:number;errors:number;passed:number;scored:number}[]; graders:{grader:string;version:number;candidate:string;passed:number;scored:number}[]}
 type UiDifficulty="ambiguity"|"noise"|"false-premise";
+interface UiSimulationMeasure {metric:string;criterion:string;kind:"business"|UiDifficulty;source:"operator"|"expert"|"scenario"|"guidance"}
+interface UiSimulationResult {draft:UiDraft|null;reason:string;measures:UiSimulationMeasure[]}
 interface UiTaskInput {task:string;inputs:Record<string,string>}
 interface UiPrompt extends UiTokenCaps, UiReviewEvidence {
-  simulation?:{difficulties:UiDifficulty[];baseline:string;proposalHash:string;questionSource:"generated"|"composed"|"baseline";backgroundSource?:"generated"|"selected";belief?:string;counterevidence?:string;implementer:{domain:string;version:number;hash:string;origin?:"bundle"|"local";bundleVersion?:number}};
+  simulationMeasures?:UiSimulationMeasure[];
+  simulation?:{composition?:{requestLength:number;hash:string};spans?:{kind:UiDifficulty;start:number;end:number}[];difficulties:UiDifficulty[];baseline:string;proposalHash:string;questionSource:"generated"|"composed"|"baseline";backgroundSource?:"generated"|"selected";belief?:string;counterevidence?:string;implementer:{domain:string;version:number;hash:string;origin?:"bundle"|"local";bundleVersion?:number}};
   schemaReview?:{taskEdited:boolean;declaredKeys?:boolean;decisionField?:string|null;fields:{name:string;type:string;nullable:boolean;aligned?:boolean;interval?:"lower"|"upper"|"text";note:{quote:string;explanation:string}|null}[]};
   input?:UiTaskInput;outputSchema?:Record<string,unknown>;
   promptRationale?:{kind?:"rewritten"|"retained"|"edited";original:string;addition:string;reason:string};
@@ -63,7 +66,7 @@ interface UiDesignInput extends UiTokenCaps {
   mode:UiMode; requestId?:string; objective:string; metrics:string; domain?:string; datasetId?:string; parentId?:string; sourceRunId?:string;
   measures?:{metrics:string[];criteria:string[]}; suggestionId?:string;
 }
-interface UiApproval {draftId:string; prompt:string; metrics:string[];input?:Record<string,unknown>;outputSchema?:Record<string,unknown>}
+interface UiApproval {metricCriteria?:{metric:string;criterion:string}[];simulationMeasures?:UiSimulationMeasure[];draftId:string; prompt:string; metrics:string[];input?:Record<string,unknown>;outputSchema?:Record<string,unknown>}
 type UiDecisionEvidence = "reference" | "trajectory";
 type UiDecisionProtocol = "systemone" | "mlx-vlm";
 interface UiDecisionConfig {protocol?:UiDecisionProtocol;fallbackModel?:string;provider:"local"|"openrouter";endpoint?:string;model:string;failAt:number}
@@ -191,11 +194,12 @@ interface DashBridge {
  runProgress(id:string,revision:number,offset:number,usageRevision?:number):Promise<UiRunProgress>;
  runLaneProgress(id:string,revision:number,cursors:UiLaneCursor[]):Promise<UiLaneProgress>;
  generatePrompt(request:UiDesignInput):Promise<UiDraft>;
+ generateSimulation(request:UiDesignInput & {mode:"quick";difficulties:UiDifficulty[];priorDraftId?:string;revisionInstruction?:string;reviewedContract?:{input:Record<string,unknown>;outputSchema:Record<string,unknown>}}):Promise<UiSimulationResult>;
  simulateDraft(request:{draftId:string;requestId?:string;prompt:string;difficulties:UiDifficulty[];input?:Record<string,unknown>;outputSchema?:Record<string,unknown>}):Promise<{draft:UiDraft|null;reason:string}>;
  optimizeDraft(request:{draftId:string;requestId?:string;prompt:string;input?:Record<string,unknown>;outputSchema?:Record<string,unknown>}):Promise<{draft:UiDraft|null;reason:string}>;
  designPrompt(request:UiDesignInput):Promise<UiDraft>;suggestMetrics(request:UiDesignInput):Promise<UiSuggestion>;
  previewStructuredPrompt(request:{input:Record<string,unknown>;outputSchema:Record<string,unknown>}):Promise<{role:string;content:string}[]>;
- approvePrompt(request:UiApproval):Promise<UiApproved>;cancelDesign():Promise<void>;onPlanningStage(callback:(event:UiPlanningEvent)=>void):void;
+ approvePrompt(request:UiApproval):Promise<UiApproved>;cancelDesign(requestId?:string):Promise<void>;onPlanningStage(callback:(event:UiPlanningEvent)=>void):void;
  saveDomainRole(request:{domain:string;role:string;instructions:string;expectedVersion:number}):Promise<UiRole>;
  savePlannerFallback(request:{model:string;enabled:boolean;key:string}):Promise<UiPlannerFallback>;
  guidePrompt(draft:string):Promise<UiGuideResult>;cancelGuide():Promise<void>;power(detailed?:boolean):Promise<UiPower>;
