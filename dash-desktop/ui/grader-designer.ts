@@ -63,7 +63,7 @@ function designCheckFields(g:UiEditableGrader,i:number,methods:UiDesignMethod[],
   const editableIndustry=!g.source && scope==="custom" && !gradeDesignerDraft(scope,true).planner?.approved;
   const field=(key:string,label:string,body:string)=>formField(label,body.replace("GD_FIELD",'data-gd-field="'+key+'"'));
   const rubric=field("criteria",binary?"One yes/no question · yes means pass":judge?"Evaluation criteria and scoring anchors":"Scoring rule",'<textarea class="gd-rubric" GD_FIELD maxlength="6000">'+esc(g.criteria)+'</textarea>');
-  const basis=source ? '<p><strong>'+esc(source.scope+' grader · '+source.name+' v'+source.version)+'</strong></p>'+(source.taskIntroduction?'<p>Judge task introduction · '+esc(source.taskIntroduction)+'</p>':'')+'<p class="gd-source-rule">'+esc(source.criteria)+'</p><small>'+esc(source.threshold==null?'':'Saved pass threshold · '+source.threshold+' / 1')+'</small>'+
+  const basis=source ? '<p><strong>'+esc(source.scope+' grader · '+source.name+' v'+source.version)+'</strong></p>'+(source.taskIntroduction?'<p>Judge task introduction · '+esc(source.taskIntroduction)+'</p>':'')+'<p class="gd-source-rule">'+esc(source.criteria)+'</p>'+checkpointList(source.checkpoints)+'<small>'+esc(source.threshold==null?'':'Saved pass threshold · '+source.threshold+' / 1')+'</small>'+
     (source.model && !source.hosted?'<p>Saved scoring model · '+esc(source.model)+'</p>':'')+
     (source.hosted ? '<p>Uses OpenRouter · '+esc(source.model)+'. Running this grader requires confirmation before case evidence is sent.</p>' : '') : '';
   const canReuse=g.action==="reuse" || !g.requiredEvidence?.some(kind=>!source?.requiredEvidence?.includes(kind));
@@ -79,7 +79,7 @@ function designCheckFields(g:UiEditableGrader,i:number,methods:UiDesignMethod[],
     field("type","Scoring method",'<select GD_FIELD>'+designMethods(g,methods).map(v=>opt(v,graderTypes[v],g.type)).join("")+'</select>')+'</div>'+
     field("threshold",binary?"Pass when P(yes) is at or above":"Pass threshold (0–1)",'<input GD_FIELD type="number" min="0" max="1" step="any" value="'+esc(g.threshold)+'">')+
     (judge?field("evidenceView","Evidence shown to the judge",'<select GD_FIELD>'+decisionViewOptions(g.evidenceView || "case",!!g.requiredEvidence?.length)+'</select>'):'')+
-    (judge?judgeEvidenceHelp:'')+
+    (judge && g.scoreScale!=="binary"?checkpointField('data-gd-field="checkpointText"',g.checkpointText ?? "","Equal-credit checkpoints (optional)"):'')+(judge?judgeEvidenceHelp:'')+
     (judge && g.requiredEvidence?.length?'<small>Cases without '+g.requiredEvidence.map(kind=>kind==="reference"?'a reference':'observed agent steps').join(" or ")+' stay unscored.</small>':'')+
     (binary?nativeJudgeFields(g.native ?? nativeDraft(),false)+
       field("decisionFail","Fail when P(yes) is at or below",'<input GD_FIELD type="number" min="0" max="1" step="any" value="'+esc(g.native?.failAt ?? "0.2")+'">')+
@@ -249,7 +249,9 @@ function reviewChoices(draft:UiGraderDraft):UiReviewChoice[] {
     if(judge){const upgrade=judgeInstructionsUpgrade();if(upgrade)throw Error(upgrade);}
     if(judge && g.taskIntroduction!==undefined && !g.taskIntroduction.trim())throw Error("Enter the judge task introduction for "+name+".");
     if(judge && !gradeDesignerLocalJudges().some(m=>m.id===g.judgeId))throw Error("Choose a connected local judge for "+name+".");
-    result.push({index,action:g.action,definition:{...base,...(judge && {judgeId:g.judgeId,evidenceView:g.evidenceView ?? "case",...(g.taskIntroduction?.trim() && {taskIntroduction:g.taskIntroduction.trim()})})}});
+    const points=checkpointLines(g.checkpointText ?? "");
+    if(judge && points.length){const issue=checkpointIssue(points);if(issue)throw Error(name+" · "+issue);}
+    result.push({index,action:g.action,definition:{...base,...(judge && {...((points.length || g.source?.checkpoints?.length) && {checkpoints:points}),judgeId:g.judgeId,evidenceView:g.evidenceView ?? "case",...(g.taskIntroduction?.trim() && {taskIntroduction:g.taskIntroduction.trim()})})}});
   });
   if (!result.length)throw Error("Select at least one proposed check.");
   return result;
@@ -318,7 +320,7 @@ function updateDesignerField(t:EventTarget|null) {
   else if(key==="decisionView" && (t.value==="case" || t.value==="task-answer" || t.value==="answer-only"))g.decisionView=t.value;
   else if(key==="evidenceView" && (t.value==="answer-only" || t.value==="task-answer" || t.value==="case"))g.evidenceView=t.value;
   else if (key==="industry" && !g.source)g.industry=t.value;
-  else if (key==="taskIntroduction" || key==="criteria" || key==="category" || key==="threshold" || key==="judgeId" || key==="name") g[key]=t.value;
+  else if (key==="taskIntroduction" || key==="criteria" || key==="checkpointText" || key==="category" || key==="threshold" || key==="judgeId" || key==="name") g[key]=t.value;
   if (key==="name") $(".gd-inclusion span",item).textContent=g.name || "Proposed grader";
 }
 document.addEventListener("input",e=>updateDesignerField(e.target));
@@ -382,7 +384,7 @@ async function proposeGraderChecks(scope:string,d:UiGraderDraft) {
   const judges=gradeDesignerLocalJudges();
   const preferred=judges.find(m=>m.loaded);
   d.editableMethods=result.editableMethods;
-  d.checks=result.checks.map(g=>({...g,included:!g.source?.hosted,derivationStarted:g.action==="derive",judgeId:preferred?.id || ""}));
+  d.checks=result.checks.map(g=>({...g,checkpointText:g.checkpoints?.join("\n"),included:!g.source?.hosted,derivationStarted:g.action==="derive",judgeId:preferred?.id || ""}));
   d.covered=result.covered;d.gaps=result.gaps;d.draftId=result.draftId;d.automatic=result.automatic;d.summary=result.summary;d.designer=result.designer;d.hasPlan=true;
 }
 

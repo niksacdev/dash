@@ -1,3 +1,4 @@
+import {starterMeasure} from "./domain-starters.cjs";
 import {measureTaskIntroduction,gevalEvidenceInstruction} from "./measure-graders.cjs";
 import {isCompleteness} from "./semantic-completeness.cjs";
 import {isInspectionCheck} from "./inspection-decision.cjs";
@@ -7,7 +8,7 @@ import {isRecord,type RuntimeInventory} from "./runtime-types.cjs";
 import {loadAgent,agentPin,isDomain} from "../agents/registry.cjs";
 import type {DatabaseSync} from "node:sqlite";
 import {decisionConfig} from "./decision-model.cjs";
-import {graderProducer,taskIntroductionSchema,rubricEvidenceView,graderEvidenceView,graderRequiredEvidence,type GraderSpec} from "./grader-types.cjs";
+import {rubricCheckpoints,graderProducer,taskIntroductionSchema,rubricEvidenceView,graderEvidenceView,graderRequiredEvidence,type GraderSpec} from "./grader-types.cjs";
 import {randomUUID,createHash} from "node:crypto";
 import {isExternalOutcomeMetric} from "./metric-audit.cjs";
 import {isInformationalRule} from "./grader-catalog.cjs";
@@ -33,21 +34,21 @@ type Method=z.infer<typeof methodSchema>;
 const priority=z.number().int().min(1).max(5).optional();
 const baseAssignment={priority,choice:z.string(),reason:z.string()};
 const anchorText=z.string().trim().min(1).max(600);
-const anchorSchema=z.strictObject({full:anchorText,partial:anchorText,zero:anchorText,evidence:z.enum(["response","reference","trajectory","reference-and-trajectory"])});
+const anchorSchema=z.strictObject({checkpoints:rubricCheckpoints.optional(),full:anchorText,partial:anchorText,zero:anchorText,evidence:z.enum(["response","reference","trajectory","reference-and-trajectory"])});
 const assignmentSchema=z.union([
   z.strictObject(baseAssignment),
   z.strictObject({...baseAssignment,name:z.string(),criteria:z.string(),threshold:z.number().gt(0).lte(1),taskIntroduction:taskIntroductionSchema.optional(),anchors:anchorSchema.optional()}),
 ]);
-const sourceSchema=z.object({taskIntroduction:taskIntroductionSchema.optional(),id:textId,name:z.string(),version:z.number().int().positive(),scope:z.enum(["general","industry","customer"]),
+const sourceSchema=z.object({checkpoints:rubricCheckpoints.optional(),taskIntroduction:taskIntroductionSchema.optional(),id:textId,name:z.string(),version:z.number().int().positive(),scope:z.enum(["general","industry","customer"]),
   criteria:z.string(),requiredEvidence:z.array(z.enum(["reference","trajectory"])).optional(),threshold:z.number().optional(),hosted:z.boolean(),model:z.string().nullable()});
-const proposedSchema=z.object({taskIntroduction:taskIntroductionSchema.optional(),priority,scoreScale:z.literal("binary").optional(),measures:z.array(z.string()).max(8).optional(),name:z.string(),category:z.string(),industry:z.string(),criteria:z.string(),threshold:z.number().gt(0).lte(1),
+const proposedSchema=z.object({checkpoints:rubricCheckpoints.optional(),taskIntroduction:taskIntroductionSchema.optional(),priority,scoreScale:z.literal("binary").optional(),measures:z.array(z.string()).max(8).optional(),name:z.string(),category:z.string(),industry:z.string(),criteria:z.string(),threshold:z.number().gt(0).lte(1),
   type:z.enum(["contains","exact","field","trajectory","judge","opik","decision","catalog","opik-metric"]),reason:z.string(),
   evidenceView:rubricEvidenceView.optional(),requiredEvidence:z.array(z.enum(["reference","trajectory"])).optional(),action:z.enum(["reuse","derive","create"]),source:sourceSchema.nullable()});
 type Proposed=z.infer<typeof proposedSchema>;
 const coveredMeasureSchema=z.object({measure:z.string(),reason:z.string(),grader:z.object({id:textId,name:z.string(),version:z.number().int().positive()})});
 const draftSchema=z.object({request:designRequest,producer:graderProducer.optional(),checks:z.array(proposedSchema).max(8),covered:z.array(coveredMeasureSchema).optional()});
 const editableMethod=z.enum(["opik","decision","contains","exact","field","trajectory"]);
-const reviewFields=z.strictObject({taskIntroduction:taskIntroductionSchema.optional(),decision:decisionConfig.optional(),decisionView:rubricEvidenceView.optional(),evidenceView:rubricEvidenceView.optional(),type:editableMethod.optional(),industry:z.string().trim().min(1).max(100).optional(),name:z.string().trim().min(1).max(100),category:z.string().trim().min(1).max(100),
+const reviewFields=z.strictObject({checkpoints:z.union([rubricCheckpoints,z.tuple([])]).optional(),taskIntroduction:taskIntroductionSchema.optional(),decision:decisionConfig.optional(),decisionView:rubricEvidenceView.optional(),evidenceView:rubricEvidenceView.optional(),type:editableMethod.optional(),industry:z.string().trim().min(1).max(100).optional(),name:z.string().trim().min(1).max(100),category:z.string().trim().min(1).max(100),
   criteria:z.string().trim().min(1).max(6000),threshold:z.number().gt(0).lte(1),judgeId:textId.nullable().optional()});
 const index=z.number().int().min(0).max(7);
 const confirmationSchema=z.strictObject({draftId:z.string().uuid(),choices:z.array(z.discriminatedUnion("action",[
@@ -123,7 +124,7 @@ function choicesFor(bench:DesignerBench,request:Request,industry:string):Catalog
 }
 function reviewedSource(g:GraderSpec) {
   const hosted=g.type==="decision" && g.decision.provider==="openrouter";
-  return {id:g.id,name:g.name,version:g.version,...(g.type==="opik" && g.taskIntroduction && {taskIntroduction:g.taskIntroduction}),scope:g.library?.scope ?? "customer",criteria:g.criteria,threshold:g.threshold,requiredEvidence:graderRequiredEvidence(g),
+  return {id:g.id,name:g.name,version:g.version,...(g.type==="opik" && g.taskIntroduction && {taskIntroduction:g.taskIntroduction}),...(g.type==="opik" && g.checkpoints && {checkpoints:g.checkpoints}),scope:g.library?.scope ?? "customer",criteria:g.criteria,threshold:g.threshold,requiredEvidence:graderRequiredEvidence(g),
     hosted,model:g.type==="decision" ? g.decision.model : g.judge ? g.judge.provider+" · "+g.judge.model : null};
 }
 function plannerCanUse(g:GraderSpec,brief:ReturnType<typeof gradingBrief>):boolean {
@@ -244,7 +245,8 @@ export async function designGraderPlan(bench:DesignerBench,raw:unknown,onStage?:
           choice:{type:"string",enum:["NEW:judge",...visible.map(x=>"ADAPT:"+x.option)]},...writeFields,
           taskIntroduction:{type:"string",minLength:1,maxLength:600,description:"One reusable sentence describing this judge’s task. Omit case records, answer keys and case-specific facts."},
           anchors:{type:"object",additionalProperties:false,required:["full","partial","zero","evidence"],
-            properties:{full:anchor,partial:anchor,zero:anchor,evidence:{type:"string",enum:admittedEvidence}}}}}]:[]),
+            properties:{full:anchor,partial:anchor,zero:anchor,checkpoints:{type:"array",minItems:2,maxItems:6,
+              items:{type:"string",minLength:1,maxLength:350},description:"For an additive measure only, list independently evidenced checks with equal credit. Omit for a single decision or pass-rate numerator."},evidence:{type:"string",enum:admittedEvidence}}}}}]:[]),
         ]};
       };
       return {type:"object",additionalProperties:false,required:goals.map(g=>g.key),
@@ -293,7 +295,7 @@ export async function designGraderPlan(bench:DesignerBench,raw:unknown,onStage?:
         let check:Proposed;
         if(source && !editing){
           check={action:"reuse",source:reviewedSource(source),name:source.name,category:source.category,industry:brief.industry,
-            type:source.type,criteria:source.criteria,threshold:source.threshold,reason:rationale,...(source.type==="opik" && {evidenceView:source.evidenceView,taskIntroduction:source.taskIntroduction}),...((source.type==="opik" || source.type==="decision") && {requiredEvidence:source.requiredEvidence})};
+            type:source.type,criteria:source.criteria,threshold:source.threshold,reason:rationale,...(source.type==="opik" && {evidenceView:source.evidenceView,taskIntroduction:source.taskIntroduction,checkpoints:source.checkpoints,scoreScale:source.scoreScale}),...((source.type==="opik" || source.type==="decision") && {requiredEvidence:source.requiredEvidence})};
         }else{
           if(!("criteria" in pick))throw Error("A new or adapted check needs its name, criteria and pass threshold.");
           const method=editing?"judge":methodSchema.parse(pick.choice.slice(4));
@@ -309,6 +311,7 @@ export async function designGraderPlan(bench:DesignerBench,raw:unknown,onStage?:
           const anchors=pick.anchors;
           let requiredEvidence:("reference"|"trajectory")[]|undefined;
           let binaryCount=false;
+          let checkpoints:string[]|undefined;
           if(method==="judge"){
             if(!anchors || new Set([anchors.full,anchors.partial,anchors.zero].map(v=>v.toLowerCase())).size!==3)
               throw Error("Provide three distinct observable anchors for full, partial and zero credit.");
@@ -316,9 +319,9 @@ export async function designGraderPlan(bench:DesignerBench,raw:unknown,onStage?:
             // grading target. Only the approved brief or an explicitly adapted rule can supply one.
             const factualLiterals=(text:string)=>text.match(/\b(?:19|20)\d{2}\b|[$€£¥]\s*\d[\d,]*(?:\.\d+)?/gu) ?? [];
             const supplied=new Set(factualLiterals([brief.objective,brief.approvedPrompt,...brief.metrics,...brief.criteria,source?.criteria].join(" ")));
-            if(factualLiterals([criteria,anchors.full,anchors.partial,anchors.zero].join(" ")).some(value=>!supplied.has(value)))
+            if(factualLiterals([criteria,anchors.full,anchors.partial,anchors.zero,...(anchors.checkpoints ?? [])].join(" ")).some(value=>!supplied.has(value)))
               throw Error("The rubric invented a year or currency amount. Compare the answer with each case's stated period and amount without inserting a date or figure.");
-            if(rewardsExternalOutcome(criteria,anchors.full,anchors.partial))
+            if(rewardsExternalOutcome(criteria,anchors.full,anchors.partial) || anchors.checkpoints?.some(point=>isExternalOutcomeMetric(point)))
               throw Error("Grade the observable success measure. A candidate answer cannot earn credit for achieving or claiming a real-world financial or operational outcome");
             requiredEvidence=[];
             if(anchors.evidence==="reference" || anchors.evidence==="reference-and-trajectory")requiredEvidence.push("reference");
@@ -327,16 +330,19 @@ export async function designGraderPlan(bench:DesignerBench,raw:unknown,onStage?:
               throw Error("The proposed semantic rubric depends on unavailable evidence. Use an observable criterion or skip it.");
             // A share counts whether each response qualifies. Partial membership cannot contribute to that numerator.
             binaryCount=answerContent && /^(?:the\s+)?(?:share|percent(?:age)?|proportion|fraction|number|count)\s+of\b/i.test(metric) && !/\b(?:fields|elements|facts|deliverables|items)\b.*\b(?:per|within|in each)\b/i.test(metric);
-            const instructions=binaryCount?["Count this answer once if it meets every stated condition in the measure.",
+            const starter=starterMeasure(brief.industry,metric,brief.metricCriteria?.find(row=>row.metric===metric)?.criterion);
+            if(starter?.binary)binaryCount=true;
+            if(!binaryCount)checkpoints=starter?.checkpoints ?? anchors.checkpoints;
+            const instructions=checkpoints ? [criteria,"Evaluate each reviewed checkpoint independently using the supplied evidence. A contradiction loses the point for the affected check."] : binaryCount?["Count this answer once if it meets every stated condition in the measure.",
               criteria,"Full credit (10): "+(requiredEvidence.length?anchors.full:"the candidate answer explicitly includes every element required by this measure."),"Partial credit (5): unavailable for this binary count.",
               "Zero credit (0): "+(requiredEvidence.length?anchors.zero:"one or more required conditions are absent.")+" Use only 0 or 10."]:
               [criteria,"Full credit (10): "+anchors.full,"Partial credit (5): "+anchors.partial,"Zero credit (0): "+anchors.zero,
-              "Apply the zero-credit condition first. Use partial credit only if that condition is absent. For a binary policy, use only 0 or 10."];
+              "Apply the zero-credit condition to the requirement it addresses. Preserve credit for independently satisfied requirements. A single required decision contradicted by the answer earns zero."];
             criteria=bounded(["Success measure: "+metric,...instructions,gevalEvidenceInstruction,requiredEvidence.length?"Missing "+requiredEvidence.join(" or ")+" evidence leaves the case unscored.":
                 "Use the selected evidence view. External outcomes require separate records."].join("\n"),6000,"grading criteria");
           } else if(anchors)throw Error("Select a rubric to use semantic scoring anchors.");
           check={action:editing?"derive":"create",source:source?reviewedSource(source):null,name,category:metric.slice(0,100),
-            industry:brief.industry,type:method==="judge"?"opik":method,criteria,threshold:pick.threshold,reason:rationale,...(binaryCount && {scoreScale:"binary"}),...(method==="judge" && {taskIntroduction:pick.taskIntroduction ?? measureTaskIntroduction(brief.industry,name),
+            industry:brief.industry,type:method==="judge"?"opik":method,criteria,threshold:pick.threshold,reason:rationale,...(checkpoints && {checkpoints}),...(binaryCount && {scoreScale:"binary"}),...(method==="judge" && {taskIntroduction:pick.taskIntroduction ?? measureTaskIntroduction(brief.industry,name),
               evidenceView:requiredEvidence?.length?"case":answerContent?"answer-only":"task-answer"}),...(requiredEvidence?.length && {requiredEvidence})};
         }
         if(pick.priority!==undefined)check.priority=pick.priority;
@@ -354,7 +360,7 @@ export async function designGraderPlan(bench:DesignerBench,raw:unknown,onStage?:
         if(needsApprovedReference(metric) && !usesReference)
           throw Error("This approved measure requires a verified case reference. Choose a reference-based check or report the evidence gap.");
         const identity=check.action==="reuse"?JSON.stringify(["reuse",check.source?.id]):
-          JSON.stringify([check.action,check.source?.id,check.name,check.type,check.taskIntroduction,check.criteria,check.threshold,check.industry,check.category,check.evidenceView,check.requiredEvidence]);
+          JSON.stringify([check.action,check.source?.id,check.name,check.type,check.taskIntroduction,check.criteria,check.threshold,check.industry,check.category,check.evidenceView,check.requiredEvidence,check.checkpoints]);
         const duplicate=byDefinition.get(identity);
         if(duplicate){
           duplicate.measures=[...new Set([...(duplicate.measures ?? []),metric])];
@@ -451,6 +457,8 @@ export function confirmGraderPlan(bench:DesignerBench,raw:unknown):string[]{
           required.has("trajectory") && !["trajectory","opik","judge","decision"].includes(type))
         throw Error("Keep a grading method that can use the evidence required by the reviewed measure.");
       const scope=graderEvidenceView(source) ?? check.evidenceView;
+      if(choice.definition.checkpoints?.length && (type!=="opik" || check.scoreScale==="binary" && criteria===check.criteria))
+        throw Error("Choose independent checkpoints only for a partial-credit G-Eval rubric.");
       if(type==="decision"){
         const config=choice.definition.decision, view=choice.definition.decisionView;
         if(!config || config.provider!=="local" || config.fallbackModel || !view || judgeId)
@@ -466,7 +474,7 @@ export function confirmGraderPlan(bench:DesignerBench,raw:unknown):string[]{
       if(!supportedMethods(brief,literal).includes(method))throw Error("Choose a method supported by the available evidence.");
       checkCriteria(method,criteria,brief,literal);
       return bench.graders.save({intent:source?"derive":"create",...(source && {sourceGraderId:source.id}),
-        type,name,category,criteria,threshold,judgeId,industry,...(type==="opik" && {requiredEvidence:[...required],
+        type,name,category,criteria,threshold,judgeId,industry,...(type==="opik" && {requiredEvidence:[...required],checkpoints:choice.definition.checkpoints,
           taskIntroduction:choice.definition.taskIntroduction ?? check.taskIntroduction ?? measureTaskIntroduction(industry,name)}),
         ...(type==="opik" && check.scoreScale==="binary" && criteria===check.criteria && {scoreScale:"binary"}),...(type==="opik" && {evidenceView:choice.definition.evidenceView ?? scope})},models,null,draft.producer);
     });

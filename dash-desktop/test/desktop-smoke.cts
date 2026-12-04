@@ -9,6 +9,7 @@ import {mock} from "node:test";
 import {z} from "zod";
 import loadTransport = require("../lib/lmstudio-load.cjs");
 import {Bench} from "../lib/bench.cjs";
+import {Graders} from "../lib/graders.cjs";
 import {OpikExperiments} from "../lib/opik-experiments.cjs";
 import power = require("../lib/power.cjs");
 import deviceStats = require("../lib/device-stats.cjs");
@@ -52,6 +53,111 @@ async function captureScreenshot(client:Electron.Debugger, name:string) {
   const frame=await client.sendCommand("Page.captureScreenshot",{format:"png"});
   const {data}=z.object({data:z.string().min(1)}).parse(frame);
   writeFileSync(path.join(temporary,name),Buffer.from(data,"base64"));
+}
+
+async function checkActionSpacing(window:BrowserWindow,js:RendererEval,selector:string,kind:"toolbar"|"trace"|"form") {
+  const client=window.webContents.debugger;
+  client.attach();
+  try{
+    for(const width of [1700,390]){
+      await client.sendCommand("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:false});
+      const layout=await js(`(() => {
+        const group=document.querySelector(${JSON.stringify(selector)});
+        const rect=e=>e.getBoundingClientRect(),box=rect(group),controls=[...group.querySelectorAll("button,a")].map(rect).filter(r=>r.width && r.height);
+        const meta=group.querySelector(".run-metadata"),actions=group.querySelector(".run-actions");
+        const direction=meta && actions ? (rect(actions).top>=rect(meta).bottom?"stacked":"inline"):null;
+        return {fits:controls.length>0 && controls.every(r=>r.left>=0 && r.right<=innerWidth+.5 && r.left>=box.left-.5 && r.right<=box.right+.5),
+          adjacent:group.nextElementSibling ? rect(group.nextElementSibling).top-box.bottom : null,
+          controlsOverlap:controls.some((a,i)=>controls.slice(i+1).some(b=>a.left<b.right && b.left<a.right && a.top<b.bottom && b.top<a.bottom)),
+          width:box.width,inset:Math.max(parseFloat(getComputedStyle(group).paddingTop),parseFloat(getComputedStyle(group).marginTop)),direction,
+          groupGap:meta && actions ? (direction==="stacked"?rect(actions).top-rect(meta).bottom:rect(actions).left-rect(meta).right):null};
+      })()`);
+      const g=z.object({fits:z.boolean(),adjacent:z.number().nullable(),controlsOverlap:z.boolean(),width:z.number(),inset:z.number(),direction:z.string().nullable(),groupGap:z.number().nullable()}).parse(layout);
+      assert.ok(g.fits && !g.controlsOverlap,selector+" controls fit and remain distinct at "+width+"px");
+      if(kind==="form")assert.ok(g.inset>=8,selector+" separates fields from their actions at "+width+"px");
+      else assert.ok(g.adjacent!==null && g.adjacent>=12,selector+" leaves space before the following content at "+width+"px");
+      if(kind==="toolbar"){
+        if(width<=680)assert.equal(g.direction,"stacked");
+        if(g.width>=950)assert.equal(g.direction,"inline");
+        assert.ok(g.groupGap!==null && g.groupGap>=8,"Metadata and actions stay grouped at "+width+"px");
+      }
+    }
+  }finally{await client.sendCommand("Emulation.clearDeviceMetricsOverride");client.detach();}
+}
+
+/** Exercise a saved response and its apply-grader action at actual desktop and phone widths. */
+async function checkGradeReceipts(window:BrowserWindow,js:RendererEval,wait:(source:string)=>Promise<void>){
+  const client=window.webContents.debugger;
+  const record=Graders.prototype.record;
+  let release=()=>{};
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  let calls=0;
+  const held=mock.method(Graders.prototype,"record",async function(this:Graders,...args:Parameters<typeof record>){
+    calls++;await pending;return record.call(this,...args);
+  });
+  const readButton=async()=>rectShape.parse(await js("document.querySelector('#grade-case button').getBoundingClientRect().toJSON()"));
+  client.attach();
+  try{
+    await js(`(() => {
+      const form=document.getElementById("grade-case");
+      const base={name:"Measurement and controlling revision",version:2,candidate:"lmstudio/candidate",judge:"lmstudio/local-judge",caseId:"inspection",engine:"opik",threshold:.8};
+      form.insertAdjacentHTML("beforebegin",scoreRows([
+        {...base,value:.25,pass:false,reason:"1 of 4 checks met.\\nMatched the active revision B.\\nThe reported limit was wrong."},
+        {...base,value:0,pass:false,reason:"The record identifies B but the candidate used the old drawing."},
+        {name:"Archived check",version:1,reason:"Source missing",value:null,pass:null},
+        {...base,engine:"decision",value:.85,pass:true,reason:"Bounded choice",decision:{provider:"local",actualModel:"native",requestedModel:"native",probabilityYes:.85,passAt:.8,failAt:.2}}
+      ]));
+      const receipts=form.previousElementSibling;
+      receipts.id="synthetic-grade-receipts";
+      const rows=[...receipts.children];
+      if(!rows[0].innerText.includes("25% partial credit") || !rows[0].innerText.includes("Below threshold") ||
+        !rows[0].innerText.includes("Pass threshold 80%") || !rows[0].innerText.includes("Judge · lmstudio/local-judge") ||
+        !rows[0].innerText.includes("Candidate · lmstudio/candidate") || rows[1].querySelector(".grade-result strong").textContent!=="0%" ||
+        rows[2].querySelector(".grade-result").innerText!=="Unscored" || rows[3].innerText.includes("partial credit"))throw Error("Grade provenance, scale or uncertainty lost");
+      const picker=form.querySelector("select");
+      picker.value=state.graders.find(g=>g.ruleKey==="response-present").id;
+      picker.dispatchEvent(new Event("change",{bubbles:true}));
+    })()`);
+    for(const width of [1700,390]){
+      await client.sendCommand("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:false});
+      await wait("innerWidth==="+width);
+      const layout=await js(`(() => {
+        const root=document.getElementById("synthetic-grade-receipts"),row=root.firstElementChild;
+        root.scrollIntoView({block:"center"});
+        const rect=s=>row.querySelector(s).getBoundingClientRect(),grade=rect(".grade-result"),evidence=rect(".grade-evidence"),id=rect(".grade-identity");
+        const panel=root.parentElement.getBoundingClientRect();
+        return {fits:root.scrollWidth<=root.clientWidth+1 && panel.right<=innerWidth && panel.left>=0,wide:evidence.left>=grade.right,
+          stacked:evidence.top>=Math.max(grade.bottom,id.bottom),evidenceWidth:evidence.width,spaceOnRight:innerWidth-panel.right,
+          lines:getComputedStyle(row.querySelector(".grade-evidence p")).whiteSpace};
+      })()`);
+      const geometry=z.object({fits:z.boolean(),wide:z.boolean(),stacked:z.boolean(),evidenceWidth:z.number(),spaceOnRight:z.number(),lines:z.string()}).parse(layout);
+      assert.ok(geometry.fits && geometry.evidenceWidth>200);
+      assert.equal(geometry.lines,"pre-wrap");
+      assert.ok(width>1000 ? geometry.wide && geometry.spaceOnRight<80 : geometry.stacked);
+      await captureScreenshot(client,"grader-receipts-"+width+".png");
+      await js("document.querySelector('#grade-case button').scrollIntoView({block:'center'})");
+      const before=await readButton();
+      await client.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",x:before.left+4,y:before.top+4});
+      assert.deepEqual(await readButton(),before);
+      assert.ok(before.left>=0 && before.right<=width && before.height>=44);
+    }
+    const before=await readButton();
+    await js("document.querySelector('#grade-case button').click()");
+    await wait("document.querySelector('#grade-case[aria-busy=true] select:disabled') && document.querySelector('#grade-case button:disabled').textContent==='Grading…'");
+    assert.deepEqual(await readButton(),before,"Pending action retains its footprint");
+    const route=z.string().parse(await js("location.hash"));
+    await js("location.hash='history'");
+    await wait("!document.querySelector('#grade-case')");
+    await js("location.hash="+JSON.stringify(route));
+    await wait("document.querySelector('#grade-case[aria-busy=true] select:disabled') && document.querySelector('#grade-case button:disabled').textContent==='Grading…'");
+    await js("document.querySelector('#grade-case').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
+    release();
+    await wait("document.querySelector('#grade-case:not([aria-busy])') && !document.getElementById('synthetic-grade-receipts')");
+    assert.equal(calls,1,"Repeated submit never dispatched a duplicate grade");
+  }finally{
+    release();held.mock.restore();
+    await client.sendCommand("Emulation.clearDeviceMetricsOverride");client.detach();
+  }
 }
 
 /** Exercise the same cards as a saved report using controlled, independently scored cases. */
@@ -130,6 +236,45 @@ async function checkMeasuredTracks(window:BrowserWindow, js:RendererEval) {
     }
   } finally {
     await js(`document.getElementById("measured-tracks-test")?.remove();document.querySelector('#appearance input[value="${theme}"]').closest('label').click()`);
+    client.detach();
+  }
+}
+
+async function checkResponseSections(window:BrowserWindow, js:RendererEval) {
+  const client=window.webContents.debugger;
+  const theme=z.enum(["light","dark"]).parse(await js("document.documentElement.dataset.appearance"));
+  client.attach();
+  try {
+    for(const width of [1800,390]){
+      await client.sendCommand("Emulation.setDeviceMetricsOverride",{width,height:950,deviceScaleFactor:1,mobile:false});
+      for(const mode of ["light","dark"]){
+        await js(`document.querySelector('#appearance input[value="${mode}"]').closest('label').click()`);
+        const facts=await js(`(() => {
+          const panel=document.querySelector(".er-responses");
+          panel.scrollIntoView();
+          const lanes=[...panel.querySelectorAll(".er-response-card")].map(e=>e.getBoundingClientRect());
+          const links=[...panel.querySelectorAll(".er-response-actions")[0].children].map(e=>e.getBoundingClientRect());
+          const color=selector=>getComputedStyle(panel.querySelector(selector)).color;
+          return {lanes:lanes.map(r=>[Math.round(r.x),Math.round(r.y)]),
+            linksSeparate:links.length===2 && (links[1].left-links[0].right>=6 || links[1].top-links[0].bottom>=6),
+            fits:lanes.every(r=>r.width>0 && r.left>=0 && r.right<=innerWidth) && panel.scrollWidth<=panel.clientWidth,
+            panelWidth:panel.getBoundingClientRect().width,
+            colors:[color(".er-answer-section h4"),color(".er-grades-section h4"),color(".er-grade-evidence p")],
+            actions:links.every(r=>r.height>=44),bannerInk:color(".racer-header p")===color(".racer-header p strong")};
+        })()`);
+        const observed=z.object({lanes:z.array(z.tuple([z.number(),z.number()])).length(2),linksSeparate:z.boolean(),
+          fits:z.boolean(),panelWidth:z.number(),colors:z.array(z.string()),actions:z.boolean(),bannerInk:z.boolean()}).parse(facts);
+        assert.ok(observed.fits && observed.linksSeparate && observed.actions,"Report and separated trace actions must fit "+width+" "+mode);
+        assert.ok(observed.bannerInk,"The lane summary must stay legible on its dark photo in both themes");
+        assert.equal(new Set(observed.colors).size,3,"Answer heading, grader heading and evidence must be visually distinct");
+        assert.equal(observed.lanes[0][0]===observed.lanes[1][0],width===390,"Stack the two lanes on narrow screens");
+        if(width===1800)assert.ok(observed.panelWidth>1470,"Use space available outside the navigation rail");
+        await captureScreenshot(client,"grader-sections-"+width+"-"+mode+".png");
+      }
+    }
+  } finally {
+    await client.sendCommand("Emulation.clearDeviceMetricsOverride");
+    await js(`document.querySelector('#appearance input[value="${theme}"]').closest('label').click()`);
     client.detach();
   }
 }
@@ -438,6 +583,7 @@ app
     writeFileSync(path.join(temporary, "home.png"), capture.toPNG());
     await js("location.hash='new'");
     await wait("document.querySelector('#wf-fixture')");
+    await checkActionSpacing(window,js,".wf-actions:has(#wf-variant)","form");
     await js("document.querySelector('#wf-fixture').click()");
     await wait(
       "document.querySelector('#screen').innerText.includes('Mismatch in value')",
@@ -446,6 +592,7 @@ app
       await js("document.querySelectorAll('a[href*=\"/0\"]').length>0"),
       true,
     );
+    await checkActionSpacing(window,js,".workspace-toolbar","toolbar");
     await js(
       "Array.from(document.querySelectorAll('a')).find(a=>a.textContent==='eps-gaap').click()",
     );
@@ -458,6 +605,8 @@ app
     assert.equal(typeof traceRoute,"string","The numeric case has a stored trace");
     await js("location.hash="+JSON.stringify(traceRoute));
     await wait("document.querySelector('h1')?.textContent==='eps-gaap' && !!document.querySelector('a[href^=\"#expert-log/\"]')");
+    await checkActionSpacing(window,js,".row:has([data-act=rerun])","trace");
+    await checkGradeReceipts(window,js,wait);
     await js("document.querySelector('[data-act=rerun]').click()");
     await wait(
       "document.querySelector('.candidate-race-lane')?.textContent.includes('1 / 1 case recorded')",
@@ -466,6 +615,11 @@ app
     await wait("document.querySelectorAll('.listrow').length===2");
     await wait("document.querySelector('#history-run')?.textContent.includes('Fixture · Baseline · v1') && document.querySelector('#history-run')?.textContent.includes('Fixture · v2')");
     assert.equal(await js("document.querySelectorAll('#history-run [data-run-group]').length"),1,"A case trace rerun belongs to its fixture baseline");
+    await checkActionSpacing(window,js,".inspected-run .workspace-toolbar","toolbar");
+    await js("location.hash='graders'");
+    await wait("document.getElementById('grader-authoring')");
+    await js("document.querySelector('#grader-authoring>summary').click();document.querySelector('[name=grader-authoring-mode][value=manual]').click()");
+    await checkActionSpacing(window,js,"#grade-create .gc-actions","form");
     await js("location.hash='developer'");
     await wait("document.querySelector('h1')?.textContent==='Developer' && document.querySelector('.stack details summary')");
     await js("document.querySelector('.stack details summary').click()");
@@ -478,7 +632,7 @@ app
     await checkReadRecovery(js,wait);
     await checkLocalRuntime(window,js,wait);
     await checkOverview(window, js, wait);
-    await checkExpertLog(path.join(temporary,"dash.sqlite"),js,wait);
+    await checkExpertLog(path.join(temporary,"dash.sqlite"),js,wait,()=>checkResponseSections(window,js));
     console.log("Light/dark Overview previews: "+temporary);
     console.log(
       "Desktop smoke passed: home, new dataset run, failed EPS case, rerun and history. Screenshot: " +

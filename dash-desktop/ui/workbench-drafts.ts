@@ -22,7 +22,7 @@ function captureRunDraft(mode:UiMode):WorkbenchDraftBody{
     measures:[...(q?.measures ?? [])].map(([metric,entry])=>{
       const {choice,removedChoice,judgeId,threshold,evidence,edited,binary,judgeEdited}=entry;
       const generated=q?.options && quickGradingRows(q.options).find(r=>r.metric===metric)?.generated;
-      return {metric,customRubric:choice==="rubric" && (entry.restoreGeneratedCriteria===false || (!!generated && generated.criteria!==entry.criteria)),
+      return {metric,...(checkpointSetting(entry,generated)!=="off" && {checkpoints:checkpointSetting(entry,generated)}),customRubric:choice==="rubric" && (entry.restoreGeneratedCriteria===false || (!!generated && generated.criteria!==entry.criteria)),
         ...(choice==="rubric" && (entry.restoreGeneratedIntroduction===false || (generated && generated.taskIntroduction!==entry.taskIntroduction)) && {customIntroduction:true}),
         editor:{choice,removedChoice,judgeId,threshold,evidence,edited,binary,judgeEdited}};
     }),designed:!!q?.designed,inspectionOnly:!!q?.inspectionOnly,
@@ -82,7 +82,7 @@ function installDraft(body:WorkbenchDraftBody,prepared:UiDraft|null){
     if(approved){
       const plan=newQuickGradingPlan(approved.id);
       plan.saved=new Set(body.graderIds);plan.designed=body.designed;plan.inspectionOnly=body.inspectionOnly;
-      plan.measures=new Map(body.measures.map(m=>[m.metric,{...m.editor,criteria:"",...(m.customIntroduction && {taskIntroduction:""}),restoredChoice:true,restoreGeneratedIntroduction:!m.customIntroduction,restoreGeneratedCriteria:!m.customRubric}]));
+      plan.measures=new Map(body.measures.map(m=>[m.metric,{...m.editor,...(m.checkpoints==="proposed" && {restoreCheckpoints:true}),...(m.checkpoints==="custom" && {checkpointText:""}),criteria:"",...(m.customIntroduction && {taskIntroduction:""}),restoredChoice:true,restoreGeneratedIntroduction:!m.customIntroduction,restoreGeneratedCriteria:!m.customRubric}]));
       quickGradingPlans.set(approved.id,plan);
       writeGraderAttachment(scope,body.graderIds,!body.designed,body.measures.flatMap((m,index)=>m.editor.choice.startsWith("saved:")?[{index,id:m.editor.choice.slice(6)}]:[]));
       pendingQuickLineup=null;resumedQuickId=approved.id;rememberQuickLineup(true);

@@ -20,7 +20,7 @@ const form=z.strictObject({
   simulationEdits:z.array(text).max(3).optional(),revisionInstruction:z.string().max(400).optional(),viewedStep:z.union([z.literal(0),z.literal(1)]).optional(),
   reviewPairs:z.array(simulationMeasures.element.extend({metric:z.string().max(2000),criterion:z.string().max(2000)})).max(8).optional(),
   structuredOutput:z.boolean(),variant:z.boolean(),reviewPrompt:text,reviewMetrics:text,reviewSchema:z.string().max(64000),reviewInput:z.string().max(64000),
-  lanes:z.array(id.nullable()).length(2),graderIds:z.array(id).max(32),measures:z.array(z.strictObject({metric:text,customRubric:z.boolean(),customIntroduction:z.boolean().optional(),editor})).max(8),
+  lanes:z.array(id.nullable()).length(2),graderIds:z.array(id).max(32),measures:z.array(z.strictObject({metric:text,customRubric:z.boolean(),checkpoints:z.enum(["off","custom","proposed"]).optional(),customIntroduction:z.boolean().optional(),editor})).max(8),
   designed:z.boolean(),inspectionOnly:z.boolean(),scorer:z.enum(["scenario","case-judge","selected-graders","exact-reference"]).nullable(),
   caseJudgeId:z.string().max(500),weights:z.strictObject({enabled:z.boolean(),rows:z.array(points).max(32)}).nullable()
 }).refine(b=>!(b.preparedId && b.approvedId) && (b.mode==="quick" ? !b.datasetId : !!b.datasetId),"The run setup has conflicting references.");

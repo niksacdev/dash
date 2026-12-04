@@ -495,6 +495,7 @@ export class Bench {
       quickRepeatVersion:1 as const,
       runLineageVersion:1 as const,
       graderInstructionsVersion:1 as const,
+      rubricCheckpointVersion:1 as const,
       opikReady: sdkEnabled(),
       active: this.active?.id ?? null,
       device: os.platform() + " / " + os.arch(),
@@ -676,7 +677,10 @@ export class Bench {
     const defaults = original ? [] : this.automaticGraders(!!outputSchema);
     const sourcedInspection=this.sourcedInspection(approved);
     const measurePolicy=approved && !!(approved.metricCriteria ?? approved.metricAudit) && approved.metrics.length>0;
-    if(!original && approved && sourcedInspection && !inspectionOnly && !measurePolicy)defaults.push(...this.sourceGraders(approved));
+    if(!original && approved && sourcedInspection && !inspectionOnly && !measurePolicy){
+      const pinnedFamilies=new Set(pinnedGraders.map(grader=>grader.library?.familyId));
+      defaults.push(...this.sourceGraders(approved).filter(grader=>!pinnedFamilies.has(grader.library?.familyId)));
+    }
     if (dataset) {
       const applied=[...pinnedGraders,...defaults];
       const coverage=new Map<string|undefined,number>();

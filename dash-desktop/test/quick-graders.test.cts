@@ -647,8 +647,19 @@ test("Quick setup pins only the grounded inspection checks supported by the appr
   assert.equal(saved.status,"completed");assert.equal(candidateCalls.length,2);assert.equal(judgeCalls.length,0);
   for(const check of [inspectionRuleId,inspectionRangeId]){
     const scores=saved.assessments.filter(a=>a.graderId===check);
-    assert.deepEqual(candidates.map(candidate=>scores.find(a=>a.candidate===candidate)?.value),[1,0]);
+    assert.deepEqual(candidates.map(candidate=>scores.find(a=>a.candidate===candidate)?.value),[1,check===inspectionRangeId ? .5 : 0]);
   }
+  const oldRange="dash/inspection-active-range/v1";
+  const pinned=bench.start({mode:"quick",candidateIds:candidates,approvedPromptId:"approved-inspection",graderIds:[oldRange]});
+  await present(bench.active?.done);
+  const original=bench.detail(pinned);
+  assert.deepEqual(original.manifest.graders.filter(g=>g.type==="catalog" && g.ruleKey==="inspection-active-range").map(g=>g.id),[oldRange]);
+  assert.deepEqual(candidates.map(candidate=>original.assessments.find(a=>a.graderId===oldRange && a.candidate===candidate)?.value),[1,0]);
+  const repeatId=bench.start({mode:"quick",candidateIds:candidates,repeatOf:pinned,repeatRequestId:randomUUID()});
+  await present(bench.active?.done);
+  const repeat=bench.detail(repeatId);
+  assert.deepEqual(repeat.manifest.graders.filter(g=>g.type==="catalog" && g.ruleKey==="inspection-active-range").map(g=>g.id),[oldRange]);
+  assert.deepEqual(candidates.map(candidate=>repeat.assessments.find(a=>a.graderId===oldRange && a.candidate===candidate)?.value),[1,0]);
   const clean=bench.workflow.get("approved-inspection");
   const bindings={sample_id:"S1",active_drawing:"B",previous_drawing:"A",measured_value:"10.04 mm"};
   const prepared=bench.workflow.restorePrepared({...clean,input:{task:clean.prompt,inputs:bindings},draftId:"simulation-draft",parentId:clean.id},"simulation-draft","quick","");
@@ -668,7 +679,7 @@ test("Quick setup pins only the grounded inspection checks supported by the appr
   const authored=proposed.draft.prompt.slice(noise.start,noise.end);assert.ok(authored);
   for(const r of simulated.results)assert.ok(r.dispatchedMessages?.at(-1)?.content.includes(authored));
   for(const check of [inspectionRuleId,inspectionRangeId]){
-    assert.deepEqual(candidates.map(candidate=>simulated.assessments.find(a=>a.graderId===check && a.candidate===candidate)?.value),[1,0]);
+    assert.deepEqual(candidates.map(candidate=>simulated.assessments.find(a=>a.graderId===check && a.candidate===candidate)?.value),[1,check===inspectionRangeId ? .5 : 0]);
   }
   const dispatchedBeforeInvalid=candidateCalls.length;
   save("unverified-inspection","Inspect a different bearing against its drawing.",properties);
@@ -696,6 +707,9 @@ test("Quick setup pins only the grounded inspection checks supported by the appr
     return {kind:"saved" as const,metric:row.metric,graderId:row.defaultGraderId};
   });
   assert.deepEqual(assignments.map(a=>a.graderId),[inspectionRangeId,inspectionRuleId]);
+  save("starter-measures-inspection",starter.quickObjective,properties,starter.simulationChecks);
+  const starterRange=bench.quickGraderOptions("starter-measures-inspection").measures.find(r=>r.metric==="Measurement and controlling revision");
+  assert.ok(starterRange && "defaultGraderId" in starterRange && starterRange.defaultGraderId===inspectionRangeId);
   assert.ok(!choices.automatic.some(g=>g.industry==="Manufacturing"),"An explicit removal must not re-add the native version through automatic checks");
   const beforeConflict=candidateCalls.length;
   assert.throws(()=>bench.start({mode:"quick",approvedPromptId:"measured-inspection",candidateIds:candidates,

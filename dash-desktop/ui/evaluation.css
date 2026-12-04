@@ -56,14 +56,14 @@
 .qc-launch-row .go-button {min-width:96px}
 #qc-grade-status {margin:8px 0 0}
 @media(max-width:720px) {
- body:has(.er-report,.er-guard) aside {width:52px;padding:0 3px;overflow-y:auto}
- body:has(.er-report,.er-guard) aside .brand {margin:12px auto 18px;justify-content:center;font-size:0;gap:0}
- body:has(.er-report,.er-guard) aside .brand img {width:28px;height:28px}
- body:has(.er-report,.er-guard) aside :is(.railgroup,.railfoot) {display:none}
- body:has(.er-report,.er-guard) nav a {font-size:0;padding:9px 0;justify-content:center;gap:0;min-height:44px}
- body:has(.er-report,.er-guard) .desk {margin-left:52px}
- body:has(.er-report,.er-guard) #screen {padding:12px}
- body:has(.er-report,.er-guard) .desk>header {padding:0 12px;height:48px}
+ body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) aside {width:52px;padding:0 3px;overflow-y:auto}
+ body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) aside .brand {margin:12px auto 18px;justify-content:center;font-size:0;gap:0}
+ body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) aside .brand img {width:28px;height:28px}
+ body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) aside :is(.railgroup,.railfoot) {display:none}
+ body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) nav a {font-size:0;padding:9px 0;justify-content:center;gap:0;min-height:44px}
+ body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) .desk {margin-left:52px}
+ body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) #screen {padding:12px}
+ body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) .desk>header {padding:0 12px;height:48px}
 }
 .qc-lane-budget {margin-top:4px;color:var(--accent);font:11px/1.5 var(--mono);overflow-wrap:anywhere}
 .qc-lane-budget[data-budget-status=pending],.qc-lane-budget[data-budget-status=unverified] {color:var(--muted)}
@@ -81,7 +81,7 @@
 .er-measure-comparison td small {display:block;color:var(--muted);line-height:1.5}
 .er-measure-comparison td p {margin:4px 0;font-size:13px}
 .er-measure-comparison .er-answer pre {max-height:12rem;max-width:34ch;white-space:pre-wrap;overflow:auto}
-.er-measure-comparison .er-evidence .tablewrap {max-width:min(56ch,70vw)}
+
 
 .qc-return {display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
 .qc-return .button {min-height:44px}
@@ -98,12 +98,61 @@
 .qc-expected small {display:block;margin-bottom:.5rem}
 .qc-expected textarea {width:100%}
 
-.er-response-heading,.er-response-heading form{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;justify-content:space-between}
-.er-response-heading input{width:5rem}
-.er-response-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:1rem}
-.er-response-card{min-width:0}.er-response-card pre{max-height:22rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
-.er-response-card ul{padding-inline-start:1.15rem}.er-response-card small{display:block}.er-response-card li p{margin:.25em 0 .75em}
-.er-responses>button{margin-top:.75rem}
+main:has(.er-responses) {max-width:none}
+.er-responses {
+  --answer-heading:var(--accent-strong);
+  --grader-heading:light-dark(#614980,#d2bdee);
+  --grader-surface:color-mix(in srgb,var(--grader-heading) 6%,var(--panel));
+  overflow-wrap:anywhere;
+}
+.er-response-heading,.er-response-heading form,.er-response-actions {
+  display:flex;align-items:center;flex-wrap:wrap;gap:.5rem .75rem;
+}
+.er-response-heading {margin-bottom:1rem}
+.er-response-heading h2 {color:var(--answer-heading)}
+.er-response-heading form {margin-inline-start:auto}
+.er-response-heading input {width:5rem}
+.er-case-id {color:var(--muted);font: .8rem/1.4 var(--mono)}
+.er-response-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:1rem}
+.er-response-card {min-width:0}
+.er-response-card pre {max-height:22rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.er-answer-section,.er-grades-section {
+  border:1px solid var(--border);border-radius:.5rem;padding:clamp(.8rem,1.3vw,1.15rem);
+}
+.er-answer-section {
+  background:linear-gradient(120deg,color-mix(in srgb,var(--answer-heading) 6%,var(--panel)),var(--panel) 75%);
+}
+.er-grades-section {
+  margin-top:.8rem;background:linear-gradient(125deg,var(--grader-surface),var(--panel) 78%);
+}
+.er-response-card h4 {font-size:1.03rem;line-height:1.3;letter-spacing:-.015em;margin:0 0 .75rem}
+.er-answer-section h4 {color:var(--answer-heading)}
+.er-grades-section h4,.er-result-title h5 {color:var(--grader-heading)}
+.er-response-actions .link {
+  display:inline-flex;align-items:center;min-height:44px;max-width:100%;padding:.35rem .75rem;
+  border:1px solid var(--control-border);border-radius:.4rem;color:var(--answer-heading);line-height:1.3;
+}
+.er-response-actions .link:hover,.er-response-actions .link:focus-visible {background:var(--selected);border-color:var(--accent)}
+.er-result-list {list-style:none;margin:0;padding:0;display:grid;gap:.65rem}
+.er-result {min-width:0;padding:.85rem;border:1px solid var(--border);border-radius:.4rem;background:var(--panel)}
+.er-result-title,.er-grade-meta {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:.35rem 1rem}
+.er-result-title h5 {margin:0;font-size:1rem;line-height:1.35}
+.er-grade-number {display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:.25rem .5rem}
+.er-grade-number span,.er-grade-meta,.er-judge-identity,.er-original-rule small {color:var(--muted);font-size:.8rem}
+.er-grade-number strong {font-size:1.06rem;line-height:1.3;font-variant-numeric:tabular-nums}
+.er-grade-meta {justify-content:flex-start;margin:.4rem 0 .65rem}
+.er-grade-meta [data-verdict=below] {color:var(--warning-ink)}
+.er-grade-meta [data-verdict=passed] {color:var(--success-ink)}
+.er-grade-copy {margin-top:.65rem}
+.er-result h6 {color:var(--grader-heading);font-size:.82rem;line-height:1.45;margin:.6rem 0 .2rem}
+.er-grade-copy p {white-space:pre-wrap;margin:0;line-height:1.55}
+.er-grade-evidence {padding:.1rem .75rem .6rem;border-inline-start:2px solid var(--grader-heading);background:var(--grader-surface)}
+.er-result small {display:block}
+.er-judge-identity {margin-top:.65rem}
+.er-original-rule {margin-top:.6rem;padding-top:.45rem;border-block-start:1px solid var(--border)}
+.er-original-rule summary {width:fit-content;color:var(--grader-heading)}
+.er-original-rule small {margin:.5rem 0}
+.er-responses>button {margin-top:.75rem}
 .racer-header {
   --team:#ff716d;
   position:relative;
@@ -124,6 +173,7 @@
 .racer-identity {max-width:100%;overflow-wrap:anywhere}
 .racer-header h3 {margin:.48rem 0 .55rem;color:white;font-size:clamp(1.22rem,2.1vw,1.72rem);line-height:1.1;letter-spacing:-.025em;text-shadow:0 1px 3px #0a111a}
 .racer-lane {color:var(--team);font:600 .74rem/1.4 var(--mono);letter-spacing:.07em;text-transform:uppercase}
+.racer-header p strong {color:inherit}
 .racer-header p {margin:0;color:#f0f3f6;font-size:.85rem;text-shadow:0 1px 3px #0a111a}
 .response-timing {margin:.75rem 0;border-block:1px solid var(--border);padding:.6rem 0}
 .response-timing summary {cursor:pointer}
@@ -143,3 +193,37 @@
 .series-overview h3:not(:first-child) {margin-top:1.5rem}
 .series-form [hidden] {display:none}
 .series-entry code {overflow-wrap:anywhere}
+
+/* Receipts also render in a measure card and a stand-alone grader test.
+   Respond to the actual evidence panel width in each of those locations. */
+main:has(.er-report,#grade-case) {max-width:none}
+.grade-receipts {container-type:inline-size;list-style:none;margin:0;padding:0;min-width:0}
+.grade-receipt {display:grid;grid-template-columns:minmax(11rem,1fr) minmax(9rem,.62fr) minmax(0,2.2fr);gap:.6rem 1.35rem;align-items:start;padding:1rem 0}
+.grade-receipt + .grade-receipt {border-top:1px solid var(--border)}
+.grade-receipt :is(.grade-identity,.grade-evidence) {min-width:0;overflow-wrap:anywhere}
+.grade-receipt :is(strong,small,.grade-result span) {display:block}
+.grade-identity strong {line-height:1.35}
+.grade-receipt small {margin-top:.3rem;font-size:.8rem;color:var(--muted);line-height:1.45}
+.grade-receipt .grade-evidence-label {margin:0 0 .18rem;color:var(--muted);font-size:.75rem;font-weight:600}
+.grade-result {font-variant-numeric:tabular-nums}
+.grade-result strong {font-size:1.05rem;color:var(--accent)}
+.grade-result span {line-height:1.45;font-size:.87rem}
+.grade-receipt .grade-evidence p {margin:0;line-height:1.55;white-space:pre-wrap}
+#grade-case {display:grid;grid-template-columns:minmax(0,1fr) minmax(12rem,auto);align-items:end;gap:.45rem 1rem;margin-top:.8rem}
+.grade-receipts + #grade-case {border-top:1px solid var(--border);padding-top:1rem}
+#grade-case .field {margin:0;min-width:0}
+#grade-case select {width:100%;min-width:0;max-width:100%}
+#grade-case button {min-height:44px;white-space:normal}
+#grade-case [data-grade-case-help],#grade-case [data-action-error] {grid-column:1/-1;margin:0}
+#grade-case [data-grade-case-help]:empty {display:none}
+#grade-case[aria-busy=true] button {cursor:progress}
+@container (max-width: 43rem) {
+  .grade-receipt {grid-template-columns:minmax(0,1fr) minmax(0,.7fr)}
+  .grade-evidence {grid-column:1/-1}
+}
+@container (max-width: 18rem) {
+  .grade-receipt {grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:720px) {
+  #grade-case {grid-template-columns:minmax(0,1fr)}
+}

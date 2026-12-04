@@ -552,6 +552,9 @@ async function smoke() {
     await reveal(introChoice);await fill(introChoice,"rubric");
     const introInput='[data-qc-measure="0"] [data-qc-field=taskIntroduction]';
     await reveal(introInput);await fill(introInput,privateIntroduction);
+    const scale='[data-qc-measure="0"] [data-qc-field=scale]',pointEditor='[data-qc-measure="0"] [data-qc-field=checkpointText]';
+    const privatePoint="Names the synthetic receipt for the audit.";
+    await fill(scale,"checkpoints");await fill(pointEditor,privatePoint+"\nNames the source.");
     const privateSample="synthetic-private-sample-74";
     await fill("[data-case-key=quick] [data-key-part=disposition]","review");
     await fill("[data-case-key=quick] [data-key-part=sample]",privateSample);
@@ -561,13 +564,15 @@ async function smoke() {
     await wait(()=>exists('[data-open-run-draft="'+key+'"]'),"Saved quick setup with confirmed inspection grader");
     const stored=db.prepare("SELECT body,prepared FROM workbench_drafts WHERE id=?").get(key);
     assert.ok(!JSON.stringify(stored).includes(privateSample));
-    assert.ok(!JSON.stringify(stored).includes(privateIntroduction));
+    assert.ok(!JSON.stringify(stored).includes(privateIntroduction));assert.ok(!JSON.stringify(stored).includes(privatePoint));
     assert.ok(z.object({measures:z.array(z.object({customIntroduction:z.boolean().optional()}))}).parse(JSON.parse(z.string().parse(stored?.body))).measures[0].customIntroduction);
     await click('[data-open-run-draft="'+key+'"]');await wait(()=>exists("#qc-inspection-key"),"Pinned inspection grader reopened");
     assert.equal(await text("document.querySelector('#qc-inspection-key').value"),"");
     assert.ok(await js("document.querySelector('[data-draft-key]').checkVisibility()"));
     await wait(()=>exists("[data-restore-quick-introduction]"),"Reopened draft offers explicit recovery for its custom judge task");
     assert.equal(await text("document.querySelector("+q(introInput)+").value"),"");
+    assert.equal(await text("document.querySelector("+q(scale)+").value"),"checkpoints");
+    assert.equal(await text("document.querySelector("+q(pointEditor)+").value"),"");
     assert.ok(await js("document.querySelector('#setup .go-button').disabled"));
     await inspectReachedSteps("quick","setup");
     await chooseNewRun("quick");await wait(()=>exists("#wf-objective"),"Same-mode New run starts a fresh Quick setup");
@@ -1223,6 +1228,19 @@ async function smoke() {
   await js("document.querySelector("+q(controls(rowA,"evidence"))+").focus()");
   await fill(controls(rowA,"evidence"),"task-answer");
   assert.ok(await js("document.activeElement===document.querySelector("+q(controls(rowA,"evidence"))+") && document.activeElement.checkVisibility()"),"Editing the evidence keeps keyboard focus on the visible control");
+  await fill("#qc-expected-answer","Verified synthetic fact for the other measure.");
+  await fill(controls(rowA,"scale"),"checkpoints");
+  assert.match(await text("document.querySelector('#qc-grade-status').textContent"),/two to six checkpoints/);
+  await fill(controls(rowA,"checkpointText"),"Names the source.\nNames the item.");
+  const audit=await js("quickGradePayload(quickGradePlan()).measureGraders[0].checkpoints");
+  assert.deepEqual(audit,["Names the source.","Names the item."]);
+  assert.ok(!(await text("JSON.stringify(localStorage)")).includes("Names the source."),"Private checkpoint edits stay outside renderer storage");
+  await js("delete state.rubricCheckpointVersion;updateQuickGradingControls();true");
+  assert.match(await text("document.querySelector('#qc-grade-status').textContent"),/reopen the updated app/);
+  await js("state.rubricCheckpointVersion=1;updateQuickGradingControls();true");
+  await fill(controls(rowA,"scale"),"anchored");
+  assert.equal(await js("'checkpoints' in quickGradePayload(quickGradePlan()).measureGraders[0]"),false);
+  await fill("#qc-expected-answer","");
   await click(rowA+" .qc-assignment > summary");
   await fill(controls(rowA,"judgeId"),"ollama/"+independentJudge);
   await fill(controls(rowA,"threshold"),"0.8");
@@ -1537,7 +1555,7 @@ async function smoke() {
   assert.deepEqual(await js("Array.from(document.querySelectorAll('.er-measure-comparison [role=meter]'),m=>m.getAttribute('aria-valuenow'))"),["0","1","1","0"]);
   assert.equal(await js("Array.from(document.querySelectorAll('.er-metric-section')).find(s=>s.querySelector('h3')?.textContent==='Response diagnostics')?.querySelectorAll('.er-equal').length"),2);
 
-  assert.equal(await js("document.querySelectorAll('.er-response-card>a[href^=\"#run/\"]').length"),2);
+  assert.equal(await js("document.querySelectorAll('.er-response-actions>a[href^=\"#run/\"]').length"),2);
   assert.deepEqual(await js("Array.from(document.querySelectorAll('.racer-header'),h=>h.dataset.livery)"),["scarlet","teal"]);
   assert.ok(await js("Array.from(document.querySelectorAll('.er-response-card')).every(c=>c.querySelector('.racer-header h3')?.textContent && c.querySelector('.response-timing')?.textContent.includes('Request to completion'))"));
   assert.deepEqual(await js("Array.from(document.querySelectorAll("+q(comparison+" tbody tr")+")).map(row=>Array.from(row.querySelectorAll('td')).slice(1).map(cell=>cell.innerText))"),
@@ -2148,11 +2166,11 @@ async function smoke() {
     assert.equal(await text("document.querySelector('#grade-create [name=name]').value"),"Another grader draft");
     assert.equal(await js("document.querySelectorAll('[data-grade-test]:disabled').length"),0);
     assert.equal(manualCount(),manualStart+1);
-    assert.match(await text("document.querySelector('#screen table').innerText"),/Alternate model used/);
+    assert.match(await text("document.querySelector('#grade-sample-scores .grade-receipts').innerText"),/Alternate model used/);
     assert.equal(localQuestions.length,1);
     assert.match(localQuestions[0],/Current drawing calls for a hold/);
     await provideSample(localId,"UNCERTAIN: hold for reinspection.","Current drawing calls for a hold.");
-    await wait(()=>js("document.querySelector('#screen table')?.innerText.includes('Abstained · unscored')"),"Uncertain decision excluded from numeric scores");
+    await wait(()=>js("document.querySelector('#grade-sample-scores .grade-receipts')?.innerText.includes('Judge abstained')"),"Uncertain decision excluded from numeric scores");
     assert.equal(manualCount(),manualStart+2);
     const failureFixture=new DatabaseSync(path.join(profile,"dash.sqlite"));
     try{
@@ -2212,7 +2230,7 @@ async function smoke() {
     assert.match(confirmation,/OpenRouter/);assert.match(confirmation,/typesafe\/jev-1.14/);assert.match(confirmation,/reference answer/);
     await js("window.allowNextDecision=true");
     await click("#grade-sample button");
-    await wait(()=>js("document.querySelector('#screen table')?.innerText.includes('P(yes) 0.91')"),"Consented hosted sample");
+    await wait(()=>js("document.querySelector('#grade-sample-scores .grade-receipts')?.innerText.includes('P(yes) 0.91')"),"Consented hosted sample");
     assert.equal(hostedGrades,1);
 
     // Exercise the shipped sample criterion using fixed native probabilities, not model predictions.
@@ -2314,7 +2332,7 @@ async function smoke() {
     await wait(()=>versionId(3),"Pinned MLX grader version");
     const mlxId=z.string().parse(versionId(3));
     await provideSample(mlxId,"Hold lot B.","Current drawing calls for a hold.");
-    await wait(()=>js("document.querySelector('#screen table')?.innerText.includes('P(yes) 0.94')"),"Native MLX decision score");
+    await wait(()=>js("document.querySelector('#grade-sample-scores .grade-receipts')?.innerText.includes('P(yes) 0.94')"),"Native MLX decision score");
     assert.equal(mlxGrades,1);
     // Customize a shipped check, change its scoring method in a new revision,
     // and find two saved runs from the exact grader version.
@@ -2447,7 +2465,7 @@ async function smoke() {
       assert.ok(!run.graders.some(g=>g.id===v1 || g.id===relevance));
       await wait(()=>js("!![...document.querySelectorAll('.er-metric h3')].find(h=>h.textContent.includes("+q(alias)+"))"),"Completed evaluation shows the selected grader");
       await js("document.querySelectorAll('.er-metric h3').forEach(h=>{if(h.textContent.includes("+q(alias)+"))h.closest('article').querySelector('summary').click()});true");
-      await wait(()=>js("!![...document.querySelectorAll('.er-metric')].find(m=>m.querySelector('h3').textContent.includes("+q(alias)+") && m.querySelector('.er-evidence table a'))"),"Grader rationale links to a scored case");
+      await wait(()=>js("!![...document.querySelectorAll('.er-metric')].find(m=>m.querySelector('h3').textContent.includes("+q(alias)+") && m.querySelector('.er-evidence .grade-receipt a'))"),"Grader rationale links to a scored case");
       if(count===5){
         await route("graders");await click('[data-revise="'+v2+'"]');
         await wait(()=>js("document.querySelector('#grade-create [name=criteria]').value==='QA'"),"Reopen customer v2");

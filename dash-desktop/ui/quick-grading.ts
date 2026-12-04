@@ -21,7 +21,27 @@ function quickGradingRows(options:UiQuickOptions):UiQuickMeasure[] {
   if (options.measures.length || !options.generated) return options.measures;
   return [{metric:"Combined outcome rubric",criterion:null,generated:options.generated,reason:null}];
 }
-// Old runners returned the complete catalogue without any per-measure assignment support.
+type CheckpointSetting="proposed"|"custom"|"off";
+function checkpointSetting(editor:UiMeasureEditor,generated?:UiGraderDefinition|null):CheckpointSetting {
+  if(editor.checkpointText===undefined && !editor.restoreCheckpoints)return "off";
+  return editor.restoreCheckpoints || editor.checkpointText===generated?.checkpoints?.join("\n") ? "proposed" : "custom";
+}
+function checkpointLines(text:string):string[]{
+  return text.split("\n").map(line=>line.trim()).filter(Boolean);
+}
+function checkpointIssue(points:string[]):string {
+  if(state.rubricCheckpointVersion!==1)return "Quit DASH and reopen the updated app to score checkpoints.";
+  if(points.length<2 || points.length>6)return "Enter two to six checkpoints, one per line.";
+  if(points.some(point=>point.length>350))return "Limit each checkpoint to 350 characters.";
+  if(new Set(points.map(point=>point.normalize("NFKC").toLowerCase().replace(/\s+/g," "))).size!==points.length)return "Give each checkpoint a distinct requirement.";
+  return "";
+}
+function checkpointField(attribute:string,value:string,label="Equal-credit checkpoints") {
+  return formField(label,'<textarea '+attribute+' rows="4" maxlength="2200">'+esc(value)+'</textarea><small>One independently verifiable requirement per line. Each earns one point and is judged separately.</small>');
+}
+function checkpointList(points?:string[]):string {
+  return points?.length?'<ol aria-label="Equal-credit checkpoints">'+points.map(point=>'<li>'+esc(point)+'</li>').join("")+'</ol>':"";
+}
 function graderReplyFormat(reply:unknown,approved:UiApproved):"current"|"legacy"|"invalid" {
   if (!isRecord(reply)) return "invalid";
   for (const list of [reply.available,reply.automatic,reply.recommended,reply.judges]) {
@@ -94,6 +114,10 @@ async function loadQuickGrading(approved:UiApproved|null) {
           existing.taskIntroduction=row.generated?.taskIntroduction;
           delete existing.restoreGeneratedIntroduction;
         }
+        if(existing.restoreCheckpoints){
+          existing.checkpointText=row.generated?.checkpoints?.join("\n") ?? "";
+          delete existing.restoreCheckpoints;
+        }
         if(row.referenceRequired)existing.evidence="reference";
         if(existing.restoreGeneratedCriteria){existing.criteria=row.generated?.criteria ?? "";delete existing.restoreGeneratedCriteria;}
         continue;
@@ -104,7 +128,8 @@ async function loadQuickGrading(approved:UiApproved|null) {
       const recovered=saved===undefined && row.generated ? restoredRubric(approved.id,index) : undefined;
       plan.measures.set(row.metric,{
         choice:recovered?"rubric":saved===undefined?defaults.choice:saved===null?"skip":"saved:"+saved,
-        binary:recovered?.binary,
+        binary:recovered ? recovered.binary : row.generated?.scoreScale==="binary",
+        checkpointText:recovered ? (recovered.checkpoints==="proposed"?row.generated?.checkpoints?.join("\n"):recovered.checkpoints==="custom"?"":undefined) : row.generated?.checkpoints?.join("\n"),
         judgeId:recovered?.judge ?? defaults.judgeId,judgeEdited:!!recovered && recovered.judgeEdited!==false,threshold:recovered ? String(recovered.cutoff ?? "") : String(row.generated?.threshold ?? 1),
         taskIntroduction:recovered?.customIntroduction ? "" : row.generated?.taskIntroduction,
         criteria:recovered?.customText ? "" : row.generated?.criteria || "",
@@ -178,6 +203,7 @@ function quickScoreChecks(plan:UiQuickPlan):ScoreSetupCheck[] {
       choice.choice!=="rubric" ? "Choose an available grader" :
       judgeOverlap("quick",options.modelCandidateConflicts,choice.judgeId) || (!options.judges.some(j=>j.id===choice.judgeId) ? "Choose an independent judge" :
       choice.taskIntroduction!==undefined && !choice.taskIntroduction.trim() ? "Enter the judge task introduction" :
+      choice.checkpointText!==undefined && checkpointIssue(checkpointLines(choice.checkpointText)) ? checkpointIssue(checkpointLines(choice.checkpointText)) :
       !choice.criteria.trim() ? "Enter the rubric" :
       !(Number(choice.threshold)>0 && Number(choice.threshold)<=1) ? "Enter a pass threshold" :
       choice.evidence==="reference" && !plan.expectedAnswer.trim() ? "Add expected answer" : ""));
@@ -221,7 +247,7 @@ function quickGradePayload(plan?:UiQuickPlan):Pick<UiStartRun,"inspectionOnly"|"
     const editor=plan.measures.get(metric);
     if (editor?.choice==="rubric") return {metric,kind:"rubric",judgeId:editor.judgeId,
       ...(editor.taskIntroduction!==undefined && {taskIntroduction:editor.taskIntroduction.trim()}),
-      criteria:editor.criteria.trim(),threshold:Number(editor.threshold),...(editor.binary && {scoreScale:"binary" as const}),evidence:editor.evidence};
+      criteria:editor.criteria.trim(),threshold:Number(editor.threshold),...(editor.binary && {scoreScale:"binary" as const}),...(editor.checkpointText!==undefined && {checkpoints:checkpointLines(editor.checkpointText)}),evidence:editor.evidence};
     if (editor?.choice.startsWith("saved:")) {
       const graderId=editor.choice.slice(6);
       ids.add(graderId); // Also include mapped hosted graders in the existing destination consent.
@@ -266,6 +292,10 @@ function quickGradeIssue(plan?:UiQuickPlan) {
       if(conflict)return row.metric+" · "+conflict;
       if (!plan.options.judges.some(j=>j.id===row.judgeId)) return "Choose a connected judge for "+row.metric+".";
       if (row.taskIntroduction==="") return "Enter the judge task introduction for "+row.metric+".";
+      if ("checkpoints" in row && row.checkpoints){
+        const issue=checkpointIssue(row.checkpoints);
+        if(issue)return row.metric+" · "+issue;
+      }
       if (!row.criteria) return "Enter the scoring rubric for "+row.metric+".";
       if (!(row.threshold>0 && row.threshold<=1)) return "Set a pass threshold above 0 and at most 1 for "+row.metric+".";
     }
@@ -287,11 +317,12 @@ function quickGradeSummary() {
   const uniqueChecks=new Map([...selected,...plan.options.automatic].map(g=>[g.id,g]));
   const checks=[...uniqueChecks.values()].filter(available);
   const modelGrades=judgeRubrics.length+Number(!!outcomeRubric)+checks.filter(runsModel).length;
+  const checkpointItems=[...judgeRubrics.flatMap(r=>r.kind==="rubric"?r.checkpoints ?? []:[]),...checks.flatMap(g=>g.checkpoints ?? [])].length;
   const rules=checks.filter(g=>!runsModel(g)).length;
   const count=measureGraders.filter(runnable).length;
   const workload=(measureGraders.length?count+" of "+measureGraders.length+" measures ready · ":"")+
     "2 answers × "+modelGrades+" model "+(modelGrades===1?"grader":"graders")+" = "+(modelGrades*2)+" grader assessments"+
-    (rules?" · "+(rules*2)+" deterministic checks":"");
+    (checkpointItems?" · "+(checkpointItems*2)+" individual checkpoint evaluations":"")+(rules?" · "+(rules*2)+" deterministic checks":"");
   const coverage=measureGraders.length ? (count===measureGraders.length ? count : count+" / "+measureGraders.length)+" "+(measureGraders.length===1?"measure":"measures")+" covered" : "";
   return {workload,coverage};
 }
@@ -325,19 +356,21 @@ function quickMeasureRow(row:UiQuickMeasure,index:number,plan:UiQuickPlan,option
   let policy="";
   if (current==="rubric" && row.generated) {
     const judge=options.judges.find(j=>j.id===editor.judgeId);
-    policy='<small data-qc-policy-status>'+esc(judge?judge.model:"Choose a judge")+' · pass threshold '+esc(editor.threshold)+'</small>'+
+    const pointsCount=editor.checkpointText===undefined?0:checkpointLines(editor.checkpointText).length;
+    policy='<small data-qc-policy-status>'+esc(judge?judge.model:"Choose a judge")+' · pass threshold '+esc(editor.threshold)+(pointsCount?' · '+pointsCount+' equal-credit checkpoints':'')+'</small>'+
       '<details class="qc-rubric-options"><summary>Edit rubric and judge</summary>'+
       (row.generated.taskIntroduction!==undefined?judgeIntroductionControl('data-qc-field="taskIntroduction"',editor.taskIntroduction):'')+
       formField("Evaluation criteria and scoring anchors",'<textarea data-qc-field="criteria" maxlength="6000">'+esc(editor.criteria)+'</textarea>')+
       '<div class="qc-judge-fields">'+formField("Judge model",'<select data-qc-field="judgeId">'+opt("","Choose a local judge",editor.judgeId)+options.judges.map(j=>gradingOption(j.id,j.model+" · "+j.provider,editor.judgeId,judgeOverlap("quick",options.modelCandidateConflicts,j.id))).join("")+'</select>')+
-      (legacy?"":formField("Scoring scale",'<select data-qc-field="scale">'+opt("anchored","Rubric anchors · partial credit",editor.binary?"binary":"anchored")+opt("binary","Pass or fail only",editor.binary?"binary":"anchored")+'</select>'))+
+      (legacy?"":formField("Scoring scale",'<select data-qc-field="scale">'+opt("anchored","Rubric anchors · partial credit",editor.binary?"binary":editor.checkpointText===undefined?"anchored":"checkpoints")+opt("checkpoints","Equal-credit checkpoints",editor.checkpointText===undefined?"":"checkpoints")+opt("binary","Pass or fail only",editor.binary?"binary":"")+'</select>'))+
       formField("Pass threshold (0–1)",'<input data-qc-field="threshold" type="number" min="0" max="1" step="any" value="'+esc(editor.threshold)+'">')+
       (legacy?"":formField("Evidence",'<select data-qc-field="evidence" '+(row.referenceRequired?'disabled':'')+'>'+
         (row.referenceRequired?'':opt("task-answer","Task and candidate answer",editor.evidence))+opt("reference","Expected answer or verified facts",editor.evidence)+'</select>'))+'</div>'+
+      (editor.checkpointText===undefined?"":checkpointField('data-qc-field="checkpointText"',editor.checkpointText))+
       (row.referenceRequired?'<small>The approved success criterion requires a separate reference.</small>':'')+judgeEvidenceHelp+'</details>';
   } else if (selected) {
     policy='<small>'+esc(selected.name)+' v'+esc(selected.version)+' · pass threshold '+esc(selected.threshold)+'</small>'+
-      '<details class="qc-rubric-options"><summary>View grader rule</summary>'+(selected.taskIntroduction?'<p>Judge task introduction · '+esc(selected.taskIntroduction)+'</p>':'')+'<p class="qc-rubric-preview">'+esc(selected.criteria)+'</p></details>';
+      '<details class="qc-rubric-options"><summary>View grader rule</summary>'+(selected.taskIntroduction?'<p>Judge task introduction · '+esc(selected.taskIntroduction)+'</p>':'')+'<p class="qc-rubric-preview">'+esc(selected.criteria)+'</p>'+checkpointList(selected.checkpoints)+'</details>';
     if (quickNeedsReference(selected,options)) policy+='<small>Uses the expected answer supplied for this comparison.</small>';
   }
   if (current==="rubric" && row.generated?.taskIntroduction && !editor.taskIntroduction?.trim()) policy+=
@@ -453,19 +486,22 @@ function handleQuickGradingField(e:Event) {
     if (!field || !fieldset || !editor) return;
     editor.edited=true;
     if(field==="judgeId")editor.judgeEdited=true;
-    if (field==="judgeId" || field==="criteria" || field==="threshold" || field==="taskIntroduction") {
+    if (field==="judgeId" || field==="criteria" || field==="threshold" || field==="taskIntroduction" || field==="checkpointText") {
       editor[field]=target.value;
       if(field==="taskIntroduction")delete editor.restoreGeneratedIntroduction;
       if(field==="criteria")delete editor.restoreGeneratedCriteria;
     }
     else if (field==="evidence" && !row.referenceRequired && (target.value==="reference" || target.value==="task-answer")) editor.evidence=target.value;
-    else if(field==="scale")editor.binary=target.value==="binary";
+    else if(field==="scale"){
+      editor.binary=target.value==="binary";
+      editor.checkpointText=target.value==="checkpoints"?editor.checkpointText ?? row.generated?.checkpoints?.join("\n") ?? "":undefined;
+    }
     else if (field==="choice") changeQuickGrader(plan,editor,target.value);
     if (e.type==="change") {
       if (field==="choice") rememberQuickGraders(plan);
       rememberQuickLineup();
     }
-    if (e.type==="change" && field!=="criteria" && field!=="threshold" && field!=="taskIntroduction") {
+    if (e.type==="change" && field!=="criteria" && field!=="threshold" && field!=="taskIntroduction" && field!=="checkpointText") {
       const open=fieldset.querySelector("details")?.open;
       const optionsOpen=fieldset.querySelector<HTMLDetailsElement>(".qc-rubric-options")?.open;
       const html=quickMeasureRow(row,index,plan,plan.options);

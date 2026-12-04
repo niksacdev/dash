@@ -177,9 +177,11 @@ async function historyPage(key:string|undefined, seq:number, fromGroup?:string) 
   const unconfirmed=saved.results.filter(row=>row.dispatchState).length;
   const errors=saved.results.filter(row=>row.error && !row.dispatchState).length;
   return layout+'<section class="panel inspected-run"><small>Selected run</small><h2>'+esc(s.title)+'</h2><p>'+esc(displayTime(s.created))+'</p>'+
-    '<div class="bar"><div class="row">'+tag(runKind(s))+(s.mode==="quick" && !selectedRun.industry ? "" : tag(runIndustry(selectedRun)))+tag(saved.status, true)+(ds?tag((ds.metadata?.family || ds.name)+" · "+s.version+" · "+s.split):"")+'</div>'+
-    link("Open run details →","run/"+encodeURIComponent(s.id),"link")+(!live?repeatRunButton(saved.manifest):"")+repeatSeriesLink(saved,true)+
-    (["running","queued"].includes(saved.status)?"":link("Add to a curated series","series/add/"+encodeURIComponent(s.id),"link"))+'</div>'+
+    runToolbar(tag(runKind(s))+(s.mode==="quick" && !selectedRun.industry ? "" : tag(runIndustry(selectedRun)))+
+      tag(saved.status, true)+(ds?tag((ds.metadata?.family || ds.name)+" · "+s.version+" · "+s.split):"")+runVersionStatus(saved),
+      link("Open run details →","run/"+encodeURIComponent(s.id),"link")+(!live?repeatRunButton(saved.manifest):"")+
+      (!saved.lineage ? runVersionLink(saved) : "")+
+      (live?"":link("Add to a curated series","series/add/"+encodeURIComponent(s.id),"link"))) +
     '<p>Run ID <code>'+esc(s.id)+'</code></p>'+
     '<p>'+records+' of '+(s.perCandidate*s.candidates.length)+' candidate results recorded · '+s.perCandidate+(s.perCandidate===1?' case × ':' cases × ')+s.candidates.length+(s.candidates.length===1?' candidate':' candidates')+
       (unconfirmed?' · '+unconfirmed+' without a confirmed final response':'')+

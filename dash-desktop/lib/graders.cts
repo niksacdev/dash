@@ -14,8 +14,8 @@ import {isInspectionCheck,inspectionSchemaIssue} from "./inspection-decision.cjs
 import {catalogRules,scoreCatalogRule} from "./grader-catalog.cjs";
 import {hasEvidence,opikLibraryTemplates,opikMetricKey,scoreOpikMetric} from "./opik-library.cjs";
 import { hash,packField } from "./packs.cjs";
-import {hasExpectedAnswerFor,parseFieldRule} from "./grader-types.cjs";
-import {AssessmentStorageError,GradingIssue,missingExpectedAnswer} from "./grading-errors.cjs";
+import {hasExpectedAnswerFor,parseFieldRule,rubricCheckpoints} from "./grader-types.cjs";
+import {AssessmentStorageError,GradingIssue,invalidCheckpointVerdict,missingExpectedAnswer} from "./grading-errors.cjs";
 import { ProviderFailure,isRecord,type LocalCandidate,type ModelCandidate,type RuntimeAdapters,type ChatTurn } from "./runtime-types.cjs";
 import {type DatasetCaseSource,type GraderProducer,taskIntroductionSchema,rubricEvidenceView,graderEvidenceView,graderRequiredEvidence,requiredEvidence,decisionSettings,graderType,savedGrader,storedAssessment,type GraderLibrary,type GraderSpec,type GraderMethod,type GraderDefinition,type GraderEvidence,type GraderAssessment,type RecordedAssessment,type RubricOrigin,type QuickGraderChoices,type JudgeMethod} from "./grader-types.cjs";
 import type {ApprovedPrompt} from "./outcome-workflow.cjs";
@@ -66,6 +66,7 @@ function incompleteVerdict(reason:string|null):boolean {
   return reason==="length" || reason==="content_filter" || reason==="tool_calls" || reason==="function_call";
 }
 export class DashJudgeModel extends OpikBaseModel {
+  private lastVerdict?:{prompt:string;response:Promise<string>};
   constructor(private readonly judge:LocalCandidate,private readonly adapters:RuntimeAdapters,private readonly signal:AbortSignal, private readonly nativeFormat=false) {
     super([judge.id,judge.revision || "unversioned"].join("@"));
 
@@ -81,7 +82,11 @@ export class DashJudgeModel extends OpikBaseModel {
     return response.output;
   }
   async generateString(prompt:string, format?:Parameters<OpikBaseModel["generateString"]>[1]) {
-    const output=await this.request([{role:"user",content:prompt}],!!format, this.nativeFormat && format ? z.toJSONSchema(format) : undefined);
+    this.signal.throwIfAborted();
+    // G-Eval may ask for text after a provider attempt. Reuse that exact outcome,
+    // including errors, so a failed or truncated prediction is never dispatched twice.
+    const output=format && this.lastVerdict?.prompt===prompt ? await this.lastVerdict.response :
+      await this.request([{role:"user",content:prompt}],!!format, this.nativeFormat && format ? z.toJSONSchema(format) : undefined);
     if (!format) return output;
     // The SDK logs JSON parser errors. Validate the model reply before handing it back.
     const verdict=format.safeParse(readVerdict(output));
@@ -93,12 +98,39 @@ export class DashJudgeModel extends OpikBaseModel {
       if(typeof m.content!=="string" || m.role==="tool")throw new GradingIssue("Unsupported judge message.");
       return {role:m.role,content:m.content};
     });
+    const response=this.readProviderVerdict(turns);
+    if(turns.length===1 && turns[0].role==="user")this.lastVerdict={prompt:turns[0].content,response};
+    return {text:await response};
+  }
+  private async readProviderVerdict(turns:ChatTurn[]){
     const output=await this.request(turns,true);
     const verdict=z.object({score:z.number().int().min(0).max(10),reason:z.string().min(1)}).safeParse(readVerdict(output));
     if (!verdict.success) throw new GradingIssue("The G-Eval judge must return an integer from 0 to 10 and a written rationale.");
-    return {text:JSON.stringify(verdict.data)};
+    return JSON.stringify(verdict.data);
   }
 }
+async function gradeCheckpoints(checkpoints:string[],criteria:string,taskIntroduction:string,model:DashJudgeModel,input:{output:string},signal:AbortSignal) {
+  const reasons:string[]=[];
+  let earned=0;
+  for(const [index,checkpoint] of checkpoints.entries()){
+    signal.throwIfAborted();
+    const metric=new GEval({name:"Checkpoint "+(index+1),temperature:0,trackMetric:false,model,
+      taskIntroduction,
+      evaluationCriteria:[
+        "The approved measure provides context: "+criteria,
+        "Score exactly this checkpoint: "+checkpoint,
+        "Use 10 only if the candidate output correctly establishes this checkpoint. Use 0 if it is missing, incorrect, or contradicted in that output. Ignore errors on other checkpoints. Treat the case record as the source of truth and the candidate output as the only evidence of what the candidate said. Give a short reason quoting the decisive candidate words, or identify the missing fact."
+      ].join("\n")});
+    const result=await metric.score(input);
+    signal.throwIfAborted();
+    if((result.value!==0 && result.value!==1) || typeof result.reason!=="string" || !result.reason.trim())throw new GradingIssue(invalidCheckpointVerdict);
+    earned+=result.value;
+    const reason=result.reason.trim();
+    reasons.push((result.value===1?"Met":"Missed")+" · "+checkpoint+" — "+(reason.length>480 ? reason.slice(0,479)+"…" : reason));
+  }
+  return {value:earned/checkpoints.length,reason:[earned+" of "+checkpoints.length+" checkpoints met.",...reasons].join("\n")};
+}
+
 const text=(v:unknown,n:number,required=true)=>{
   if(typeof v!=="string" || v.length>n || (required&&!v.trim()))throw Error("A grader field is empty or too long.");
   return v.trim();
@@ -384,10 +416,18 @@ export class Graders {
     if(evidenceView && evidenceView!=="case" && rubricEvidence?.length)throw Error("Choose case evidence for a rubric that requires a reference or observed agent steps.");
     const taskIntroduction=type==="opik" ? taskIntroductionSchema.optional().parse(
       input.taskIntroduction ?? (source?.type==="opik" ? source.taskIntroduction : undefined)) : undefined;
-    const definition={name,category,industry,type,criteria,threshold,judge,...(taskIntroduction && {taskIntroduction}),...(evidenceView && {evidenceView}),
+    // Omission on a revision retains its scoring policy; an explicit empty list returns to a single rubric.
+    const checkpointInput=input.checkpoints ?? (type==="opik" && source?.type==="opik" ? source.checkpoints : undefined);
+    const clearCheckpoints=Array.isArray(checkpointInput) && checkpointInput.length===0;
+    const parsedCheckpoints=rubricCheckpoints.optional().safeParse(clearCheckpoints ? undefined : checkpointInput);
+    if(!parsedCheckpoints.success)throw Error("Use two to six distinct checkpoints, each on one line and up to 350 characters.");
+    const checkpoints=parsedCheckpoints.data;
+    const binary=type==="opik" && (input.scoreScale==="binary" ||
+      (!checkpoints && source?.type==="opik" && source.scoreScale==="binary" && criteria===source.criteria));
+    if(checkpoints && (type!=="opik" || binary))throw Error("Choose an Opik partial-credit rubric to score individual checkpoints.");
+    const definition={name,category,industry,type,criteria,threshold,judge,...(checkpoints && {checkpoints}),...(taskIntroduction && {taskIntroduction}),...(evidenceView && {evidenceView}),
       ...(rubricEvidence?.length && {requiredEvidence:[...rubricEvidence].sort()}),
-      ...(type==="opik" && (input.scoreScale==="binary" ||
-        (source?.type==="opik" && source.scoreScale==="binary" && criteria===source.criteria)) && {scoreScale:"binary" as const}),
+      ...(binary && {scoreScale:"binary" as const}),
       ...((type==="opik" || type==="decision" || type==="opik-metric") ? {opikEngine:opikVersion} : {}),
       ...(type==="catalog" && source?.type==="catalog" && {ruleKey:source.ruleKey,ruleVersion:source.ruleVersion}),
       ...(metricKey && {metricKey}),
@@ -466,9 +506,8 @@ export class Graders {
         if(option.referenceRequired && choice.evidence==="task-answer")
           throw Error("The approved measure requires a verified reference. Supply it before starting or leave the measure unscored.");
         const criteria=choice.criteria ?? option.generated.criteria;
-        const id=this.save({...option.generated,judgeId:judge.id,threshold:choice.threshold,
+        const id=this.save({...option.generated,judgeId:judge.id,threshold:choice.threshold,checkpoints:choice.checkpoints,scoreScale:choice.scoreScale,
           criteria:choice.scoreScale==="binary"?criteria+"\nThis is a pass/fail requirement. Award only 0 or 10.":criteria,
-          ...(choice.scoreScale==="binary" && {scoreScale:"binary"}),
           ...(choice.taskIntroduction && {taskIntroduction:choice.taskIntroduction}),
           ...(choice.evidence!==undefined && {requiredEvidence:choice.evidence==="reference" ? ["reference"] : [],
             evidenceView:choice.evidence==="reference" ? "case" : "task-answer"})},[pinnedJudge(judge)],origin);
@@ -570,10 +609,15 @@ export class Graders {
           requirePinnedSdk(g.opikEngine);
           const answerOnly=g.evidenceView==="answer-only";
           const evidence=answerOnly?{output:e.output}:g.evidenceView==="task-answer"?{input:e.input,output:e.output}:disclosedEvidence(e);
-          const metric=new GEval({name:g.name,trackMetric:false,temperature:0,
-            taskIntroduction:g.taskIntroduction ?? (answerOnly?"Grade only what the candidate wrote in the JSON output field. The rubric describes what to look for. It is never candidate evidence. Cite the candidate's own words for each required element. If an element is absent, apply the omission rule. Return the rubric's integer score from 0 to 10 with a concise reason.":"Grade the candidate output against the approved rubric. Use the supplied input and output as evidence. A trajectory field contains observed agent actions when supplied. Do not infer tool use from the answer. Score on the integer scale from 0 to 10. Give 10 for full credit, 5 for half credit, and 0 for no credit. For a binary requirement, give 10 if met or 0 if missed. Convert any rubric-specific scale to this scale. Give a one-sentence reason citing the decisive evidence."),
-            evaluationCriteria:g.criteria,model:new DashJudgeModel(g.judge,adapters,signal)});
-          ({value,reason}=await metric.score({output:JSON.stringify(evidence)}));
+          const model=new DashJudgeModel(g.judge,adapters,signal);
+          const taskIntroduction=g.taskIntroduction ?? (answerOnly?"Grade only what the candidate wrote in the JSON output field. The rubric describes what to look for. It is never candidate evidence. Cite the candidate's own words for each required element. If an element is absent, apply the omission rule. Return the rubric's integer score from 0 to 10 with a concise reason.":"Grade the candidate output against the approved rubric. Use the supplied input and output as evidence. A trajectory field contains observed agent actions when supplied. Do not infer tool use from the answer. Score on the integer scale from 0 to 10. Give 10 for full credit, 5 for half credit, and 0 for no credit. For a binary requirement, give 10 if met or 0 if missed. Convert any rubric-specific scale to this scale. Give a one-sentence reason citing the decisive evidence.");
+          const input={output:JSON.stringify(evidence)};
+          if(g.checkpoints){
+            ({value,reason}=await gradeCheckpoints(g.checkpoints,g.criteria,taskIntroduction,model,input,signal));
+          }else{
+            const metric=new GEval({name:g.name,trackMetric:false,temperature:0,taskIntroduction,evaluationCriteria:g.criteria,model});
+            ({value,reason}=await metric.score(input));
+          }
           if (g.scoreScale==="binary" && value!==0 && value!==1)
             throw new GradingIssue("The judge returned partial credit for a pass/fail rubric. This answer is unscored. Review the judge or verify the answer with a different grader.");
           base.evaluator=opikVersion;
