@@ -1,5 +1,5 @@
 import {judgeReadinessReasons} from "./lib/judge-readiness.cjs";
-import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell } from "electron";
 import * as path from "node:path";
 import * as fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -105,6 +105,13 @@ function initialize():void {
   bind("suggestMetrics",value=>{guide.cancel();return bench.designPrompt(value,onStage,"suggest");});
   bind("previewStructuredPrompt",value=>previewStructuredMessages(value));
   const drafts=new WorkbenchDrafts(bench.db,bench.workflow);
+  bind("expertLog",filter=>bench.expertLog.list(filter,id=>bench.detail(id)));
+  bind("reviewExpertObservation",request=>bench.expertLog.decide(request));
+  bind("copyExpertObservations",filter=>{
+    const text=bench.expertLog.approvedText(filter);
+    if(!text)throw Error("There are no approved observations in this selection.");
+    clipboard.writeText(text);
+  });
   bind("listWorkbenchDrafts",()=>drafts.list());
   bind("openWorkbenchDraft",key=>drafts.open(key));
   bind("saveWorkbenchDraft",value=>drafts.save(value));

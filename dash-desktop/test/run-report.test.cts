@@ -440,6 +440,12 @@ test("a two-model run compares actual persisted judge and deterministic assessme
   assert.ok(detail.assessments.some(a=>a.engine==="catalog"));
   assert.ok(detail.report?.assistance);
   assert.equal(detail.report.winnerId, "a");
+  const flags=bench.expertLog.list({status:"pending"},id=>bench.detail(id));
+  assert.equal(flags.total,2);
+  assert.deepEqual(flags.entries.map(e=>e.candidateId),["b","b"]);
+  assert.deepEqual(flags.entries.map(e=>e.grader).sort(),[ruleId,judgeId].sort());
+  assert.equal(new Set(flags.entries.map(e=>e.focus)).size,2);
+  assert.equal(flags.entries[0].trace,detail.results.find(c=>c.candidateId==="b")?.trace.id);
   assert.equal(detail.report.assistance.analyzer.status, "verified");
   assert.equal(detail.report.assistance.reporter.status, "verified");
   assert.equal(detail.report.assistance.citations[0].metricId, judgeId);

@@ -449,6 +449,7 @@ async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { 
     },
   };
 }
+export const expertLogStage=reportStage;
 export async function reportStage(candidate: ModelCandidate, messages: ChatTurn[], options: InvokeOptions): Promise<InferenceResult> {
   if (!candidate.loaded || !["lmstudio", "ollama"].includes(candidate.provider))
     throw Error("Report agents require a loaded local model.");

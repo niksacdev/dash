@@ -142,6 +142,7 @@ export interface RuntimeAdapters {
   loadLocalModel?(nativeKey:string):Promise<ModelLoadReceipt>;
   discover(): Promise<RuntimeInventory[]>;
   invoke(candidate: ModelCandidate, messages: ChatTurn[], options: InvokeOptions): Promise<InferenceResult>;
+  expertLogStage?(candidate:ModelCandidate,messages:ChatTurn[],options:InvokeOptions):Promise<InferenceResult>;
   reportStage?(candidate: ModelCandidate, messages: ChatTurn[], options: InvokeOptions): Promise<InferenceResult>;
   checkInputBudget?: CheckInputBudget;
 }

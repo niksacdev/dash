@@ -2,6 +2,11 @@
   "schemaVersion": 1,
   "agents": [
     {
+      "id": "expert-log-review",
+      "version": 1,
+      "path": "prompts/expert-log-review-v1.md"
+    },
+    {
       "id": "financial-services-expert",
       "version": 1,
       "path": "prompts/financial-services-expert.md",
