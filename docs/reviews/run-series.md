@@ -23,3 +23,9 @@ From either run's history row, open the original report and inspect the run vers
 Starting from a completed receiving-inspection baseline, open **Start next iteration**, keep its prompt, cases and graders fixed and try temperature 0.35, top-p 0.82 and top-k 17. Opening and editing the setup makes zero candidate inference calls. After dispatch inspect the actual candidate request, stored settings and linked version. Restore a saved draft, reset the filters and repeat. A private endpoint with unverified support cannot take an explicit override. A fixture cannot accept sampling.
 
 The product critic requested a clear distinction between starting setup and dispatch, one profile for both candidates, and visible changes versus baseline. The technical critic identified a separate temperature constant in the verified LM Studio SDK path and the risk of identifying the candidate as the cause of improvement when sampling also changes. Check SDK, native and compatible transports and cover explicit zero, inherited filters, reset and an incompatible launch request ID.
+
+## Use run setup by keyboard, pointer or touch
+
+An operator starts a second inspection run to test sampling settings. They need to find models, understand what top-k changes, check how rubric weighting works and learn what blocks launch. Both Quick compare and Dataset run use the shared controls.
+
+Keep the model search label and selection requirements visible. A hint can supply a practical example while the input keeps a persistent description of its valid values or availability. Hovering, focusing or tapping a help trigger must not change a model, modify a draft or launch inference. Verify dismissal with Escape, moving the pointer into the hint, touch activation and narrow layouts. Check that screen reader names identify the help topic. When a run cannot start, give the same reason beside the launch action that the dispatch guard used.

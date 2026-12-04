@@ -408,8 +408,9 @@ function updateQuickGradingControls() {
   if (text) text.textContent=summary.workload;
   const counts=document.getElementById("qc-setup-counts");
   if(counts)counts.textContent=quickSetupCounts(summary.coverage);
-  if (status) status.textContent=quickLaunchIssue() || "Ready to evaluate both answers.";
-  if (go) {go.disabled=!canStartQuick();go.innerHTML=quickLaunchLabel()+' <b aria-hidden="true">❯</b>';}
+  const launchIssue=quickLaunchIssue();
+  if (status) status.textContent=launchIssue || "Ready to evaluate both answers.";
+  if (go) {go.disabled=!!launchIssue;go.innerHTML=quickLaunchLabel()+' <b aria-hidden="true">❯</b>';}
   const plan=quickGradePlan(),attached=document.querySelector(".qc-attached");
   if (attached && plan?.options) {
     const preview=document.getElementById("qc-score-readiness");

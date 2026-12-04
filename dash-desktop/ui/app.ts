@@ -88,6 +88,11 @@ const heading = (over:string, title:string, desc = "") =>
   "</div>";
 const bar = (title:string, action = "") =>
   '<div class="bar"><h2>' + esc(title) + "</h2>" + action + "</div>";
+function setupHelp(id:string,label:string,example:string) {
+  const target=esc("setup-help-"+id);
+  return '<button type="button" class="setup-help-trigger" aria-label="'+esc(label)+'" aria-describedby="'+target+'" interestfor="'+target+'" popovertarget="'+target+'" popovertargetaction="show"><span aria-hidden="true">?</span></button>'+
+    '<span class="setup-help-content" id="'+target+'" role="tooltip" popover="hint">'+esc(example)+'</span>';
+}
 function runToolbar(status:string, actions:string) {
   return '<div class="workspace-toolbar"><div class="row run-metadata">'+status+
     '</div><div class="row run-actions">'+actions+'</div></div>';
@@ -1090,12 +1095,36 @@ document.addEventListener("change", (e) => {
   else return;
   render();
 });
+async function finishRunLaunch(w:UiWorkflow,run:string,ownsSetup:()=>boolean) {
+  if(workflows[w.mode]!==w)return;
+  w.launchRequestId=crypto.randomUUID();
+  w.lineageParentId=run;
+  if(w.repeat)w.repeat={...w.repeat,sourceId:run,requestId:crypto.randomUUID()};
+  if(!ownsSetup()){
+    const draft=mountedDrafts.get(w.mode);
+    let status="Evaluation started. Open it in Run history.";
+    if(draft?.info){
+      draft.acceptedRun=run;
+      try{await reconcileLaunchedDraft(w,draft);}
+      catch{status+=" Save the draft to retry reading its updated version.";}
+    }
+    if(workflows[w.mode]===w){
+      if(w.mode==="dataset")rememberDatasetSetup();
+      if(workflowMode()===w.mode)message(status);
+    }
+    return;
+  }
+  detachWorkbenchDraft(w.mode);
+  if(w.mode==="quick"){leaveQuickSetup();workflows.quick=plannerState("quick");}
+  else resetDatasetSetupReceipt();
+  baseline="";navigateAfterDecision("run/"+run);
+}
 document.addEventListener("submit", async (e) => {
   if (!(e.target instanceof HTMLFormElement) || e.target.id !== "setup") return;
   e.preventDefault();
   const runMode = workflowMode();
   if (!runMode) return;
-  const w = workflows[runMode],stillHere=currentVisit();
+  const w = workflows[runMode],ownsSetup=launchOwnsSetup();
   if (!w?.approved || w.busy || state.active) return;
   const form = e.target, approved = w.approved;
   const candidateIds = selectedModels(runMode);
@@ -1117,12 +1146,7 @@ document.addEventListener("submit", async (e) => {
       ...grading,...samplingLaunch(runMode),...(!repeat && launchWeights(runMode)),...versionLaunch(w), candidateIds,
       animation: !matchMedia("(prefers-reduced-motion: reduce)").matches,
     });
-    baseline = "";
-    const openResult=stillHere() && showCurrentWorkflow(w);
-    if(runMode==="dataset")acknowledgeDatasetLaunch(w,id);
-    if(runMode==="quick" && workflows.quick===w) {leaveQuickSetup();workflows.quick=plannerState("quick");}
-    detachWorkbenchDraft(runMode);
-    if (openResult) navigateAfterDecision("run/" + id);
+    await finishRunLaunch(w,id,ownsSetup);
   } catch (error) {
     w.error = errorText(error);
 

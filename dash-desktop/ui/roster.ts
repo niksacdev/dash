@@ -172,38 +172,41 @@ function rosterGroups(mode:UiMode){
       }).join("") : '<small class="roster-empty">'+(search?"No matches":section==="Local"?"Refresh local runtimes":"No models connected")+'</small>')+'</div></section>';
   }).join("");
 }
-function canStartDataset() {
-  return !state.active && !workflows.dataset.busy && !gradeDesignerDraft(activeDatasetGraderScope()).busy && selectedModels("dataset").length > 0 && selectedModels("dataset").every(id=>rosterModels().some(m=>m.id===id && !m.needsKey)) && !candidateSamplingIssue("dataset") && !referenceScoringIssue() && !scorecardIssue("dataset");
-}
+function canStartDataset() {return !datasetLaunchIssue();}
 function modelPicker(mode:UiMode) {
   const selection=modelSelections[mode],available=rosterModels();
   if(mode==="quick" && !workflows.quick.repeat)selection.lanes=selection.lanes.map(id=>available.some(c=>c.id===id && !c.needsKey)?id:null);
   return '<section class="model-picker" data-picker-mode="'+mode+'" id="'+mode+'-models"><div class="qc-launch-row">'+
     '<div class="picker-heading"><h2>Models</h2><span id="pick-count" role="status">'+selectedModels(mode).length+' / 2 selected</span></div></div>'+
-    '<h3 class="qc-line-label">Starting line</h3><div class="starting-grid">'+lineSlots(mode)+'</div>'+
+    '<h3 class="qc-line-label">Starting line</h3><p class="wf-hint">'+(mode==="quick"?"Choose two models to compare.":"Choose one or two models for the dataset.")+' Remove a model from its lane to replace it.</p><div class="starting-grid">'+lineSlots(mode)+'</div>'+
     '<button class="qc-grade-jump" type="button" data-qc-grade-jump>Review graders ↓</button>'+
     '<section class="compare-roster" aria-labelledby="roster-heading"><div class="picker-heading"><h2 id="roster-heading">Model roster</h2>'+btn("Refresh","refresh","quiet")+'</div>'+
-    '<label class="field"><span class="visually-hidden">Search models</span><input type="search" id="model-search" value="'+esc(selection.search)+'" placeholder="Find a model or runtime"></label>'+
+    '<label class="field"><span>Search models</span><input type="search" id="model-search" value="'+esc(selection.search)+'" placeholder="Find a model or runtime"></label>'+
     '<div id="roster-groups">'+rosterGroups(mode)+'</div></section>'+samplingControls(mode)+'</section>';
 }
 function datasetCaseCount() {
   const count=dataset()?.count ?? 0;
   return count+" "+(count===1?"case":"cases");
 }
-function datasetLaunchStatus() {
+function datasetLaunchIssue() {
+  if(state.active)return "Wait for the active run to finish.";
+  if(workflows.dataset.busy || gradeDesignerDraft(activeDatasetGraderScope()).busy)return "Wait for the current preparation to finish.";
   const count=selectedModels("dataset").length;
   if(selectedModels("dataset").some(id=>!rosterModels().some(m=>m.id===id && !m.needsKey)))return "Reconnect or remove the unavailable model.";
-  return candidateSamplingIssue("dataset") || referenceScoringIssue() || scorecardIssue("dataset") || (count ? "Ready to evaluate "+datasetCaseCount()+"." : "Choose one or two models.");
+  return candidateSamplingIssue("dataset") || referenceScoringIssue() || scorecardIssue("dataset") || (count ? "" : "Choose one or two models.");
 }
 function runSetupControls(mode:UiMode) {
   const quick=mode==="quick";
-  const message=quick ? quickLaunchIssue() || "Ready to evaluate both answers." : datasetLaunchStatus();
+  // The picker reconciles ordinary Quick selections with the latest runtime inventory.
+  const picker=modelPicker(mode);
+  const issue=quick ? quickLaunchIssue() : datasetLaunchIssue();
+  const message=issue || (quick?"Ready to evaluate both answers.":"Ready to evaluate "+datasetCaseCount()+".");
   const count=quick ? quickSetupCounts(quickGradeSummary().coverage) : datasetCaseCount();
-  return '<div class="qc-setup-columns">'+modelPicker(mode)+'<div class="qc-grader-column">'+
+  return '<div class="qc-setup-columns">'+picker+'<div class="qc-grader-column">'+
     (quick && workflows.quick.repeat ? repeatGradingPanel(workflows.quick.repeat) : (quick?quickGradePicker():graderPicker())+launchScorecard(mode))+'</div></div>'+
     '<div class="qc-launch"><div><strong id="qc-launch-state" role="status">'+esc(message)+'</strong>'+
     '<p id="qc-setup-counts">'+esc(count)+'</p></div><button type="submit" class="go-button" data-picker-submit="'+mode+'" aria-describedby="qc-launch-state" '+
-    ((quick?canStartQuick():canStartDataset())?'':'disabled')+'>'+esc(quick?quickLaunchLabel():"Run evaluation")+' <b aria-hidden="true">❯</b></button></div>';
+    (issue?'disabled':'')+'>'+esc(quick?quickLaunchLabel():"Run evaluation")+' <b aria-hidden="true">❯</b></button></div>';
 }
 function setupQuick() {
   return '<form id="setup" class="compare-console qc-workbench">'+runSetupControls("quick")+'</form>'+endpointForm();

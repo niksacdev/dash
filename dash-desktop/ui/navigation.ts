@@ -144,6 +144,11 @@ function unapprovedWorkflowLoss(w:UiWorkflow) {
 
 // Chromium's native index covers Back/Forward entries created before DASH loaded.
 let visibleHash=location.hash;
+let navigationAttempts=0;
+function launchOwnsSetup() {
+  const attempt=navigationAttempts,origin=visibleHash,stillHere=currentVisit();
+  return ()=>stillHere() && navigationAttempts===attempt && visibleHash===origin && location.hash===origin && !navigationDecisionResult;
+}
 function nativeStep() {
   const index=window.navigation?.currentEntry?.index;
   return typeof index==="number" && index>=0 ? index : undefined;
@@ -190,6 +195,7 @@ function clearActiveRun(mode:UiMode) {
 }
 async function startFreshRun(mode:UiMode, targetSetup:"new"|"dataset-instructions"="new") {
   if(!state){message("The workspace is loading. Choose New run again when it opens.");return;}
+  navigationAttempts++;
   const origin=currentDraftMode();
   const resetScopes=runResetScopes(mode);
   const pendingScopes=new Set(resetScopes);
@@ -241,6 +247,7 @@ document.addEventListener("click",async event=>{
   if (event.button!==0 || event.defaultPrevented || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey || !(event.target instanceof Element)) return;
   const anchor=event.target.closest<HTMLAnchorElement>('a[href^="#"]');
   if (!anchor || anchor.hash===visibleHash || anchor.target || anchor.hasAttribute("download"))return;
+  navigationAttempts++;
   const loss=navigationLoss(),draft=departureMode(anchor.hash);
   if(!loss && !draft)return;
   event.preventDefault();event.stopImmediatePropagation();
@@ -256,6 +263,7 @@ window.addEventListener("hashchange",async (event:HashChangeEvent)=>{
   if(rollingBack && next===visibleHash){rollingBack=false;return;}
   const nextStep=nativeStep();
   if(next===visibleHash){visibleStep=nextStep;return;}
+  navigationAttempts++;
   const allow=allowedHash===next;
   allowedHash=null;
   const loss=!allow && navigationLoss();

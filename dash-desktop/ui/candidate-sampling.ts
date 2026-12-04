@@ -1,9 +1,9 @@
 "use strict";
 
 const samplingFields = [
-  {key:"temperature",label:"Temperature",hint:"0–1. Higher values increase variation.",placeholder:"0"},
-  {key:"topP",label:"Top-p",hint:"Probability mass to sample, above 0 and up to 1.",placeholder:"Runtime default"},
-  {key:"topK",label:"Top-k",hint:"Maximum number of candidate tokens, at least 1.",placeholder:"Runtime default"},
+  {key:"temperature",label:"Temperature",hint:"0 to 1. Blank uses 0.",example:"Lower temperature usually produces more consistent answers. Try 0 for an inspection handoff, then compare another run at 0.7 to see how the wording varies.",placeholder:"0"},
+  {key:"topP",label:"Top-p",hint:"Above 0, up to 1. Blank uses the runtime default.",example:"At 0.9 the model chooses from the most likely next tokens whose combined probability reaches 90%. Lower values narrow the choices.",placeholder:"Runtime default"},
+  {key:"topK",label:"Top-k",hint:"Whole numbers from 1 to 2,147,483,647. Blank uses the runtime default.",example:"At 5 the model chooses each next token from its five most likely options. The output token budget controls the length of the answer.",placeholder:"Runtime default"},
 ] as const;
 function savedSamplingForm(value:unknown):UiSamplingForm|undefined {
   if(!isRecord(value))return;
@@ -60,12 +60,15 @@ function formatSampling(parameters:UiSampling) {
 }
 function samplingControls(mode:UiMode) {
   const form=workflows[mode].sampling || {},chosen=selectedModels(mode).length;
-  const fields=samplingFields.map(({key,label,hint,placeholder})=>{
+  const fields=samplingFields.map(({key,label,hint,example,placeholder})=>{
     const supported=samplingAvailable(mode,key),value=form[key] ?? "";
-    const help=supported ? hint : chosen ? "Unavailable for this lineup." : "Select models to check support.";
-    return '<label class="field"><span>'+label+'</span><input type="text" inputmode="'+(key==="topK"?"numeric":"decimal")+
+    const id="sampling-"+key;
+    const help=supported ? hint : !chosen ? "Select models to check support." :
+      value.trim() ? "This lineup does not support the override. Clear it or change models." : "An override is unavailable for this lineup.";
+    return '<div class="field"><div class="setup-help-heading"><label for="'+id+'">'+label+'</label>'+
+      setupHelp(mode+"-"+key,"Explain "+label,example)+'</div><input id="'+id+'" type="text" inputmode="'+(key==="topK"?"numeric":"decimal")+
       '" maxlength="32" autocomplete="off" data-sampling="'+key+'" value="'+esc(value)+'" placeholder="'+esc(placeholder)+'" '+
-      (!supported&&!value.trim()?"disabled":"")+' aria-describedby="sampling-help-'+key+'"><small id="sampling-help-'+key+'">'+esc(help)+'</small></label>';
+      (!supported&&!value.trim()?"disabled":"")+' aria-describedby="sampling-help-'+key+'"><small id="sampling-help-'+key+'">'+esc(help)+'</small></div>';
   });
   return '<fieldset class="candidate-sampling" data-sampling-panel="'+mode+'"><legend>Candidate inference settings</legend>'+
     '<p>These settings apply to every selected model. Leave fields blank for temperature 0 and the runtime’s top-p and top-k defaults.</p>'+

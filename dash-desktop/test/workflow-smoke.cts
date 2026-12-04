@@ -84,7 +84,7 @@ const gradedDetail = z.object({
 });
 const models = { ollama: "lfm3-qa-7b", lmstudio: "qa-ledger-2b" };
 const independentJudge="qa-independent-judge";
-let hideJudgeInFreshInventory=false;
+let hideJudgeInFreshInventory=false,hideLmCandidate=false;
 const quickGoal = "Help inspection staff decide which nonconforming parts need a second inspection.";
 const metric = "Inspection evidence citation rate";
 const markerMetric="Hold instruction compliance";
@@ -201,10 +201,10 @@ globalThis.fetch = async (url, options = {}) => {
     ] });
   }
   if (target.port === "1234" && target.pathname === "/v1/models") {
-    return Response.json({ data: [{ id: models.lmstudio }] });
+    return Response.json({ data: hideLmCandidate ? [] : [{ id: models.lmstudio }] });
   }
   if (target.port === "1234" && target.pathname === "/api/v1/models") {
-    return Response.json({ models: [{ key: models.lmstudio, params_string: "2B", loaded_instances: [] }] });
+    return Response.json({ models: hideLmCandidate ? [] : [{ key: models.lmstudio, params_string: "2B", loaded_instances: [] }] });
   }
   if (!["/api/chat", "/v1/chat/completions", "/api/v1/chat"].includes(target.pathname)) {
     throw Error("Unexpected request: " + url);
@@ -277,6 +277,65 @@ async function smoke() {
     } while (Date.now() < until);
     throw Error(message + "\n" + await js("document.body.innerText.slice(-1600)"));
   }
+  async function checkSetupHelp(mode:"quick"|"dataset"){
+    const client=win.webContents.debugger,wasAttached=client.isAttached();
+    if(!wasAttached)client.attach();
+    const selector='[popovertarget="setup-help-'+mode+'-topK"]';
+    const tip='#setup-help-'+mode+'-topK';
+    const target='document.querySelector('+q(selector)+')';
+    const open=()=>js('document.querySelector('+q(tip)+').matches(":popover-open")');
+    const before={calls:calls.length,starts:dispatchedStarts},size=win.getContentSize();
+    const point=async(sel:string)=>z.object({x:z.number(),y:z.number()}).parse(await js('(() => {const b=document.querySelector('+q(sel)+').getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()'));
+    const key=async(name:string,code:number,modifiers=0)=>{
+      for(const type of ["keyDown","keyUp"])await client.sendCommand("Input.dispatchKeyEvent",{type,key:name,code:name,windowsVirtualKeyCode:code,modifiers});
+    };
+    try{
+      for(const width of [1280,390]){
+        win.setMinimumSize(320,480);win.setContentSize(width,850);
+        await wait(()=>js("innerWidth==="+width),"Help viewport "+width);
+        await js(target+'.scrollIntoView({block:"center"})');
+        const placements=()=>js('JSON.stringify([document.querySelector("#sampling-topK"),'+target+'].map(e=>[e.offsetWidth,e.offsetHeight,e.getBoundingClientRect().top]))');
+        const start=await placements();
+        const pos=await point(selector);
+        await client.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",...pos});
+        await wait(open,"Hover reveals the top-k example");
+        const fits=await js('(() => {const r=document.querySelector('+q(tip)+').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth+1 && r.top>=0 && r.bottom<=innerHeight+1})()');
+        assert.equal(fits,true,"Help fits "+width);
+        await client.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",...await point(tip)});
+        await new Promise(resolve=>setTimeout(resolve,420));
+        assert.ok(await open(),"Pointer can enter the help");
+        assert.equal(await placements(),start,"Help does not shift the field or button");
+        await key("Escape",27);
+        await wait(async()=>!await open(),"Escape closes the help");
+        await client.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",x:0,y:0});
+        // Start from the preceding enabled form control, then use native keyboard navigation.
+        await js('(() => {const b='+target+', controls=[...document.querySelectorAll("input:enabled,button:enabled,select:enabled,textarea:enabled,a[href],summary")].filter(e=>e.checkVisibility());controls[controls.indexOf(b)-1].focus()})()');
+        await key("Tab",9);await wait(open,"Keyboard focus reveals the example");
+        assert.ok(await js("document.activeElement==="+target));
+        await key("Escape",27);await wait(async()=>!await open(),"Keyboard dismisses without moving focus");
+        assert.ok(await js("document.activeElement==="+target));
+        const root=z.object({root:z.object({nodeId:z.number()})}).parse(await client.sendCommand("DOM.getDocument"));
+        const node=z.object({nodeId:z.number()}).parse(await client.sendCommand("DOM.querySelector",{nodeId:root.root.nodeId,selector}));
+        const ax=z.object({nodes:z.array(z.looseObject({name:z.object({value:z.string()}).optional(),description:z.object({value:z.string()}).optional()}))}).parse(await client.sendCommand("Accessibility.getPartialAXTree",{nodeId:node.nodeId,fetchRelatives:false}));
+        assert.equal(ax.nodes[0].name?.value,"Explain Top-k");
+        assert.match(ax.nodes[0].description?.value || "",/five most likely/);
+        if(width===390){
+          await client.sendCommand("Emulation.setTouchEmulationEnabled",{enabled:true});
+          const tap=async(x:number,y:number)=>{
+            await client.sendCommand("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
+            await client.sendCommand("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+          };
+          const pos=await point(selector);await tap(pos.x,pos.y);await wait(open,"Tap reveals help");
+          await tap(1,1);await wait(async()=>!await open(),"Tapping outside dismisses help");
+          await client.sendCommand("Emulation.setTouchEmulationEnabled",{enabled:false});
+        }
+      }
+      assert.deepEqual({calls:calls.length,starts:dispatchedStarts},before,"Help never dispatches a candidate or a judge");
+    }finally{
+      await client.sendCommand("Emulation.setTouchEmulationEnabled",{enabled:false});
+      win.setContentSize(size[0],size[1]);if(!wasAttached)client.detach();
+    }
+  }
   async function reveal(selector:string) {
     await wait(()=>exists(selector),"Available control "+selector);
     await js("(() => {for(let node=document.querySelector("+q(selector)+");node;node=node.parentElement)if(node instanceof HTMLDetailsElement)node.open=true})()");
@@ -286,7 +345,7 @@ async function smoke() {
     await js("document.querySelector(" + q(selector) + ").click(); true");
   }
   const datasetGo='[data-picker-submit="dataset"]';
-  async function submitGoTwice(mode:"quick"|"dataset"){
+  async function submitGoTwice(mode:"quick"|"dataset",beforeAcknowledgement?:()=>Promise<void>){
     const button='[data-picker-submit="'+mode+'"]',before=dispatchedStarts;
     await wait(()=>js("document.querySelector("+q(button)+")?.disabled===false"),"GO is ready for "+mode);
     const response=holdReply("start");
@@ -294,6 +353,7 @@ async function smoke() {
       await js("(()=>{const go=document.querySelector("+q(button)+");const form=go.form;go.click();form.requestSubmit(go);return true;})()");
       await wait(response.pending,"GO submitted while the run acknowledgement is pending");
       assert.equal(dispatchedStarts,before+1,"Rapid button and keyboard submits dispatch a single "+mode+" evaluation");
+      await beforeAcknowledgement?.();
     }finally{response.release();}
   }
   async function verifyRosterDestinations() {
@@ -642,7 +702,28 @@ async function smoke() {
       assert.match(await text("document.querySelector('#qc-grade-status').textContent"),/starting line|independent judge/);
       assert.equal(decisions,0,"Self-grading blocks launch before any model assessment");
       await click(selectedGrader(pinned));await wait(async()=>!await exists(selectedGrader(pinned)),"Conflicting explicit grader removed");
-      await submitGoTwice("quick");await completedRun(1);
+      await fill("[data-sampling=temperature]","0.45");
+      await submitGoTwice("quick",async()=>{
+        await completedRun(1);
+        // Advance the browser history first, then deliver hashchange separately to control IPC ordering.
+        await js(`(()=>{
+          const oldURL=location.href;
+          history.pushState(null,"","#drafts");
+          const pending=new HashChangeEvent("hashchange",{oldURL,newURL:location.href});
+          window.addEventListener("release-test-hash",()=>window.dispatchEvent(pending),{once:true});
+        })()`);
+        assert.equal(await exists("dialog.navigation-decision"),false);
+      });
+      await wait(()=>js("workflows.quick.busy!==\"start\""),"Quick launch acknowledged before the native guard receives the destination");
+      assert.equal(await text("location.hash"),"#drafts");
+      await js('window.dispatchEvent(new Event("release-test-hash"))');
+      await wait(()=>exists("dialog.navigation-decision[open]"),"Native guard can still ask to save the Quick setup");
+      await click('dialog button[value="save"]');
+      await wait(()=>exists("[data-open-run-draft]"),"Quick setup saved before opening Drafts");
+      const nextQuick=db.prepare("SELECT json_extract(body,'$.approvedId') AS approved, json_extract(body,'$.lineageParentId') AS parent, json_extract(body,'$.graderIds[0]') AS grader FROM workbench_drafts WHERE mode='quick'").get();
+      assert.equal(nextQuick?.approved,records().at(-1)?.id);
+      assert.equal(nextQuick?.parent,(await completedRun(1)).id);
+      assert.equal(nextQuick?.grader,saved);
       assert.equal(decisions,4,"Two requested items for each of the two answers");
 
       const imported=path.join(profile,"deliverables.jsonl");
@@ -661,10 +742,42 @@ async function smoke() {
       await click("[data-run-requested-items]");await wait(()=>exists(catalogVersion(saved)+" [data-quick-attach]"),"Same saved version in Dataset run");
       await click(catalogVersion(saved)+" [data-quick-attach]");await click(catalogVersion(saved)+" [data-quick-confirm]");
       await wait(()=>exists(selectedGrader(saved)),"Dataset setup restored with native version attached");
-      await submitGoTwice("dataset");await completedRun(2);
+      await fill('#dataset-run-form [name=outputCap]',"240");
+      await submitGoTwice("dataset",async()=>{
+        await completedRun(2);
+        // Native navigation can start before the renderer receives the persisted run ID.
+        await js("location.hash='graders'");
+        await wait(()=>exists("dialog.navigation-decision[open]"),"Leaving dataset setup while its launch acknowledgement is held");
+      });
+      await wait(()=>js("workflows.dataset.busy!==\"start\""),"Launch acknowledgement delivered during navigation");
+      assert.equal(await text("location.hash"),"#graders","A late run acknowledgement respects the operator's destination");
+      await click('dialog button[value="save"]');
       assert.equal(decisions,6,"One candidate and two requested items in the dataset run");
-      await route("graders");await wait(()=>exists('[data-grade-version="'+saved+'"]'),"Same version in the standalone library");
+      await wait(()=>exists('[data-grade-version="'+saved+'"]'),"Same version in the standalone library");
       assert.ok(await exists("[data-requested-items-preset]"));
+      const nextDataset=db.prepare("SELECT id, json_extract(body,'$.datasetId') AS snapshot, json_extract(body,'$.lineageParentId') AS parent, json_extract(body,'$.outputCap') AS cap FROM workbench_drafts WHERE mode='dataset'").get();
+      assert.equal(nextDataset?.snapshot,datasetId);
+      assert.equal(nextDataset?.parent,(await completedRun(2)).id);
+      assert.equal(nextDataset?.cap,"240");
+      await route("drafts");await click('[data-open-run-draft="'+nextDataset?.id+'"]');
+      await fill('#dataset-run-form [name=outputCap]',"245");
+      await submitGoTwice("dataset",async()=>{
+        await completedRun(3);
+        await click('#work a[href="#drafts"]');await wait(()=>exists("dialog[open]"),"A departure choice for the resumed setup");
+        await click('dialog button[value="stay"]');assert.equal(await exists('dialog[open]'),false);
+      });
+      await wait(()=>js("workflows.dataset.busy!==\"start\""),"The resumed Dataset run was acknowledged after Stay");
+      await wait(()=>js("document.querySelector('#msg').textContent.includes('Run history')"),"Stay keeps the setup and points to the accepted run");
+      assert.equal(await text("location.hash"),"#new");
+      assert.equal(await value('#dataset-run-form [name=outputCap]'),"245");
+      const third=(await completedRun(3)).id;
+      await click("[data-save-run-draft]");
+      await wait(()=>db.prepare("SELECT json_extract(body,'$.outputCap') AS cap FROM workbench_drafts WHERE id=?").get(nextDataset?.id ?? "")?.cap==="245","Save after Stay updates the same durable draft");
+      assert.equal(db.prepare("SELECT count(*) AS n FROM workbench_drafts WHERE mode='dataset'").get()?.n,1);
+      await submitGoTwice("dataset");
+      const fourth=await completedRun(4);
+      assert.equal(fourth.parentId,third,"The next launch consumes a fresh request ID and follows the accepted run");
+      await wait(()=>js("location.hash==="+q("#run/"+fourth.id)+" && !!document.querySelector('.er-report')"),"An uninterrupted subsequent launch opens its own report");
     }finally{const closed=once(server,"close");server.close();await closed;decisionOrigin="";}
   }
   async function verifyFirstScreenSimulation(){
@@ -789,11 +902,34 @@ async function smoke() {
           await wait(()=>js("innerWidth==="+width),"Candidate setup viewport "+width);
           assert.ok(await js("Array.from(document.querySelectorAll('[data-sampling]')).length===3 && Array.from(document.querySelectorAll('[data-sampling]')).every(el=>{const box=el.getBoundingClientRect();return box.width>0 && box.left>=0 && box.right<=innerWidth+1 && !el.disabled})"),"All three sampling fields fit at "+width);
         }
+        await checkSetupHelp("quick");
         const setupCalls=calls.length;
         await fill("[data-sampling=topK]","2147483648");
         assert.match(await text("document.getElementById('qc-launch-state').textContent"),/2,147,483,647/);
         await fill("[data-sampling=topK]","8");
         assert.equal(calls.length,setupCalls,"Setting candidate parameters does not dispatch an agent call");
+        await fill("[data-sampling=topK]","");
+        assert.equal(await js("document.querySelector('#setup .go-button').disabled"),false);
+        // Capture the first repaint. A later budget response must not be needed to fix launch.
+        await js(`(() => {
+          const form=document.querySelector("#setup"),screen=document.getElementById("screen");
+          delete screen.dataset.firstLaneState;
+          const observer=new MutationObserver(()=>{
+            if(form.isConnected)return;
+            observer.disconnect();
+            screen.dataset.firstLaneState=JSON.stringify([document.getElementById("pick-count")?.textContent,document.querySelector("#setup .go-button")?.disabled,document.getElementById("qc-launch-state")?.innerText]);
+          });observer.observe(screen,{childList:true});
+        })()`);
+        const refresh="#quick-models [data-act=refresh]",lmButton='[data-model="lmstudio/'+models.lmstudio+'"]';
+        hideLmCandidate=true;
+        try{
+          await click(refresh);
+          await wait(async()=>!await exists(lmButton),"Refresh removes an unavailable model from the roster");
+          assert.deepEqual(await js("JSON.parse(document.getElementById('screen').dataset.firstLaneState)"),["1 / 2 selected",true,"Choose a second model."],"Initial refreshed setup agrees with its visible lane count");
+        }finally{hideLmCandidate=false;}
+        await click(refresh);await wait(()=>exists(lmButton),"Model available again");await click(lmButton);
+        await wait(()=>js("!document.querySelector('#setup .go-button').disabled"),"Restored lineup is ready again");
+        await fill("[data-sampling=topK]","8");
         const dispatch=calls.length;
         await click("#setup .go-button");const run=await completedRun(1);
         assert.equal(run.parameters.topK,8);
@@ -1733,11 +1869,19 @@ async function smoke() {
   assert.equal(await js("document.querySelector('[data-sampling=topK]').disabled"),true,"The hosted lane has unverified overrides");
   await click('#dataset-models [data-remove^="compatible/"]');
   assert.equal(await js("document.querySelector('[data-sampling=topK]').disabled"),false);
+  await checkSetupHelp("dataset");
   await fill("[data-sampling=topK]","12");await click(hosted);
   assert.match(await visibleText("#qc-launch-state"),/Top-k is unavailable/);
   assert.equal(await js("document.querySelector('[data-picker-submit=dataset]').disabled"),true);
   await click("[data-sampling-reset]");
   assert.equal(await js("document.querySelector('[data-picker-submit=dataset]').disabled"),false);
+  const busyStatuses=await js(`(() => {
+    const active=state.active,busy=workflows.dataset.busy,scope=gradeDesignerDraft(activeDatasetGraderScope()),design=scope.busy;
+    const read=()=>{updateDatasetGradingControls();return [document.querySelector('[data-picker-submit=dataset]').disabled,document.getElementById('qc-launch-state').innerText]};
+    try{state.active="example";const running=read();state.active=active;scope.busy=true;const designing=read();scope.busy=design;workflows.dataset.busy="design";return [running,designing,read()]}
+    finally{state.active=active;workflows.dataset.busy=busy;scope.busy=design;read()}
+  })()`);
+  assert.deepEqual(busyStatuses,[[true,"Wait for the active run to finish."],[true,"Wait for the current preparation to finish."],[true,"Wait for the current preparation to finish."]]);
   assert.equal(calls.length,beforeDatasetVersion,"Opening next dataset version dispatches no inference");
   await click("#wf-variant");await fill("#wf-objective","Temporary variant before returning to case instructions.");
   await click("#dataset-native");await click("dialog button[value=leave]");
@@ -2788,8 +2932,15 @@ async function smoke() {
     const initialCount=proposedCount();
     for(const measures of [["Response present"],["Response present","Disposition reasoning","Reduce operating costs"]]){
       await fill(coveragePanel+"[data-gd-brief=metrics]",measures.join("\n"));
-      await click(coveragePanel+"[data-gd-action=design]");
+      const launch=()=>js("[document.querySelector('[data-picker-submit=dataset]').disabled,document.getElementById('qc-launch-state').innerText]");
+      const originalLaunch=await launch(),proposing=holdReply("designGraders");
+      try{
+        await click(coveragePanel+"[data-gd-action=design]");
+        await wait(proposing.pending,"Grader proposal received at the IPC boundary");
+        assert.deepEqual(await launch(),[true,"Wait for the current preparation to finish."],"Launch and its explanation change together while proposing");
+      }finally{proposing.release();}
       await wait(()=>exists(coveragePanel+".gd-proposals"),"Review actual automatic coverage");
+      assert.deepEqual(await launch(),originalLaunch,"The original launch readiness is restored when the proposal finishes");
       const title=await text("document.querySelector("+q(coveragePanel+".gd-proposals h3")+").textContent");
       assert.equal(title,measures.length===1?"Existing graders cover all measures":"Review the proposed grader");
       await click(coveragePanel+".gd-explanation summary");

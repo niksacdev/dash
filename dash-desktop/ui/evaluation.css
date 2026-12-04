@@ -233,3 +233,19 @@ main:has(.er-report,#grade-case) {max-width:none}
 .sampling-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:.8rem}
 .sampling-fields .field {min-width:0;align-content:start}
 .candidate-sampling button {margin-top:.75rem}
+
+.setup-help-heading {display:flex;align-items:center;gap:.4rem}
+.setup-help-heading > label {font-weight:600}
+.setup-help-heading button.setup-help-trigger {
+  --button-fill:transparent;--button-ink:var(--accent-strong);--button-border:transparent;--button-hover:var(--surface-soft);
+  display:inline-grid;place-items:center;flex:none;min-width:2rem;min-height:2rem;margin:0;padding:0;
+  interest-delay: .28s .35s;
+}
+.setup-help-trigger span {display:inline-grid;place-items:center;width:1.15rem;height:1.15rem;border:1px solid currentColor;border-radius:50%;font:600 .8rem/1 var(--mono)}
+.setup-help-content {position:fixed;max-inline-size:min(28ch,calc(100vw - 1rem));max-block-size:calc(100dvh - 1rem);overflow:auto;padding:.65rem .85rem;border:1px solid var(--control-border);border-radius:7px;background:var(--panel);color:var(--ink);font:normal .9rem/1.45 var(--sans, sans-serif);box-shadow:0 .3rem 1rem #0003}
+@supports (position-area:block-end) {
+  .setup-help-content {inset:auto;margin:0;position-area:block-end span-inline-end;position-try-fallbacks:flip-inline,flip-block,flip-block flip-inline}
+}
+@media (pointer:coarse),(max-width:680px) {
+  .setup-help-heading button.setup-help-trigger {min-width:44px;min-height:44px}
+}
