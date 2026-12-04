@@ -112,6 +112,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-04 | [0061 · Real-world prompt simulation](0061-real-world-prompt-simulation.md) | Accepted | Verified the reviewed simulation and preserved scoring contract on main at `8735a65`. | [PR #72](https://github.com/niksacdev/dash/pull/72) |
 | 2026-12-04 | [0063 · Automatic run versions](0063-automatic-run-versions.md) | Proposed | Keep a live baseline and its launched revisions in the same run history. | [Scenario](../reviews/run-series.md#follow-a-first-run-and-its-versions-in-run-history) |
 | 2026-12-04 | [0064 · Simulate from the business outcome](0064-simulate-from-business-outcome.md) | Proposed | Review an imperfect request alongside measurable business and robustness checks before model setup. | [Scenario](../reviews/outcome-workflow.md#simulate-a-request-from-the-business-outcome) |
+| 2026-12-04 | [0063 · Automatic run versions](0063-automatic-run-versions.md) | Accepted | Verified first-run baselines, parent versions and historical isolation in Quick compare and Dataset runs. | [PR #74](https://github.com/niksacdev/dash/pull/74) |
+| 2026-12-04 | [0064 · Simulate from the business outcome](0064-simulate-from-business-outcome.md) | Accepted | Verified labeled prompt changes, reviewed measures and draft lifecycle through the shared evaluator setup. | [PR #75](https://github.com/niksacdev/dash/pull/75) |
 
 ## Maintaining the history
 
