@@ -28,7 +28,7 @@ import {Graders,generalDefaultKey,sdkEnabled} from "./graders.cjs";
 import {Endpoints} from "./endpoints.cjs";
 import {PlannerSettings} from "./planner-settings.cjs";
 import {startPower} from "./power.cjs";
-import {assessCase,lengthFailure,reasoningPolicy,autoOutputTarget,GuardrailError,type GuardrailDecision} from "./guardrail.cjs";
+import {assessCase,confirmedInputFitsBudget,lengthFailure,reasoningPolicy,autoOutputTarget,GuardrailError,type GuardrailDecision} from "./guardrail.cjs";
 import {calibrationTarget} from "./grader-types.cjs";
 import {pinScorecard} from "./scorecard.cjs";
 import {decodeManifest,decodeResult,decodeRunSummary,decodeDatasetSummary} from "./run-decode.cjs";
@@ -1018,8 +1018,11 @@ export class Bench {
                   },
                 }).catch((error:unknown) => {
                   if (!(error instanceof ConfirmedInputMismatch)) throw error;
+                  const confirmed=error.response;
+                  if (inputBudget && c.provider==="lmstudio" && confirmedInputFitsBudget(guardrail,confirmed))
+                    return {...confirmed,telemetry:{...confirmed.telemetry,input_count_difference_within_budget:true as const}};
                   rec.error=error.message;
-                  return error.response;
+                  return confirmed;
                 });
                 checkpointAbort.signal.throwIfAborted();
                 observing=false;

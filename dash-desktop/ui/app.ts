@@ -639,6 +639,9 @@ async function runPage(id:string, record:string|undefined, seq:number) {
       "</pre>" +
       (!m.fixture && !m.approvedPrompt ? responseTokenUsage(r,undefined,false,m.candidates.find(c=>c.id===r.candidateId)?.provider ?? "",m.executionMode==="parallel-lanes") : "") +
       (!m.fixture ? responseTimings(r.telemetry) : "") +
+      (r.telemetry?.input_count_difference_within_budget && r.inputBudget && r.telemetry.input_tokens!=null
+        ? '<p class="note">LM Studio counted '+esc(r.inputBudget.tokens)+' input tokens before dispatch and reported '+esc(r.telemetry.input_tokens)+
+          ' at completion. The response fit the recorded token limits.</p>' : "") +
       (r.error ? box(observationLabel(r) ?? "Runtime error", r.error) : "") +
       (r.gradingError ? '<p class="note">'+esc(r.gradingError)+'</p>' : "") +
       (r.score ? box("Score explanation", r.score) : "") +

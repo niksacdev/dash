@@ -236,6 +236,48 @@ test("Opik checklist and verdict use the measured one-turn chat template and fit
   assert.equal(score.score,10);
 });
 
+test("Quick scores confirmed SDK responses with one extra input token inside the verified budget",async t=>{
+  const task="Read the supplied sample identifier S-42 and return it in the sample field.";
+  const outputSchema={type:"object",properties:{sample:{type:"string"}},required:["sample"],additionalProperties:false};
+  const predictions=[{preflight:394,generated:1182,sample:"S-42"},{preflight:215,generated:1693,sample:"S-24"}];
+  const models=predictions.map((_,i):LocalCandidate=>({...candidate,id:"lmstudio/synthetic-"+i,model:"synthetic-"+i,loaded:true}));
+  const calls:string[]=[];
+  const handles=predictions.map(({preflight,generated,sample},i)=>sdkFixture(t,models[i].model,{
+    template:chat=>JSON.stringify(chat),count:()=>preflight,context:131072,
+    respond(_chat,opts){
+      calls.push(models[i].id);
+      assert.deepEqual(responseSchema(opts),outputSchema);
+      return {nonReasoningContent:JSON.stringify({sample}),stats:{promptTokensCount:preflight+1,predictedTokensCount:generated,stopReason:"eosFound"}};
+    },
+  }));
+  const budget=createTokenBudget(async()=>handles.map(h=>h.model));
+  const bench=new Bench(":memory:",{discover:async()=>[inventory(models)],checkInputBudget:budget.checkInputBudget,
+    invoke:(c,turns,opts)=>budget.invokeBudgeted(c,turns,{...opts,inputBudget:present(opts.inputBudget),maxTokens:present(opts.maxTokens)})},withoutPower);
+  t.after(()=>bench.db.close());
+  await bench.refresh();
+  const spec={id:"synthetic",familyId:"synthetic",version:1,mode:"quick",title:"Identify sample",domain:"Manufacturing",
+    objective:task,prompt:task,metrics:[],requirements:[],datasetId:null,input:{task,inputs:{}},outputSchema};
+  bench.db.prepare("INSERT INTO outcome_prompts VALUES(?,?,?,?,?,?)").run(spec.id,spec.id,1,spec.id,"synthetic",JSON.stringify(spec));
+  const grader=bench.graders.save({name:"Synthetic identifier",type:"contains",category:"Extraction",criteria:"S-42",threshold:1,industry:"Manufacturing"},models);
+  const id=bench.start({mode:"quick",approvedPromptId:spec.id,candidateIds:models.map(m=>m.id),graderIds:[grader]});
+  await present(bench.active).done;
+  assert.deepEqual(calls.sort(),models.map(m=>m.id));
+  for(const run of [bench.detail(id),bench.exportRun(id)]){
+    assert.equal(run.status,"completed");
+    for(const [i,m] of models.entries()){
+      const row=present(run.results.find(r=>r.candidateId===m.id));
+      assert.equal(row.error,null);
+      assert.equal(row.inputBudget?.tokens,predictions[i].preflight);
+      assert.equal(row.telemetry?.input_tokens,predictions[i].preflight+1);
+      assert.equal(row.telemetry?.input_count_difference_within_budget,true);
+      assert.equal(row.structuredOutputCheck?.valid,true);
+      assert.equal(run.assessments.find(a=>a.candidate===m.id && a.graderId===grader)?.value,i===0 ? 1 : 0);
+    }
+  }
+  await assert.rejects(invokeJudge(models[0],messages,{signal,maxTokens:1200,structured:outputSchema},handles[0].llm),/after verifying 394/);
+  assert.equal(calls.length,3);
+});
+
 test("a completed SDK reply with different token usage retains evidence but earns no business score", async t => {
   let calls = 0;
   const loaded = { ...candidate, loaded:true };

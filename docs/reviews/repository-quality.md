@@ -18,7 +18,7 @@ Reviewers reproduced a lost final response during sensor failure, a transport di
 
 ## Vendor behavior to verify on upgrades
 
-- A local LM Studio prediction can return a complete answer with a token count that differs from the preflight receipt. Keep the measured answer and usage, mark the budget check failed, and exclude it from business scoring. Exercise the SDK's fragment callback behavior when a checkpoint fails.
+- A local LM Studio prediction can return a complete answer with a token count that differs from the preflight receipt. Keep the answer and both measurements. A final count exactly one higher may proceed to grading under the [confirmed candidate budget policy](../adr/0060-confirmed-candidate-input-count.md). Verify that every other mismatch stays unscored and that a judge rejects even this one-token difference. Exercise the SDK's fragment callback behavior when a checkpoint fails.
 - Check Opik synchronization against two isolated endpoints. If the configured endpoint returns a redirect, the destination named by the redirect must receive zero requests. Run the SDK with debug logging enabled and verify its initialization output omits the test key.
 - Try to apply a historical grader whose evaluator is unavailable. Preserve the prior grade and record a missing score on the new attempt. Creating a new revision explicitly selects the installed evaluator.
 
