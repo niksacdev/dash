@@ -143,7 +143,7 @@ export type GraderDefinition = DefinitionFields & (
   | {type:"decision"; judgeId?:null; decision:DecisionConfig; decisionView?:z.infer<typeof rubricEvidenceView>; requiredEvidence?:z.infer<typeof evidenceRequirement>[]}
   | {type:"catalog";ruleKey?:string;ruleVersion?:number;judgeId?:null}
   | {type:"opik-metric";metricKey:OpikMetricKey;judgeId?:string|null}
-  | {type:"opik"; taskIntroduction?:string; checkpoints?:string[]; judgeId?:string|null; requiredEvidence?:z.infer<typeof evidenceRequirement>[]}
+  | {type:"opik"; taskIntroduction?:string; checkpoints?:string[]; scoreScale?:"binary"; judgeId?:string|null; requiredEvidence?:z.infer<typeof evidenceRequirement>[]}
   | {type:Exclude<GraderMethod,"decision"|"catalog"|"opik-metric"|"opik">; judgeId?:string|null}
 );
 export interface QuickGraderChoices {

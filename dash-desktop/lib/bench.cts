@@ -1,5 +1,5 @@
 import {samplingSchema, savedSampling, checkSampling} from "./candidate-sampling.cjs";
-import {domainStarters} from "./domain-starters.cjs";
+import {packStarterCatalog} from "./domain-starters.cjs";
 import {exportDiagnostics,publicProviderError} from "./export-diagnostics.cjs";
 import {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
@@ -475,7 +475,7 @@ export class Bench {
       .all();
     const lineages=this.series.lineages.all();
     return {
-      packs: this.packs.map(({pack})=>({...pack,starter:domainStarters.find(s=>s.packId===pack.id)})),
+      packs: this.packs.map(({pack})=>({...pack,...packStarterCatalog(pack.id)})),
       datasets: datasets.map(decodeDatasetSummary),
       runs:runs.map(row=>{
         const summary=decodeRunSummary(row);

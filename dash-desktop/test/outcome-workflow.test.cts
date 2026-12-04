@@ -4,7 +4,7 @@ import {composeSimulation,simulationSource,type Difficulty} from "../lib/quick-s
 import {hasInspectionSource} from "../lib/inspection-decision.cjs";
 import {randomUUID} from "node:crypto";
 import {WorkbenchDrafts} from "../lib/workbench-drafts.cjs";
-import {domainStarters} from "../lib/domain-starters.cjs";
+import {domainStarters,quickStarters} from "../lib/domain-starters.cjs";
 import {isExternalOutcomeMetric} from "../lib/metric-audit.cjs";
 import {auditReply} from "./audit-fixture.cjs";
 import {test,type TestContext} from "node:test";
@@ -124,7 +124,7 @@ test("the router selects the domain and the two local domain roles prepare a reu
 
 test("exact Quick starters select the pack expert and implementer, independently of an adversarial router",async t=>{
   const {work,calls}=fixture(t,{reply:r=>r.check ? JSON.stringify({check:"Check financial figures, disclosures, accounting or risk"}) : null});
-  for (const starter of domainStarters) {
+  for (const starter of quickStarters) {
     const start=calls.length, request={mode:"quick",objective:starter.quickObjective};
     const suggestion=await work.design(request,{},"suggest");
     assert.equal(suggestion.domain,starter.domain);

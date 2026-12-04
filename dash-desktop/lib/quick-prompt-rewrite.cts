@@ -68,7 +68,7 @@ export function quickPromptRewrite(objective:string, generated:string, sources:s
   // A free-form brief can mix facts, format rules and instructions in a single
   // paragraph. Keep it as operator context rather than reconstructing its facts.
   const parts=[proposal];
-  // Only the two bundled current briefs have been reviewed as instruction-only.
+  // Current bundled briefs keep task instructions and the public record in separate paragraphs.
   // Preserve arbitrary operator constraints, negations, identifiers and inline data.
   if(reviewTail!==undefined) {
     if(reviewTail)parts.push(reviewTail);

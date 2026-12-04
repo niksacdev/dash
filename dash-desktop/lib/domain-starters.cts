@@ -1,8 +1,10 @@
 import type {Domain} from "../agents/registry.cjs";
 
-interface Starter {
-  packId:string;domain:Domain;title:string;task:string;quickObjective:string;simulationSubject:string;simulationIntent:string;simulationChecks:{metric:string;criterion:string;checkpoints?:string[];binary?:true}[];
+interface QuickStarter {
+  packId:string;domain:Domain;title:string;quickObjective:string;simulationSubject:string;simulationIntent:string;
+  simulationChecks:{metric:string;criterion:string;checkpoints?:string[];binary?:true}[];
 }
+interface Starter extends QuickStarter {task:string}
 
 // The approved source for the published example also feeds its local disposition grader.
 export const starterInspectionV1={lot:"K7",sample:"S1",active:"B",previous:"A",lower_mm:"9.97",upper_mm:"10.03",measured_mm:"10.04",
@@ -69,8 +71,41 @@ export const domainStarters:readonly Starter[]=[
   },
 ];
 
+export const quickStarters:readonly (QuickStarter & {id:string})[]=[
+  ...domainStarters.map(starter=>({...starter,id:starter.packId})),
+  {
+    id:"robotics-commissioning",packId:"manufacturing",domain:"Manufacturing",title:"Review a robot commissioning packet",
+    quickObjective:[
+      "Can I close the commissioning packet for robot cell 4 today? If something is missing, tell me which document to request. Cite the index and the packet inventory so I can explain the decision.",
+      "Synthetic record: Robot cell 4, commissioning packet RC-17. The packet index requires the signed revision C commissioning checklist for closure. The inventory lists a signed revision B commissioning checklist. The packet contains no signed revision C checklist.",
+    ].join("\n\n"),
+    simulationSubject:"the commissioning packet",simulationIntent:"commissioning",
+    simulationChecks:[
+      {metric:"Packet closure decision",criterion:"Keep packet RC-17 open until the signed revision C commissioning checklist is in the packet.",binary:true},
+      {metric:"Document request and supporting evidence",criterion:"Identify the signed revision C checklist required by the index, distinguish it from the signed revision B checklist on file, and request the missing signed revision C checklist.",
+        checkpoints:[
+          "The answer cites the packet index requirement for a signed revision C commissioning checklist.",
+          "The answer cites the inventory showing signed revision B and the absence of signed revision C.",
+          "The answer asks for the signed revision C commissioning checklist.",
+        ]},
+    ],
+  },
+];
+
+export function packStarterCatalog(packId:string) {
+  return {
+    starter:domainStarters.find(starter=>starter.packId===packId),
+    quickExamples:quickStarters.filter(starter=>starter.packId===packId).map(({id,title,quickObjective})=>({id,title,objective:quickObjective})),
+  };
+}
+
 export function starterMeasure(domain:string,metric:string,criterion:string|undefined){
-  return domainStarters.find(pack=>pack.domain===domain)?.simulationChecks.find(check=>check.metric===metric && check.criterion===criterion);
+  for(const starter of quickStarters){
+    if(starter.domain!==domain)continue;
+    const measure=starter.simulationChecks.find(check=>check.metric===metric && check.criterion===criterion);
+    if(measure)return measure;
+  }
+  return undefined;
 }
 
 // Original unedited Quick objectives retain their source when an operator revises them.
@@ -80,7 +115,7 @@ const previousQuickExamples=new Map<string,string>([
   ["Help receiving inspection decide which supplier lots need review using the measurement, tolerance and drawing revision in each record.\n\nSynthetic inspection record: Lot K7, shaft diameter. Active drawing B specifies 10.00 ± 0.03 mm. Reading: 10.04 mm. The receiving rule accepts only readings within the stated limits.","manufacturing"],
 ]);
 
-export function quickStarterFor(objective:string):Starter|undefined {
+export function quickStarterFor(objective:string):QuickStarter|undefined {
   const previous=previousQuickExamples.get(objective);
-  return domainStarters.find(s=>s.quickObjective===objective || s.packId===previous);
+  return quickStarters.find(s=>s.quickObjective===objective || s.id===previous);
 }
