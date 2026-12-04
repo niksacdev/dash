@@ -105,7 +105,9 @@ function quickLegend(w:UiWorkflow) {
   return '<ul id="wf-prompt-legend" aria-label="Generated changes">'+kinds.map(k=>{
     const excerpts=marks.filter(mark=>mark.kind===k).map(mark=>w.reviewPrompt.slice(mark.start,mark.end));
     const selectedClaim=k==="false-premise" && w.draft?.simulation?.beliefSource==="source-choice";
-    return '<li class="sim-kind-'+k+'" data-legend-kind="'+k+'"><i aria-hidden="true"></i>'+esc(difficultyNames[k])+(selectedClaim?" · model-selected claim":"")+'<span class="visually-hidden"> · '+esc(excerpts.join(" … "))+'</span></li>';
+    const selectedNoise=k==="noise" && w.draft?.simulation?.backgroundSource==="selected";
+    const attribution=selectedClaim?" · model-selected claim":selectedNoise?" · model-selected detail":"";
+    return '<li class="sim-kind-'+k+'" data-legend-kind="'+k+'"><i aria-hidden="true"></i>'+esc(difficultyNames[k])+attribution+'<span class="visually-hidden"> · '+esc(excerpts.join(" … "))+'</span></li>';
   }).join("")+'</ul>';
 }
 function quickSourceWarning(w:UiWorkflow) {

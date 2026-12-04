@@ -39,7 +39,7 @@ async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=
       if (options.planning) {
         const properties=requestProperties.parse(options.structured).properties;
         if(properties.colleagueQuestion)return reply(JSON.stringify({colleagueQuestion:"Can we get another look at shaft sample S1?",
-          aside:"My teammate asked me to cover mornings this week."}));
+          ...(properties.aside!==undefined && {aside:z.object({enum:z.array(z.string()).nonempty()}).parse(properties.aside).enum[0]})}));
         if(properties.mistakenBelief)return reply(JSON.stringify({conflictingFactId:"F1",mistakenBelief:"I was sure the record contained a signed recheck."}));
         if (properties.audit) {
           const result=auditReply(messages);
@@ -655,7 +655,7 @@ test("Quick setup pins only the grounded inspection checks supported by the appr
   const proposed=await bench.optimizeDraft({draftId:prepared.draftId,prompt:prepared.prompt,input:prepared.input,outputSchema:prepared.outputSchema,
     difficulties:["ambiguity","noise","false-premise"]},undefined,true);
   assert.ok(proposed.draft,proposed.reason);
-  assert.deepEqual([proposed.draft.simulation?.questionSource,proposed.draft.simulation?.backgroundSource],["generated","generated"]);
+  assert.deepEqual([proposed.draft.simulation?.questionSource,proposed.draft.simulation?.backgroundSource],["generated","selected"]);
   const approved=bench.workflow.approve({draftId:proposed.draft.draftId,prompt:proposed.draft.prompt});
   assert.deepEqual(approved.outputSchema,clean.outputSchema);
   assert.deepEqual(bench.quickGraderOptions(approved.id).automatic.map(g=>g.id),options.automatic.map(g=>g.id));
@@ -664,7 +664,9 @@ test("Quick setup pins only the grounded inspection checks supported by the appr
   const simulated=bench.detail(simulatedId);
   assert.equal(simulated.hasSourcedInspectionDecision,true);
   assert.deepEqual(simulated.results[0].dispatchedMessages,simulated.results[1].dispatchedMessages);
-  assert.match(simulated.results[0].dispatchedMessages?.at(-1)?.content ?? "",/My teammate asked me to cover/);
+  const noise=proposed.draft.simulation?.spans?.find(s=>s.kind==="noise");assert.ok(noise);
+  const authored=proposed.draft.prompt.slice(noise.start,noise.end);assert.ok(authored);
+  for(const r of simulated.results)assert.ok(r.dispatchedMessages?.at(-1)?.content.includes(authored));
   for(const check of [inspectionRuleId,inspectionRangeId]){
     assert.deepEqual(candidates.map(candidate=>simulated.assessments.find(a=>a.graderId===check && a.candidate===candidate)?.value),[1,0]);
   }

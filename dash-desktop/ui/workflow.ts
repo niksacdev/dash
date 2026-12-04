@@ -357,13 +357,13 @@ function pendingOptimization(w:UiWorkflow) {
 }
 const challengeChoices:ReadonlyArray<{id:UiDifficulty;label:string;hint:string}>=[
   {id:"ambiguity",label:"Add ambiguity",hint:"Imply part of the request or use shorthand."},
-  {id:"noise",label:"Add noise",hint:"Include irrelevant background from the person asking."},
+  {id:"noise",label:"Add noise",hint:"Add a nearby record or a detail about entering the request."},
   {id:"false-premise",label:"Add a false premise",hint:"Include a mistaken belief the public record can disprove."},
 ];
 function selectedChallenges(w:UiWorkflow):UiDifficulty[]{return w.difficulties ?? w.draft?.simulation?.difficulties ?? [];}
 function simulationAttribution(s:NonNullable<UiPrompt["simulation"]>) {
   const question={generated:"The implementer wrote the question.",composed:"DASH composed the question from the implementer’s selected subject and speaking style.",baseline:"DASH kept your direct question."}[s.questionSource];
-  const aside=s.backgroundSource==="generated"?" The implementer wrote the aside.":s.backgroundSource==="selected"?" The implementer selected a neutral aside.":"";
+  const aside=s.backgroundSource==="generated"?" The implementer wrote the aside.":s.backgroundSource==="selected"?" The implementer selected the background detail.":"";
   return question+aside+(s.beliefSource==="source-choice"?" The implementer selected a claim that contradicts the case record.":"");
 }
 function optimizationControl(w:UiWorkflow) {

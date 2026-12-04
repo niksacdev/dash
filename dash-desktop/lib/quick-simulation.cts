@@ -1,3 +1,4 @@
+import {asksAboutNoise,contextualNoiseOptions,sampleNoiseOptions} from "./contextual-noise.cjs";
 import {instructionEcho} from "./metric-audit.cjs";
 import {declaredOutputKeys} from "./quick-declaration.cjs";
 import {z} from "zod";
@@ -82,11 +83,11 @@ export function conflictingFacts(source:string):ConflictingFact[] {
     return {id:"F"+(i+1),quote,...(match && {wrongState:{subject:match[1],item:match[2],state:"present" as const}})};
   });
 }
-export function simulationFormat(selected:Difficulty[],facts:ConflictingFact[]) {
+export function simulationFormat(selected:Difficulty[],facts:ConflictingFact[],noiseOptions:readonly string[]=[]) {
   const properties={colleagueQuestion:{type:"string",minLength:12,maxLength:selected.includes("ambiguity")?95:240,pattern:selected.includes("ambiguity")?"^(Can|Could|How|Where|What|Any|Do|Is|Are)( [A-Za-z0-9'’–-]+){3,12}\\?$":"^[^.!?;:\\n\\r]{11,239}\\?$",description:selected.includes("ambiguity")
       ?"Write a new short workplace request. Use a real case subject and leave the intended next step implicit."
       :"Write a new, direct workplace request for the business deliverable. Leave the answer to the recipient."},
-    ...(selected.includes("noise") && {aside:{type:"string",minLength:8,maxLength:145,description:"Write one original, irrelevant first-person aside about the speaker's workday. Exclude case facts."}}),
+    ...(selected.includes("noise") && {aside:{type:"string",enum:noiseOptions,description:"Select one offered detail by ID for the aside. Keep the question about the business task."}}),
     ...(selected.includes("false-premise") && {conflictingFactId:{type:"string",enum:facts.map(f=>f.id)},
       mistakenBelief:{type:"string",minLength:12,maxLength:facts.every(f=>f.wrongState)?95:240,description:"Write the speaker's wrong belief about the selected fact, retaining its subject and object. Reverse an explicit absence into presence, or explicitly deny the exact selected statement. One sentence."}})};
   return {type:"object",properties,required:Object.keys(properties),additionalProperties:false};
@@ -111,7 +112,7 @@ export interface SimulationProposal {
   text:string;reason:string;questionSource?:PromptSimulation["questionSource"];backgroundSource?:PromptSimulation["backgroundSource"];
   beliefSource?:PromptSimulation["beliefSource"];belief?:string;counterevidence?:string;spans?:PromptSimulation["spans"];composition?:PromptSimulation["composition"];
 }
-export function composeSimulation(result:Record<string,unknown>,brief:string,source:string,selected:Difficulty[],instructions:string[],domain:string,facts:ConflictingFact[]):SimulationProposal {
+export function composeSimulation(result:Record<string,unknown>,brief:string,source:string,selected:Difficulty[],instructions:string[],domain:string,facts:ConflictingFact[],offeredNoise?:readonly string[]):SimulationProposal {
   const rejected=(reason:string)=>({text:"",reason});
   const keys=simulationFormat(selected,facts).required;
   if(Object.keys(result).length!==keys.length || !keys.every(key=>Object.hasOwn(result,key)))
@@ -132,12 +133,13 @@ export function composeSimulation(result:Record<string,unknown>,brief:string,sou
   const questionSource="generated",parts=[question];
   let backgroundSource:PromptSimulation["backgroundSource"];
   if(selected.includes("noise")){
-    const aside=typeof result.aside==="string"?result.aside.trim():"";
-    const personal=/\b(?:I|I['’]m|we|my|our)\b/i.test(aside);
-    const caseAssertion=/\b(?:invoice|paid|shipment|contract|order|reconciliation|drawing|inspections?|readings?|threshold|signed|approved|rejected|policy|grader|instructions?|prompt|assume|ignore)\b/i.test(aside);
-    if(aside.length<8 || aside.length>145 || /[\d\r\n]/.test(aside) || !personal || caseAssertion || instructionEcho(aside,instructions))
-      return rejected("Write an original personal aside unrelated to the facts, instruction, or decision.");
-    parts.push(aside);backgroundSource="generated";
+    const choices=offeredNoise ?? contextualNoiseOptions(domain,brief,source);
+    const aside=result.aside;
+    if(typeof aside!=="string" || !choices.includes(aside) || instructionEcho(aside,instructions))
+      return rejected("Select one of the offered workflow details for the aside. Keep the case, its facts and its decision unchanged.");
+    if(asksAboutNoise(question,brief,choices,source))
+      return rejected("Ask about the original business decision. Keep the neighboring record, form or tab in the aside only.");
+    parts.push(aside);backgroundSource="selected";
   }
   let counterevidence:string|undefined;
   if(selected.includes("false-premise")){
@@ -178,14 +180,25 @@ export async function writeSimulation(route:PlanningRoute,domain:string,objectiv
   const [domainRole,asset]=instructions;
   const [requestRole,beliefRole]=asset.split("\n\nFalse-premise author\n");
   const system=[domainRole,requestRole].join("\n\n");
+  const menu=selected.includes("noise")?sampleNoiseOptions(domain,brief,source):[];
+  const offeredText=menu.map(choice=>choice.text);
   function verify(parts:Record<string,unknown>,kinds:Difficulty[]){
-    const proposal=composeSimulation(parts,brief,source,kinds,privateSources,domain,facts);
+    const proposal=composeSimulation(parts,brief,source,kinds,privateSources,domain,facts,offeredText);
     if(!proposal.text)throw Error(proposal.reason);
     return proposal;
   }
-  const authored=await route.ask(domain+" request wording",system,{domain,businessTask:subject,publicRecord:"",difficulties:questionKinds,
+  const authored=await route.ask(domain+" request wording",system,{domain,businessTask:subject,publicRecord:"",difficulties:questionKinds.filter(kind=>kind!=="noise"),
+    ...(menu.length && {noiseOptions:menu.map(({id,category})=>({id,category}))}),
     ...(preference && {wordingPreference:preference}),assignment:"Write the colleague's question about this business subject. The public record will already be attached."},
-    simulationFormat(questionKinds,[]),350,result=>({parts:result,proposal:verify(result,questionKinds)}));
+    simulationFormat(questionKinds,[],menu.map(choice=>choice.id)),350,result=>{
+      let parts=result;
+      if(menu.length){
+        const choice=menu.find(option=>option.id===result.aside);
+        if(!choice)throw Error("Choose one of the offered IDs for the workflow detail.");
+        parts={...result,aside:choice.text};
+      }
+      return {parts,proposal:verify(parts,questionKinds)};
+    });
   if(!selected.includes("false-premise"))return authored.proposal;
   const options=facts.map(fact=>({id:fact.id,options:sourceBeliefs(fact)}));
   const properties={
