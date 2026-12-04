@@ -780,6 +780,30 @@ async function smoke() {
       await wait(()=>js("location.hash==="+q("#run/"+fourth.id)+" && !!document.querySelector('.er-report')"),"An uninterrupted subsequent launch opens its own report");
     }finally{const closed=once(server,"close");server.close();await closed;decisionOrigin="";}
   }
+  async function verifyRoboticsStarter(){
+    const modelsBefore=calls.length;
+    await route("compare");await wait(()=>exists("#wf-objective"),"Quick business outcome");
+    const sample='[data-wf-example="robotics-commissioning"]';
+    const starter=await text("window.dash.list().then(state=>state.packs.find(p=>p.id==='manufacturing').quickExamples.find(e=>e.id==='robotics-commissioning').objective)");
+    assert.equal(await text("document.querySelector("+q(sample)+").textContent"),"Review a robot commissioning packet");
+    await click('[data-wf-example="earnings"]');await click(sample);await click(sample);
+    assert.equal(await value("#wf-objective"),starter,"Repeated selection replaces the entire original sample only once");
+    assert.equal(await exists("#wf-prompt,[data-business-field=criterion]"),false);
+    assert.equal(calls.length,modelsBefore,"Selecting a starter neither calls a model nor generates scoring criteria");
+    await fill("#wf-objective","Review a commissioning file from our own factory.");
+    await click(sample);await click('dialog button[value="stay"]');
+    assert.match(await value("#wf-objective"),/our own factory/);
+    await click(sample);await click('dialog button[value="leave"]');
+    await wait(()=>js("document.querySelector('#wf-objective').value==="+q(starter)),"A confirmed replacement selects the Robotics sample");
+    assert.deepEqual(await js(`(()=>{
+      const packs=state.packs;
+      try{
+        state.packs=packs.map(({quickExamples,...legacy})=>legacy);
+        return objectiveExamples("quick").map(example=>example.id).sort();
+      }finally{state.packs=packs;}
+    })()`),["earnings","manufacturing"],"An older runner still offers its original Quick samples");
+    assert.equal(await js('objectiveExamples("dataset").some(example=>example.id==="robotics-commissioning")'),false);
+  }
   async function verifyFirstScreenSimulation(){
     const kinds=["ambiguity","noise","false-premise"];
     const modelCalls=(start:number,stage:Stage)=>calls.slice(start).filter(x=>x.stage===stage);
@@ -1109,7 +1133,8 @@ async function smoke() {
     return;
   }
   if(process.argv.includes("--regenerate-structured")){try{await verifyStructuredQuick();}finally{db.close();}return;}
-  if(process.argv.includes("--simulation-first")){try{await verifyFirstScreenSimulation();await verifyStructuredQuick();}finally{db.close();}return;}
+  if(process.argv.includes("--robotics-starter")){try{await verifyRoboticsStarter();}finally{db.close();}return;}
+  if(process.argv.includes("--simulation-first")){try{await verifyRoboticsStarter();await verifyFirstScreenSimulation();await verifyStructuredQuick();}finally{db.close();}return;}
   if(process.argv.includes("--workbench-drafts")){try{await checkWorkbenchDrafts();}finally{db.close();}return;}
   if(process.argv.includes("--requested-items")){
     try {await verifyRequestedItems();}finally{db.close();}
@@ -1250,7 +1275,7 @@ async function smoke() {
   await wait(() => exists("#wf-design"), "Phone-width composer");
   assert.ok(await js("document.documentElement.scrollWidth <= innerWidth + 1"), "The outcome form should fit a phone viewport");
   assert.ok(await js("document.querySelector('#wf-design').getBoundingClientRect().height >= 44"), "Touch-size draft button");
-  assert.match(await text("(()=>{const packs=state.packs;try{state.packs=packs.map(({starter,...old})=>old);return outcomeExamples(workflows.quick);}finally{state.packs=packs;}})()"),/Quit and reopen DASH/);
+  assert.match(await text("(()=>{const packs=state.packs;try{state.packs=packs.map(({starter,quickExamples,...old})=>old);return outcomeExamples(workflows.quick);}finally{state.packs=packs;}})()"),/Quit and reopen DASH/);
   await js("globalThis.energyQA=[];window.dash.onPlanningStage(c=>{if(c.requestId==='energy-qa')globalThis.energyQA.push([c.usage?.inputTokens,c.energy ?? null]);});true");
   const energyEvent={mode:"quick",requestId:"energy-qa",queryId:"read",provider:"ollama",model:"test",stage:"scope",attempt:1,
     status:"succeeded",usage:{inputTokens:6,outputTokens:2,estimatedCostUsd:null}};
@@ -3334,6 +3359,7 @@ app.whenReady().then(smoke).then(() => {
   else if(process.argv.includes("--workbench-drafts"))console.log("Workbench Drafts smoke passed for Quick and Dataset, including Stay, Discard, Save, reload and catalogue return.");
   else if(process.argv.includes("--requested-items"))console.log("Requested items smoke passed using local simulated native decisions, Quick compare and Dataset run.");
   else if(process.argv.includes("--regenerate-structured"))console.log("Structured review smoke passed for edited inputs, invalid bindings, approval and paired dispatch.");
+  else if(process.argv.includes("--robotics-starter"))console.log("Robotics Quick sample picker smoke passed.");
   else if(process.argv.includes("--simulation-first"))console.log("Sequential Quick compare smoke passed for plain and modified prompts, independent criteria, responsive highlighting and structured dispatch.");
   else if(process.argv.includes("--structured-quick"))console.log("Structured Quick smoke passed: opt-in, input and schema approval, token preflight, matching dispatch and distinct per-model format results.");
   else console.log("Workflow smoke passed: mobile planning, mapped Quick graders, mixed verdict and case rationale, blocked preflight, direct dataset runs, approved variants, revisions, decision-grader consent, catalog forks, pinned prior revisions across two runs, native metric defaults, version-specific run links and structured Quick conformance.");

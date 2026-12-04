@@ -16,7 +16,8 @@ interface UiServer { provider:string; online:boolean; checkedAt:string; address:
 interface UiDataset { id:string; name:string; pack:string; metadata:UiDatasetMetadata; version:string; split:string; origin:string; count:number; casesWithoutReference:number;casesWithRubric:number }
 interface UiCase { case_id:string; messages?:unknown[]; prompt?:string; reference?:unknown; gold?:unknown; input?:unknown; rubric?:unknown; sme_rationale?:string; source_locator?:unknown }
 interface UiDatasetDetail { id:string; name:string; pack:string; metadata:UiDatasetMetadata; rows: UiCase[] }
-interface UiPack { accept?:string; review?:string; starter?:{title:string;task:string;quickObjective:string}; id:string; title:string; system:string; outputSchema:unknown; scorer?:string; description:string; metrics:string[]; kind?:string; version?:string }
+interface UiObjectiveExample {id:string;title:string;objective:string}
+interface UiPack { quickExamples?:UiObjectiveExample[]; accept?:string; review?:string; starter?:{title:string;task:string;quickObjective:string}; id:string; title:string; system:string; outputSchema:unknown; scorer?:string; description:string; metrics:string[]; kind?:string; version?:string }
 interface UiRole { domain:string; role:string; version:number; instructions:string; sources?:{title:string;url:string}[] }
 interface UiTokenCaps { inputCap?:number|null; outputCap?:number|null }
 interface UiMetricAudit {

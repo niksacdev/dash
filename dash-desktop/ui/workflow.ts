@@ -72,11 +72,18 @@ function workflowPage(mode:UiMode) {
     (mode === "dataset" && !w.parentId && !w.busy ? '<button class="quiet" type="button" id="dataset-native">← Use dataset instructions</button>' : '') +
     (step<reached && step!==2 ? previousStep(w,step) : w.approved ? workflowReady(w) : w.draft ? workflowReview(w) : workflowCompose(w)) + '</section>';
 }
+function objectiveExamples(mode:UiMode):UiObjectiveExample[] {
+  return state.packs.flatMap(pack=>{
+    if(mode==="quick" && pack.quickExamples)return pack.quickExamples;
+    const starter=pack.starter;
+    if(!starter || (mode==="dataset" && pack.id!==packId))return [];
+    return [{id:pack.id,title:mode==="quick"?starter.title:pack.title,objective:mode==="quick"?starter.quickObjective:starter.task}];
+  });
+}
 function outcomeExamples(w:UiWorkflow) {
   if (w.parentId) return "";
-  const available=state.packs.filter(p=>w.mode==="quick" || p.id===packId);
-  const examples=available.flatMap(p=>p.starter ? [{id:p.id,title:w.mode==="quick" ? p.starter.title : p.title}] : []);
-  if (!examples.length) return w.mode==="quick" && available.some(p=>p.id==="earnings" || p.id==="manufacturing")
+  const examples=objectiveExamples(w.mode);
+  if (!examples.length) return w.mode==="quick" && state.packs.some(p=>p.id==="earnings" || p.id==="manufacturing")
     ? '<p class="wf-hint">Quit and reopen DASH to load the bundled industry examples.</p>' : "";
   return '<div class="wf-examples"><small>'+ (w.mode==="quick" ? "Language model examples" : "Dataset objective") +'</small>'+examples.map(p=>'<button type="button" data-wf-example="'+esc(p.id)+'">'+esc(p.title)+'</button>').join("")+'</div>';
 }
@@ -1051,12 +1058,12 @@ document.addEventListener("click", async e=>{
   if (example) {
     const mode=workflowMode();
     const field=dashElement("#wf-objective",HTMLTextAreaElement);
-    const sample=state.packs.find(pack=>pack.id===example.dataset.wfExample)?.starter;
-    if (!mode || !field || !sample || workflows[mode].busy) return;
-    const key=mode==="quick" ? "quickObjective" : "task";
-    const replacement=sample[key], current=field.value;
+    if (!mode || !field || workflows[mode].busy) return;
+    const examples=objectiveExamples(mode),sample=examples.find(item=>item.id===example.dataset.wfExample);
+    if(!sample)return;
+    const replacement=sample.objective,current=field.value;
     if (current===replacement) {field.focus();return;}
-    const isStarter=state.packs.some(pack=>pack.starter?.[key]===current);
+    const isStarter=examples.some(item=>item.objective===current);
     if (current.trim() && !isStarter) {
       const stillHere=currentVisit();
       if (!await confirmNavigationLoss("your current task objective","Replace objective") || !stillHere() ||

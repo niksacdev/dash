@@ -84,7 +84,7 @@ The prompt editor lets you change the wording before giving it to candidates. Af
 
 Under **Language model examples** in Quick compare or **Dataset objective** in a Dataset run variant, select an industry example to fill **Task objective**. Selecting it again keeps one copy. Selecting another replaces the previous example. If you have written or edited the objective, choose **Stay here** to keep your text or **Replace objective** to use the example. Quick compare includes the sample case, while a Dataset run variant uses the task with the selected dataset.
 
-Prompt review and success criteria show which domain supplied the expert. An unedited **Decide a sample’s disposition** example uses Manufacturing. **Review earnings for publication** uses Financial Services. For a task you write or combine with an example, the router looks at what a reviewer must verify. A manufacturer's earnings release can be a Financial Services task.
+Prompt review and success criteria show which domain supplied the expert. **Decide a sample’s disposition** and **Review a robot commissioning packet** use Manufacturing when selected as written. **Review earnings for publication** uses Financial Services. For a task you write or combine with an example, the router looks at what a reviewer must verify. A manufacturer's earnings release can be a Financial Services task.
 
 If the label is wrong, choose **Change planning domain**, select the intended domain, then generate a new prompt and success criteria. In Quick prompt review, choose **Back to objective** to change the planning domain. To correct an approved prompt, open it in the catalogue and choose **Revise**. A new version and its runs carry the corrected domain. Earlier versions and results keep the domain recorded when they ran. A change of domain starts fresh suggestions and response fields. If you edited the measures, DASH keeps newly authored pairs and removes untouched pairs from the previous domain. The source run stays linked for comparison.
 
@@ -96,6 +96,9 @@ In **Quick compare → Language model examples**, choose the work product you wa
 | --- | --- |
 | **Decide a sample’s disposition** | Can the next shift act on the note? The answer should cite the measured shaft, select the active drawing, route the sample and distinguish a requested recheck from a signed result. |
 | **Review earnings for publication** | Which figures can the analyst publish, and which claims need follow-up? Check that it labels reported and adjusted diluted EPS for Q2, attributes the freight comment to management and identifies the missing reconciliation. |
+| **Review a robot commissioning packet** | Can the coordinator close packet RC-17 for robot cell 4? Check the signed checklist revision required by the index, the revision on file and the document the answer requests. |
+
+For the commissioning example, the packet should stay open. The index requires a signed revision C commissioning checklist. The inventory contains signed revision B only, so the coordinator should request signed revision C. Use this answer in the grader’s **What should a correct answer say?** field if you select a grader that requires a reference. The candidates receive the public packet record and your approved request.
 
 You can bring other work in this form. A maintenance handoff might summarize the symptoms in a technician’s notes and identify an open repair ticket. A supplier-quality review could draft a question about a material certificate’s missing lot number. In Financial Services, compare how two candidates attribute a change in guidance to the correct speaker, or turn an unresolved earnings-call question into a research follow-up. Supply the source text and decide what a reviewer could actually verify.
 
