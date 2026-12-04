@@ -69,6 +69,7 @@ export function graderRequiredEvidence(source:GraderSpec|undefined):("reference"
 const inputSource = z.enum(["recorded-dispatch", "reconstructed-case", "fixture-case"]);
 export interface GraderEvidence {
   simulation?:import("./quick-simulation.cjs").PromptSimulation;
+  approvedQuickSource?:Pick<import("./outcome-contracts.cjs").ApprovedPrompt,"workflowVersion"|"prompt"|"sourceRecord">;
   completenessChecklist?:CompletenessChecklist|null;
   quickOutputSchema?:import("./quick-structure.cjs").QuickOutputSchema;
   input:unknown; reference:unknown; output:string; inputSource?:z.infer<typeof inputSource>;

@@ -62,7 +62,7 @@ function verifiedStarterBinding(rawKey:string,value:unknown):boolean {
   return false;
 }
 
-export function hasInspectionSource(input:unknown,objective?:string,simulation?:PromptSimulation):boolean {
+export function hasInspectionSource(input:unknown,objective?:string,simulation?:PromptSimulation,approved?:GraderEvidence["approvedQuickSource"]|null):boolean {
   const original=objective===inspectionDecisionObjective ? inspectionDecisionObjective : inspectionHandoffObjectiveV1;
   if(objective!==original || !Array.isArray(input) || input.length<1 || input.length>2)return false;
   if(input.length===2){
@@ -82,6 +82,12 @@ export function hasInspectionSource(input:unknown,objective?:string,simulation?:
     if(!isRecord(decoded.inputs) || !Object.entries(decoded.inputs).every(([key,value])=>verifiedStarterBinding(key,value)))return false;
   }
   if(typeof task!=="string")return false;
+  if(approved?.workflowVersion===2){
+    const canonical=splitQuickObjective(original).evidence;
+    // Wording can change during review. The approved message, original starter
+    // record and actual dispatch must still describe the same inspection.
+    return task===approved.prompt && approved.sourceRecord===canonical && splitReviewTask(task).tail===canonical;
+  }
   if(task===original)return true;
   // Only a server-created, approved variant with the exact public starter record
   // can reuse its known source. Operator edits invalidate the proposal hash.
@@ -92,7 +98,7 @@ export function hasInspectionSource(input:unknown,objective?:string,simulation?:
   return !!repeated && original.split("\n\n")[0].includes(repeated);
 }
 function publicDispatch(e:GraderEvidence):boolean {
-  return !e.caseContext && e.inputSource==="recorded-dispatch" && hasInspectionSource(e.input,e.evaluationBrief?.objective,e.simulation);
+  return !e.caseContext && e.inputSource==="recorded-dispatch" && hasInspectionSource(e.input,e.evaluationBrief?.objective,e.simulation,e.approvedQuickSource);
 }
 export function inspectionFacts(e:GraderEvidence):Decision|undefined {
   if(publicDispatch(e)){

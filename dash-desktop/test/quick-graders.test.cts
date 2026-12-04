@@ -38,9 +38,9 @@ async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=
     async invoke(model, messages, options) {
       if (options.planning) {
         const properties=requestProperties.parse(options.structured).properties;
-        if(properties.questionStyle)return reply(JSON.stringify({colleagueQuestion:"Can we get another look at shaft sample S1?",
-          subject:"shaft sample S1",questionStyle:"second look",aside:"My teammate asked me to cover mornings this week.",
-          background:"I’m covering the early shift this week.",conflictingFactId:"F1"}));
+        if(properties.colleagueQuestion)return reply(JSON.stringify({colleagueQuestion:"Can we get another look at shaft sample S1?",
+          aside:"My teammate asked me to cover mornings this week."}));
+        if(properties.mistakenBelief)return reply(JSON.stringify({conflictingFactId:"F1",mistakenBelief:"I was sure the record contained a signed recheck."}));
         if (properties.audit) {
           const result=auditReply(messages);
           if(paired)return reply(JSON.stringify({audit:result.audit.map(row=>({...row,metric:row.criterion===periodCriterion ? periodMetric : epsMetric,evidenceBasis:"task-answer",

@@ -67,6 +67,26 @@ export async function verifyDiscardedSetups({click,fill,wait,js,exists,text,relo
     }finally{planner.release();}
   }
 
+  // A named draft may be resumed while the former window still awaits its expert reply.
+  await click(nav("compare"));await click('[data-wf-example="manufacturing"]');await click("#wf-design");
+  await wait(()=>exists("#wf-prompt"),"Original request prepared before the criteria call");
+  await click("[data-save-run-draft]");await wait(()=>js("document.querySelector('[data-saved-time]')?.textContent.includes('Saved draft')"),"Saved the request stage before dispatch");
+  const saved=await text("mountedDrafts.get('quick').info.id");
+  await js("const editor=document.querySelector('#wf-prompt');editor.focus();editor.setSelectionRange(0,0)");
+  await fill("#wf-prompt","Please look at this. "+await value("#wf-prompt"));
+  const criteria=holdReply("generateSuccessCriteria");
+  try{
+    await js("window.pendingCriteriaForTest=workflows.quick");
+    await click("#wf-generate-criteria");await wait(criteria.pending,"The expert finished while its old renderer awaits the reply");
+    await click(nav("drafts"));await click("dialog button[value=leave]");await wait(()=>exists('[data-open-run-draft="'+saved+'"]'),"Discard leaves the held expert and lists saved drafts");
+    await click('[data-open-run-draft="'+saved+'"]');await wait(()=>exists("#wf-prompt"),"Explicit Resume opens the saved request");
+    await js("history.back()");await wait(()=>exists('[data-open-run-draft="'+saved+'"]'),"Browser Back returns to Drafts");
+    await click('[data-open-run-draft="'+saved+'"]');await wait(()=>exists("#wf-prompt"),"Reopen the saved working copy while the earlier expert call is pending");
+    criteria.release();await wait(()=>js("!window.pendingCriteriaForTest.busy"),"Original caller observed its late response");
+    assert.equal(await exists("#wf-business-checks"),false);
+    assert.ok(!(await value("#wf-prompt")).startsWith("Please look at this."));
+  }finally{criteria.release();}
+  await click(nav("new"));await wait(()=>exists(cap),"Return to case instructions");
   await click("#wf-variant");await fill("#wf-objective","Saved variant for receiving inspection.");
   await click("[data-save-run-draft]");await wait(()=>js("!document.querySelector('[data-save-run-draft]').disabled"),"Dataset variant saved");
   await fill("#wf-objective","Discard my variant edit.");await click("#dataset-native");await click("dialog button[value=leave]");
@@ -82,5 +102,5 @@ export async function verifyDiscardedSetups({click,fill,wait,js,exists,text,relo
   await wait(()=>exists(resume),"Browsing existing steps alone does not require another Discard");
   assert.ok(await js("document.querySelector("+JSON.stringify(resume)+").closest('tr').textContent.includes('Prompt review')"));
   await click(resume);await wait(()=>js("document.querySelector('.wf-steps [aria-current=step]')?.textContent.includes('Review prompt')"),"Resume opens the explicitly saved step");
-  await click('.wf-steps [data-wf-step="2"]');await wait(()=>exists("#qc-inspection-key"),"Approval and earlier grader selections are still available");
+  await click('.wf-steps [data-wf-step="3"]');await wait(()=>exists("#qc-inspection-key"),"Approval and earlier grader selections are still available");
 }
