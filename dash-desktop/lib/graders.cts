@@ -1,4 +1,4 @@
-import {independentJudgeIssue,servedJudgeConflict,type JudgeComparison} from "./judge-independence.cjs";
+import {agentJudgeConflict,judgeMatchesAgentRuntime,independentJudgeIssue,servedJudgeConflict,type JudgeComparison} from "./judge-independence.cjs";
 import {activation,assessCompleteness,completenessPreset,isCompleteness} from "./semantic-completeness.cjs";
 import {measureOptions,measureTaskIntroduction,measureGraderRequest,pinMeasure,gevalEvidenceInstruction,rubricEvidenceInstruction,type PinnedMeasure} from "./measure-graders.cjs";
 import {isExternalOutcomeMetric} from "./metric-audit.cjs";
@@ -149,10 +149,12 @@ const checks={
     const expected=g.criteria.split("\n").map(x=>x.trim()).filter(Boolean);
     let next=0;
     for (const step of e.trajectory) {
+      if(isRecord(step) && step.phase!==undefined && step.phase!=="completed")continue;
       const action = typeof step==="string" ? step : isRecord(step) ? step.action ?? step.tool : undefined;
       if (typeof action!=="string" || !action.trim()) throw new GradingIssue("The supplied trajectory contains a step without an action or tool name.");
       if (action===expected[next]) next++;
     }
+    if(next!==expected.length && e.agentTraceIncomplete)throw new GradingIssue("The available agent run evidence does not confirm the full sequence of required actions. Inspect its recorded tool events.");
     return next===expected.length;
   }
 };
@@ -224,9 +226,11 @@ function disclosedEvidence(e:GraderEvidence) {
   return {input,reference,output,inputSource,trajectory,rubric,sme_rationale,evaluationBrief};
 }
 
-function quickCompatible(grader:GraderSpec, judges:LocalCandidate[], approved:ApprovedPrompt) {
+function quickCompatible(grader:GraderSpec, judges:LocalCandidate[], approved:ApprovedPrompt, agentActions=false) {
   if(isInspectionCheck(grader))return !inspectionSchemaIssue(grader,approved.outputSchema,null);
-  if (grader.library?.scenario || grader.type==="catalog" || graderRequiredEvidence(grader).includes("trajectory")) return false;
+  if (grader.library?.scenario || grader.type==="catalog") return false;
+  if (graderRequiredEvidence(grader).includes("trajectory") && !agentActions) return false;
+  if (grader.type==="trajectory") return true;
   if (grader.type === "decision") return true;
   if (grader.type === "contains" || grader.type === "exact") return true;
   if (!judgeTypes.has(grader.type) || (grader.type === "opik" && !sdkEnabled())) return false;
@@ -455,10 +459,10 @@ export class Graders {
     if(!Array.isArray(ids)||ids.length>8||new Set(ids).size!==ids.length)throw Error("Choose up to eight distinct graders.");
     return ids.map((id:unknown)=>this.get(text(id,250)));
   }
-  quickOptions(approved:ApprovedPrompt, models:ModelCandidate[]):QuickGraderChoices {
+  quickOptions(approved:ApprovedPrompt, models:ModelCandidate[],agentActions=false):QuickGraderChoices {
     if (approved?.mode !== "quick") throw Error("Choose an approved Quick compare prompt.");
     const judges = localJudges(models);
-    const eligible=(g:GraderSpec)=>inIndustry(g,approved.domain) && quickCompatible(g, judges,approved);
+    const eligible=(g:GraderSpec)=>inIndustry(g,approved.domain) && quickCompatible(g, judges,approved,agentActions);
     const available = this.list().filter(eligible).sort((a,b)=>familyIdOf(a).localeCompare(familyIdOf(b)) || b.version-a.version);
     const briefTerms = terms([approved.objective, approved.title, ...(approved.requirements || []), ...(approved.metrics || [])]);
     const scored = [];
@@ -475,7 +479,7 @@ export class Graders {
     scored.sort((a,b) => b.score - a.score || a.grader.name.localeCompare(b.grader.name));
     return { measures:measureOptions(approved,preferredJudge(approved,judges)?.id ?? null), automatic:this.automatic(false), recommended:scored.slice(0,3).map(item => item.grader), available, generated:onlyExternalMeasures(approved) ? null : outcomeRubric(approved, judges), judges };
   }
-  resolveMeasureGraders(approved:ApprovedPrompt,selected:GraderSpec[],raw:unknown,models:ModelCandidate[]) {
+  resolveMeasureGraders(approved:ApprovedPrompt,selected:GraderSpec[],raw:unknown,models:ModelCandidate[],agentActions=false) {
     const parsed=measureGraderRequest.safeParse(raw);
     if(!parsed.success)throw Error("Choose a grader or leave each approved measure unscored. Review the rubric, judge and threshold before GO.");
     const byMetric=new Map(parsed.data.map(choice=>[choice.metric,choice]));
@@ -483,7 +487,7 @@ export class Graders {
     const options=measureOptions(approved,preferredJudge(approved,judges)?.id ?? null);
     if(byMetric.size!==parsed.data.length || options.length!==byMetric.size || options.some(option=>!byMetric.has(option.metric)))
       throw Error("Map each measure from this approved prompt exactly once, or leave it unscored.");
-    const ids=new Set(this.resolveQuick(approved,selected,null,models).map(g=>g.id));
+    const ids=new Set(this.resolveQuick(approved,selected,null,models,agentActions).map(g=>g.id));
     const used=new Set<string>();
     const mappings:PinnedMeasure[]=[];
     for(const option of options) {
@@ -497,7 +501,7 @@ export class Graders {
         if(option.referenceRequired && !graderRequiredEvidence(grader).includes("reference"))
           throw Error("The approved measure requires a verified reference. Map a grader that checks it or leave the measure unscored.");
         if(isCompleteness(grader) && !option.canMapRequestedItems)throw Error("Requested items present can only grade an approved measure of named deliverable presence. Choose a separate grader for correctness or quality.");
-        if(!inIndustry(grader,approved.domain) || !quickCompatible(grader,judges,approved))
+        if(!inIndustry(grader,approved.domain) || !quickCompatible(grader,judges,approved,agentActions))
           throw Error("Choose an applicable saved grader for this measure. This grader needs different evidence, a different industry, or an unavailable judge.");
       }else{
         const judge=judges.find(model=>model.id===choice.judgeId);
@@ -518,13 +522,13 @@ export class Graders {
     }
     return {graders:this.select([...ids]),mappings};
   }
-  resolveQuick(approved:ApprovedPrompt, selected:GraderSpec[], requested:unknown, models:ModelCandidate[]):GraderSpec[] {
+  resolveQuick(approved:ApprovedPrompt, selected:GraderSpec[], requested:unknown, models:ModelCandidate[],agentActions=false):GraderSpec[] {
     const judges = localJudges(models);
     for(const g of selected.filter(isInspectionCheck)){
       const issue=inspectionSchemaIssue(g,approved.outputSchema,null);
       if(issue)throw Error(issue);
     }
-    if (selected.some(g => !inIndustry(g,approved.domain) || !quickCompatible(g, judges,approved)))
+    if (selected.some(g => !inIndustry(g,approved.domain) || !quickCompatible(g, judges,approved,agentActions)))
       throw Error("A selected grader needs a labeled dataset, an agent trace, or an unavailable judge. Refresh the Quick compare grader choices.");
     if (requested == null) return selected;
     if (!isRecord(requested) || (requested.type!=null && requested.type!=="opik" && requested.type!=="judge"))
@@ -549,6 +553,10 @@ export class Graders {
     const base:Omit<GraderAssessment,"reason"|"value"|"pass">={graderId:g.id,name:g.name,version:g.version,category:g.category,engine:g.type,threshold:g.threshold,judge:g.type==="decision" ? g.decision.model : g.judge?.id || null,...(e.inputSource && {inputSource:e.inputSource})};
     try {
       signal.throwIfAborted();
+      const runtimes=comparison?.agentRuntimes ?? (e.agentRuntime?[e.agentRuntime]:[]);
+      if(runtimes.some(runtime=>judgeMatchesAgentRuntime(g,runtime)))return {...base,value:null,pass:null,judgeConflict:true,reason:agentJudgeConflict};
+      if(e.agentTraceIncomplete && (g.type!=="trajectory" || !e.trajectory) && graderRequiredEvidence(g).includes("trajectory"))throw new GradingIssue(
+        "The agent host did not supply a complete tool history. The final answer can be graded separately.");
       if (g.type==="catalog") {
         const score=await scoreCatalogRule(g.ruleKey,e,g.ruleVersion);
         signal.throwIfAborted();
@@ -580,8 +588,9 @@ export class Graders {
         const result=await evaluateDecision(g.decision,g.threshold,g.criteria,disclosedEvidence(e),signal,g.decisionView);
         const evaluator=`dash-decision/1 · ${opikVersion} · decision_criterion`;
         signal.throwIfAborted();
-        if(comparison && result.decision.actualModel!==model && independentJudgeIssue(
-          [{...g,decision:{...g.decision,model:result.decision.actualModel}}],comparison.inventory,comparison.candidates)){
+        const serving={...g,decision:{...g.decision,model:result.decision.actualModel}};
+        if(result.decision.actualModel!==model && (runtimes.some(runtime=>judgeMatchesAgentRuntime(serving,runtime)) ||
+          (comparison && independentJudgeIssue([serving],comparison.inventory,comparison.candidates)))){
           return {...base,decision:result.decision,judgeConflict:true,evaluator,value:null,pass:null,reason:servedJudgeConflict};
         }
         return {...base,...result,evaluator};

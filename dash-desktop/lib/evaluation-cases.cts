@@ -65,8 +65,9 @@ export function graderEvidence(manifest:GradingManifest, row:CaseRow, result:Run
   const input = result.dispatchedMessages ?? caseMessages(manifest,row);
   const inputSource = result.dispatchedMessages ? "recorded-dispatch" : manifest.fixture ? "fixture-case" : "reconstructed-case";
   const output = result.output ?? "";
+  const agentRuntime=result.agent?.runtime ? {agentRuntime:result.agent.runtime} : {};
   if (graderId && manifest.taskAnswerDecisionGraderIds?.includes(graderId))
-    return {input, inputSource, output, reference:undefined};
+    return {input, inputSource, output, reference:undefined,...agentRuntime};
   const approved = manifest.mode === "quick" ? manifest.approvedPrompt : null;
   const mapped=graderId && manifest.measureGraders?.find(row=>row.graderId===graderId);
   return {
@@ -80,6 +81,14 @@ export function graderEvidence(manifest:GradingManifest, row:CaseRow, result:Run
     ...(catalogContext && {finishReason:result.reportedFinishReason ?? null}),
     ...(catalogContext && manifest.pack && manifest.pack.kind !== "reference" && {caseContext:{pack:manifest.pack,row}}),
     ...(approved && {evaluationBrief:{objective:approved.objective, metrics:mapped ? [mapped.metric] : approved.auditAgent ? approved.metrics.filter(metric=>!isExternalOutcomeMetric(metric)) : approved.metrics, criteria:mapped ? (mapped.criterion ? [mapped.criterion] : []) : approved.requirements}}),
+    ...agentRuntime,
+    ...(result.agent?.status==="completed" && !result.dispatchState && result.output?.trim() && {agentFinalOutputConfirmed:true as const}),
+    // A call completed before the host failed is still affirmative evidence. Only
+    // a completed task with full trace coverage can prove the absence of an action.
+    ...(result.agent && (result.agent.traceCoverage!=="complete" || result.agent.status!=="completed") && {agentTraceIncomplete:true}),
+    ...(result.agent && result.agent.traceCoverage!=="unavailable" && {
+      trajectory:result.agent.actions.map(({tool,seq,phase})=>({tool,seq,phase})),
+    }),
     input, inputSource, output,
     reference: row.reference ?? row.gold ?? null,
     ...(row.sme_rationale && {sme_rationale:row.sme_rationale}),

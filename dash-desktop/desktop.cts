@@ -85,6 +85,25 @@ function owner():BrowserWindow {
 function initialize():void {
   if (cancelPlanning) return;
   const bench = new Bench(path.join(app.getPath("userData"), "dash.sqlite"));
+  // Give an admitted host run time to receive its stop request and save its receipt.
+  let draining=false;
+  let drained=false;
+  app.on("before-quit",event=>{
+    if(drained)return;
+    const done=bench.beginShutdown();
+    if(!done && !draining)return;
+    event.preventDefault();
+    if(draining || !done)return;
+    draining=true;
+    const finish=()=>{
+      if(drained)return;
+      drained=true;
+      clearTimeout(deadline);
+      app.quit();
+    };
+    const deadline=setTimeout(finish,5000);
+    void done.then(finish,finish);
+  });
   const historyRestore=new AbortController();
   app.once("will-quit",()=>historyRestore.abort());
   void bench.series.lineages.restore(historyRestore.signal).catch(()=>console.error("Historical run versions will resume on the next workspace launch."));
@@ -129,6 +148,7 @@ function initialize():void {
   bind("cancelDesign",value=>bench.workflow.cancel(z.string().min(1).max(64).optional().parse(value)),0);
   bind("saveDomainRole",value=>bench.workflow.saveRole(value));
   bind("savePlannerFallback",value=>bench.plannerSettings.save(value));
+  bind("connectAgent", value=>bench.agentEndpoints.connect(value));
   bind("saveEndpoint",value=>bench.endpoints.save(value));
   bind("openRepository",async()=>{
     try { await shell.openExternal("https://github.com/niksacdev/dash"); }
@@ -167,10 +187,10 @@ function initialize():void {
       const {grader,run,index}=saved.data;
       allowHostedDecision = saved.data.allowHostedDecision === true;
       const {manifest,results}=bench.detail(run), result=results[index];
-      if (!result || result.error) throw Error("Choose a completed response.");
-      const row=manifest.datasetId ? bench.dataset(manifest.datasetId).rows.find(x=>x.case_id===result.caseId) : undefined;
       const selected=bench.graders.get(grader);
-      comparison=bench.requireIndependentJudge(selected,manifest.candidates);
+      if (!result || (result.error && !(selected.type==="trajectory" && result.agent?.remoteRunId))) throw Error("Choose a completed response or a saved agent trace for an action check.");
+      const row=manifest.datasetId ? bench.dataset(manifest.datasetId).rows.find(x=>x.case_id===result.caseId) : undefined;
+      comparison=bench.requireIndependentJudge(selected,manifest.candidates,results);
       evidence=graderEvidence(manifest,row ?? {case_id:result.caseId},result,selected.type==="catalog",grader);
       if (manifest.mode==="quick" && graderRequiredEvidence(selected).includes("reference"))
         evidence.reference=quickGradingReference(selected,bench.quickExpectedAnswer(run,selected));
@@ -218,7 +238,7 @@ function initialize():void {
       const field=parsed.error.issues[0]?.path[0];
       const guidance:Record<string,string>={
         mode:"Open Quick compare or Dataset run to select a run type.",
-        candidateIds:"Choose one or two models from the current roster.",
+        candidateIds:"Choose a supported model or agent lineup from the current roster.",
         datasetId:"Select the dataset snapshot again.",
         approvedPromptId:"Choose an approved prompt version.",
         repeatRequestId:"Reopen the original Quick compare and choose Run again to restore the repeat request.",

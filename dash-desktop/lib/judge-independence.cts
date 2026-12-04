@@ -1,8 +1,17 @@
 import {defaultDecisionEndpoint} from "./decision-model.cjs";
 import type {Candidate,ModelCandidate} from "./runtime-types.cjs";
-import type {GraderSpec} from "./grader-types.cjs";
+import type {GraderSpec,RecordedAssessment} from "./grader-types.cjs";
 
-export interface JudgeComparison {candidates:readonly Candidate[];inventory:readonly ModelCandidate[]}
+type ReportedRuntime={provider:string;model:string};
+export interface JudgeComparison {candidates:readonly Candidate[];inventory:readonly ModelCandidate[];agentRuntimes?:readonly ReportedRuntime[]}
+export const agentJudgeConflict="A deployed agent in this comparison reported the same checkpoint as the judge. Choose an independent judge and regrade the saved evidence.";
+export function reportedAgentRuntimes(results:readonly {agent?:{runtime?:ReportedRuntime}}[]):ReportedRuntime[] {
+  const unique=new Map<string,ReportedRuntime>();
+  for(const row of results)if(row.agent?.runtime){
+    const runtime=row.agent.runtime;unique.set(JSON.stringify([runtime.provider,runtime.model]),runtime);
+  }
+  return [...unique.values()];
+}
 export const servedJudgeConflict="The decision service returned a candidate checkpoint as the judge. This case is unscored. Choose an independent judge and review the saved answers.";
 
 interface ModelIdentity {id?:string;provider:string;model:string;nativeKey?:unknown;nativePublisher?:unknown;quantization?:string|null;revision?:string|null;endpoint?:string}
@@ -90,6 +99,24 @@ function graderIdentities(g:GraderSpec):ModelIdentity[]{
     provider:g.decision.provider,endpoint:g.decision.provider==="local" ? g.decision.endpoint ?? defaultDecisionEndpoint : undefined,model,
   }));
 }
+export function judgeMatchesAgentRuntime(grader:GraderSpec,runtime:{provider:string;model:string}):boolean {
+  const served=keys(runtime);
+  return graderIdentities(grader).some(judge=>[...keys(judge)].some(identity=>served.has(identity)));
+}
+// Raw historical receipts remain available in SQLite. Never publish a comparable
+// score when any lane's confirmed serving identity invalidates that judge.
+export function excludeAgentJudgeConflicts(assessments:RecordedAssessment[],graders:readonly GraderSpec[],runtimes:readonly ReportedRuntime[]):RecordedAssessment[] {
+  if(!runtimes.length)return assessments;
+  const pins=new Map(graders.map(g=>[g.id,g]));
+  const conflicts=new Set(graders.filter(g=>runtimes.some(runtime=>judgeMatchesAgentRuntime(g,runtime))).map(g=>g.id));
+  for(const receipt of assessments){
+    const g=pins.get(receipt.graderId);
+    if(g?.type!=="decision" || !receipt.decision)continue;
+    const serving={...g,decision:{...g.decision,model:receipt.decision.actualModel}};
+    if(runtimes.some(runtime=>judgeMatchesAgentRuntime(serving,runtime)))conflicts.add(g.id);
+  }
+  return assessments.map(a=>conflicts.has(a.graderId)?{...a,value:null,pass:null,judgeConflict:true,reason:agentJudgeConflict}:a);
+}
 export function judgeConflictMap(graders:readonly GraderSpec[],judges:readonly ModelCandidate[],candidates:readonly Candidate[]) {
   const byAlias=new Map<string,string[]>(), inventory=new Map(judges.map(judge=>[judge.id,judge]));
   const current=(model:ModelIdentity):ModelIdentity=>{
@@ -101,7 +128,7 @@ export function judgeConflictMap(graders:readonly GraderSpec[],judges:readonly M
   };
   const definitions=new Map<string,ModelIdentity>();
   for(const candidate of candidates){
-    if(candidate.provider==="fixture")continue;
+    if(candidate.kind!=="model")continue;
     const observed=current(candidate);definitions.set(candidate.id,observed);
     for(const alias of keys(observed)){
       const ids=byAlias.get(alias);

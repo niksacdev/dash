@@ -162,7 +162,8 @@ function libraryDataset() {
     dataset() : undefined;
 }
 function quickLibraryUnavailable(g:UiGrader,options:UiQuickOptions) {
-  if (g.type==="trajectory" || g.requiredEvidence?.includes("trajectory")) return "Requires an agent trace.";
+  const traceIssue=agentTraceIssue("quick",g);
+  if(traceIssue)return traceIssue;
   let ids=availableQuickVersions.get(options);
   if (!ids) {ids=new Set(options.available.map(option=>option.id));availableQuickVersions.set(options,ids);}
   if(ids.has(g.id)) return options.setupIssues?.[g.id] || savedJudgeIssue("quick",options,g);

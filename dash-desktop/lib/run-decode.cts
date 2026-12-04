@@ -3,7 +3,7 @@ import {policySchema} from "./scorecard.cjs";
 import {pinnedMeasure} from "./measure-graders.cjs";
 import {jsonText,isScenarioPack} from "./run-types.cjs";
 import type {RunManifest,RunResult,ScenarioPack} from "./run-types.cjs";
-import {startEvidenceValues,cachedInputTokenCount,isCandidate,type Candidate} from "./runtime-types.cjs";
+import {agentRunReceiptSchema,startEvidenceValues,cachedInputTokenCount,isCandidate,type Candidate} from "./runtime-types.cjs";
 import {decodeGraderSpec} from "./graders.cjs";
 import {decodeApprovedPrompt} from "./outcome-workflow.cjs";
 
@@ -58,7 +58,7 @@ const telemetry=z.object({
   return {...rest,cached_input_tokens:cachedInputTokenCount(rest.input_tokens,cached_input_tokens)};
 });
 export type StoredPower=z.infer<typeof power>;
-const result=z.object({finalizedIndex:num.int().nonnegative().optional(),candidateId:str,caseId:str,output:nullable,error:nullable,gradingError:str.optional(),
+const result=z.object({agent:agentRunReceiptSchema.optional(),finalizedIndex:num.int().nonnegative().optional(),candidateId:str,caseId:str,output:nullable,error:nullable,gradingError:str.optional(),
   structuredOutputCheck:z.object({valid:z.boolean(),message:str}).optional(),
   trace:z.object({id:str,runId:str,candidateId:str,caseId:str,started:str,finished:str.optional(),
     steps:z.array(z.object({at:str,action:str,guardrail:guardrail.optional()}).passthrough())}).passthrough(),

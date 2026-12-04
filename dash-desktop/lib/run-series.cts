@@ -41,7 +41,7 @@ function capture(run:RunDetail,candidateId:string,versionLabel:string,quickEvide
   const candidateResults=new Map(run.results.filter(row=>row.candidateId===candidateId).map(row=>[row.caseId,row]));
   const cases=m.caseIds.map(key=>candidateResults.get(key));
   const inputs=cases.length && cases.every(r=>r?.dispatchedMessages?.length) ? hash(cases.map(r=>hash(r?.dispatchedMessages))) : null;
-  const sampling=savedSampling(m.parameters);
+  const sampling=c.kind==="agent"?{}:savedSampling(m.parameters);
   const filters=Object.keys(sampling).some(k=>k==="topP" || k==="topK") ? [sampling.topP ?? null,sampling.topK ?? null] : [];
   const settings=cases.length && cases.every(r=>r?.guardrail?.outputReserve!=null) ? hash([m.parameters.temperature,m.approvedPrompt?.outputSchema ?? m.pack?.outputSchema,
     cases.map(r=>[r?.guardrail?.outputReserve,r?.guardrail?.reasoningPolicy,r?.telemetry?.reasoning_control]),...filters]) : null;

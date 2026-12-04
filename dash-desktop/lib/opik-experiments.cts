@@ -21,11 +21,17 @@ export type {PublishState,SyncReceipt} from "./opik-types.cjs";
 
 const terminal = new Set(["completed", "failed", "canceled", "interrupted"]);
 const digest = (value:unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-// Local decision servers sometimes identify weights with a full filesystem path.
-function decisionPrivacy(saved:SavedRun) {
+// Model and agent hosts can identify deployments or weights with private filesystem paths.
+function runtimePrivacy(saved:SavedRun) {
   const paths=new Set<string>();
-  function remember(id:string|undefined) {
+  function remember(id:string|null|undefined) {
     if (id && (posix.isAbsolute(id) || win32.isAbsolute(id) || id.startsWith("~/") || /^file:/i.test(id))) paths.add(id);
+  }
+  for(const candidate of saved.manifest.candidates)if(candidate.kind==="agent"){
+    remember(candidate.model);remember(candidate.revision);
+  }
+  for(const result of saved.results){
+    remember(result.agent?.runtime?.provider);remember(result.agent?.runtime?.model);
   }
   for (const grader of saved.manifest.graders || []) if (grader.type==="decision" && grader.decision.provider==="local") {
     remember(grader.decision.model);remember(grader.decision.fallbackModel);
@@ -301,7 +307,7 @@ export class OpikExperiments {
     const cardName=card ? "DASH scorecard "+card.policy.id : "";
     const publishedPins=metrics.map(graderPin);
     const pinnedGraders=new Map(pins.map(g=>[g.id,g]));
-    const privacy=decisionPrivacy(saved);
+    const privacy=runtimePrivacy(saved);
     const source=m.datasetId ? this.bench.dataset(m.datasetId) : null;
     // Validate immutable timestamps before creating any remote resources.
     const timedResults=saved.results.map(result=>{
@@ -354,7 +360,7 @@ export class OpikExperiments {
         const e=await ensure(()=>api.experiments.getExperimentById(eid,{},options),
           ()=>api.experiments.createExperiment({id:eid,name,projectName,datasetName,datasetVersionId:version.id,status:"running",
             ...(promptVersion && {promptVersions:[{id:promptVersion.id}]}),
-            metadata:privacy.metadata({dash_run_id:m.id,...(!m.fixture && {candidate_sampling:savedSampling(m.parameters)}),candidate_id:candidate.id,model:candidate.model,revision:candidate.revision,industry:m.industry,
+            metadata:privacy.metadata({dash_run_id:m.id,...(!m.fixture && candidate.kind!=="agent" && {candidate_sampling:savedSampling(m.parameters)}),candidate_id:candidate.id,...(candidate.kind==="agent" ? {agent_profile:candidate.model,agent_provider:candidate.provider} : {model:candidate.model}),revision:candidate.revision,industry:m.industry,
               fixture:m.fixture,dataset_id:m.datasetId,dataset_version:m.datasetVersion,dataset_family:metadata?.family,pinned_dataset_metadata:metadata,case_set_hash:m.caseSetHash,approved_prompt_id:m.approvedPromptId,policy_hash:m.policyHash,
               ...(card && {dash_scorecard:{...card.policy,rows:card.policy.rows.map(r=>({...r,key:r.key==="@scenario"?r.key:opaqueId(r.key)}))}}),token_budget:m.tokenBudget,run_status:saved.status,...(m.executionMode && {dash_execution_mode:m.executionMode}),...(publishedPins.length && {dash_grader_revisions:publishedPins})}),tags:["DASH",...(m.fixture?["fixture"]:[])]},options));
         if(e.name!==name || (e.datasetId && e.datasetId!==datasetId))throw problem("An experiment ID did not match this candidate and dataset.");
@@ -395,7 +401,12 @@ export class OpikExperiments {
                 fail_at:item.decision.failAt,pass_at:item.decision.passAt,usage:item.decision.usage})}))}}),
           ...(grade.opikMetric && {native_metric:grade.opikMetric})}));
         const trace:NativeTrace={id:traceId,projectName,name:result.caseId,startTime,endTime,input,output,source:"experiment",
-          metadata:privacy.metadata({dash_trace_id:result.trace?.id,...(!m.fixture && result.dispatchedMessages && {candidate_sampling:savedSampling(m.parameters)}),dash_steps:result.trace?.steps,case_id:result.caseId,candidate_id:candidate.id,
+          metadata:privacy.metadata({dash_trace_id:result.trace?.id,...(!m.fixture && candidate.kind!=="agent" && result.dispatchedMessages && {candidate_sampling:savedSampling(m.parameters)}),
+            ...(result.agent && {agent_provider:result.agent.provider,agent_trace_coverage:result.agent.traceCoverage,agent_run_status:result.agent.status,
+              ...(result.agent.runtime && {agent_runtime_provider:result.agent.runtime.provider,agent_runtime_model:result.agent.runtime.model}),
+              ...(result.agent.remoteRunId && {agent_run_fingerprint:digest([candidate.id,result.agent.remoteRunId])}),
+              agent_tool_events:result.agent.actions.map(({seq,tool,phase,at,durationMs})=>({seq,tool,phase,at,duration_ms:durationMs}))}),
+            dash_steps:result.trace?.steps,case_id:result.caseId,candidate_id:candidate.id,
             actual_usage:tel,guardrail:result.guardrail,finish_reason:result.finishReason,fixture:m.fixture,
             ...(result.structuredOutputCheck && {dash_json_contract_valid:result.structuredOutputCheck.valid}),
             input_provenance:provenance,dispatch_state:result.dispatchState,
@@ -410,9 +421,22 @@ export class OpikExperiments {
           const reads=cachedInputTokenCount(tel.input_tokens,tel.cached_input_tokens);
           if(reads!==null)usage.cache_read_input_tokens=reads;
           if(usage.prompt_tokens!=null && usage.completion_tokens!=null)usage.total_tokens=usage.prompt_tokens+usage.completion_tokens;
-          spans.push({id:this.stableId(key+"/span"),traceId,projectName,name:privacy.label(candidate.model),type:"llm",model:privacy.label(candidate.model),
-            provider:candidate.provider,startTime,endTime,input,output,source:"experiment",usage,
+          spans.push({id:this.stableId(key+"/span"),traceId,projectName,name:privacy.label(candidate.model),...(candidate.kind==="agent" ? {type:"general" as const} : {type:"llm" as const,model:privacy.label(candidate.model)}),
+            provider:candidate.provider,startTime,endTime,input,output,source:"experiment",...(Object.keys(usage).length && {usage}),
             ...("cost_usd" in tel && typeof tel.cost_usd==="number" && Number.isFinite(tel.cost_usd) && {totalEstimatedCost:tel.cost_usd})});
+        }
+        if(result.agent) {
+          for(const event of result.agent.actions){
+            // A completion timestamp plus an observed duration defines a tool span.
+            // Started, truncated and untimed events remain visible on the trace.
+            if(event.phase==="started" || event.durationMs==null || !event.at)continue;
+            const end=new Date(event.at);
+            const start=new Date(end.getTime()-event.durationMs);
+            if(!Number.isFinite(end.getTime()) || !Number.isFinite(start.getTime()))continue;
+            spans.push({id:this.stableId(key+"/agent-tool/"+event.seq),parentSpanId:this.stableId(key+"/span"),traceId,projectName,
+              name:privacy.label(event.tool),type:"tool",provider:result.agent.provider,startTime:start,
+              endTime:end,source:"experiment",metadata:{event_sequence:event.seq,outcome:event.phase}});
+          }
         }
         links.push({id:this.stableId(key+"/item"),experimentId:eid,datasetItemId:version.caseIds[result.caseId],traceId,projectName});
         const points=casePoints.get(result.caseId);

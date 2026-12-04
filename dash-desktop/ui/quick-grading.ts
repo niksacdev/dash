@@ -175,7 +175,7 @@ function quickCaseKeyPanel(plan:UiQuickPlan){
   const {facts,inspection,sourced}=quickKeyUsers(plan),signature=JSON.stringify([facts,inspection.map(g=>g.id),sourced.map(g=>g.id)]);
   const users=(names:string[])=>'<small>Used by '+esc(names.join(" · "))+'</small>';
   return '<section class="qc-expected" data-qc-expected data-key-shape="'+esc(signature)+'" '+(facts.length || inspection.length || sourced.length?'':'hidden')+'><h3>Answer key for this case</h3>'+
-    '<p>Both candidates answer the same task. Their graders use this private key after the answers are saved.</p>'+
+    '<p>Graders use this private key after the candidate answers are saved.</p>'+
     (sourced.length?'<p>Inspection facts already supplied by the verified Manufacturing sample.</p>'+users(sourced.map(g=>g.name)):'')+
     '<div '+(facts.length?'':'hidden')+'><label for="qc-expected-answer">What should a correct answer say?</label>'+users(facts)+
     '<textarea id="qc-expected-answer" rows="3" maxlength="12000" placeholder="Write the verified answer in your own words." '+(facts.length?'required':'disabled')+'>'+esc(plan.expectedAnswer)+'</textarea></div>'+
@@ -184,7 +184,7 @@ function quickCaseKeyPanel(plan:UiQuickPlan){
 interface ScoreSetupCheck {label:string;correction?:string}
 function renderScoreLanes(mode:UiMode,checks:ScoreSetupCheck[]) {
   const lanes=modelSelections[mode].lanes;
-  const visible=mode==="quick" ? lanes : (lanes.some(Boolean)?lanes.filter(Boolean):[null]);
+  const visible=mode==="quick" && !singleQuickAgent() ? lanes : (lanes.some(Boolean)?lanes.filter(Boolean):[null]);
   const names=visible.map((id,i)=>rosterModels().find(model=>model.id===id)?.model || "Lane "+(i+1)+" · choose a model");
   const rows=checks.map(row=>[esc(row.label),...visible.map(id=>esc(row.correction || (id?"Can score":"Choose a model")))]);
   return '<section class="qc-score-preview"><h3>Verdict coverage</h3>'+
@@ -309,7 +309,7 @@ function quickGradeSummary() {
   const {measureGraders=[],graderIds,outcomeRubric}=quickGradePayload(plan);
   const options=plan.options;
   const selected=options.available.filter(g=>graderIds.includes(g.id));
-  const available=(g:UiGrader)=>(!quickNeedsReference(g,options) || hasQuickKey(plan,g)) && !g.requiredEvidence?.includes("trajectory");
+  const available=(g:UiGrader)=>(!quickNeedsReference(g,options) || hasQuickKey(plan,g)) && (!g.requiredEvidence?.includes("trajectory") || hasAgentTraceLanes("quick"));
   const runsModel=(g:UiGrader)=>["judge","opik","decision","opik-metric"].includes(g.type);
   const runnable=(r:UiMeasureAssignment)=>r.kind==="rubric" ? (r.evidence==="task-answer" || !!plan.expectedAnswer.trim()) :
     r.kind==="saved" && selected.some(g=>g.id===r.graderId && available(g));
@@ -320,16 +320,17 @@ function quickGradeSummary() {
   const checkpointItems=[...judgeRubrics.flatMap(r=>r.kind==="rubric"?r.checkpoints ?? []:[]),...checks.flatMap(g=>g.checkpoints ?? [])].length;
   const rules=checks.filter(g=>!runsModel(g)).length;
   const count=measureGraders.filter(runnable).length;
+  const answers=singleQuickAgent()?1:2;
   const workload=(measureGraders.length?count+" of "+measureGraders.length+" measures ready · ":"")+
-    "2 answers × "+modelGrades+" model "+(modelGrades===1?"grader":"graders")+" = "+(modelGrades*2)+" grader assessments"+
-    (checkpointItems?" · "+(checkpointItems*2)+" individual checkpoint evaluations":"")+(rules?" · "+(rules*2)+" deterministic checks":"");
+    answers+(answers===1?" answer × ":" answers × ")+modelGrades+" model "+(modelGrades===1?"grader":"graders")+" = "+(modelGrades*answers)+" grader assessments"+
+    (checkpointItems?" · "+(checkpointItems*answers)+" individual checkpoint evaluations":"")+(rules?" · "+(rules*answers)+" deterministic checks":"");
   const coverage=measureGraders.length ? (count===measureGraders.length ? count : count+" / "+measureGraders.length)+" "+(measureGraders.length===1?"measure":"measures")+" covered" : "";
   return {workload,coverage};
 }
 function quickSetupCounts(coverage:string) {
   if(workflows.quick.repeat?.pins)coverage=workflows.quick.repeat.pins.graders.length+" pinned grader versions";
   const count=selectedModels().length;
-  return [count+" "+(count===1?"model":"models")+" selected",coverage].filter(Boolean).join(" · ");
+  return [count+" "+(selectedAgentLanes("quick").length?(count===1?"agent":"candidates"):(count===1?"model":"models"))+" selected",coverage].filter(Boolean).join(" · ");
 }
 function quickMeasureRow(row:UiQuickMeasure,index:number,plan:UiQuickPlan,options:UiQuickOptions) {
   const editor=plan.measures.get(row.metric);
@@ -409,7 +410,7 @@ function updateQuickGradingControls() {
   const counts=document.getElementById("qc-setup-counts");
   if(counts)counts.textContent=quickSetupCounts(summary.coverage);
   const launchIssue=quickLaunchIssue();
-  if (status) status.textContent=launchIssue || "Ready to evaluate both answers.";
+  if (status) status.textContent=launchIssue || quickReadyLabel();
   if (go) {go.disabled=!!launchIssue;go.innerHTML=quickLaunchLabel()+' <b aria-hidden="true">❯</b>';}
   const plan=quickGradePlan(),attached=document.querySelector(".qc-attached");
   if (attached && plan?.options) {

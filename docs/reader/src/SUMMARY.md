@@ -6,6 +6,8 @@
 
 - [Start with a recorded case](first-run.md)
 - [Choose and connect models](models.md)
+- [Evaluate an external Hermes agent](agents.md)
+  - [Try two robot commissioning agents](agent-fixtures.md)
 - [Run a dataset](dataset-runs.md)
 - [Import and version cases](datasets.md)
 

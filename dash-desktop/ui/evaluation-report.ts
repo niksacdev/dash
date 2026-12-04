@@ -221,7 +221,7 @@ function responseComparison(run:UiRunDetail) {
     const actions=(responseIndex>=0?link("Open response and trace","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex,"link"):"")+
       expertTraceLink(result,rows.some(({metric,values})=>!metric.informational && values?.some(v=>v.candidateId===c.id && v.pass===false && typeof v.score==="number" && v.score<metric.threshold)),run.manifest.fixture);
     return '<article class="er-response-card">'+racerHeader(run,c,candidates,caseId,result)+
-      '<section class="er-answer-section"><h4>Model response</h4>'+
+      '<section class="er-answer-section"><h4>'+(run.manifest.candidates.find(lane=>lane.id===c.id)?.provider==="hermes"?"Agent response":"Model response")+'</h4>'+
       (partial?'<p><strong>'+esc(observed || "Final response unconfirmed")+'</strong> · Only the observed output is available.</p>':'')+
       (!partial && !result?.error ? candidateDecision(run.manifest.approvedPrompt?.schemaReview?.decisionField,result?.output) : "")+
       (result?.output?'<pre tabindex="0" aria-label="'+outputLabel+'">'+esc(result.output)+'</pre>':'<p>No final answer was saved.</p>')+
