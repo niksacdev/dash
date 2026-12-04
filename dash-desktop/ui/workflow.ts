@@ -97,11 +97,12 @@ const auditLabels:Record<UiMetricAudit["status"],string> = {
 };
 function metricExplanation(review:UiReviewEvidence, edited=false, expanded=false) {
   if (!review.metricAudit?.length) return "";
-  const pending=review.metricAudit.filter(row=>row.status==="needs-evidence").length;
+  const needsGrader=review.metricAudit.filter(row=>row.status==="needs-evidence" && row.evidenceBasis==="task-answer").length;
+  const pending=review.metricAudit.filter(row=>row.status==="needs-evidence" && row.evidenceBasis!=="task-answer").length;
   const external=review.metricAudit.filter(row=>row.status==="external").length;
-  const summary=[pending && (pending+" awaiting evidence or a grader"),external && (external+" outside the run")].filter(Boolean).join(" · ");
+  const summary=[needsGrader && (needsGrader+" awaiting a grader"),pending && (pending+" awaiting evidence or a grader"),external && (external+" outside the run")].filter(Boolean).join(" · ");
   const rows = review.metricAudit.map(item =>
-    '<li><strong>'+esc(item.metric)+'</strong><small>'+esc(item.status==="needs-evidence" && item.evidenceBasis==="task-answer" ? "Proposed task-and-answer check · confirm evidence and grader" : auditLabels[item.status])+'</small>'+
+    '<li><strong>'+esc(item.metric)+'</strong><small>'+esc(item.status==="needs-evidence" && item.evidenceBasis==="task-answer" ? "Task and candidate answer · select a grader" : auditLabels[item.status])+'</small>'+
     '<p>'+esc(item.reason)+'</p><dl><dt>Pass condition</dt><dd>'+esc(item.criterion)+'</dd>'+
     (item.candidateFieldToCheck ? '<dt>What to inspect in the answer</dt><dd>'+esc(item.candidateFieldToCheck)+'</dd>' : '')+
     '<dt>Evidence needed</dt><dd>'+esc(item.evidence)+'</dd><dt>How to score</dt><dd>'+esc(item.method)+'</dd>'+

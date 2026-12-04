@@ -473,6 +473,7 @@ export class Bench {
       opikLibraryTemplates,
       scorecardVersion:1 as const,
       quickRepeatVersion:1 as const,
+      graderInstructionsVersion:1 as const,
       opikReady: sdkEnabled(),
       active: this.active?.id ?? null,
       device: os.platform() + " / " + os.arch(),

@@ -101,8 +101,8 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
   if (stage === "audit") {
     const check=z.object({metric:z.string(),criterion:z.string()});
     const {proposals}=z.object({proposals:z.array(check)}).parse(raw);
-    return {audit:proposals.map(pair=>({...pair,status:"needs-evidence",evidenceBasis:"reference",
-      evidence:"A labeled case with the expected decision and the candidate response.",
+    return {audit:proposals.map(pair=>({...pair,status:"needs-evidence",evidenceBasis:"undetermined",
+      evidence:"Review whether the dispatched inspection record supplies the facts for the selected check.",
       method:"Compare the decision and supporting citation with the source case.",
       reason:"The cited record allows a grader to check the requested inspection decision."}))};
   }
@@ -496,6 +496,11 @@ async function smoke() {
     await click("[data-run-choose-graders]");await click(catalogVersion(inspectionRuleId)+" [data-quick-attach]");
     await click(catalogVersion(inspectionRuleId)+" [data-quick-confirm]");
     await wait(()=>exists("#qc-inspection-key"),"Confirmed inspection grader opens its guided key");
+    const privateIntroduction="Synthetic private wording for the inspection judge.";
+    const introChoice='[data-qc-measure="0"] [data-qc-field=choice]';
+    await reveal(introChoice);await fill(introChoice,"rubric");
+    const introInput='[data-qc-measure="0"] [data-qc-field=taskIntroduction]';
+    await reveal(introInput);await fill(introInput,privateIntroduction);
     const privateSample="synthetic-private-sample-74";
     await fill("[data-case-key=quick] [data-key-part=disposition]","review");
     await fill("[data-case-key=quick] [data-key-part=sample]",privateSample);
@@ -505,9 +510,13 @@ async function smoke() {
     await wait(()=>exists('[data-open-run-draft="'+key+'"]'),"Saved quick setup with confirmed inspection grader");
     const stored=db.prepare("SELECT body,prepared FROM workbench_drafts WHERE id=?").get(key);
     assert.ok(!JSON.stringify(stored).includes(privateSample));
+    assert.ok(!JSON.stringify(stored).includes(privateIntroduction));
+    assert.ok(z.object({measures:z.array(z.object({customIntroduction:z.boolean().optional()}))}).parse(JSON.parse(z.string().parse(stored?.body))).measures[0].customIntroduction);
     await click('[data-open-run-draft="'+key+'"]');await wait(()=>exists("#qc-inspection-key"),"Pinned inspection grader reopened");
     assert.equal(await text("document.querySelector('#qc-inspection-key').value"),"");
     assert.ok(await js("document.querySelector('[data-draft-key]').checkVisibility()"));
+    await wait(()=>exists("[data-restore-quick-introduction]"),"Reopened draft offers explicit recovery for its custom judge task");
+    assert.equal(await text("document.querySelector("+q(introInput)+").value"),"");
     assert.ok(await js("document.querySelector('#setup .go-button').disabled"));
     await inspectReachedSteps("quick","setup");
     await chooseNewRun("quick");await wait(()=>exists("#wf-objective"),"Same-mode New run starts a fresh Quick setup");
@@ -970,6 +979,9 @@ async function smoke() {
   assert.deepEqual(calls.map(c => c.stage), ["route", "expert", "audit"]);
   assert.equal(await js("document.querySelector('#wf-measures .wf-explanation').open"),true);
   assert.match(await text("document.querySelector('#wf-measures .wf-explanation').innerText"),/Evidence needed/);
+  const readyForJudge=await text("metricExplanation({metricAudit:[{metric:'Disposition',status:'needs-evidence',evidenceBasis:'task-answer',criterion:'State the disposition',evidence:'The task and the candidate answer',method:'Inspect the response',reason:'The source is supplied'}]})");
+  assert.match(readyForJudge,/awaiting a grader/);
+  assert.doesNotMatch(readyForJudge,/awaiting evidence/);
   const measureNotes=(metric:string)=>text("metricExplanation({metricAudit:[{metric:"+q(metric)+",status:'needs-evidence',criterion:'Compare',evidence:'Release',method:'Match the field',reason:'Verify source'}]})");
   assert.doesNotMatch(await measureNotes("Reported earnings per share agrees with release"),/Eligible cases for the rate/);
   assert.match(await measureNotes("Share of eligible cases with correct EPS"),/Eligible cases for the rate/);
@@ -1151,6 +1163,12 @@ async function smoke() {
     assert.equal(await js("document.querySelector('#setup .go-button').disabled"),true);
     await fill(controls(rowA,"evidence"),"task-answer");
     replyMode="current";
+    // The previous main ignored the new judge instructions and forwarded unrestricted case evidence.
+    await js("delete state.graderInstructionsVersion;updateQuickGradingControls();true");
+    assert.match(await text("document.querySelector('#qc-grade-status').textContent"),/Quit DASH completely and reopen/);
+    assert.equal(await js("document.querySelector('#setup .go-button').disabled"),true);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,0);
+    await js("state.graderInstructionsVersion=1;updateQuickGradingControls();true");
     assert.equal(await text("document.querySelector("+q(controls(rowB,"choice"))+").value"),"saved:"+markerGrader);
     assert.ok(await js("document.querySelectorAll('#quick-models [data-remove]').length===2"));
     assert.equal(await js("document.querySelector('#setup .go-button').disabled"),false);
@@ -1206,14 +1224,23 @@ async function smoke() {
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,0);
   assert.equal(records().length,1);
   const privateRubric="Private QA note that must never be written to profile navigation storage.";
+  const introduction=controls(rowA,"taskIntroduction");
+  const proposedIntro=await text("document.querySelector("+q(introduction)+").value");
+  assert.ok(proposedIntro.includes(metric));
+  const editedIntro="Evaluate citation of the supplied receiving inspection record.";
+  await fill(introduction,editedIntro);
   await fill(controls(rowA,"criteria"),privateRubric);
   const savedSetup=await text("localStorage.getItem('dash.quick-lineups.v1')");
-  assert.ok(![privateRubric,approvedText,markerCriterion].some(privateText=>savedSetup.includes(privateText)));
+  assert.ok(![privateRubric,approvedText,editedIntro,markerCriterion].some(privateText=>savedSetup.includes(privateText)));
   const reopened=once(win.webContents,"did-finish-load");
   win.webContents.reload();await reopened;
   await wait(()=>exists("[data-restore-quick-rubric]"),"Explicit recovery for a private custom rubric");
   assert.equal(await js("document.querySelector('#setup .go-button').disabled"),true);
   await reveal("[data-restore-quick-rubric]");await click("[data-restore-quick-rubric]");
+  assert.ok(await js("document.querySelector('#setup .go-button').disabled"),"Recover both custom instructions before dispatch");
+  await reveal("[data-restore-quick-introduction]");await click("[data-restore-quick-introduction]");
+  await wait(()=>js("document.querySelector("+q(introduction)+")?.value==="+q(proposedIntro)),"Restored the proposed judge task");
+  await reveal(introduction);await fill(introduction,editedIntro);
   await wait(()=>js("document.querySelector('#setup .go-button')?.disabled===false"),"Ready after restoring approved scoring rubric");
   assert.deepEqual(await js("window.dash.runProgress('previous-session',0,0)"),{kind:"refresh"},"Prior preload argument count");
   await click("#setup [data-weight-toggle]");
@@ -1297,6 +1324,12 @@ async function smoke() {
   assert.ok(first.planningAttempts?.every(a=>a.energy?.estimated_energy_j===12 && a.energy.sampled_seconds===1.5));
   assert.deepEqual(quick.approvedPrompt, first, "Persist the exact reviewed prompt, agents, and revisions with the run");
 
+  const scoredRequests=calls.filter(call=>call.stage==="geval-score");
+  for(const call of scoredRequests){
+    const payload=z.strictObject({input:z.array(z.object({role:z.string(),content:z.string()})),output:z.string()}).parse(call.brief);
+    assert.ok(payload.input.some(turn=>turn.content.includes(approvedText)));
+    assert.ok(payload.output===studioContent || payload.output===expectedContent);
+  }
   const quickRecords = gradedDetail.parse(await js("window.dash.detail(" + q(quick.id) + ")"));
   const business=quick.graders.filter(g=>!g.library?.automatic);
   assert.equal(business.length,2);
@@ -1306,6 +1339,7 @@ async function smoke() {
     [[metric,criterion,judged.id,judged.version],[markerMetric,markerCriterion,markerGrader,1]]);
   assert.equal(judged.threshold,.8);
   assert.equal(judged.type,"opik");
+  assert.equal(judged.taskIntroduction,editedIntro);
   assert.match(judged.opikEngine ?? "",/^opik-js@/);
   const baselines=quick.graders.filter(g=>g.type==="catalog");
   assert.deepEqual(baselines.map(g=>g.ruleKey).sort(),["completion","response-present"]);
@@ -1326,6 +1360,7 @@ async function smoke() {
   assert.equal(quickRecords.report.winnerId,null);
   assert.ok(quickRecords.report.metrics.some(m=>m.method==="opik-judge"));
   await wait(() => exists('.er-report[data-verdict="tie"]'), "Different measures add up to equal weighted totals");
+  assert.ok(await js("document.querySelector('.er-response-card').textContent.includes("+q(editedIntro)+")"),"Shared report includes the pinned judge task");
   const scoreBreakdown=await js(`(() => {
     const report=structuredClone(current.report),metric=report.metrics.find(m=>!m.informational),key=metric.builtIn?'@scenario':metric.id;
     const first=metric.caseScores[0];metric.caseScores=[{...first,caseId:'one',values:first.values.map(v=>({...v,score:0}))},{...first,caseId:'two',values:first.values.map((v,i)=>({...v,score:i?null:1}))}];
@@ -1829,6 +1864,10 @@ async function smoke() {
     const differentJudge=await text("Array.from(document.querySelector("+q(judgeSelector)+").options).find(o=>o.value && o.value!==document.querySelector("+q(judgeSelector)+").value)?.value");
     assert.ok(differentJudge);await fill(judgeSelector,differentJudge);
     const name="Reviewed workspace inspection checks";
+    const introductionField=proposal+" [data-gd-field=taskIntroduction]";
+    assert.ok((await text("document.querySelector("+q(introductionField)+").value")).trim());
+    const editedIntro="Evaluate the receiving team's inspection disposition and source citation.";
+    await fill(introductionField,editedIntro);
     await fill(proposal+" [data-gd-field=name]",name);
     await fill(proposal+" [data-gd-field=threshold]","0.75");
     await click(designer+" [data-gd-check='1'] [data-gd-field=included]");
@@ -1840,6 +1879,7 @@ async function smoke() {
     const saved=await js("window.dash.list().then(s=>s.graders.find(g=>g.name==="+q(name)+"))");
     assert.equal(z.object({threshold:z.literal(.75),type:z.literal("opik"),version:z.literal(1)}).safeParse(saved).success,true);
     assert.equal(z.object({judge:z.object({id:z.string()})}).parse(saved).judge.id,differentJudge);
+    assert.equal(z.object({taskIntroduction:z.string()}).parse(saved).taskIntroduction,editedIntro);
     const savedId=z.object({id:z.string()}).parse(saved).id;
     if(process.env.DASH_GRADER_PREVIEW_DIR){
       await wait(()=>js("document.querySelector('#msg').hidden"),"Clear unrelated transient notices from preview");
@@ -2047,6 +2087,8 @@ async function smoke() {
     assert.ok(await js("document.querySelector('#setup .go-button').disabled"),"Changed grader selection requires a new 100-point allocation");
     await click("#setup [data-weight-reset]");
     const beforeHostedRun=runCount();
+    await reveal("[data-restore-quick-introduction]");await click("[data-restore-quick-introduction]");
+    await wait(()=>js("document.querySelector('#setup .go-button')?.disabled===false"),"Recovered custom judge wording before the hosted comparison");
     await click("#setup .go-button");
     assert.match(await text("window.consentPrompts.at(-1)"),/Quick comparison/);
     assert.equal(runCount(),beforeHostedRun);
@@ -2433,9 +2475,17 @@ async function smoke() {
     assert.equal(await js("document.querySelector('#dataset-run-form .go-button').disabled"),true);
     await fill("#ds",inputOnly);
     await wait(()=>js("!document.querySelector('#dataset-run-form .go-button').disabled"),"Enabled native metric can grade an input-only snapshot");
+    // Reuse the exact G-Eval version from Quick on an input-only dataset.
+    await openDatasetGraderCatalogue(inputOnly);
+    await reveal(additionalCheck(judged.id));await click(additionalCheck(judged.id));
+    await wait(()=>exists(catalogVersion(judged.id)+" [data-quick-added]"),"Task-and-answer grader accepts the unlabelled case");
+    await click(".qc-return a");await wait(()=>exists(selectedGrader(judged.id)),"Pinned G-Eval returned to Dataset run");
     await click(datasetGo);
     const semantic=await completedRun(7);
     assert.equal(semantic.datasetId,inputOnly);
+    const datasetJudge=semantic.graders.find(g=>g.id===judged.id);
+    assert.ok(datasetJudge?.type==="opik" && datasetJudge.taskIntroduction===judged.taskIntroduction && datasetJudge.version===judged.version);
+    assert.equal(typeof await js("window.dash.detail("+q(semantic.id)+").then(r=>r.assessments.find(a=>a.graderId==="+q(judged.id)+").value)"),"number");
     assert.ok(semantic.graders.some(g=>g.type==="opik-metric" && g.id===relevance));
     const grade=await js("window.dash.detail("+q(semantic.id)+").then(r=>r.assessments.find(a=>a.graderId==="+q(relevance)+").value)");
     assert.equal(grade,.9);

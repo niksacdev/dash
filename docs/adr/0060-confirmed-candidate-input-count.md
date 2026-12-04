@@ -1,6 +1,8 @@
 # 0060. Grade a confirmed candidate response within its token budget
 
-**Status** Proposed
+**Status** Accepted
+
+Merged to `main` at `ad58a44`. [PR #66](https://github.com/niksacdev/dash/pull/66)
 
 Extends the candidate token-count policy in [0011](0011-checkpoint-model-outcomes.md). That record continues to govern checkpointing, uncertain dispatch and judge token checks.
 

@@ -1,16 +1,27 @@
 import {z} from "zod";
 import type {ApprovedPrompt} from "./outcome-workflow.cjs";
-import type {GraderDefinition,GraderSpec} from "./grader-types.cjs";
+import {taskIntroductionSchema,type GraderDefinition,type GraderSpec} from "./grader-types.cjs";
 import {isExternalOutcomeMetric} from "./metric-audit.cjs";
 
 export const rubricEvidenceInstruction = "For a factual decision, establish the expected result from the supplied case facts or verified reference. Only the candidate output establishes what the candidate said or did. Award each point only for positive evidence in the candidate answer. An unrelated or contradictory action earns zero for that requirement. Do not credit a fact found only in the task, reference or rubric. In the reason, state the expected detail and quote the decisive words or value from the candidate, or name the missing detail.";
+
+export const gevalEvidenceInstruction = "Read the JSON field named output as the candidate answer. Identify the requested decision or deliverable actually stated there before assigning credit. Apply the omission rule when it is absent. Claims in input or reference cannot stand in for the candidate’s words. "+rubricEvidenceInstruction;
+
+// Build the reusable role from the reviewed measure. The dispatched prompt, source
+// record and actual candidate answer are case evidence and enter only at scoring.
+export function measureTaskIntroduction(domain:string, measure:string, focus?:string):string {
+  const subject=measure.length>400 ? measure.slice(0,397)+"…" : measure;
+  const target=focus && (focus.length>600 ? focus.slice(0,597)+"…" : focus);
+  return "Evaluate the "+domain+" candidate response for this measure: "+subject+
+    "."+(target ? " The approved scoring target is: "+target+"." : "")+" Apply the grading criteria to what the candidate actually wrote. Treat the supplied case material as evidence, and explain the decisive match, omission or contradiction.";
+}
 
 const metricText=z.string().min(1).max(2000);
 export const measureGraderRequest=z.array(z.discriminatedUnion("kind",[
   z.strictObject({metric:metricText,kind:z.literal("skip")}),
   z.strictObject({metric:metricText,kind:z.literal("saved"),graderId:z.string().min(1).max(200)}),
   z.strictObject({metric:metricText,kind:z.literal("rubric"),judgeId:z.string().min(1).max(400),
-    threshold:z.number().gt(0).max(1),criteria:z.string().trim().min(1).max(6000).optional(),
+    threshold:z.number().gt(0).max(1),taskIntroduction:taskIntroductionSchema.optional(),criteria:z.string().trim().min(1).max(6000).optional(),
     scoreScale:z.literal("binary").optional(),evidence:z.enum(["task-answer","reference"]).optional()}),
 ])).max(8);
 export type MeasureGraderRequest=z.infer<typeof measureGraderRequest>;
@@ -20,7 +31,7 @@ export const pinnedMeasure=z.object({
 });
 export type PinnedMeasure=z.infer<typeof pinnedMeasure>;
 export interface MeasureOption {
-  canMapRequestedItems?:boolean;metric:string;criterion:string|null;generated:GraderDefinition|null;reason:string|null;
+  referenceRequired?:true;canMapRequestedItems?:boolean;metric:string;criterion:string|null;generated:GraderDefinition|null;reason:string|null;
 }
 
 type ApprovedMeasures=Pick<ApprovedPrompt,"domain"|"metrics"|"metricCriteria"|"metricAudit">;
@@ -37,13 +48,15 @@ export function measureOptions(approved:ApprovedMeasures,preferredJudge:string|n
     if(reason || !criterion)return {metric,criterion,generated:null,reason};
     const generated:GraderDefinition={
       name:metric.slice(0,100),category:"Approved measure",industry:approved.domain,type:"opik",judgeId:preferredJudge,threshold:1,
+      taskIntroduction:measureTaskIntroduction(approved.domain,metric,audit?.candidateFieldToCheck || criterion),
+      evidenceView:audit?.evidenceBasis==="task-answer" ? "task-answer" : "case",
       ...(audit?.evidenceBasis!=="task-answer" && {requiredEvidence:["reference"]}),
       criteria:["Success measure: "+metric,"Per-answer success criterion: "+criterion,
-        rubricEvidenceInstruction,
+        gevalEvidenceInstruction,
         "Score this measure alone against the approved criterion. For an exact fact, a prescribed decision or membership in a pass-rate numerator, award 10 for meeting it and 0 otherwise. For several separately verifiable deliverables, award credit in proportion to those correctly addressed. Name the matched and missing requirements. For a qualitative measure award 10 when fully supported, 5 for a substantively correct but incomplete answer, and 0 when absent or contradicted. A wrong required decision earns zero for decision correctness."].join("\n"),
     };
     const option={metric,criterion,generated,reason:null};
-    return {...option,canMapRequestedItems:matchesCompletenessMeasure(option,approved)};
+    return {...option,...(audit?.evidenceBasis==="reference" && {referenceRequired:true as const}),canMapRequestedItems:matchesCompletenessMeasure(option,approved)};
   });
 }
 

@@ -9,6 +9,7 @@ import { z } from "zod";
 import {previewStructuredMessages} from "./lib/quick-structure.cjs";
 import {calibrationTarget} from "./lib/grader-types.cjs";
 import {weightsSchema} from "./lib/scorecard.cjs";
+import {taskIntroductionSchema} from "./lib/grader-types.cjs";
 import {measureGraderRequest} from "./lib/measure-graders.cjs";
 import {operatorRunDetail} from "./lib/export-diagnostics.cjs";
 import { desktopFailure } from "./lib/desktop-errors.cjs";
@@ -59,7 +60,7 @@ const startRequest=z.object({
   expectedAnswer:z.string().trim().min(1).max(12000).optional(),
   caseAnswerKey:caseAnswerKeySchema.optional(),
   scorecard:weightsSchema.optional(),measureGraders:measureGraderRequest.optional(),
-  outcomeRubric:z.object({type:z.enum(["opik","judge"]).optional(),judgeId:modelId,
+  outcomeRubric:z.object({type:z.enum(["opik","judge"]).optional(),judgeId:modelId,taskIntroduction:taskIntroductionSchema.optional(),
     criteria:z.string().min(1).max(6000).optional(),threshold:z.number().positive().max(1).optional()}).nullish(),
 }).refine(request=>!!request.repeatOf===!!request.repeatRequestId,{path:["repeatRequestId"],message:"Repeat needs its saved run and a request ID."});
 const caseAssessment=z.strictObject({allowHostedDecision:z.boolean().optional(),grader:idSchema,run:idSchema,index:z.number().int().nonnegative()});

@@ -17,8 +17,9 @@ function captureRunDraft(mode:UiMode):WorkbenchDraftBody{
     lanes:[...modelSelections[mode].lanes],graderIds:mode==="dataset"?[...datasetGradeSelection(activeDatasetGraderScope())]:[...(q?.saved ?? [])],
     measures:[...(q?.measures ?? [])].map(([metric,entry])=>{
       const {choice,removedChoice,judgeId,threshold,evidence,edited,binary,judgeEdited}=entry;
-      const generated=q?.options && quickGradingRows(q.options).find(r=>r.metric===metric)?.generated?.criteria;
-      return {metric,customRubric:choice==="rubric" && (entry.restoreGeneratedCriteria===false || (generated!==undefined && generated!==entry.criteria)),
+      const generated=q?.options && quickGradingRows(q.options).find(r=>r.metric===metric)?.generated;
+      return {metric,customRubric:choice==="rubric" && (entry.restoreGeneratedCriteria===false || (!!generated && generated.criteria!==entry.criteria)),
+        ...(choice==="rubric" && (entry.restoreGeneratedIntroduction===false || (generated && generated.taskIntroduction!==entry.taskIntroduction)) && {customIntroduction:true}),
         editor:{choice,removedChoice,judgeId,threshold,evidence,edited,binary,judgeEdited}};
     }),designed:!!q?.designed,inspectionOnly:!!q?.inspectionOnly,
     scorer,caseJudgeId:scorer==="case-judge"?datasetCaseJudge(w):"",weights:criteria.length?draftCard(mode,criteria):null};
@@ -72,7 +73,7 @@ function installDraft(body:WorkbenchDraftBody,prepared:UiDraft|null){
     if(approved){
       const plan=newQuickGradingPlan(approved.id);
       plan.saved=new Set(body.graderIds);plan.designed=body.designed;plan.inspectionOnly=body.inspectionOnly;
-      plan.measures=new Map(body.measures.map(m=>[m.metric,{...m.editor,criteria:"",restoredChoice:true,restoreGeneratedCriteria:!m.customRubric}]));
+      plan.measures=new Map(body.measures.map(m=>[m.metric,{...m.editor,criteria:"",...(m.customIntroduction && {taskIntroduction:""}),restoredChoice:true,restoreGeneratedIntroduction:!m.customIntroduction,restoreGeneratedCriteria:!m.customRubric}]));
       quickGradingPlans.set(approved.id,plan);
       writeGraderAttachment(scope,body.graderIds,!body.designed,body.measures.flatMap((m,index)=>m.editor.choice.startsWith("saved:")?[{index,id:m.editor.choice.slice(6)}]:[]));
       pendingQuickLineup=null;resumedQuickId=approved.id;rememberQuickLineup(true);
@@ -130,10 +131,10 @@ function savedDraftControls(mode:UiMode){
   const m=mountedDrafts.get(mode);
   return '<div class="draft-actions">'+'<small data-saved-time>'+esc(m?.info?"Saved draft · "+displayTime(m.info.updated):"")+'</small>'+
     '<button class="quiet" type="button" data-save-run-draft="'+mode+'">Save draft</button></div>'+
-    (m?.info && mode==="quick"?'<p data-draft-rubric class="wf-hint" '+(draftMissingRubric()?"":"hidden")+'>Re-enter the custom grader rubric or choose a saved grader version before running.</p>'+
+    (m?.info && mode==="quick"?'<p data-draft-rubric class="wf-hint" '+(draftMissingRubric()?"":"hidden")+'>Re-enter the custom grader wording or choose a saved grader version before running.</p>'+
       '<p data-draft-key class="wf-hint" '+(draftMissingKey()?"":"hidden")+'>Re-enter the private case answer key before running this draft.</p>':"");
 }
-function draftMissingRubric(){return [...(quickGradePlan()?.measures.values() ?? [])].some(e=>e.choice==="rubric" && !e.criteria.trim());}
+function draftMissingRubric(){return [...(quickGradePlan()?.measures.values() ?? [])].some(e=>e.choice==="rubric" && (!e.criteria.trim() || e.taskIntroduction===""));}
 function draftMissingKey(){
   const p=quickGradePlan();
   if(!p?.options)return false;

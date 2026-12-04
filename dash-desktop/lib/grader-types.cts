@@ -37,6 +37,7 @@ const base = z.object({
   id:z.string(),name:z.string(),category:z.string(),industry:z.string().default("Unclassified"),criteria:z.string(),version:z.number().int(),
   threshold:z.number().min(0).max(1),opikEngine:z.string().optional(),origin:rubricOrigin.optional(),library:graderLibrary.optional(),producer:graderProducer.optional(),
 });
+export const taskIntroductionSchema=z.string().trim().min(1).max(2000);
 export const rubricEvidenceView=z.enum(["case","task-answer","answer-only"]);
 const evidenceRequirement = z.enum(["reference","trajectory"]);
 export const requiredEvidence = z.array(evidenceRequirement).max(2)
@@ -50,7 +51,7 @@ export const savedGrader = z.union([
   base.extend({type:z.literal("decision"),judge:z.null(),presetId:z.literal(completenessId).optional(),decision:decisionConfig,decisionView:rubricEvidenceView.optional(),requiredEvidence:requiredEvidence.optional()})
     .refine(g => g.decision.failAt < g.threshold, "Invalid decision cutoffs.")
     .refine(g=>!g.presetId || (g.version===1 && g.criteria===completenessPreset.criteria && g.decisionView==="task-answer" && !g.requiredEvidence?.length && activation.safeParse({presetId:g.presetId,decision:g.decision,threshold:g.threshold}).success),"Invalid requested-items preset policy."),
-  base.extend({type:z.enum(["judge","opik"]),judge:judgeModel,scoreScale:z.literal("binary").optional(),requiredEvidence:requiredEvidence.optional(),evidenceView:rubricEvidenceView.optional()}),
+  base.extend({type:z.enum(["judge","opik"]),judge:judgeModel,taskIntroduction:taskIntroductionSchema.optional(),scoreScale:z.literal("binary").optional(),requiredEvidence:requiredEvidence.optional(),evidenceView:rubricEvidenceView.optional()}),
   base.extend({type:z.enum(["contains","exact","field","trajectory"]),judge:z.null()}),
 ]);
 export type GraderSpec = z.infer<typeof savedGrader>;
@@ -136,7 +137,7 @@ export type GraderDefinition = DefinitionFields & (
   | {type:"decision"; judgeId?:null; decision:DecisionConfig; decisionView?:z.infer<typeof rubricEvidenceView>; requiredEvidence?:z.infer<typeof evidenceRequirement>[]}
   | {type:"catalog";ruleKey?:string;ruleVersion?:number;judgeId?:null}
   | {type:"opik-metric";metricKey:OpikMetricKey;judgeId?:string|null}
-  | {type:"opik"; judgeId?:string|null; requiredEvidence?:z.infer<typeof evidenceRequirement>[]}
+  | {type:"opik"; taskIntroduction?:string; judgeId?:string|null; requiredEvidence?:z.infer<typeof evidenceRequirement>[]}
   | {type:Exclude<GraderMethod,"decision"|"catalog"|"opik-metric"|"opik">; judgeId?:string|null}
 );
 export interface QuickGraderChoices {

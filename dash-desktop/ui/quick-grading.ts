@@ -39,11 +39,14 @@ function graderReplyFormat(reply:unknown,approved:UiApproved):"current"|"legacy"
   });
   return aligned?"current":"invalid";
 }
+function measureReferenceIssue(row:UiQuickMeasure,g:UiGrader) {
+  return row.referenceRequired && !needsGraderReference(g) ? "This approved measure requires a grader that uses a reference." : "";
+}
 function quickDefaults(options:UiQuickOptions,row:UiQuickMeasure,designed:boolean){
   const usable=options.judges.filter(j=>!judgeOverlap("quick",options.modelCandidateConflicts,j.id));
   const judge=usable.find(j=>j.id===row.generated?.judgeId) ?? usable.find(j=>j.loaded) ?? usable[0];
   const saved=options.available.find(g=>g.id===row.defaultGraderId);
-  const proposed=!designed && saved && !options.setupIssues?.[saved.id] && !savedJudgeIssue("quick",options,saved)?saved:null;
+  const proposed=!designed && saved && !measureReferenceIssue(row,saved) && !options.setupIssues?.[saved.id] && !savedJudgeIssue("quick",options,saved)?saved:null;
   return {choice:proposed?"saved:"+proposed.id:!designed && row.generated && judge?"rubric":"skip",judgeId:judge?.id ?? ""};
 }
 function refreshQuickDefaults(plan:UiQuickPlan){
@@ -87,6 +90,11 @@ async function loadQuickGrading(approved:UiApproved|null) {
       const defaults=quickDefaults(options,row,plan.designed);
       const existing=plan.measures.get(row.metric);
       if(existing){
+        if(existing.restoreGeneratedIntroduction){
+          existing.taskIntroduction=row.generated?.taskIntroduction;
+          delete existing.restoreGeneratedIntroduction;
+        }
+        if(row.referenceRequired)existing.evidence="reference";
         if(existing.restoreGeneratedCriteria){existing.criteria=row.generated?.criteria ?? "";delete existing.restoreGeneratedCriteria;}
         continue;
       }
@@ -98,8 +106,9 @@ async function loadQuickGrading(approved:UiApproved|null) {
         choice:recovered?"rubric":saved===undefined?defaults.choice:saved===null?"skip":"saved:"+saved,
         binary:recovered?.binary,
         judgeId:recovered?.judge ?? defaults.judgeId,judgeEdited:!!recovered && recovered.judgeEdited!==false,threshold:recovered ? String(recovered.cutoff ?? "") : String(row.generated?.threshold ?? 1),
+        taskIntroduction:recovered?.customIntroduction ? "" : row.generated?.taskIntroduction,
         criteria:recovered?.customText ? "" : row.generated?.criteria || "",
-        evidence:recovered?.evidence ?? (row.generated?.requiredEvidence?.includes("reference") ? "reference":"task-answer"),edited:!!recovered || saved!==undefined
+        evidence:row.referenceRequired?"reference":recovered?.evidence ?? (row.generated?.requiredEvidence?.includes("reference") ? "reference":"task-answer"),edited:!!recovered || saved!==undefined
       });
     }
     plan.options=options;refreshQuickDefaults(plan);plan.error="";plan.recovery="retry";
@@ -165,9 +174,10 @@ function quickScoreChecks(plan:UiQuickPlan):ScoreSetupCheck[] {
     const saved=options.available.find(g=>choice?.choice==="saved:"+g.id);
     if(saved)assigned.add(saved.id);
     const correction=row.reason || (!choice || choice.choice==="skip" ? "Choose a grader" :
-      saved ? (savedJudgeIssue("quick",options,saved) || options.setupIssues?.[saved.id] || (options.diagnosticIds?.includes(saved.id)?"Choose a quality grader":"") || (quickNeedsReference(saved,options) && !hasQuickKey(plan,saved)?"Add expected answer":"")) :
+      saved ? (measureReferenceIssue(row,saved) || savedJudgeIssue("quick",options,saved) || options.setupIssues?.[saved.id] || (options.diagnosticIds?.includes(saved.id)?"Choose a quality grader":"") || (quickNeedsReference(saved,options) && !hasQuickKey(plan,saved)?"Add expected answer":"")) :
       choice.choice!=="rubric" ? "Choose an available grader" :
       judgeOverlap("quick",options.modelCandidateConflicts,choice.judgeId) || (!options.judges.some(j=>j.id===choice.judgeId) ? "Choose an independent judge" :
+      choice.taskIntroduction!==undefined && !choice.taskIntroduction.trim() ? "Enter the judge task introduction" :
       !choice.criteria.trim() ? "Enter the rubric" :
       !(Number(choice.threshold)>0 && Number(choice.threshold)<=1) ? "Enter a pass threshold" :
       choice.evidence==="reference" && !plan.expectedAnswer.trim() ? "Add expected answer" : ""));
@@ -205,11 +215,12 @@ function quickGradePayload(plan?:UiQuickPlan):Pick<UiStartRun,"inspectionOnly"|"
   if (!plan.options.measures.length) {
     const legacy=plan.measures.get("Combined outcome rubric");
     return {graderIds:[...ids],...evidence,...(legacy?.choice==="rubric" && {outcomeRubric:{type:"opik",
-      judgeId:legacy.judgeId,criteria:legacy.criteria.trim(),threshold:Number(legacy.threshold)}})};
+      judgeId:legacy.judgeId,...(legacy.taskIntroduction!==undefined && {taskIntroduction:legacy.taskIntroduction.trim()}),criteria:legacy.criteria.trim(),threshold:Number(legacy.threshold)}})};
   }
   const measureGraders=plan.options.measures.map(({metric}):UiMeasureAssignment=>{
     const editor=plan.measures.get(metric);
     if (editor?.choice==="rubric") return {metric,kind:"rubric",judgeId:editor.judgeId,
+      ...(editor.taskIntroduction!==undefined && {taskIntroduction:editor.taskIntroduction.trim()}),
       criteria:editor.criteria.trim(),threshold:Number(editor.threshold),...(editor.binary && {scoreScale:"binary" as const}),evidence:editor.evidence};
     if (editor?.choice.startsWith("saved:")) {
       const graderId=editor.choice.slice(6);
@@ -227,6 +238,9 @@ function quickGradeIssue(plan?:UiQuickPlan) {
   if (!plan?.options || plan.error) return plan?.error || "Loading grader options.";
   if(plan.options.scoringVersion!==1)return "Quit and reopen DASH to verify scoring readiness before running.";
   const {graderIds,measureGraders=[],outcomeRubric}=quickGradePayload(plan);
+  if(outcomeRubric || measureGraders.some(row=>row.kind==="rubric")){
+    const upgrade=judgeInstructionsUpgrade();if(upgrade)return upgrade;
+  }
   const unavailable=[...plan.options.automatic.map(g=>g.id),...graderIds].map(id=>plan.options?.setupIssues?.[id]).find(Boolean);
   if(unavailable)return unavailable;
   for(const g of [...plan.options.automatic,...plan.options.available.filter(grader=>graderIds.includes(grader.id))]){
@@ -251,6 +265,7 @@ function quickGradeIssue(plan?:UiQuickPlan) {
       const conflict=judgeOverlap("quick",plan.options.modelCandidateConflicts,row.judgeId);
       if(conflict)return row.metric+" · "+conflict;
       if (!plan.options.judges.some(j=>j.id===row.judgeId)) return "Choose a connected judge for "+row.metric+".";
+      if (row.taskIntroduction==="") return "Enter the judge task introduction for "+row.metric+".";
       if (!row.criteria) return "Enter the scoring rubric for "+row.metric+".";
       if (!(row.threshold>0 && row.threshold<=1)) return "Set a pass threshold above 0 and at most 1 for "+row.metric+".";
     }
@@ -305,23 +320,29 @@ function quickMeasureRow(row:UiQuickMeasure,index:number,plan:UiQuickPlan,option
   const select=formField("Grader",'<select data-qc-field="choice">'+
     (row.generated?opt("rubric",legacy?"Opik G-Eval combined rubric":"Opik G-Eval for this measure",current):"")+
     opt("skip","Leave unscored",current)+
-    (!legacy && options.available.length?'<optgroup label="Saved grader versions">'+options.available.filter(g=>!g.presetId || row.canMapRequestedItems || current==="saved:"+g.id).map(g=>gradingOption("saved:"+g.id,g.name+" · v"+g.version,current,savedJudgeIssue("quick",options,g) || options.setupIssues?.[g.id] || "")).join("")+'</optgroup>':"")+
+    (!legacy && options.available.length?'<optgroup label="Saved grader versions">'+options.available.filter(g=>!g.presetId || row.canMapRequestedItems || current==="saved:"+g.id).map(g=>gradingOption("saved:"+g.id,g.name+" · v"+g.version,current,measureReferenceIssue(row,g) || savedJudgeIssue("quick",options,g) || options.setupIssues?.[g.id] || "")).join("")+'</optgroup>':"")+
     (unavailable?opt(current,"Unavailable grader version",current):"")+'</select>');
   let policy="";
   if (current==="rubric" && row.generated) {
     const judge=options.judges.find(j=>j.id===editor.judgeId);
     policy='<small data-qc-policy-status>'+esc(judge?judge.model:"Choose a judge")+' · pass threshold '+esc(editor.threshold)+'</small>'+
       '<details class="qc-rubric-options"><summary>Edit rubric and judge</summary>'+
-      formField("Scoring rubric",'<textarea data-qc-field="criteria" maxlength="6000">'+esc(editor.criteria)+'</textarea>')+
+      (row.generated.taskIntroduction!==undefined?judgeIntroductionControl('data-qc-field="taskIntroduction"',editor.taskIntroduction):'')+
+      formField("Evaluation criteria and scoring anchors",'<textarea data-qc-field="criteria" maxlength="6000">'+esc(editor.criteria)+'</textarea>')+
       '<div class="qc-judge-fields">'+formField("Judge model",'<select data-qc-field="judgeId">'+opt("","Choose a local judge",editor.judgeId)+options.judges.map(j=>gradingOption(j.id,j.model+" · "+j.provider,editor.judgeId,judgeOverlap("quick",options.modelCandidateConflicts,j.id))).join("")+'</select>')+
       (legacy?"":formField("Scoring scale",'<select data-qc-field="scale">'+opt("anchored","Rubric anchors · partial credit",editor.binary?"binary":"anchored")+opt("binary","Pass or fail only",editor.binary?"binary":"anchored")+'</select>'))+
       formField("Pass threshold (0–1)",'<input data-qc-field="threshold" type="number" min="0" max="1" step="any" value="'+esc(editor.threshold)+'">')+
-      (legacy?"":formField("Evidence",'<select data-qc-field="evidence">'+opt("task-answer","Task and candidate answer",editor.evidence)+opt("reference","Expected answer or verified facts",editor.evidence)+'</select>'))+'</div></details>';
+      (legacy?"":formField("Evidence",'<select data-qc-field="evidence" '+(row.referenceRequired?'disabled':'')+'>'+
+        (row.referenceRequired?'':opt("task-answer","Task and candidate answer",editor.evidence))+opt("reference","Expected answer or verified facts",editor.evidence)+'</select>'))+'</div>'+
+      (row.referenceRequired?'<small>The approved success criterion requires a separate reference.</small>':'')+judgeEvidenceHelp+'</details>';
   } else if (selected) {
     policy='<small>'+esc(selected.name)+' v'+esc(selected.version)+' · pass threshold '+esc(selected.threshold)+'</small>'+
-      '<details class="qc-rubric-options"><summary>View grader rule</summary><p class="qc-rubric-preview">'+esc(selected.criteria)+'</p></details>';
+      '<details class="qc-rubric-options"><summary>View grader rule</summary>'+(selected.taskIntroduction?'<p>Judge task introduction · '+esc(selected.taskIntroduction)+'</p>':'')+'<p class="qc-rubric-preview">'+esc(selected.criteria)+'</p></details>';
     if (quickNeedsReference(selected,options)) policy+='<small>Uses the expected answer supplied for this comparison.</small>';
   }
+  if (current==="rubric" && row.generated?.taskIntroduction && !editor.taskIntroduction?.trim()) policy+=
+    '<p>Re-enter your custom judge task or restore the proposed introduction.</p>'+
+    '<button type="button" data-restore-quick-introduction="'+index+'">Use proposed introduction</button>';
   if (current==="rubric" && !editor.criteria && row.generated) policy+=
     '<p>Custom rubric text stays in the editing session. Re-enter the rubric or restore the proposed wording before running.</p>'+
     '<button type="button" data-restore-quick-rubric="'+index+'">Use proposed rubric</button>';
@@ -378,11 +399,15 @@ function changeQuickGrader(plan:UiQuickPlan,editor:UiMeasureEditor,choice:string
 }
 document.addEventListener("click",async e=>{
   if (!(e.target instanceof Element)) return;
-  const restore=e.target.closest<HTMLElement>("[data-restore-quick-rubric]");
+  const restore=e.target.closest<HTMLElement>("[data-restore-quick-rubric],[data-restore-quick-introduction]");
   if (restore) {
-    const plan=quickGradePlan(),row=plan?.options && quickGradingRows(plan.options)[Number(restore.dataset.restoreQuickRubric)];
+    const plan=quickGradePlan(),row=plan?.options && quickGradingRows(plan.options)[Number(restore.dataset.restoreQuickRubric ?? restore.dataset.restoreQuickIntroduction)];
     const editor=row && plan?.measures.get(row.metric);
-    if (row?.generated && editor) {editor.criteria=row.generated.criteria;rememberQuickLineup();await render();}
+    if (row?.generated && editor) {
+      if(restore.dataset.restoreQuickIntroduction!==undefined){editor.taskIntroduction=row.generated.taskIntroduction;delete editor.restoreGeneratedIntroduction;}
+      else {editor.criteria=row.generated.criteria;delete editor.restoreGeneratedCriteria;}
+      rememberQuickLineup();await render();
+    }
     return;
   }
   const toggle=e.target.closest<HTMLButtonElement>("[data-qc-toggle]");
@@ -428,15 +453,19 @@ function handleQuickGradingField(e:Event) {
     if (!field || !fieldset || !editor) return;
     editor.edited=true;
     if(field==="judgeId")editor.judgeEdited=true;
-    if (field==="judgeId" || field==="criteria" || field==="threshold") editor[field]=target.value;
-    else if (field==="evidence" && (target.value==="reference" || target.value==="task-answer")) editor.evidence=target.value;
+    if (field==="judgeId" || field==="criteria" || field==="threshold" || field==="taskIntroduction") {
+      editor[field]=target.value;
+      if(field==="taskIntroduction")delete editor.restoreGeneratedIntroduction;
+      if(field==="criteria")delete editor.restoreGeneratedCriteria;
+    }
+    else if (field==="evidence" && !row.referenceRequired && (target.value==="reference" || target.value==="task-answer")) editor.evidence=target.value;
     else if(field==="scale")editor.binary=target.value==="binary";
     else if (field==="choice") changeQuickGrader(plan,editor,target.value);
     if (e.type==="change") {
       if (field==="choice") rememberQuickGraders(plan);
       rememberQuickLineup();
     }
-    if (e.type==="change" && field!=="criteria" && field!=="threshold") {
+    if (e.type==="change" && field!=="criteria" && field!=="threshold" && field!=="taskIntroduction") {
       const open=fieldset.querySelector("details")?.open;
       const optionsOpen=fieldset.querySelector<HTMLDetailsElement>(".qc-rubric-options")?.open;
       const html=quickMeasureRow(row,index,plan,plan.options);

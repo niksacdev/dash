@@ -195,7 +195,7 @@ function responseComparison(run:UiRunDetail) {
         (run.hasQuickExpectedAnswer?" · A held-out answer was saved for this run.":" · No held-out answer was saved for this run.") : "";
       return '<li><strong>'+esc(metric.label+(pin?" v"+pin.version:""))+'</strong>'+
         (measures.length?'<p>'+measures.map(row=>'<b>Expected · </b>'+esc(row.criterion || row.metric)).join('<br>')+'</p>':'')+
-        (pin?'<details><summary>Original scoring rule</summary><pre>'+esc(pin.criteria)+'</pre></details>':'')+
+        (pin?'<details><summary>Original scoring rule</summary>'+(pin.taskIntroduction?'<p>Judge task introduction</p><pre>'+esc(pin.taskIntroduction)+'</pre><p>Evaluation criteria</p>':'')+'<pre>'+esc(pin.criteria)+'</pre></details>':'')+
         '<small>Pass threshold · '+esc(metric.threshold)+' / 1 · '+esc(required.length?'Requires '+required.join(" and "):pin?.evidenceView==="answer-only"?"Uses candidate answer only":"No extra evidence required")+esc(reference)+'</small>'+
         '<p><b>'+esc(judged?"Judge score":"Rule score")+' · </b>'+esc(grade?.score==null?missingGradeLabel(grade?.reason):grade.score+" / 1")+
         (grade?.score!=null?' · '+(grade.pass?"Passed":"Below threshold"):'')+

@@ -181,6 +181,48 @@ test("an explicit grader requires expected answers for each selected case before
 });
 
 
+test("a dataset judge scores a source-supported decision and a factual extraction missing that decision",async t=>{
+  const candidate:LocalCandidate={kind:"model",id:"ollama/qa",model:"qa",provider:"ollama",loaded:true};
+  const extractor={...candidate,id:"ollama/qa-extractor",model:"qa-extractor"};
+  const judge={...candidate,id:"ollama/qa-reviewer",model:"qa-reviewer"};
+  const taskIntroduction="Review lot dispositions against the drawing supplied in each task.";
+  const rubric="Award 10 for the supported disposition and reading, 5 for a correct disposition without support, and 0 for an omitted disposition.";
+  const source="The diameter is 12 mm. The drawing requires a hold above 10 mm.";
+  const disposition="Hold this lot. Its 12 mm diameter exceeds the drawing limit of 10 mm.";
+  const extraction="The diameter is 12 mm and the drawing limit is 10 mm.";
+  const scored:string[]=[];
+  const bench=new Bench(":memory:",{discover:async()=>[inventory([candidate,extractor,judge])],invoke:async(model,messages)=>{
+    const request=opikJudgeRequest(messages);
+    if(!request){
+      assert.ok(present(messages.at(-1)).content.includes(source));
+      return reply(model.id===extractor.id?extraction:disposition);
+    }
+    const prompt=present(messages.at(-1)).content;
+    assert.ok(prompt.includes(taskIntroduction));
+    if(request.stage==="geval-steps")return reply("Find the disposition in the candidate answer and compare it with the source.");
+    const actual=z.strictObject({input:z.array(z.object({role:z.string(),content:z.string()})),output:z.string()}).parse(request.evidence);
+    assert.ok(present(actual.input.at(-1)).content.includes(source));
+    scored.push(actual.output);
+    const passed=actual.output===disposition;
+    return reply(JSON.stringify({score:passed?10:0,reason:passed?"The candidate holds the lot using the drawing limit.":"The answer reports the correct measurements without a disposition."}));
+  }},withoutPower);
+  t.after(()=>bench.db.close());await bench.refresh();
+  const datasetId=bench.import("reference","Incoming inspection",JSON.stringify({case_id:"oversize",prompt:"State the receiving disposition.",
+    input:source,dataset_version:"1",split:"development"}));
+  const graderId=bench.graders.save({intent:"create",type:"opik",name:"Receiving disposition",category:"Quality",industry:"Cross-industry",
+    taskIntroduction,criteria:rubric,evidenceView:"task-answer",judgeId:judge.id,threshold:1},[judge]);
+  const id=bench.start({mode:"dataset",datasetId,candidateIds:[candidate.id,extractor.id],graderIds:[graderId]});
+  await present(bench.active).done;
+  const run=bench.detail(id);
+  assert.equal(run.status,"completed",run.manifest.error);
+  const grades=run.assessments.filter(a=>a.graderId===graderId);
+  assert.deepEqual([candidate,extractor].map(model=>{
+    const grade=present(grades.find(row=>row.candidate===model.id));return [grade.value,grade.pass];
+  }),[[1,true],[0,false]]);
+  assert.deepEqual(scored.sort(),[disposition,extraction].sort());
+  assert.ok(run.report?.metrics.some(m=>m.id===graderId));
+});
+
 test("exact dataset scoring and historical case reruns accept literal empty JSON",async t=>{
   const candidate:LocalCandidate={kind:"model",id:"ollama/blank",model:"blank",provider:"ollama",loaded:true};
   let calls=0;
