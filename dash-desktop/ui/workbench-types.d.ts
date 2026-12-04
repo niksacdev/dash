@@ -177,6 +177,9 @@ interface UiPlanningEvent extends UiPlanningAttempt {
   mode:UiMode|"grader"; requestId:string; queryId:string; provider:string; attempt:number;
 }
 interface DashBridge {
+ expertLog(filter:ExpertLogFilter):Promise<ExpertLogPage>;
+ reviewExpertObservation(request:ExpertLogDecision):Promise<void>;
+ copyExpertObservations(filter:{category?:ExpertCategory;trace?:string}):Promise<void>;
  quickRepeatReadiness(id:string):Promise<UiRepeatReadiness>;
  listWorkbenchDrafts():Promise<WorkbenchDraftInfo[]>;
  openWorkbenchDraft(id:string):Promise<WorkbenchDraftRecord>;

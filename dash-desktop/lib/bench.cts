@@ -19,6 +19,7 @@ import {canChallengeVerdict,SavedScoreReviews,reviewRequest,reviewResults} from 
 import {checkRunJudges,judgeSetupSignature,judgeRouteKey,judgeReadinessReasons,type CheckedJudges,type JudgeWarning} from "./judge-readiness.cjs";
 import {quickVerdictIssue,scoringOptions} from "./score-readiness.cjs";
 import {RunSeries} from "./run-series.cjs";
+import {ExpertLog,flaggedCases,consultExpert} from "./expert-log.cjs";
 import {RunReports} from "./run-report.cjs";
 import {independentJudgeIssue,judgeConflictMap,judgeRegistrationIssue,type JudgeComparison} from "./judge-independence.cjs";
 import {isInformationalRule} from "./grader-catalog.cjs";
@@ -106,6 +107,7 @@ function evidenceCoverage(rows:readonly CaseRow[],matches:(row:CaseRow)=>boolean
 export class Bench {
   readonly db:DatabaseSync;
   readonly reports:RunReports;
+  readonly expertLog:ExpertLog;
   readonly series:RunSeries;
   readonly packs:PackBundle[];
   readonly graders:Graders;
@@ -139,6 +141,7 @@ export class Bench {
     // A separate row format keeps historical free-form answers literal, even when they look like a structured key.
     this.db.exec("CREATE TABLE IF NOT EXISTS quick_case_answer_keys(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, facts TEXT, inspection TEXT, CHECK(facts IS NOT NULL OR inspection IS NOT NULL))");
     this.reports = new RunReports(this.db);
+    this.expertLog = new ExpertLog(this.db);
     this.scoreReviews=new SavedScoreReviews(this.db);
     this.packs = loadPacks();
     for (const { pack, rows } of this.packs) if(pack.kind !== "reference")
@@ -877,6 +880,7 @@ export class Bench {
     const comparison={candidates:m.candidates,inventory:this.servers.flatMap(s=>s.models)};
     const fatal=new AbortController();
     const signal=AbortSignal.any([job.controller.signal,fatal.signal]);
+    let expertFlags:ReturnType<typeof flaggedCases>|undefined;
     const fail=(error:unknown)=>{if(!fatal.signal.aborted)fatal.abort(error);};
     let nextResultIndex=0;
     const status = (value:RunStatus) => {
@@ -1145,6 +1149,15 @@ export class Bench {
           job.revision++;
         });
       }
+      if(!signal.aborted && !m.fixture && this.adapters.expertLogStage){
+        try{
+          expertFlags=flaggedCases({...this.detail(m.id),status:errors?"failed":"completed"});
+          if(expertFlags.length){
+            job.partial={stage:"Domain expert reviewing below-threshold scores",text:""};job.revision++;
+            await consultExpert(expertFlags,this.workflow.roles(),this.servers,this.adapters,signal);
+          }
+        }catch{ /* The original results remain authoritative. Unavailable advice uses the local scoring rule. */ }
+      }
       status(signal.aborted ? "canceled" : errors ? "failed" : "completed");
     } catch (e) {
       try {
@@ -1160,7 +1173,9 @@ export class Bench {
     }
     // Save the terminal report even if the user never opens the run. If this cache write fails,
     // the original case evidence and terminal status are durable and detail() can rebuild it.
-    this.detail(m.id);
+    const terminal=this.detail(m.id);
+    try{this.expertLog.capture(m.id,expertFlags ?? flaggedCases(terminal));}
+    catch{console.error("Expert Log indexing is pending. Open Expert Log to recover saved scores.");}
     if(m.repeatSeriesId){
       try {this.series.completeRepeat(m.id);}
       catch {console.error("DASH saved repeat "+m.id+"; its run-series receipts are pending.");}

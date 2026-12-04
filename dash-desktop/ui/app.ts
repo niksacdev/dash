@@ -58,6 +58,7 @@ const nav = [
   ["history", "Run history", "case"],
   ["series", "Run series", "runs"],
   ["drafts", "Drafts", "case"],
+  ["expert-log", "Expert Log", "case"],
   ["datasets", "Datasets", "database"],
   ["prompts", "Prompt catalog", "case"],
   ["roles", "Domain agents", "candidate"],
@@ -611,7 +612,8 @@ async function runPage(id:string, record:string|undefined, seq:number) {
   if (seq!==token) return "";
   current = run;
   if (record !== undefined) {
-    const r = run.results[Number(record)];
+    const responseIndex=record.startsWith("trace-") ? run.results.findIndex(item=>expertTraceId(item)===record.slice(6)) : Number(record);
+    const r = run.results[responseIndex];
     if (!r) throw Error("Case result unavailable.");
     const row = m.datasetId
       ? (await api.dataset(m.datasetId)).rows.find(
@@ -620,6 +622,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
       : null;
     return (
       link("← Run detail", "run/" + id, "link") +
+      (record.startsWith("trace-") ? link("Expert Log for this trace","expert-log/pending/"+encodeURIComponent(record.slice(6)),"link") : "")+
       heading("Case detail", r.caseId, r.candidateId) +
       '<div class="row">' +
       tag(
@@ -648,7 +651,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
       '</div></div><details class="card spacer"><summary>Case trace and telemetry</summary>' +
       box("Trace", r.trace) +
       box("Collected telemetry", r.telemetry) +
-      "</details>" + guardrailDetails(r.guardrail) + workflowCaseSummary(m,r) + caseGrading(run,r,Number(record),row)
+      "</details>" + guardrailDetails(r.guardrail) + workflowCaseSummary(m,r) + caseGrading(run,r,responseIndex,row)
     );
   }
   const live = ["queued", "running"].includes(run.status);
@@ -894,8 +897,8 @@ async function render(discardEdits=false) {
         esc(label) +
         "</a>",
     );
-    $("#work").innerHTML = items.slice(0, 6).join("");
-    $("#env").innerHTML = items.slice(6).join("");
+    $("#work").innerHTML = items.slice(0, 7).join("");
+    $("#env").innerHTML = items.slice(7).join("");
     $("#crumb").textContent =
       route === "run"
         ? rec === undefined
@@ -963,6 +966,9 @@ async function render(discardEdits=false) {
         break;
       case "providers":
         html = providersPage();
+        break;
+      case "expert-log":
+        html=await expertLogPage(id,segment);
         break;
       case "series":
         html=await seriesPage(id,segment);
