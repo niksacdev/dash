@@ -1,3 +1,4 @@
+import {acceptedNoiseReview,inspectionAside,inspectionRecollection,fixtureScene} from "./noise-fixture.cjs";
 import {WorkbenchDrafts} from "../lib/workbench-drafts.cjs";
 import {hash} from "../lib/packs.cjs";
 import {mkdtempSync,rmSync} from "node:fs";
@@ -38,9 +39,11 @@ async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=
     async invoke(model, messages, options) {
       if (options.planning) {
         const properties=requestProperties.parse(options.structured).properties;
-        if(properties.colleagueQuestion)return reply(JSON.stringify({colleagueQuestion:"Can we get another look at shaft sample S1?",
-          ...(properties.aside!==undefined && {aside:z.object({enum:z.array(z.string()).nonempty()}).parse(properties.aside).enum[0]})}));
-        if(properties.mistakenBelief)return reply(JSON.stringify({conflictingFactId:"F1",mistakenBelief:"I was sure the record contained a signed recheck."}));
+        if(properties.scope)return reply(JSON.stringify(acceptedNoiseReview(JSON.parse(messages[1].content))));
+        if(properties.workContext)return reply(JSON.stringify(fixtureScene(JSON.parse(messages[1].content))));
+        if(properties.colleagueQuestion)return reply(JSON.stringify({colleagueQuestion:"Can we get another look at shaft sample S1?"}));
+        if(properties.aside)return reply(JSON.stringify({aside:inspectionAside}));
+        if(properties.recollection)return reply(JSON.stringify({memoryId:"F1",recollection:inspectionRecollection}));
         if (properties.audit) {
           const result=auditReply(messages);
           if(paired)return reply(JSON.stringify({audit:result.audit.map(row=>({...row,metric:row.criterion===periodCriterion ? periodMetric : epsMetric,evidenceBasis:"task-answer",
@@ -82,6 +85,23 @@ async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=
   }
   return {bench, approved, models, judgeCalls, candidateCalls, start, save};
 }
+
+test("thin Quick objectives ask for one missing detail before spending any model tokens",async t=>{
+  const {bench}=await setup(t);
+  const invoke=t.mock.method(bench.adapters,"invoke");
+  for(const [objective,difficulties,missing] of [
+    ["Test our robot",["noise"],"decision"],
+    ["Decide whether to release the robot wrist for service.",["false-premise"],"public-record"],
+  ] as const){
+    const reply=await bench.generateQuickPrompt({mode:"quick",workflowVersion:2,domain:"Manufacturing",objective,difficulties});
+    const clarification=z.strictObject({kind:z.literal("needs-detail"),question:z.string().min(8),missing:z.string()}).parse(reply);
+    assert.equal(clarification.missing,missing);
+    assert.equal((clarification.question.match(/\?/g) ?? []).length,1);
+    assert.doesNotMatch(clarification.question,/LM Studio|could not finish|failed|retry/i);
+  }
+  assert.equal(invoke.mock.callCount(),0);
+  assert.deepEqual(bench.list().runs,[]);
+});
 
 test("Quick compare suggests outcome-related reusable graders and excludes checks without case evidence", async t => {
   const {bench,approved,models,save,start} = await setup(t);
@@ -666,7 +686,7 @@ test("Quick setup pins only the grounded inspection checks supported by the appr
   const proposed=await bench.optimizeDraft({draftId:prepared.draftId,prompt:prepared.prompt,input:prepared.input,outputSchema:prepared.outputSchema,
     difficulties:["ambiguity","noise","false-premise"]},undefined,true);
   assert.ok(proposed.draft,proposed.reason);
-  assert.deepEqual([proposed.draft.simulation?.questionSource,proposed.draft.simulation?.backgroundSource],["generated","selected"]);
+  assert.deepEqual([proposed.draft.simulation?.questionSource,proposed.draft.simulation?.backgroundSource],["generated","generated"]);
   const approved=bench.workflow.approve({draftId:proposed.draft.draftId,prompt:proposed.draft.prompt});
   assert.deepEqual(approved.outputSchema,clean.outputSchema);
   assert.deepEqual(bench.quickGraderOptions(approved.id).automatic.map(g=>g.id),options.automatic.map(g=>g.id));
@@ -676,7 +696,9 @@ test("Quick setup pins only the grounded inspection checks supported by the appr
   assert.equal(simulated.hasSourcedInspectionDecision,true);
   assert.deepEqual(simulated.results[0].dispatchedMessages,simulated.results[1].dispatchedMessages);
   const noise=proposed.draft.simulation?.spans?.find(s=>s.kind==="noise");assert.ok(noise);
-  const authored=proposed.draft.prompt.slice(noise.start,noise.end);assert.ok(authored);
+  const authored=proposed.draft.prompt.slice(noise.start,noise.end);assert.equal(authored,inspectionAside);
+  assert.deepEqual(simulated.manifest.approvedPrompt?.workflowAgents,approved.workflowAgents);
+  assert.equal(simulated.manifest.approvedPrompt?.simulation?.beliefSource,"generated");
   for(const r of simulated.results)assert.ok(r.dispatchedMessages?.at(-1)?.content.includes(authored));
   for(const check of [inspectionRuleId,inspectionRangeId]){
     assert.deepEqual(candidates.map(candidate=>simulated.assessments.find(a=>a.graderId===check && a.candidate===candidate)?.value),[1,check===inspectionRangeId ? .5 : 0]);

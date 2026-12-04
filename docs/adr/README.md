@@ -124,6 +124,10 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-04 | [0067 · Checkpoint credit](0067-checkpoint-credit.md) | Accepted | Verified the reviewed grader revisions and responsive reports were merged to main at `ee5ceb2`. | [PR #79](https://github.com/niksacdev/dash/pull/79) |
 | 2026-12-04 | [0068 · Candidate inference settings](0068-candidate-sampling.md) | Accepted | The maintainer specified an iteration loop with sampling controls alongside prompt changes. | [Operator workflow](../reader/src/results.md#start-the-next-iteration) |
 | 2026-12-04 | [0069 · Accessible run help](0069-accessible-run-help.md) | Proposed | Keep setup requirements visible and make optional help available by keyboard, pointer and touch. | [Acceptance](../reviews/run-series.md#use-run-setup-by-keyboard-pointer-or-touch) |
+| 2026-12-04 | [0069 · Accessible run help](0069-accessible-run-help.md) | Accepted | Verified the shared run setup and accessible help controls merged to main at `0c006b0`. | [PR #81](https://github.com/niksacdev/dash/pull/81) |
+| 2026-12-04 | [0070 · Authored simulation challenges](0070-authored-simulation.md) | Proposed | Generate and independently review selected difficulty passages from the operator’s public case. | [Acceptance](../reviews/outcome-workflow.md#author-challenges-from-a-new-business-task) |
+| 2026-12-04 | [0070 · Authored simulation challenges](0070-authored-simulation.md) | Accepted | The maintainer requested case-specific planning and drafting across industries, with clarification and operator review. | [Decision](0070-authored-simulation.md) |
+| 2026-12-04 | [0066 · Workflow noise](0066-workflow-noise.md) | Superseded | New simulations use the authored passages defined in ADR 0070. | [Replacement](0070-authored-simulation.md) |
 
 ## Maintaining the history
 

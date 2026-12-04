@@ -1,6 +1,7 @@
 import {approvedBusiness,criteriaBasis,criteriaRequest,inheritedBusiness,retainsSource,withinPublishedBasis} from "./objective-criteria.cjs";
 import {evidencedAudit,scenarioBusiness,simulationAuditSchema,scorableSuggestion,businessRows,challengeRows,combineMeasures,fallbackBusiness,reviewedPairs,simulationMeasures,validateReviewedMeasures,type SimulationMeasure,type SimulationResult} from "./simulation-measures.cjs";
-import {writeSimulation,difficulties,exactSimulation,requireSimulationSource,simulationSource,type SimulationProposal} from "./quick-simulation.cjs";
+import {SceneVariations,clarification,obviousClarification,planPublicScene,sceneBelongsToCase,type Scene,type SimulationClarification} from "./simulation-scene.cjs";
+import {writeSimulation,conflictingFacts,difficulties,exactSimulation,requireSimulationSource,simulationSource,type SimulationProposal} from "./quick-simulation.cjs";
 import {asksForDecision,decisionField,proposeDecisionField,withDecisionEvidence} from "./quick-decision.cjs";
 import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
 import {quickStarterFor} from "./domain-starters.cjs";
@@ -110,6 +111,7 @@ function decodeSaved(spec:unknown):ApprovedPrompt {
   return decodeApprovedPrompt(JSON.parse(spec));
 }
 export class OutcomeWorkflow {
+  private readonly sceneVariations = new SceneVariations();
   private readonly drafts = new Map<string,PromptDraft>();
   private readonly suggestions = new Map<string,CachedSuggestion>();
   private readonly controllers = new Map<AbortController,string>();
@@ -428,8 +430,14 @@ export class OutcomeWorkflow {
     }
   }
   async generateQuickPrompt(raw:unknown,context:DesignContext={}):Promise<PromptDraft> {
+    const prepared=await this.prepareQuickPrompt(raw,context);
+    if("draftId" in prepared)return prepared;
+    throw Error(prepared.question);
+  }
+  async prepareQuickPrompt(raw:unknown,context:DesignContext={}):Promise<PromptDraft|SimulationClarification>{
     if(!isRecord(raw) || raw.workflowVersion!==2 || raw.mode!=="quick")throw Error("Choose a Quick compare business objective to generate a prompt.");
     const generated=await this.generateSimulation({...raw,difficulties:raw.difficulties ?? [],metrics:"",measures:{metrics:[],criteria:[]},suggestionId:null},context,true);
+    if(generated.clarification)return generated.clarification;
     if(!generated.draft)throw Error(generated.reason || "The requested prompt could not be written. Review the task and try again.");
     return generated.draft;
   }
@@ -516,7 +524,7 @@ export class OutcomeWorkflow {
     if(previous && (previous.mode!=="quick" || previous.objective!==request.objective || previous.parentId!==(parent?.id ?? null) ||
       (!canReviseBudget && (previous.inputCap!==request.inputCap || previous.outputCap!==request.outputCap)) || !!previous.outputSchema!==structured))
       throw Error("The business objective, budget or output contract changed. Generate a new simulation from the business outcome.");
-    const task=previous?.simulation?.baseline ?? request.objective;
+    const task=promptOnly?request.objective:previous?.simulation?.baseline ?? request.objective;
     let reviewedContract:{input:QuickTaskInput;outputSchema:QuickOutputSchema}|undefined;
     if(raw.reviewedContract!==undefined){
       const contract=raw.reviewedContract;
@@ -528,6 +536,13 @@ export class OutcomeWorkflow {
       if(unbound)throw Error('The named input "'+unbound[0]+'" is absent from the original business record. Keep this version or bind it to a value from the record before regenerating.');
       reviewedContract={input,outputSchema};
     }
+    const edits=raw.reviewedSuccessCriteria===undefined?undefined:reviewedPairs.safeParse(raw.reviewedSuccessCriteria);
+    if(edits && (!edits.success || !edits.data.length || previous?.criteriaStage!=="review" ||
+        new Set(edits.data.map(row=>row.metric.trim().toLowerCase())).size!==edits.data.length))
+      throw Error("Complete each reviewed measure and pass condition before generating another variation. Your current draft and edits are available in the criteria review.");
+    const source=simulationSource(task,request.objective,structured);
+    const thin=obviousClarification(request.objective) ?? (selected.includes("false-premise") &&
+      !conflictingFacts(source.verifiedSource ?? source.source).length?clarification("public-record"):undefined);
     const {brief}=splitQuickObjective(request.objective);
     const entered=request.metrics?.split(/\r?\n/).map(line=>line.trim()).filter(Boolean) ?? [];
     const selectedNames=request.measures?.metrics ?? lines(entered,"Your metrics",2000,0);
@@ -542,6 +557,7 @@ export class OutcomeWorkflow {
       const known=[...previousBusiness,...authored].find(prior=>sameName(prior.metric,row.metric) && prior.criterion && (prior.criterion===row.criterion || (!row.criterion && !positionalConditions)));
       return known?{...known,metric:row.metric}:{...row,kind:"business",source:"operator"};
     });
+    if(thin)return {draft:null,measures:manual,reason:thin.question,clarification:thin};
     if(manual.length+selected.length>8)throw Error("Keep up to eight success measures including the selected challenges.");
     const controller=new AbortController();
     const requestId=request.requestId || randomUUID();
@@ -554,6 +570,7 @@ export class OutcomeWorkflow {
     };
     try {
       const route=await PlanningRoute.start(this.adapters,this.planning,controller.signal,observe,requestId);
+      if(selected.includes("noise"))route.checkScopeReviewer();
       const starter=quickStarterFor(request.objective);
       const manualDomain=request.domain && request.domain.toLowerCase()!=="auto"?request.domain:null;
       if(manualDomain && !isDomain(manualDomain))throw Error("Choose Financial Services, Manufacturing or General.");
@@ -570,11 +587,17 @@ export class OutcomeWorkflow {
         return {draft:null,measures:manual.length?manual:fallbackBusiness(request.objective,brief),
           reason:error instanceof Error?error.message:"Choose a domain or reconnect the planning runtime, then generate again."};
       }
-      const preparedContext={...context,planningRoute:route,groundSimulationMetrics:true,resolvedDomain:{domain,source:domainSource}};
+      const publicCase={objective:source.brief,record:source.source};
+      const editor=this.registry.get("quick-real-world-simulator");
       const implementer=this.roles().find(r=>r.role==="implementer" && r.domain===domain);
+      const prior=previous?.simulation;
+      const matchedScene=prior?.scene && sceneBelongsToCase(prior.scene,publicCase,starter?.simulationSubject) &&
+        prior.sceneBasisHash===hash([domain,publicCase,editor.hash,implementer?.hash,prior.scene])?prior.scene:undefined;
+      const plan=matchedScene?{kind:"ready" as const,scene:matchedScene}:selected.length || !starter?
+        await planPublicScene(route,domain,publicCase,this.sceneInstructions(),starter?.simulationSubject):undefined;
+      if(plan?.kind==="needs-detail")return {draft:null,measures:manual,reason:plan.question,clarification:plan};
+      const preparedContext={...context,planningRoute:route,groundSimulationMetrics:true,resolvedDomain:{domain,source:domainSource}};
       const prepare=async()=>{
-        const source=simulationSource(task,request.objective,structured);
-        requireSimulationSource(source.verifiedSource ?? source.source,selected);
         let base=previous;
         if(!base && structured){
           // The schema author can work from the public task while the auditor fills any pending conditions.
@@ -591,7 +614,7 @@ export class OutcomeWorkflow {
         controller.signal.throwIfAborted();
         try{
           return await this.optimizeDraft({draftId:base.draftId,requestId,prompt:task,difficulties:selected,revisionInstruction:preference,
-            ...(base.input && {input:{task,inputs:reviewedContract?.input.inputs ?? base.input.inputs},outputSchema:reviewedContract?.outputSchema ?? base.outputSchema})},context.onStage,true,route);
+            ...(base.input && {input:{task,inputs:reviewedContract?.input.inputs ?? base.input.inputs},outputSchema:reviewedContract?.outputSchema ?? base.outputSchema})},context.onStage,true,route,plan?.scene);
         }finally{if(!previous)this.drafts.delete(base.draftId);}
       };
       if(promptOnly){
@@ -604,6 +627,20 @@ export class OutcomeWorkflow {
         const result:PromptDraft={...base,inputCap:request.inputCap ?? null,outputCap:request.outputCap ?? null,workflowVersion:2,criteriaStage:"pending",sourceRecord,successCriteria:[],metrics:[],requirements:[],metricCriteria:[],
           planningAttempts:[...attempts.values()],agents:(base.agents ?? []).filter(role=>role.role!=="expert"),
           workflowAgents:(base.workflowAgents ?? []).filter(pin=>!["workflow-expert","workflow-expert-assignment","workflow-metric-auditor"].includes(pin.id))};
+        if(previous?.criteriaStage==="review" && previous.successCriteria?.length &&
+            previous.criteriaBasisHash===criteriaBasis(request.objective,domain,sourceRecord)){
+          const rows=edits?.success?edits.data.map(row=>previous.successCriteria?.find(saved=>saved.metric===row.metric && saved.criterion===row.criterion) ??
+            {...row,kind:"business" as const,source:"operator" as const}):previous.successCriteria;
+          if(rows.length && rows.every(row=>row.metric.trim() && row.criterion.trim())){
+            result.criteriaStage="review";result.criteriaBasisHash=previous.criteriaBasisHash;
+            result.successCriteria=rows;result.metrics=rows.map(row=>row.metric);result.requirements=rows.map(row=>row.criterion);
+            result.metricCriteria=rows.map(({metric,criterion})=>({metric,criterion}));
+            result.metricAudit=previous.metricAudit?.filter(receipt=>rows.some(row=>row.metric===receipt.metric && row.criterion===receipt.criterion));
+            result.auditAgent=previous.auditAgent;result.auditDesigner=previous.auditDesigner;
+            result.agents=[...(result.agents ?? []).filter(role=>role.role!=="expert"),...(previous.agents ?? []).filter(role=>role.role==="expert")];
+            result.workflowAgents=[...new Map([...(previous.workflowAgents ?? []),...(result.workflowAgents ?? [])].map(pin=>[pin.id,pin])).values()];
+          }
+        }
         this.drafts.set(result.draftId,result);
         return {draft:structuredClone(result),reason:generated.reason,measures:[]};
       }
@@ -642,14 +679,19 @@ export class OutcomeWorkflow {
       return {draft:structuredClone(result),reason,measures};
     }finally{this.controllers.delete(controller);}
   }
-  async optimizeDraft(raw:unknown,onStage?:DesignContext["onStage"],simulate=false,sharedRoute?:PlanningRoute):Promise<{draft:PromptDraft|null;reason:string}> {
+  private sceneInstructions(){
+    const instructions=this.registry.get("quick-real-world-simulator").instructions;
+    return instructions.split("## Scene planning").at(-1)?.split("## Scope review")[0] ?? instructions;
+  }
+  async optimizeDraft(raw:unknown,onStage?:DesignContext["onStage"],simulate=false,sharedRoute?:PlanningRoute,plannedScene?:Scene):Promise<{draft:PromptDraft|null;reason:string;clarification?:SimulationClarification}> {
     if(!isRecord(raw))throw Error("Choose a generated Quick compare prompt to optimize.");
     const previous=this.preparedForSave(required(raw.draftId,"Draft ID",128));
     if(previous.mode!=="quick")throw Error("Optimize prompt is available in Quick compare.");
     if(previous.workflowVersion===2 && !sharedRoute)throw Error("Use Generate prompt to revise this Quick draft.");
     const reviewed=required(raw.prompt,"Current candidate prompt");
     const selected=simulate ? difficulties.parse(raw.difficulties) : null;
-    const task=selected && previous.simulation && exactSimulation(previous.simulation,reviewed) ? previous.simulation.baseline : reviewed;
+    const task=selected && previous.workflowVersion===2?previous.objective:
+      selected && previous.simulation && exactSimulation(previous.simulation,reviewed)?previous.simulation.baseline:reviewed;
     const requestId=optional(raw.requestId,"Planning request ID",64) || randomUUID();
     if(!previous.outputSchema && (raw.input!==undefined || raw.outputSchema!==undefined))
       throw Error("A plain-text prompt cannot acquire a JSON contract during optimization.");
@@ -671,10 +713,21 @@ export class OutcomeWorkflow {
       if(selected && !implementer)throw Error("The domain implementer for this simulation is unavailable.");
       const route=sharedRoute?.fork() ?? await PlanningRoute.start(this.adapters,this.planning,controller.signal,
         event=>onStage?.({mode:"quick",...event}),requestId);
+      const publicCase=simulation?{objective:simulation.brief,record:simulation.source}:undefined;
+      let scene=plannedScene;
+      if(!sharedRoute && selected?.length && publicCase){
+        const plan=await planPublicScene(route,previous.domain,publicCase,this.sceneInstructions(),quickStarterFor(previous.objective)?.simulationSubject);
+        if(plan.kind==="needs-detail")return {draft:null,reason:plan.question,clarification:plan};
+        scene=plan.scene;
+      }
+      const old=previous.simulation;
+      const span=old?.spans?.find(value=>value.kind==="noise");
+      const priorNoise=old?.perspective && span && exactSimulation(old,previous.prompt)?{perspective:old.perspective,observed:old.observedPerspective,aside:previous.prompt.slice(span.start,span.end)}:undefined;
+      const variation=publicCase && selected?.includes("noise")?this.sceneVariations.assign(publicCase,priorNoise):undefined;
       const proposal:SimulationProposal=selected && simulation && implementer ? await writeSimulation(route,previous.domain,previous.objective,
         simulation.brief,simulation.source,selected,facts,
         [implementer.origin==="local" ? implementer.instructions : implementer.instructions.split("\n\nSimulate Real World\n").at(-1) || implementer.instructions,editor.instructions],
-        [editor.instructions,implementer.instructions],optional(raw.revisionInstruction,"Wording preference",600)) :
+        [editor.instructions,implementer.instructions],optional(raw.revisionInstruction,"Wording preference",600),scene,variation) :
         await route.ask("Optimize reviewed prompt",editor.instructions,
         {domain:previous.domain,currentInstruction:brief,requiredResponseFields:schema?.required,
           assignment:"Revise the wording of the requested deliverable within the approved response fields. For a decision, ask for the recommendation and its basis. For extraction, ask for the requested facts."},
@@ -687,7 +740,7 @@ export class OutcomeWorkflow {
         return {draft:null,reason:"The revision would change a bound source value or exceed the prompt length limit. Your current draft is still available."};
       const {simulation:priorSimulation,...base}=previous;
       const draft:PromptDraft={...base,draftId:randomUUID(),prompt:proposal.text,designer:route.designer ?? previous.designer,
-        ...(selected && implementer && proposal.questionSource && {simulation:{spans:proposal.spans,composition:proposal.composition,questionSource:proposal.questionSource,backgroundSource:proposal.backgroundSource,beliefSource:proposal.beliefSource,difficulties:selected,baseline:task,proposalHash:hash(proposal.text),
+        ...(selected && implementer && proposal.questionSource && {simulation:{sceneBasisHash:proposal.scene && hash([previous.domain,publicCase,editor.hash,implementer.hash,proposal.scene]),scene:proposal.scene,perspective:proposal.perspective,observedPerspective:proposal.observedPerspective,scopeEvidence:proposal.scopeEvidence,scopeVerdict:proposal.scopeVerdict,spans:proposal.spans,composition:proposal.composition,questionSource:proposal.questionSource,backgroundSource:proposal.backgroundSource,beliefSource:proposal.beliefSource,difficulties:selected,baseline:task,proposalHash:hash(proposal.text),
           ...(proposal.belief && {belief:proposal.belief}),...(proposal.counterevidence && {counterevidence:proposal.counterevidence}),
           implementer:{domain:implementer.domain,version:implementer.version,hash:implementer.hash,origin:implementer.origin,bundleVersion:implementer.bundle?.version}}}),
         ...(schema && input && {outputSchema:schema,input:{...input,task:proposal.text},

@@ -13,6 +13,7 @@ export const proposedSimulationMeasures=z.array(simulationMeasures.element.exten
 export type SimulationMeasure=z.infer<typeof simulationMeasures>[number];
 export const reviewedPairs=z.array(z.strictObject({metric:name,criterion:name})).max(8);
 export interface SimulationResult {
+  clarification?:import("./simulation-scene.cjs").SimulationClarification;
   draft:import("./outcome-contracts.cjs").PromptDraft|null;reason:string;measures:SimulationMeasure[];
 }
 const key=(s:string)=>s.normalize("NFKC").replace(/\s+/g," ").trim().toLowerCase();

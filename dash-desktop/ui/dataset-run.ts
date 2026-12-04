@@ -165,9 +165,15 @@ function plannerAttempts(p:UiPrompt) {
 
 function plannerSettingsPanel() {
   const s=state.plannerFallback;
-  return '<details class="wf-panel"><summary>Prompt creation · LFM3 and OpenAI fallback</summary>'+
+  const models=state.servers.filter(server=>server.online).flatMap(server=>server.models).filter(model=>model.loaded===true && ["lmstudio","ollama"].includes(model.provider));
+  const missing=s.scopeReviewer && !models.some(model=>model.id===s.scopeReviewer);
+  return '<details class="wf-panel"><summary>Prompt creation and model settings</summary>'+
     '<form id="planner-fallback" class="wf-options-body"><p>DASH starts with local LFM3. Enabling this option allows paid requests to api.openai.com when local prompt preparation, metric suggestions or grader design cannot finish.</p>'+
     '<details><summary>What a planning request sends</summary><p>The selected OpenAI model receives agent instructions and the task brief, including text pasted into the objective, success measures and criteria. Depending on the stage, the brief includes the scenario contract, field names, token budgets, the expert’s proposed measures, or an earlier approved prompt and aggregate run results.</p></details>'+
+    '<label class="field"><span>Local Noise reviewer</span><select name="scopeReviewer"><option value="">Use the planning model</option>'+
+    (missing?'<option selected value="'+esc(s.scopeReviewer)+'">'+esc(s.scopeReviewer)+' · unavailable</option>':'')+
+    models.map(model=>'<option value="'+esc(model.id)+'" '+(s.scopeReviewer===model.id?'selected':'')+'>'+esc(model.model)+' · '+esc(model.provider)+'</option>').join("")+
+    '</select><small>A selected local model reviews generated distractions. The planning model still writes the prompt.</small></label>'+
     '<label class="choice"><input name="enabled" type="checkbox" '+(s.enabled?'checked':'')+'>Enable direct OpenAI fallback</label>'+
     '<label class="field"><span>OpenAI model ID</span><input name="model" required value="'+esc(s.model || "gpt-4.1-mini")+'"></label>'+
     '<label class="field"><span>API key for this session</span><input name="key" type="password" autocomplete="off" placeholder="'+(s.hasKey?'Key available':'Enter an OpenAI API key')+'"></label>'+
@@ -252,7 +258,7 @@ document.addEventListener("submit",async e=>{
   f.querySelector(":scope > [data-action-error]")?.remove();
   try {
     if (f.id==="planner-fallback") {
-      const values={model:formText(f,"model"),key:formText(f,"key"),enabled:requireElement("[name=enabled]",HTMLInputElement,f).checked};
+      const values={model:formText(f,"model"),key:formText(f,"key"),scopeReviewer:formText(f,"scopeReviewer"),enabled:requireElement("[name=enabled]",HTMLInputElement,f).checked};
       const unlock=lockNavigationWrite(f);
       try{await api.savePlannerFallback(values);}finally{unlock();}
       consumeSavedForm(f);if(stillHere()){await render();message("Planner preferences saved.");} return;

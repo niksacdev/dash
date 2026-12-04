@@ -190,3 +190,38 @@ Verification includes zero and three modifiers, a custom objective, a partial or
 A receiving lead asks about S1 with the previous job’s part number still visible in the handoff form. An analyst reviews Q2 while the workbook still shows an older quarter’s tab. An operator writing their own objective might describe copying a whole row because they could not find the right field. Noise should belong to the same work and be incidental to the requested decision.
 
 Exercise Noise alone, with Ambiguity, with False premise, and off. Inspect the actual request and marked words. A neighboring identifier needs an identifiable owner outside the target record. A note about using the form should sound plausible for someone trying to enter the request. Reject an unrelated coffee-machine anecdote, a new current-case measurement or status, and a direction to act on a different part. Removing a noise passage must preserve the authoritative source, expected business decision and scoring basis. An earlier approved prompt retains its original wording and attribution. [Decision](../adr/0066-workflow-noise.md)
+
+### Author challenges from a new business task
+
+An inspector asking about shaft S1 and an archivist asking whether a bound ledger can be scanned should each receive a request that sounds like their own workflow. Supply the operator's original public objective and evidence to the implementer. Every selected challenge must use newly authored words. Let the operator inspect and edit the result before approval.
+
+Check that incidental workflow notes stay incidental. The aside must not switch the target, introduce a new measurement for it or ask for a second decision. A requester's mistaken belief needs an exact quote from the original record that disproves it. Keep that record verbatim with the approved prompt. Removing the marked passages should leave the same business decision and scoring criteria.
+
+Exercise a custom objective, missing counterevidence, an invalid model draft, a failed request and legacy saved prompts. Inspect the normal authoring payload and the later criteria payload separately. Keep grader keys, candidate answers and prior injected beliefs out of authoring. Planning must not dispatch candidates or graders. Inspect actual local model output in context before adopting the new agent revision.
+
+During calibration of the separate writers, before introducing the scene planner, a local LM Studio `lfm3-1.7b` Manufacturing run asked “What's the next step for shaft sample S1?” and added a remark about two inspection sheets and rereading the drawing. The requester then remembered a signed recheck. The original record said the record contains no signed recheck. The three author calls used 760 input and 101 output tokens on this trial. Generating the criteria separately produced Receiving disposition, Measurement and controlling revision, and Recheck evidence. Those expert calls received the clean inputs.
+
+An archive operator's custom ledger task produced a question about the next step on the bound ledger, a note about archive tabs and a recollection that the intake register contained signed conservation clearance. The original register said it had no signed clearance, so scanning still had to wait. All three authors finished on their first attempt in this trial. A custom Financial Services task generated an aside about opening two similar invoice drafts while another person entered data. The unchanged records still supported CAD for the current invoice. Token counts and first-attempt outcomes describe these particular synthetic cases.
+
+### Plan the workplace situation before writing a variation
+
+A robot manufacturer asks a documentation coordinator whether a commissioning package is ready to close. The turnover packet contains a signed revision B and the index calls for revision C. The requested decision concerns the packet’s evidence. A discrepancy from a prior handoff, a colleague remembering a different cover sheet or a production note about other paperwork could distract the recipient. None can count as a signed revision C. The simulator should understand the work from this custom prompt, even without a dedicated robotics pack.
+
+1. Read only this case’s public task and original public evidence. Identify the decision, the case it concerns and its workflow. If a materially different decision could fit the same input, ask one focused question on the original objective and preserve the selected conditions. Verify a clear custom case can proceed without a question.
+2. Plan a plausible perspective for the requested variation. Use the circumstances of the task. Keep the signed or current evidence authoritative. Optional incorrect recollections need contrary evidence. Provide several distinct perspectives on repeat requests, and inspect the actual passages for realism.
+3. Use the implementer to author the candidate-facing wording and validate it against that plan. Discard a failed proposal without injecting a stock aside. Show its marked passages to the operator for review before the candidates see them. Derive business criteria from the original case in a separate action.
+4. Keep the case-level contract usable for a future dataset reader. Exercise two independent public row inputs with different tasks and sources. Keep the row’s private SME reference, expected answer and other rows outside planning and authoring. Quick compare is the current operator entry point.
+
+### Live case variation verification
+
+The team exercised the normal Quick compare path on two held-out business scenarios and the bundled shaft sample. Initial calibration allowed a prior-shift phrase to outweigh a scope objection. It produced previews in four of four robot attempts, three of four archive attempts and one of one shaft attempts. Independent review showed that an earlier shift could still assert clearance for the very same ledger. The release requires the reviewer to identify surrounding work and an unchanged decision. A regression keeps an earlier shift’s claim about granting clearance on the active ledger out of a preview.
+
+With local LM Studio `lfm3-1.7b` both writing and reviewing, that stricter check declined all four robot attempts, all four archive attempts and the shaft attempt. Several declined remarks described ordinary prior-work experience. A separate run used the same author and explicitly selected the resident local `google/gemma-4-26b-a4b-qat` as the Noise reviewer.
+
+| Public case | Accepted with the separate reviewer | What the operator saw |
+| --- | --- | --- |
+| Robot vision false-reject pilot with verified and pending trays | 3 of 4 | Repeated, similar professional history was declined on the second request. |
+| Archive digitization requiring signed conservation clearance | 4 of 4 | One accepted remark about “today’s ledger scans” left the particular ledger ambiguous. Edit the sentence to identify a separate job before approval. |
+| Shaft S1 receiving inspection with all three difficulties | 1 of 1 | An indirect question, work context and a mistaken recollection accompanied the unchanged inspection record. |
+
+All eight accepted drafts preserved the public evidence verbatim. Each request receipt identified the actual author or reviewer. These trials dispatched zero candidate evaluations, scoring calls or paid hosted requests. A long archive narrative without an assignment prompted for the missing decision before an author ran. Adding a request to summarize the procedure produced an editable prompt. These trials cover the stated cases and model versions. A perspective label cannot establish whether a story is distinct, plausible or suitable for an evaluation.

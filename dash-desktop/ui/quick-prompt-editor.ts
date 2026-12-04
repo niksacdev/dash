@@ -104,9 +104,10 @@ function quickLegend(w:UiWorkflow) {
   if(!kinds.length)return "";
   return '<ul id="wf-prompt-legend" aria-label="Generated changes">'+kinds.map(k=>{
     const excerpts=marks.filter(mark=>mark.kind===k).map(mark=>w.reviewPrompt.slice(mark.start,mark.end));
-    const selectedClaim=k==="false-premise" && w.draft?.simulation?.beliefSource==="source-choice";
-    const selectedNoise=k==="noise" && w.draft?.simulation?.backgroundSource==="selected";
-    const attribution=selectedClaim?" · model-selected claim":selectedNoise?" · model-selected detail":"";
+    const simulation=w.draft?.simulation;
+    const origin=k==="ambiguity" ? simulation?.questionSource : k==="noise" ? simulation?.backgroundSource : simulation?.beliefSource;
+    const attribution=origin==="generated" ? " · model-written" : origin==="selected" ? " · model-selected detail" :
+      origin==="source-choice" ? " · model-selected claim" : "";
     return '<li class="sim-kind-'+k+'" data-legend-kind="'+k+'"><i aria-hidden="true"></i>'+esc(difficultyNames[k])+attribution+'<span class="visually-hidden"> · '+esc(excerpts.join(" … "))+'</span></li>';
   }).join("")+'</ul>';
 }
@@ -117,11 +118,24 @@ function quickStructuredFields(w:UiWorkflow) {
   if(!w.draft?.outputSchema)return "";
   return '<details class="wf-options"><summary>Structured inputs and response schema</summary><div class="wf-options-body"><p id="wf-json-edit-status" role="status" hidden></p><label class="field">Named inputs (JSON)<textarea rows="4" id="wf-json-bindings" maxlength="64000">'+esc(w.reviewBindings ?? JSON.stringify(w.draft.input?.inputs ?? {},null,2))+'</textarea></label><label class="field">Required response schema (JSON)<textarea rows="5" id="wf-json-schema" maxlength="16384">'+esc(w.reviewSchema||"")+'</textarea></label></div></details>';
 }
+const perspectiveLabels:Record<UiSimulationPerspective,string>={
+  "previous-job":"Previous job",handoff:"Colleague handoff",familiarity:"Unfamiliar procedure",
+  "competing-work":"Competing task","technical-history":"Earlier technical record",
+};
+function simulationPlanSummary(simulation:UiPrompt["simulation"]) {
+  if(!simulation?.scene)return "";
+  const scene=simulation.scene,perspective=simulation.perspective && perspectiveLabels[simulation.perspective];
+  return '<details class="wf-options" data-simulation-plan><summary>What this variation tests</summary><dl class="wf-options-body">'+
+    '<dt>Requested decision or deliverable</dt><dd>'+esc(scene.deliverable)+'</dd><dt>Work context</dt><dd>'+esc(scene.workContext)+'</dd>'+
+    (perspective?'<dt>Planned distraction</dt><dd>'+esc(perspective)+'</dd>':'')+'</dl></details>';
+}
 function quickPromptStage(w:UiWorkflow) {
   const legend=quickLegend(w);
   return '<h2>Review your prompt</h2><label for="wf-prompt">Prompt sent to each candidate</label>'+
     '<div class="quick-prompt-editor"><div id="wf-prompt-highlights" aria-hidden="true">'+highlightedPrompt(w)+'</div><textarea id="wf-prompt" rows="9" maxlength="24000" required spellcheck="false"'+(legend?' aria-describedby="wf-prompt-legend"':'')+'>'+esc(w.reviewPrompt)+'</textarea></div>'+
-    legend+quickSourceWarning(w)+quickStructuredFields(w)+'<div class="wf-actions"><button type="button" data-wf-step="0">Back to objective</button><button class="yellow" type="submit" id="wf-generate-criteria" value="generate-criteria"'+(sourceChanged(w)||!w.reviewPrompt.trim()?' disabled':'')+'>'+(w.draft?.criteriaStage==="review"?"Continue to success criteria":w.busy==="suggest"?"Generating criteria…":"Generate success criteria")+'</button></div>';
+    legend+quickSourceWarning(w)+simulationPlanSummary(w.draft?.simulation)+quickStructuredFields(w)+'<div class="wf-actions"><button type="button" data-wf-step="0">Back to objective</button>'+
+    (selectedChallenges(w).length ? '<button class="quiet" type="submit" value="another-variation" id="wf-another-variation">Generate another variation</button>' : '')+
+    '<button class="yellow" type="submit" id="wf-generate-criteria" value="generate-criteria"'+(sourceChanged(w)||!w.reviewPrompt.trim()?' disabled':'')+'>'+(w.draft?.criteriaStage==="review"?"Continue to success criteria":w.busy==="suggest"?"Generating criteria…":"Generate success criteria")+'</button></div>';
 }
 function quickBusinessRows(w:UiWorkflow) {return w.reviewPairs ?? w.draft?.successCriteria ?? [];}
 function carriedBusinessEdits(w:UiWorkflow,next:UiDraft) {

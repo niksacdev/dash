@@ -1,6 +1,8 @@
 # 0066. Use workflow context for the Noise modifier
 
-**Status** Accepted
+**Status** Superseded
+
+[ADR 0070](0070-authored-simulation.md) replaces the menu for new simulations. The original behavior is preserved in saved revisions.
 
 Extends the simulation in [ADR 0061](0061-real-world-prompt-simulation.md) and the business criteria boundary in [ADR 0065](0065-sequential-quick-prompt.md). On 2026-12-04 the maintainer specified that Noise should resemble the distracting details people actually include while doing the task.
 

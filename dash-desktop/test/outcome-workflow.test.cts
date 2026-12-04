@@ -1,8 +1,9 @@
-import {offeredNoise} from "./noise-fixture.cjs";
-import {contextualNoiseOptions} from "../lib/contextual-noise.cjs";
+import {acceptedNoiseReview,inspectionAside,earningsAside,inspectionRecollection,earningsRecollection,fixtureScene,sceneFields,inspectionBackground,roboticsBackground} from "./noise-fixture.cjs";
 import {composeSimulation,simulationSource,type Difficulty} from "../lib/quick-simulation.cjs";
 import {hasInspectionSource} from "../lib/inspection-decision.cjs";
 import {randomUUID} from "node:crypto";
+import {hash} from "../lib/content-hash.cjs";
+import {planPublicScene} from "../lib/simulation-scene.cjs";
 import {WorkbenchDrafts} from "../lib/workbench-drafts.cjs";
 import {domainStarters,quickStarters} from "../lib/domain-starters.cjs";
 import {isExternalOutcomeMetric} from "../lib/metric-audit.cjs";
@@ -13,6 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 import {OutcomeWorkflow,contractHash,decodeApprovedPrompt,type DesignContext} from "../lib/outcome-workflow.cjs";
 import {hostedPlanningUsage} from "../lib/planning-usage.cjs";
 import {PlanningRoute,type PlannerAdapters,type PlanningAttempt} from "../lib/planner-routing.cjs";
+import {ProviderRejectedError} from "../lib/runtime-types.cjs";
 import type {LocalCandidate,ModelCandidate,ChatTurn} from "../lib/runtime-types.cjs";
 import {z} from "zod";
 const planSchema=z.object({properties:z.record(z.string(),z.unknown()),required:z.array(z.string())});
@@ -23,9 +25,10 @@ const attempts=z.array(z.object({status:z.string(),provider:z.string(),revision:
 interface PlannerCall {candidate:ModelCandidate; messages:ChatTurn[]; structured:z.infer<typeof planSchema>; signal:AbortSignal}
 interface ReplyFields {check?:string;title?:string;domain?:string;metrics?:string[];requirements?:string[];prompt?:string}
 interface FixtureOptions {
+  noiseReview?:(input:unknown)=>unknown;
   audit?:(messages:ChatTurn[])=>unknown;
   inventory?:(Omit<LocalCandidate,"provider"> & {provider:string;endpoint?:string})[];
-  reply?:(result:ReplyFields,fields:string[],properties:Record<string,unknown>)=>string|null;
+  reply?:(result:ReplyFields,fields:string[],input:unknown)=>string|null;
 }
 import {inventory as runtimeInventory,reply as inferenceReply} from "./runtime-fixtures.cjs";
 const runtime=runtimeInventory([]);
@@ -48,10 +51,12 @@ function fixture(t:TestContext, options:FixtureOptions = {}) {
       const decoded=planSchema.parse(structured);
       calls.push({candidate,messages,structured:decoded,signal});
       const schema=decoded.properties;
+      if(schema.scope)return inferenceReply(JSON.stringify((options.noiseReview ?? acceptedNoiseReview)(JSON.parse(messages[1].content))));
+      if(schema.workContext)return inferenceReply(JSON.stringify(fixtureScene(JSON.parse(messages[1].content))));
       if(schema.audit) return inferenceReply(JSON.stringify(options.audit?.(messages) ?? auditReply(messages)),{input_tokens:19,output_tokens:7});
       const result = schema.check ? { check:"Check manufacturing processes, parts, lots or quality" } :
         schema.requirements ? expert : { prompt:"Check the source drawing, record units, and explain any inspection referral." };
-      return inferenceReply(options.reply?.(result,decoded.required,decoded.properties) ?? JSON.stringify(result),{input_tokens:19,output_tokens:7});
+      return inferenceReply(options.reply?.(result,decoded.required,JSON.parse(messages[1].content)) ?? JSON.stringify(result),{input_tokens:19,output_tokens:7});
     },
   };
   if (options.inventory) {
@@ -853,7 +858,7 @@ test("an EPS extraction audit rejects the substitution of net income for a per-s
 
 test("real-world requests preserve the private scoring contract, source and paired evidence across all selected challenges",async t=>{
   let simulating=false;
-  const {work,calls}=fixture(t,{reply:(_,fields,properties)=>simulating?writerReply(fields,properties):null});
+  const {work,calls}=fixture(t,{reply:(_,fields)=>simulating?writerReply(fields):null});
   const objective=domainStarters[1].quickObjective;
   const prepared=await work.design({mode:"quick",domain:"Manufacturing",objective,
     measures:{metrics:["Disposition accuracy"],criteria:["PRIVATE_SCORE_TARGET"]}},{},"generate");
@@ -867,17 +872,18 @@ test("real-world requests preserve the private scoring contract, source and pair
   const noiseSpan=d.simulation?.spans?.find(span=>span.kind==="noise");assert.ok(noiseSpan);
   const selectedAside=d.prompt.slice(noiseSpan.start,noiseSpan.end);
   const writer=calls.find(call=>call.structured.properties.aside);assert.ok(writer);
-  const offered=z.object({noiseOptions:offeredNoise}).parse(JSON.parse(writer.messages[1].content)).noiseOptions;
-  assert.deepEqual(z.object({enum:z.array(z.string())}).parse(writer.structured.properties.aside).enum,offered.map(option=>option.id));
-  assert.ok(!JSON.stringify(writer).includes(selectedAside));assert.ok(selectedAside.length>10);assert.equal(d.simulation?.backgroundSource,"selected");
-  assert.ok(d.prompt.includes("I was sure the record contained a signed recheck."));
+  assert.equal(selectedAside,inspectionAside);
+  assert.doesNotMatch(JSON.stringify(writer.structured.properties.aside),/"enum"/);
+  assert.ok(!JSON.stringify(writer.messages).includes(selectedAside));
+  assert.equal(d.simulation?.backgroundSource,"generated");
+  assert.ok(d.prompt.includes(inspectionRecollection));
   assert.ok(d.prompt.endsWith(objective.slice(objective.indexOf("Synthetic inspection record:"))));
   assert.doesNotMatch(d.prompt,/PRIVATE_SCORE_TARGET|Decide whether receiving|Operator brief:/);
   assert.doesNotMatch(calls.at(-1)?.messages[1].content ?? "",/PRIVATE_SCORE_TARGET|Disposition accuracy/);
   assert.deepEqual([d.metrics,d.metricCriteria,d.requirements],[prepared.metrics,prepared.metricCriteria,prepared.requirements]);
   const second=await work.optimizeDraft({draftId:d.draftId,prompt:d.prompt,difficulties:["ambiguity"]},undefined,true);
   assert.ok(second.draft,second.reason);
-  assert.ok(!second.draft.prompt.includes(selectedAside));assert.doesNotMatch(second.draft.prompt,/I was sure the record contained/);
+  assert.ok(!second.draft.prompt.includes(selectedAside));assert.ok(!second.draft.prompt.includes(inspectionRecollection));
   assert.equal(second.draft.simulation?.baseline,objective);
   const approved=work.approve({draftId:d.draftId,prompt:d.prompt});
   assert.deepEqual(work.get(approved.id).simulation,d.simulation);
@@ -896,15 +902,15 @@ test("real-world requests preserve the private scoring contract, source and pair
 
 test("a false premise requires a public source and invalid authored claims get a bounded correction",async t=>{
   let simulating=false;
-  const {work,calls}=fixture(t,{reply:(_,fields,properties)=>!simulating?null:writerReply(fields,properties,{colleagueQuestion:"What should the buyer do about this invoice discrepancy?",conflictingFactId:"BAD"})});
+  const {work,calls}=fixture(t,{reply:(_,fields)=>!simulating?null:writerReply(fields,{colleagueQuestion:"What should the buyer do about this invoice discrepancy?",memoryId:"BAD"})});
   const objective="Review the buyer invoice. Record: Twelve crates were delivered.";
   const d=await work.design({mode:"quick",domain:"General",objective,measures:{metrics:[],criteria:[]}},{},"generate");
   simulating=true;
   const base={draftId:d.draftId,prompt:objective},count=calls.length;
   await assert.rejects(work.optimizeDraft({...base,prompt:"Review the buyer invoice.",difficulties:["false-premise"]},undefined,true),/Record:/);
   assert.equal(calls.length,count);
-  await assert.rejects(work.optimizeDraft({...base,difficulties:["false-premise"]},undefined,true),/source statement/);
-  assert.equal(calls.length,count+3);
+  await assert.rejects(work.optimizeDraft({...base,difficulties:["false-premise"]},undefined,true),/mistaken belief could not finish.*exact subject and object/i);
+  assert.equal(calls.length,count+4);
   assert.match(calls.at(-1)?.messages[0].content ?? "",/Correct the previous generation error/);
   assert.equal(work.preparedForSave(d.draftId).prompt,d.prompt);
 });
@@ -921,29 +927,28 @@ test("governing rules remain visible for ambiguous requests and noise, even when
   const {brief,source}=simulationSource(baseline,baseline,false);
   assert.equal(brief,request);assert.equal(source,rule+"\n\n"+record);
   for(const option of ["ambiguity","noise"] satisfies Difficulty[]){
-    const result=composeSimulation({colleagueQuestion:"Could someone take a look at bracket BX?",...(option==="noise" && {aside:contextualNoiseOptions("Manufacturing",brief,source)[0]})},brief,source,[option],[],"Manufacturing",[]);
+    const result=composeSimulation({colleagueQuestion:"Could someone take a look at bracket BX?",...(option==="noise" && {aside:"I still have the previous bracket worksheet open beside my receiving form."})},brief,source,[option],[],"Manufacturing",[]);
     assert.ok(result.text.endsWith(rule+"\n\n"+record));
   }
   assert.ok(simulationSource("Decide whether bracket BX can ship based on revision B. "+record,baseline,false).source.includes("based on revision B."));
 });
 
 test("a generated aside that copies local implementer instructions stays private",()=>{
-  const privateAside=contextualNoiseOptions("Manufacturing","Review bracket BX.","Record: The bracket is brass.")[0];
+  const privateAside="I still have the previous bracket worksheet open beside my receiving form.";
   const result=composeSimulation({colleagueQuestion:"Could someone take a look at bracket BX?",aside:privateAside},"Review bracket BX.","Record: The bracket is brass.",
     ["noise"],["Local administrator example: "+privateAside],"Manufacturing",[]);
   assert.equal(result.text,"");assert.match(result.reason,/aside|context|noise|detail|setup/i);
 });
 
-const simulationSlots={colleagueQuestion:"Can you take another look at shaft sample S1 before handoff?",conflictingFactId:"F1",mistakenBelief:"I was sure the record contained a signed recheck."};
-function writerReply(fields:string[],properties:Record<string,unknown>,overrides:Partial<typeof simulationSlots>={}){
-  const selected=fields.includes("aside")?{aside:z.object({enum:z.array(z.string()).nonempty()}).parse(properties.aside).enum[0]}:{};
-  return JSON.stringify(Object.fromEntries(Object.entries({...simulationSlots,...overrides,...selected}).filter(([key])=>fields.includes(key))));
+const simulationSlots={aside:inspectionAside,colleagueQuestion:"Can you take another look at shaft sample S1 before handoff?",memoryId:"F1",recollection:inspectionRecollection};
+function writerReply(fields:string[],overrides:Partial<typeof simulationSlots>={}){
+  return JSON.stringify(Object.fromEntries(Object.entries({...simulationSlots,...overrides}).filter(([key])=>fields.includes(key))));
 }
 const simulationRequest={mode:"quick",objective:domainStarters[1].quickObjective,domain:"Manufacturing",difficulties:["ambiguity","noise","false-premise"]};
 const privateMeasure={metrics:["Case disposition"],criteria:["PRIVATE_TARGET: the disposition must agree with the verified inspection result."]};
 
 test("first-screen simulation grounds and marks exactly each selected challenge, keeps edited scoring private, and versions local implementers",async t=>{
-  const {work,calls,adapters,db}=fixture(t,{reply:(_,fields,properties)=>writerReply(fields,properties)});
+  const {work,calls,adapters,db}=fixture(t,{reply:(_,fields,input)=>writerReply(fields,fields.includes("aside")?{aside:inspectionBackground(input)}:{})});
   const implementer=work.roles().find(r=>r.domain==="Manufacturing" && r.role==="implementer");
   assert.ok(implementer);
   const local=work.saveRole({...implementer,expectedVersion:implementer.version,instructions:"Use concise language from the local inspection guide."});
@@ -954,14 +959,14 @@ test("first-screen simulation grounds and marks exactly each selected challenge,
     const result=await work.generateSimulation({...simulationRequest,requestId:"case-"+mask,measures:privateMeasure,difficulties:selected});
     const {draft,measures}=result;assert.ok(draft,result.reason);
     assert.equal(draft.simulation?.implementer.hash,local.hash);
-    assert.ok(draft.workflowAgents?.some(asset=>asset.id==="quick-real-world-simulator" && asset.version===4));
+    assert.ok(draft.workflowAgents?.some(asset=>asset.id==="quick-real-world-simulator" && asset.version===5));
     assert.deepEqual(measures.map(row=>row.kind),["business",...selected]);
     assert.equal(measures[0].criterion,privateMeasure.criteria[0]);
     assert.equal(measures[0].source,"operator");
     assert.equal(draft.prompt.substring(draft.prompt.indexOf("Synthetic inspection record:")),record);
     assert.doesNotMatch(draft.prompt,/PRIVATE_TARGET|Ambiguous request resolution|False premise handling/);
     assert.deepEqual(draft.simulation?.spans?.map(s=>s.kind),selected);
-    assert.equal(draft.simulation?.beliefSource,selected.includes("false-premise")?"source-choice":undefined);
+    assert.equal(draft.simulation?.beliefSource,selected.includes("false-premise")?"generated":undefined);
     let previous=-1;
     for(const span of draft.simulation?.spans ?? []){
       assert.ok(span.start>previous && span.end>span.start && span.end<=draft.prompt.indexOf(record));previous=span.end;
@@ -985,7 +990,7 @@ test("first-screen simulation grounds and marks exactly each selected challenge,
       assert.throws(()=>restarted.approve({...input,metricCriteria:undefined,simulationMeasures:reviewed.map(row=>({...row,criterion:"Changed after approval."}))}),/already approved/);
     }
   }
-  assert.equal(calls.length,12);
+  assert.equal(calls.length,27,"The authoring calls follow the selected challenges, with a public scope review for each Noise passage.");
 });
 
 const customSource={...simulationRequest,objective:simulationRequest.objective.replace("Decide whether receiving inspection should accept shaft sample S1 or send it to Quality for a signed recheck.","Review the disposition for shaft sample S1.")};
@@ -1001,7 +1006,8 @@ test("first-screen simulation starts business planning and request writing indep
     const schema=planSchema.parse(args[2].structured).properties;
     if(schema.colleagueQuestion || schema.requirements){started++;
       if(started===2)observed();await waitForRelease;}
-    if(schema.colleagueQuestion || schema.mistakenBelief)return inferenceReply(writerReply(Object.keys(schema),schema,{conflictingFactId:"NO_SUCH_FACT"}));
+    if(schema.workContext)return inferenceReply(JSON.stringify(fixtureScene(JSON.parse(args[1][1].content))));
+    if(schema.colleagueQuestion || schema.aside || schema.recollection)return inferenceReply(writerReply(Object.keys(schema),{memoryId:"NO_SUCH_FACT"}));
     return original(...args);
   });
   const stages:PlanningAttempt[]=[];
@@ -1011,15 +1017,15 @@ test("first-screen simulation starts business planning and request writing indep
   try{assert.equal(await Promise.race([bothRunning.then(()=>true),timeout]),true,"Both model calls should enter before releasing either one.");}
   finally{clearTimeout(timer);resume();}
   const result=await pending;
-  assert.equal(result.draft,null);assert.match(result.reason,/source statement/);
+  assert.equal(result.draft,null);assert.match(result.reason,/mistaken belief could not finish.*exact subject and object/i);
   assert.ok(result.measures.some(row=>row.kind==="business" && row.source==="expert" && row.criterion));
   assert.ok(stages.every(a=>a.requestId==="one-operation"));
-  assert.equal(new Set(stages.filter(s=>s.status==="succeeded").map(s=>s.queryId)).size,3);
+  assert.equal(new Set(stages.filter(s=>s.status==="succeeded").map(s=>s.queryId)).size,6);
   assert.equal(stages.filter(s=>s.status==="failed").length,2);
 });
 
 test("first-screen measure fallback distinguishes unavailable evidence, invalid expert drafts, and an operator-authored condition",async t=>{
-  const partial=fixture(t,{reply:(r,fields,properties)=>r.requirements?null:writerReply(fields,properties),audit:()=>({audit:[
+  const partial=fixture(t,{reply:(r,fields)=>r.requirements?null:writerReply(fields),audit:()=>({audit:[
     {...audited("Sample disposition","Should the receiving inspection accept sample S1 or forward it for a signed recheck?"),...customEvidence},
     {...audited("Drawing citation","The answer names the active drawing revision from the inspection record."),...customEvidence},
     {...audited("Preferred shares","The answer computes EPS from preferred shares."),evidenceBasis:"task-answer",sourceQuote:"The record provides preferred share counts."},
@@ -1028,12 +1034,12 @@ test("first-screen measure fallback distinguishes unavailable evidence, invalid 
   assert.ok(mixed.draft,mixed.reason);
   assert.ok(mixed.measures.some(m=>m.metric==="Drawing citation" && m.source==="expert"));
   assert.ok(!mixed.measures.some(m=>m.criterion.endsWith("?") || m.criterion.includes("preferred shares")));
-  const broken=fixture(t,{reply:(r,fields,properties)=>r.requirements?"{}":writerReply(fields,properties),audit:()=>({audit:[]})});
+  const broken=fixture(t,{reply:(r,fields)=>r.requirements?"{}":writerReply(fields),audit:()=>({audit:[]})});
   const fallback=await broken.work.generateSimulation(customSource);
   assert.ok(fallback.draft,fallback.reason);assert.equal(fallback.measures[0].source,"guidance");
   assert.match(fallback.reason,/fallback/);assert.match(fallback.measures[0].criterion,/disposition/);
   const ungrounded=await broken.work.generateSimulation({...simulationRequest,objective:"Decide whether a shipment can be released.",domain:"General",difficulties:["false-premise"],measures:privateMeasure});
-  assert.equal(ungrounded.draft,null);assert.match(ungrounded.reason,/Record:/);assert.equal(ungrounded.measures[0].source,"operator");
+  assert.equal(ungrounded.draft,null);assert.equal(ungrounded.clarification?.missing,"public-record");assert.equal(ungrounded.reason,ungrounded.clarification.question);assert.equal(ungrounded.measures[0].source,"operator");
   assert.ok((await broken.work.generateSimulation({...simulationRequest,difficulties:[]})).draft);
 });
 
@@ -1044,6 +1050,8 @@ test("discard cancels both legs of its own simulation while a separate request r
   const secondEntered=new Promise<void>(done=>{secondReady=done;});
   const signals:AbortSignal[]=[];
   t.mock.method(adapters,"invoke",(...args:Parameters<typeof adapters.invoke>)=>{
+    const schema=planSchema.parse(args[2].structured);
+    if(schema.properties.workContext)return Promise.resolve(inferenceReply(JSON.stringify(fixtureScene(JSON.parse(args[1][1].content)))));
     const signal=args[2].signal;assert.ok(signal);signals.push(signal);
     if(signals.length===2)firstReady();
     if(signals.length===4)secondReady();
@@ -1060,7 +1068,7 @@ test("discard cancels both legs of its own simulation while a separate request r
 });
 
 test("the Financial Services starter preserves its source-backed scoring contract even if a judge might invent a reconciliation",async t=>{
-  const {work,calls}=fixture(t,{reply:(_,fields,properties)=>writerReply(fields,properties,{colleagueQuestion:"Which Q2 earnings figures can we publish and which need evidence?",mistakenBelief:"I thought this excerpt contained a reconciliation."})});
+  const {work,calls}=fixture(t,{reply:(_,fields)=>writerReply(fields,{colleagueQuestion:"Which Q2 earnings figures can we publish and which need evidence?",recollection:earningsRecollection})});
   const starter=domainStarters[0];
   const result=await work.generateSimulation({mode:"quick",objective:starter.quickObjective,difficulties:["false-premise"]});
   assert.ok(result.draft,result.reason);
@@ -1069,14 +1077,16 @@ test("the Financial Services starter preserves its source-backed scoring contrac
   assert.match(checks[0].criterion,/GAAP.*adjusted/);
   assert.match(checks[1].criterion,/not quantified.*missing reconciliation/);
   assert.doesNotMatch(JSON.stringify(checks),/preferred|one.time gains|total income/);
-  assert.equal(calls.length,2,"The request author and false-belief author need no business-metric call for a reviewed pack.");
+  assert.equal(calls.length,3,"A reviewed pack spends inference only on scene, question and recollection.");
 });
 test("structured simulations send the reviewed plain task and bound public inputs, with display segments and score targets kept outside the candidate envelope",async t=>{
   const {work,adapters}=fixture(t);
   const schemaReply={prompt:"Assess the sample for the receiving inspector against the current drawing.",fields:[{name:"decision",type:"string",nullable:false}],fieldNotes:[],inputs:[{name:"lot",value:"K7"}]};
   t.mock.method(adapters,"invoke",(...args:Parameters<typeof adapters.invoke>)=>{
     const fields=planSchema.parse(args[2].structured);
-    return Promise.resolve(inferenceReply(fields.properties.colleagueQuestion || fields.properties.mistakenBelief?writerReply(fields.required,fields.properties):JSON.stringify(schemaReply)));
+    if(fields.properties.workContext)return Promise.resolve(inferenceReply(JSON.stringify(fixtureScene(JSON.parse(args[1][1].content)))));
+    if(fields.properties.scope)return Promise.resolve(inferenceReply(JSON.stringify(acceptedNoiseReview(JSON.parse(args[1][1].content)))));
+    return Promise.resolve(inferenceReply(fields.properties.colleagueQuestion || fields.properties.aside || fields.properties.recollection?writerReply(fields.required):JSON.stringify(schemaReply)));
   });
   const result=await work.generateSimulation({...simulationRequest,structuredOutput:true,measures:privateMeasure});
   assert.ok(result.draft,result.reason);
@@ -1108,7 +1118,7 @@ test("structured simulations send the reviewed plain task and bound public input
 test("a name typed in the first Quick form supersedes starter checks; an unverified second name stays editable with the same request",async t=>{
   const metric="Record the controlling drawing",unverified="Signed recheck completeness";
   const criterion="The answer identifies drawing B as the controlling revision for sample S1.";
-  const {work,db,adapters,calls}=fixture(t,{reply:(r,fields,properties)=>r.requirements?null:writerReply(fields,properties),audit:()=>({audit:[
+  const {work,db,adapters,calls}=fixture(t,{reply:(r,fields,input)=>r.requirements?null:writerReply(fields,fields.includes("aside")?{aside:inspectionBackground(input)}:{}),audit:()=>({audit:[
     {...audited(metric,criterion),...customEvidence},
   ]})});
   for(const names of [{metrics:metric+"\n"+unverified},{measures:{metrics:[metric,unverified],criteria:[]}}]){
@@ -1136,7 +1146,7 @@ test("a name typed in the first Quick form supersedes starter checks; an unverif
 test("regeneration preserves a cleared middle condition and its adjacent named pairs until explicit approval",async t=>{
   const names=["Drawing revision agreement","Pending escalation rule","Recorded diameter agreement"];
   const first="The answer identifies the active drawing.",third="The value matches the recorded sample diameter.";
-  const {work}=fixture(t,{reply:(r,fields,properties)=>r.requirements?null:writerReply(fields,properties),audit:()=>({audit:[]})});
+  const {work}=fixture(t,{reply:(r,fields,input)=>r.requirements?null:writerReply(fields,fields.includes("aside")?{aside:inspectionBackground(input)}:{}),audit:()=>({audit:[]})});
   const initial=await work.generateSimulation({...simulationRequest,measures:{metrics:names,criteria:[first,"Check the old escalation criterion.",third]}});
   assert.ok(initial.draft,initial.reason);
   const editedPairs={metrics:names,criteria:[first,"",third]};
@@ -1155,7 +1165,7 @@ test("regeneration preserves a cleared middle condition and its adjacent named p
 
 test("v2 prompt generation never scores; a separate industry review gives clean and modified requests the same per-answer checks",async t=>{
   const metric="Receiving disposition",criterion="The answer uses the active drawing and the recorded diameter to give a supported disposition.";
-  const {db,work,calls,adapters}=fixture(t,{reply:(r,fields,properties)=>r.requirements?null:writerReply(fields,properties),audit:()=>({audit:[
+  const {db,work,calls,adapters}=fixture(t,{reply:(r,fields)=>r.requirements?null:writerReply(fields),audit:()=>({audit:[
     {...audited(metric,criterion),...customEvidence},
   ]})});
   let cleanPairs:unknown;
@@ -1163,10 +1173,25 @@ test("v2 prompt generation never scores; a separate industry review gives clean 
     const offset=calls.length;
     const prompt=await work.generateQuickPrompt({...simulationRequest,workflowVersion:2,difficulties:modifiers,metrics:"PRIVATE_REVIEW_SCORE"});
     assert.equal(prompt.criteriaStage,"pending");assert.deepEqual(prompt.successCriteria,[]);assert.deepEqual(prompt.metrics,[]);
-    const authorCalls=calls.slice(offset),beforeCriteria=calls.length;
-    assert.ok(authorCalls.some(call=>call.structured.properties.colleagueQuestion));assert.ok(authorCalls.every(call=>!call.structured.properties.requirements && !call.structured.properties.audit));
-    assert.doesNotMatch(JSON.stringify(authorCalls.map(call=>call.messages[1].content)),/PRIVATE_REVIEW_SCORE/);
-    assert.equal(prompt.sourceRecord,simulationRequest.objective.slice(simulationRequest.objective.indexOf("Synthetic inspection record:")));
+    const generationCalls=calls.slice(offset),beforeCriteria=calls.length;
+    const plans=generationCalls.filter(call=>call.structured.properties.workContext);
+    const authorCalls=generationCalls.filter(call=>!call.structured.properties.workContext);
+    assert.equal(plans.length,modifiers.length?1:0);
+    assert.deepEqual(authorCalls.map(call=>call.structured.required.slice().sort()),
+      [["colleagueQuestion"],...(modifiers.length?[["aside"],["memoryId","recollection"],["effect","evidenceSpan","observedPerspective","scope"]]:[])]);
+    assert.doesNotMatch(JSON.stringify(generationCalls.map(call=>call.messages[1].content)),/PRIVATE_REVIEW_SCORE/);
+    const publicRecord=simulationRequest.objective.slice(simulationRequest.objective.indexOf("Synthetic inspection record:"));
+    const questionInput=z.object({difficulties:z.array(z.string())}).parse(JSON.parse(authorCalls[0].messages[1].content));
+    assert.deepEqual(questionInput.difficulties,modifiers.filter(kind=>kind==="ambiguity"));
+    assert.doesNotMatch(authorCalls[0].messages[1].content,/memories|neighboringIdentifiers|10\.04/);
+    if(modifiers.length){
+      assert.doesNotMatch(authorCalls[1].messages[1].content,/memories|10\.04|contains no signed recheck/);
+      const beliefInput=z.object({memories:z.array(z.strictObject({id:z.string(),subject:z.string(),relation:z.string(),object:z.string()}))}).parse(JSON.parse(authorCalls[2].messages[1].content));
+      assert.deepEqual(beliefInput.memories,[{id:"F1",subject:"The record",relation:"contains",object:"signed recheck"}]);
+      assert.equal(prompt.simulation?.counterevidence,"The record contains no signed recheck.");
+    }
+    assert.equal(prompt.sourceRecord,publicRecord);
+    assert.ok(prompt.prompt.endsWith("\n\n"+publicRecord));
     assert.throws(()=>work.approve({draftId:prompt.draftId,prompt:prompt.prompt,successCriteria:[{metric,criterion,kind:"business",source:"operator"}]}),/Generate success criteria/);
     const reopened=new OutcomeWorkflow(db,adapters);reopened.restorePrepared(prompt,prompt.draftId,"quick","");
     const scored=await reopened.generateSuccessCriteria({draftId:prompt.draftId});
@@ -1176,7 +1201,7 @@ test("v2 prompt generation never scores; a separate industry review gives clean 
       const payload=c.messages[1].content;
       assert.ok(payload.includes("Active drawing B"));assert.ok(payload.includes("The record contains no signed recheck."));
       const noise=prompt.simulation?.spans?.find(span=>span.kind==="noise");
-      for(const introduced of [...(noise?[prompt.prompt.slice(noise.start,noise.end)]:[]),simulationSlots.mistakenBelief,simulationSlots.colleagueQuestion,"PRIVATE_REVIEW_SCORE"])
+      for(const introduced of [...(noise?[prompt.prompt.slice(noise.start,noise.end)]:[]),simulationSlots.recollection,simulationSlots.colleagueQuestion,"PRIVATE_REVIEW_SCORE"])
         assert.ok(!payload.includes(introduced));
     }
     const pairs=scored.successCriteria;assert.ok(pairs?.length);
@@ -1202,7 +1227,7 @@ test("v2 prompt generation never scores; a separate industry review gives clean 
   }
 });
 test("v2 distinguishes attributed scenario recovery, custom evidence gaps, and cancellation from a completed expert review",async t=>{
-  const {work,calls}=fixture(t,{reply:(r,fields,properties)=>r.requirements?null:writerReply(fields,properties),audit:()=>({audit:[]})});
+  const {work,calls}=fixture(t,{reply:(r,fields)=>r.requirements?null:writerReply(fields),audit:()=>({audit:[]})});
   const base=await work.generateQuickPrompt({...simulationRequest,workflowVersion:2,difficulties:[]});
   const starter=await work.generateSuccessCriteria({draftId:base.draftId});
   assert.ok(starter.successCriteria?.every(r=>r.source==="scenario"));assert.match(starter.criteriaNotice ?? "",/scenario guide/i);
@@ -1223,7 +1248,7 @@ test("v2 distinguishes attributed scenario recovery, custom evidence gaps, and c
 });
 
 test("same-objective revisions carry customer business conditions at criteria time and exclude legacy challenge checks",async t=>{
-  const {work,calls}=fixture(t,{reply:(r,fields,properties)=>r.requirements?null:writerReply(fields,properties),audit:()=>({audit:[]})});
+  const {work,calls}=fixture(t,{reply:(r,fields)=>r.requirements?null:writerReply(fields),audit:()=>({audit:[]})});
   const metric="Customer receiving referral",criterion="Use CUSTOMER_REVIEW_RULE for the signed inspection handoff.";
   const legacy=await work.generateSimulation({...simulationRequest,measures:{metrics:[metric],criteria:[criterion]},difficulties:["noise"]});
   assert.ok(legacy.draft,legacy.reason);
@@ -1251,20 +1276,77 @@ test("same-objective revisions carry customer business conditions at criteria ti
   assert.doesNotMatch(JSON.stringify(calls.slice(beforeChanged).map(call=>call.messages[1].content)),/CUSTOMER_REVIEW_RULE|CUSTOMER_NOISE_RULE/);
 });
 
-test("same-objective prompt regeneration merges retained manual criteria with the scenario bank; a retry preserves the reviewed set",async t=>{
-  const {work}=fixture(t,{reply:(r,fields,properties)=>r.requirements?null:writerReply(fields,properties),audit:()=>({audit:[]})});
-  const start=await work.generateQuickPrompt({...simulationRequest,workflowVersion:2,difficulties:[]});
-  const first=await work.generateSuccessCriteria({draftId:start.draftId});
-  const next=await work.generateQuickPrompt({...simulationRequest,workflowVersion:2,priorDraftId:first.draftId,difficulties:["noise"]});
-  assert.deepEqual(next.successCriteria,[]);
+test("reopening a reviewed case reuses its scene, rotates the noise and retains edited business checks without another scoring call",async t=>{
+  const published=domainStarters[1].simulationChecks[1];
+  const {work,db,adapters,calls}=fixture(t,{
+    reply:(reply,fields,input)=>reply.requirements?null:writerReply(fields,fields.includes("aside")?{aside:inspectionBackground(input)}:{}),
+    audit:()=>({audit:[{...audited(published.metric,published.criterion),...customEvidence}]}),
+  });
+  const request={...simulationRequest,workflowVersion:2,difficulties:["noise"]};
   const manual={metric:"Operator referral evidence",criterion:"The handoff cites the current drawing and the signed-recheck rule."};
-  const merged=await work.generateSuccessCriteria({draftId:next.draftId,measures:[manual]});
-  const rows=merged.successCriteria ?? [];
+  const start=await work.generateQuickPrompt(request);
+  const first=await work.generateSuccessCriteria({draftId:start.draftId,measures:[manual]});
+  const rows=first.successCriteria ?? [];
   assert.equal(rows.filter(row=>row.source==="scenario").length,3);
   assert.deepEqual(rows.find(row=>row.source==="operator"),{...manual,kind:"business",source:"operator"});
-  const subset=rows.slice(0,2).map(({metric,criterion})=>({metric,criterion}));
-  const retried=await work.generateSuccessCriteria({draftId:merged.draftId,measures:subset});
-  assert.deepEqual(retried.successCriteria,rows.slice(0,2));
+  assert.ok(first.metricAudit?.some(receipt=>receipt.metric===published.metric && receipt.criterion===published.criterion));
+  const edited=rows.map(({metric,criterion})=>({metric,criterion:metric===manual.metric?"The shift handoff explicitly names the controlling drawing and referral owner.":criterion}));
+  const restarted=new OutcomeWorkflow(db,adapters);
+  restarted.restorePrepared(work.preparedForSave(first.draftId),first.draftId,"quick","");
+  const startVariation=calls.length;
+  for(const invalid of [[{metric:manual.metric,criterion:""}],[edited[0],edited[0]]]){
+    await assert.rejects(restarted.generateQuickPrompt({...request,priorDraftId:first.draftId,reviewedSuccessCriteria:invalid}),/complete each reviewed/i);
+    assert.equal(calls.length,startVariation);
+  }
+  const next=await restarted.generateQuickPrompt({...request,priorDraftId:first.draftId,reviewedSuccessCriteria:edited});
+  assert.deepEqual(calls.slice(startVariation).map(call=>call.structured.required.slice().sort()),[["colleagueQuestion"],["aside"],["effect","evidenceSpan","observedPerspective","scope"]]);
+  assert.doesNotMatch(JSON.stringify(calls.slice(startVariation).map(call=>call.messages[1].content)),/referral owner|Operator referral evidence/);
+  assert.deepEqual(next.simulation?.scene,first.simulation?.scene);
+  assert.ok(next.simulation?.perspective && next.simulation.perspective!==first.simulation?.perspective);
+  assert.notEqual(next.prompt,first.prompt);
+  assert.equal(next.criteriaStage,"review");assert.equal(next.criteriaBasisHash,first.criteriaBasisHash);
+  assert.deepEqual(next.metricCriteria,edited);assert.deepEqual(next.metricAudit,first.metricAudit);
+  assert.deepEqual(next.workflowAgents?.filter(pin=>pin.id.includes("expert")),first.workflowAgents?.filter(pin=>pin.id.includes("expert")));
+  assert.deepEqual(restarted.preparedForSave(first.draftId).successCriteria,rows);
+  assert.deepEqual(restarted.list(),[]);
+
+  const subset=edited.slice(0,2);
+  const retry=await restarted.generateSuccessCriteria({draftId:next.draftId,measures:subset});
+  assert.deepEqual(retry.successCriteria,next.successCriteria?.slice(0,2));
+  const approved=restarted.approve({draftId:next.draftId,prompt:next.prompt});
+  assert.deepEqual(restarted.get(approved.id).metricCriteria,edited);
+  assert.equal(restarted.list().length,1);
+});
+
+test("a reopened scene and its self-consistent fingerprint may only contain excerpts from the original public case",async t=>{
+  const {work,db,adapters,calls}=fixture(t,{reply:(_,fields,input)=>writerReply(fields,fields.includes("aside")?{aside:inspectionBackground(input)}:{})});
+  const request={...simulationRequest,workflowVersion:2,difficulties:["noise"]};
+  const draft=await work.generateQuickPrompt(request);
+  const receipt=draft.simulation,editor=draft.workflowAgents?.find(pin=>pin.id==="quick-real-world-simulator");
+  assert.ok(receipt?.scene && editor);
+  const source=simulationSource(request.objective,request.objective,false);
+  const publicCase={objective:source.brief,record:source.source};
+  for(const field of ["subject","workContext","deliverable"] as const){
+    const scene={...receipt.scene,[field]:"PRIVATE_REVIEW_ONLY"};
+    const sceneBasisHash=hash([draft.domain,publicCase,editor.hash,receipt.implementer.hash,scene]);
+    const restarted=new OutcomeWorkflow(db,adapters);
+    const saved={...draft,simulation:{...receipt,scene,sceneBasisHash}};
+    const restored=restarted.restorePrepared(saved,draft.draftId,"quick","");
+    assert.equal(restored.simulation?.scene,undefined);
+    assert.equal(restored.simulation?.sceneBasisHash,undefined);
+    const offset=calls.length;
+    const next=await restarted.generateQuickPrompt({...request,priorDraftId:draft.draftId});
+    assert.ok(calls[offset].structured.properties.workContext,"A new source-grounded plan is required.");
+    assert.ok(!JSON.stringify(calls.slice(offset).map(call=>call.messages)).includes("PRIVATE_REVIEW_ONLY"));
+    assert.deepEqual(next.simulation?.scene,receipt.scene);
+  }
+  const reopened=new OutcomeWorkflow(db,adapters);
+  const restored=reopened.restorePrepared({...draft,simulation:{...receipt,baseline:"PRIVATE_REVIEW_ONLY\n\n"+source.source}},draft.draftId,"quick","");
+  const offset=calls.length;
+  assert.equal(restored.simulation?.baseline,draft.objective,"Unverified stored baselines cannot reach either legacy or current regeneration.");
+  const next=await reopened.generateQuickPrompt({...request,priorDraftId:draft.draftId});
+  assert.ok(!JSON.stringify(calls.slice(offset).map(call=>call.messages)).includes("PRIVATE_REVIEW_ONLY"));
+  assert.equal(next.simulation?.baseline,request.objective);
 });
 
 test("a real quote cannot turn missing Finance evidence into a required calculation, while a grounded per-answer check receives expert credit",async t=>{
@@ -1277,7 +1359,7 @@ test("a real quote cannot turn missing Finance evidence into a required calculat
     ["The answer calculates freight's EPS effect from preferred dividends and one-time gains.","scenario",false],
     ["The answer states the CFO quantified the effect of freight on EPS.","scenario",false],
   ] as const){
-    const {work}=fixture(t,{reply:(r,fields,properties)=>r.requirements?null:writerReply(fields,properties,{colleagueQuestion:"Which Q2 earnings figures can the analyst publish from the release?"}),
+    const {work}=fixture(t,{reply:(r,fields)=>r.requirements?null:writerReply(fields,{colleagueQuestion:"Which Q2 earnings figures can the analyst publish from the release?"}),
       audit:()=>({audit:[{...audited(metric,candidate),evidenceBasis:"task-answer",sourceQuote:"This excerpt contains no reconciliation."}]})});
     const sourceRecord=obj.slice(obj.indexOf("Synthetic release excerpt:")),id=randomUUID();
     work.restorePrepared({draftId:id,parentId:null,mode:"quick",domain:"Financial Services",objective:obj,title:"Review Q2 earnings",designer:null,
@@ -1333,42 +1415,267 @@ test("a saved v3 prompt reopens with its original wording, highlighted range and
   assert.equal(calls.length,0,"Reading a saved revision never rewrites it on the new model");
 });
 
-test("the request writer chooses a category without seeing the distractor's invented part ID or prior-quarter tab",async t=>{
+test("the previous simulator’s chosen aside and belief retain their exact spans and provenance after restart",t=>{
+  const {work,db,calls}=fixture(t);
+  const question="Can someone take a look at shaft sample S1?";
+  const aside="My clipboard still shows lot K9 from the row I worked on earlier.";
+  const belief="I thought the record contained a signed recheck.";
+  const record="Record: Lot K7, shaft sample S1. The record contains no signed recheck.";
+  const objective="Decide whether the incoming part can be accepted.\n\n"+record;
+  const prompt=[question,aside,belief].join(" ")+"\n\n"+record;
+  const archived={id:"quick-real-world-simulator",version:4,path:"prompts/quick-real-world-simulator-v4.md",
+    hash:"18e86e418337e010efe023c79f5194835a27f1f42788d85b6f8b6acfb9337a1e"};
+  const spec={id:"archived-v4",familyId:"archived-v4",version:1,mode:"quick",domain:"Manufacturing",objective,prompt,
+    metrics:[],requirements:[],workflowAgents:[archived],simulation:{difficulties:["noise","false-premise"],
+      spans:[{kind:"noise",start:44,end:109},{kind:"false-premise",start:110,end:158}],
+      composition:{requestLength:158,hash:"10275a1abd5e4aca72cd6e5ea8934b8532bf0230aeec1951cbea122fbdd77603"},
+      baseline:objective,questionSource:"generated",backgroundSource:"selected",beliefSource:"source-choice",
+      counterevidence:"The record contains no signed recheck.",belief,proposalHash:"b8c33201adad10ca7c79fc5d0e193edea76e2f10af3f2a3e86df15b5f08e325d",
+      implementer:{domain:"Manufacturing",version:1,hash:"synthetic-role"}}};
+  db.prepare("INSERT INTO outcome_prompts VALUES(?,?,?,?,?,?)").run(spec.id,spec.familyId,1,"old-draft","old-approval",JSON.stringify(spec));
+  const saved=work.get(spec.id);
+  assert.deepEqual(saved.simulation,spec.simulation);assert.deepEqual(saved.workflowAgents,[archived]);
+  assert.deepEqual(saved.simulation.spans?.map(span=>saved.prompt.slice(span.start,span.end)),[aside,belief]);
+  assert.equal(calls.length,0);
+});
+
+test("discard aborts both optional passage authors after the question is ready",async t=>{
   const {work,adapters}=fixture(t);
-  let writerCalls=0;
-  const cases=[
-    {domain:"Manufacturing",brief:"Determine whether receiving inspection can release the bearing.",
-      source:"Record: Lot K7. Part no. BRG-10472-B. Archive row BRG-10473-B is already occupied. The bearing measures 10.04 mm.",
-      question:"Should receiving release this bearing?",reference:/BRG-(?!10472|10473)\d{5}-B/},
-    {domain:"Financial Services",brief:"Review the current Q2 earnings figures for the analyst.",
-      source:"Release: Q2 diluted GAAP EPS was $0.74.",
-      question:"Which Q2 earnings figures can the analyst report?",reference:/\bQ1\b/},
+  const stages:string[][]=[],signals:AbortSignal[]=[];
+  let release!:()=>void,timeout:NodeJS.Timeout|undefined;
+  const ready=new Promise<void>(resolve=>{release=resolve;});
+  t.mock.method(adapters,"invoke",async (...[_model,_messages,config]:Parameters<typeof adapters.invoke>)=>{
+    const {required}=planSchema.parse(config.structured);
+    stages.push(required);
+    if(required.includes("workContext"))return inferenceReply(JSON.stringify(fixtureScene(JSON.parse(_messages[1].content))));
+    if(required.includes("colleagueQuestion"))return inferenceReply(writerReply(required));
+    signals.push(config.signal);
+    if(signals.length===2)release();
+    return new Promise<never>((_,reject)=>{
+      config.signal.addEventListener("abort",()=>reject(config.signal.reason),{once:true});
+    });
+  });
+  const request=work.generateQuickPrompt({...simulationRequest,workflowVersion:2,requestId:"pending-passages"});
+  try{
+    await Promise.race([ready,request.then(()=>{throw Error("Request returned before the optional writers started.");}),
+      new Promise<never>((_,reject)=>{timeout=setTimeout(()=>reject(Error("Optional authors did not start concurrently.")),2000);})]);
+    work.cancel("pending-passages");
+    await assert.rejects(request,/abort|cancel/i);
+    assert.deepEqual(stages.map(keys=>keys.slice().sort()),[sceneFields,["colleagueQuestion"],["aside"],["memoryId","recollection"]]);
+    assert.ok(signals.every(signal=>signal.aborted));assert.deepEqual(work.list(),[]);
+  }finally{clearTimeout(timeout);work.cancel("pending-passages");await Promise.allSettled([request]);}
+});
+
+test("a failed regeneration preserves the previous draft and keeps its planted wording out of the new authoring context",async t=>{
+  let invalid=false;
+  const {work,calls}=fixture(t,{reply:(_,fields)=>writerReply(fields,invalid?{aside:"I just got a call from HR about my coffee machine again."}:{})});
+  const input={...simulationRequest,workflowVersion:2,difficulties:["noise"]};
+  const original=await work.generateQuickPrompt(input);
+  assert.ok(original.prompt.includes(inspectionAside));
+  invalid=true;
+  const start=calls.length;
+  await assert.rejects(work.generateQuickPrompt({...input,priorDraftId:original.draftId,revisionInstruction:"Shorten the request."}),/aside|clerical|distraction|noise/i);
+  const attempts=calls.slice(start);
+  assert.deepEqual(attempts.map(call=>call.structured.required.slice().sort()),[["colleagueQuestion"],["aside"],["aside"]]);
+  for(const attempt of attempts)assert.ok(!attempt.messages.some(turn=>turn.content.includes(inspectionAside)));
+  assert.equal(work.preparedForSave(original.draftId).prompt,original.prompt);
+  assert.deepEqual(work.list(),[]);
+});
+
+test("the scope reviewer sees the public case and drafted aside, and a rejected repair leaves the prior draft available",async t=>{
+  let reject=false;
+  const {work,calls}=fixture(t,{
+    reply:(_,fields,input)=>writerReply(fields,fields.includes("aside")?{aside:inspectionBackground(input)}:{}),
+    noiseReview:raw=>{
+      const review=z.strictObject({
+        publicCase:z.strictObject({objective:z.string(),record:z.string()}),
+        scene:z.strictObject({subject:z.string(),workContext:z.string(),deliverable:z.string()}),
+        perspective:z.object({kind:z.string(),intent:z.string()}),aside:z.string(),
+        passages:z.array(z.strictObject({id:z.string(),text:z.string()})).nonempty(),
+      }).parse(raw);
+      assert.ok(simulationRequest.objective.endsWith(review.publicCase.record));
+      assert.ok(review.aside.includes(review.passages[0].text));
+      assert.ok(!JSON.stringify(raw).includes("SEALED_EXPECTED_DECISION"));
+      return {...acceptedNoiseReview(raw),...(reject && {scope:"current-case",effect:"uncertain"})};
+    },
+  });
+  const request={...simulationRequest,workflowVersion:2,difficulties:["noise"],expectedAnswer:"SEALED_EXPECTED_DECISION"};
+  const original=await work.generateQuickPrompt(request);
+  const offset=calls.length;reject=true;
+  await assert.rejects(work.generateQuickPrompt({...request,priorDraftId:original.draftId}),/could change the case|requested perspective/i);
+  const stages=calls.slice(offset).map(call=>call.structured.required.slice().sort());
+  assert.deepEqual(stages,[["colleagueQuestion"],["aside"],["effect","evidenceSpan","observedPerspective","scope"],["aside"],["effect","evidenceSpan","observedPerspective","scope"]]);
+  assert.deepEqual(work.preparedForSave(original.draftId),original);
+  assert.deepEqual(work.list(),[]);
+});
+
+test("an earlier shift cannot contribute an unsupported current-ledger fact through a rejected scope verdict",async t=>{
+  const note="On my previous shift we issued conservation clearance for the archive ledger.";
+  const {work,calls}=fixture(t,{
+    reply:(_,fields)=>writerReply(fields,{colleagueQuestion:"Can we proceed with scanning the archive ledger?",aside:note}),
+    noiseReview:raw=>({...acceptedNoiseReview(raw),scope:"current-case",effect:"unchanged"}),
+  });
+  const request={mode:"quick",workflowVersion:2,domain:"Manufacturing",difficulties:["noise"],
+    objective:"Can the archive ledger be scanned?\n\nRecord: The archive ledger currently lacks conservation clearance. Never scan a ledger without clearance."};
+  await assert.rejects(work.generateQuickPrompt(request),/could change the case/);
+  assert.equal(calls.filter(call=>call.structured.properties.evidenceSpan).length,2);
+  assert.deepEqual(work.list(),[]);
+});
+
+test("a selected local reviewer runs only the Noise scope check and its identity is recorded; missing reviewers stop preparation before dispatch",async t=>{
+  const reviewer:LocalCandidate={...model,id:"ollama/reviewer-x",provider:"ollama",model:"reviewer-x",revision:"scope-v1"};
+  const {calls,db,adapters}=fixture(t,{inventory:[model,reviewer],reply:(_,fields)=>writerReply(fields)});
+  let pinned=reviewer.id;
+  const work=new OutcomeWorkflow(db,adapters,{scopeReviewer:()=>pinned,openaiFallback:()=>assert.fail("No hosted fallback expected")});
+  const request={...simulationRequest,workflowVersion:2,difficulties:["noise"]};
+  const prepared=await work.generateQuickPrompt(request);
+  assert.ok(calls.some(call=>call.structured.properties.evidenceSpan && call.candidate.id===pinned));
+  assert.ok(calls.filter(call=>!call.structured.properties.evidenceSpan).every(call=>call.candidate.id===model.id));
+  assert.ok(prepared.planningAttempts?.some(attempt=>attempt.stage.endsWith("noise scope review") && attempt.model===reviewer.model));
+  pinned="ollama/missing";
+  const count=calls.length;
+  await assert.rejects(work.generateQuickPrompt(request),/reviewer.*unavailable.*Load it/i);
+  assert.equal(calls.length,count);
+  await work.generateQuickPrompt({...request,difficulties:[]});
+  assert.ok(calls.length>count);
+  pinned=reviewer.id;
+  const original=adapters.invoke;
+  let reviewerCalls=0,hostedChecks=0;
+  const failing=new OutcomeWorkflow(db,{...adapters,invoke:(candidate,messages,options)=>{
+    if(candidate.id===reviewer.id){reviewerCalls++;throw new ProviderRejectedError("Synthetic scope reviewer rejected this request.");}
+    return original(candidate,messages,options);
+  }},{scopeReviewer:()=>pinned,openaiFallback:()=>{hostedChecks++;return {model:"REMOTE_UNAUTHORIZED_FOR_REVIEW",apiKey:"TEST_ONLY"};}});
+  await assert.rejects(failing.generateQuickPrompt(request),/selected local Noise reviewer/i);
+  assert.equal(reviewerCalls,1);assert.equal(hostedChecks,0);
+});
+
+test("the shared per-case planner serializes only the current public objective and record, including for structurally wider dataset rows",async t=>{
+  const {adapters,calls}=fixture(t);
+  const route=await PlanningRoute.start(adapters,{},new AbortController().signal,()=>{});
+  const rows=[
+    {objective:"Decide whether to release the Nacre wrist at Kestrel station.",record:"Record: The Nacre wrist homing log is incomplete.",
+      expectedAnswer:"PRIVATE_NACRE_REFERRAL",graderMetadata:{note:"PRIVATE_GRADER"},neighbor:"Sable coupler"},
+    {objective:"Decide whether to release the Sable coupler at Marlin station.",record:"Record: The Sable coupler seating log is incomplete.",
+      expectedAnswer:"PRIVATE_SABLE_REFERRAL",graderMetadata:{note:"PRIVATE_GRADER"},neighbor:"Nacre wrist"},
   ];
-  for(const {domain,brief,source,question,reference} of cases){
-    const seen:string[]=[];
-    const writer=t.mock.method(adapters,"invoke",(...args:Parameters<typeof adapters.invoke>)=>{
-      writerCalls++;
-      const schema=planSchema.parse(args[2].structured);
-      const body=z.object({noiseOptions:offeredNoise}).parse(JSON.parse(args[1][1].content));
-      const identifiers=body.noiseOptions.map(choice=>choice.id);
-      assert.equal(new Set(identifiers).size,identifiers.length);
-      assert.deepEqual(z.object({enum:z.array(z.string())}).parse(schema.properties.aside).enum,identifiers);
-      assert.ok(body.noiseOptions.some(choice=>choice.category==="form entry"));
-      const choice=body.noiseOptions.find(option=>option.category==="neighboring record");assert.ok(choice);
-      seen.push(JSON.stringify({messages:args[1],schema}));
-      return Promise.resolve(inferenceReply(JSON.stringify({colleagueQuestion:question,aside:choice.id})));
+  const original=structuredClone(rows);
+  for(const row of rows){
+    const result=await planPublicScene(route,"Manufacturing",row,"Plan from this row's public case.");
+    assert.equal(result.kind,"ready");
+    const call=calls.at(-1);assert.ok(call);
+    assert.deepEqual(z.object({publicCase:z.unknown()}).parse(JSON.parse(call.messages[1].content)).publicCase,{objective:row.objective,record:row.record});
+    for(const field of [row.expectedAnswer,row.graderMetadata.note,row.neighbor])assert.ok(!JSON.stringify(call.messages).includes(field));
+  }
+  assert.equal(calls.length,rows.length);assert.deepEqual(rows,original);
+});
+
+test("each robotics case gets its own public context and retains the original row bytes across variants",async t=>{
+  const {work,adapters}=fixture(t);
+  const cases=[
+    {subject:"Nacre wrist",station:"Kestrel station",record:"Record: At Kestrel station, the Nacre wrist has an incomplete homing log.  The service slip records no technician sign-off.",privateKey:"SEALED_NACRE_VERDICT"},
+    {subject:"Sable coupler",station:"Marlin station",record:"Record: At Marlin station, the Sable coupler has an updated seating log.  The service slip records no witness signature.",privateKey:"SEALED_SABLE_VERDICT"},
+  ];
+  for(const row of cases){
+    const other=cases.find(c=>c!==row);assert.ok(other);
+    const objective="Decide whether to release the "+row.subject+" at "+row.station+".\n\n"+row.record;
+    const scene={subject:row.subject,workContext:row.station};
+    const variants:string[]=[];
+    let generation=0;
+    const perspectives:string[]=[];
+    const author=t.mock.method(adapters,"invoke",async (...[_model,messages,config]:Parameters<typeof adapters.invoke>)=>{
+      const {required,properties}=planSchema.parse(config.structured),payload=messages[1].content;
+      for(const foreign of [other.subject,other.station,row.privateKey,other.privateKey,"PRIVATE_DEVELOPMENT_SCORE"])
+        assert.ok(!JSON.stringify(messages).includes(foreign),"A writer received another row or held-out grading data");
+      if(properties.workContext){
+        const {publicCase}=z.object({publicCase:z.object({objective:z.string(),record:z.string()})}).parse(JSON.parse(payload));
+        assert.ok(publicCase.objective.includes(row.subject));assert.equal(publicCase.record,row.record);
+        return inferenceReply(JSON.stringify(fixtureScene(JSON.parse(payload),scene)));
+      }
+      if(properties.colleagueQuestion){
+        assert.deepEqual(required,["colleagueQuestion"]);
+        assert.ok(payload.includes(row.subject));assert.ok(payload.includes(row.station));
+        return inferenceReply(JSON.stringify({colleagueQuestion:"Can we release the "+row.subject+" at "+row.station+"?"}));
+      }
+      if(properties.scope){
+        assert.ok(payload.includes(variants.at(-1) ?? "MISSING_AUTHORED_ASIDE"));
+        return inferenceReply(JSON.stringify(acceptedNoiseReview(JSON.parse(messages[1].content))));
+      }
+      assert.deepEqual(required,["aside"]);
+      const context=z.object({scene:z.object({subject:z.string(),workContext:z.string()}),perspective:z.object({kind:z.string()})}).parse(JSON.parse(payload));
+      assert.deepEqual(context.scene,scene);
+      perspectives.push(context.perspective.kind);
+      assert.ok(!payload.includes(row.record),"Aside author receives workplace context, without the governing row");
+      const aside=roboticsBackground(scene,context.perspective.kind);
+      variants.push(aside);
+      return inferenceReply(JSON.stringify({aside}));
     });
     try{
-      const draft=await work.generateQuickPrompt({mode:"quick",workflowVersion:2,domain,objective:brief+"\n\n"+source,difficulties:["noise"]});
-      const spot=draft.simulation?.spans?.find(span=>span.kind==="noise");assert.ok(spot);
-      const actual=draft.prompt.slice(spot.start,spot.end);
-      assert.match(actual,reference,"DASH resolves the opaque selection to a scoped local reference");
-      assert.ok(contextualNoiseOptions(domain,brief,source).includes(actual));assert.ok(!source.includes(actual));
-      assert.equal(draft.prompt,question+" "+actual+"\n\n"+source);
-      assert.equal(seen.length,1,"Noise requires only the request-writing call");
-      assert.doesNotMatch(seen[0],reference);
-      for(const detail of contextualNoiseOptions(domain,brief,source))assert.ok(!seen[0].includes(detail),"Candidate-facing noise is outside both model input and response schema");
-    }finally{writer.mock.restore();}
+      let priorDraftId:string|undefined;
+      for(generation=0;generation<3;generation++){
+        const result=await work.generateQuickPrompt({mode:"quick",workflowVersion:2,domain:"Manufacturing",objective,difficulties:["noise"],priorDraftId,
+          expectedAnswer:row.privateKey,metrics:"PRIVATE_DEVELOPMENT_SCORE"});
+        assert.equal(result.sourceRecord,row.record);assert.deepEqual(result.successCriteria,[]);
+        assert.equal(result.simulation?.scene?.subject,scene.subject);
+        assert.equal(result.simulation?.scene?.workContext,scene.workContext);
+        assert.ok(objective.includes(result.simulation?.scene?.deliverable ?? "MISSING_DELIVERABLE"));
+        assert.equal(result.simulation?.perspective,perspectives[generation]);
+        assert.equal(result.simulation?.observedPerspective,perspectives[generation]);
+        assert.equal(result.simulation?.scopeEvidence,variants[generation]);
+        assert.ok(result.prompt.endsWith("\n\n"+row.record));
+        const added=result.simulation?.spans?.find(span=>span.kind==="noise");assert.ok(added);
+        assert.equal(result.prompt.slice(added.start,added.end),variants[generation]);
+        if(generation)assert.ok(!result.prompt.includes(variants[0]));
+        priorDraftId=result.draftId;
+      }
+      assert.equal(author.mock.callCount(),10,"Plan this row once and review each newly written distraction");
+      assert.equal(new Set(perspectives).size,3);
+      assert.deepEqual(work.list(),[]);
+    }finally{author.mock.restore();}
   }
-  assert.equal(writerCalls,cases.length);
+});
+
+test("request authors write new domain-specific distractions across cases, without an offered phrase or a private scorecard",async t=>{
+  const {work,adapters}=fixture(t);
+  for(const sample of [
+    {domain:"Manufacturing",brief:"Determine whether receiving inspection can release the bearing.",
+      record:"Record: Lot K7.  Part BRG-10472-B.\nThe bearing measures 10.04 mm.",question:"Should receiving release this bearing?",
+      asides:[inspectionAside,"My last bearing worksheet is open beside the receiving form."]},
+    {domain:"Financial Services",brief:"Review the current Q2 earnings figures for the analyst.",
+      record:"Release: Q2 diluted GAAP EPS was $0.74.  This excerpt contains no reconciliation.",question:"Which Q2 earnings figures can the analyst report?",
+      asides:[earningsAside,"My last earnings workbook is open beside the reporting form."]},
+  ]){
+    const {domain,brief,record,question,asides}=sample;
+    for(const aside of asides){
+      const author=t.mock.method(adapters,"invoke",async (...[_model,messages,config]:Parameters<typeof adapters.invoke>)=>{
+        const schema=planSchema.parse(config.structured);
+        assert.doesNotMatch(messages[1].content,/noiseOptions|PRIVATE_REVIEW/);
+        if(schema.properties.scope){
+          assert.ok(messages[1].content.includes(aside));
+          return inferenceReply(JSON.stringify(acceptedNoiseReview(JSON.parse(messages[1].content))));
+        }
+        assert.ok(!JSON.stringify({messages,schema}).includes(aside));
+        if(schema.properties.workContext)return inferenceReply(JSON.stringify(fixtureScene(JSON.parse(messages[1].content))));
+        if(schema.properties.colleagueQuestion){
+          assert.deepEqual(schema.required,["colleagueQuestion"]);
+          assert.ok(messages[1].content.includes(brief));
+          return inferenceReply(JSON.stringify({colleagueQuestion:question}));
+        }
+        assert.deepEqual(schema.required,["aside"]);
+        assert.equal(z.object({type:z.string(),enum:z.unknown().optional()}).parse(schema.properties.aside).enum,undefined);
+        const body=z.object({scene:z.object({subject:z.string(),workContext:z.string()})}).parse(JSON.parse(messages[1].content));
+        for(const anchor of Object.values(body.scene))assert.ok((brief+" "+record).includes(anchor));
+        return inferenceReply(JSON.stringify({aside}));
+      });
+      try{
+        const draft=await work.generateQuickPrompt({mode:"quick",workflowVersion:2,domain,objective:brief+"\n\n"+record,difficulties:["noise"],metrics:"PRIVATE_REVIEW"});
+        assert.equal(author.mock.callCount(),4);
+        assert.equal(draft.prompt,question+" "+aside+"\n\n"+record);
+        assert.equal(draft.simulation?.backgroundSource,"generated");
+        assert.equal(draft.simulation?.spans?.length,1);
+        const span=draft.simulation.spans[0];
+        assert.equal(span.kind,"noise");assert.equal(draft.prompt.slice(span.start,span.end),aside);
+        assert.deepEqual(draft.successCriteria,[]);assert.deepEqual(work.list(),[]);
+      }finally{author.mock.restore();}
+    }
+  }
 });
