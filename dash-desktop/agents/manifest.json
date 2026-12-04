@@ -21,8 +21,8 @@
     },
     {
       "id": "financial-services-implementer",
-      "version": 2,
-      "path": "prompts/financial-services-implementer-v2.md",
+      "version": 3,
+      "path": "prompts/financial-services-implementer-v3.md",
       "domain": "Financial Services",
       "role": "implementer",
       "sources": [
@@ -57,8 +57,8 @@
     },
     {
       "id": "manufacturing-implementer",
-      "version": 2,
-      "path": "prompts/manufacturing-implementer-v2.md",
+      "version": 3,
+      "path": "prompts/manufacturing-implementer-v3.md",
       "domain": "Manufacturing",
       "role": "implementer",
       "sources": [
@@ -84,8 +84,8 @@
     },
     {
       "id": "general-implementer",
-      "version": 1,
-      "path": "prompts/general-implementer.md",
+      "version": 2,
+      "path": "prompts/general-implementer-v2.md",
       "domain": "General",
       "role": "implementer",
       "sources": [],
@@ -175,6 +175,11 @@
       "version": 5,
       "path": "prompts/workflow-metric-auditor-v5.md",
       "guidance": "prompts/grading-evidence-v2.md"
+    },
+    {
+      "id": "quick-real-world-simulator",
+      "version": 1,
+      "path": "prompts/quick-real-world-simulator.md"
     }
   ]
 }

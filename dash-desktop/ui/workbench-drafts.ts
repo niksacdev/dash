@@ -13,7 +13,7 @@ function captureRunDraft(mode:UiMode):WorkbenchDraftBody{
   const scorer=d?(pack()?.kind==="reference"?datasetScoringMethod(d):"scenario"):null;
   return {mode,...(w.repeat && {repeat:{sourceId:w.repeat.sourceId,requestId:w.repeat.requestId}}),datasetId:d?.id ?? "",approvedId:w.approved?.id ?? null,preparedId:w.approved?null:w.draft?.draftId ?? null,parentId:w.parentId,sourceRunId:w.sourceRunId,
     objective:w.objective,metrics:w.metrics,domain:w.domain,chosenMetrics:w.chosenMetrics,criteria:w.criteria,inputCap:w.inputCap,outputCap:w.outputCap,
-    structuredOutput:!!w.structuredOutput,variant:!!w.variant,reviewPrompt:w.reviewPrompt,reviewMetrics:w.reviewMetrics,reviewInput:w.reviewInput ?? "",reviewSchema:w.reviewSchema ?? "",
+    ...(w.difficulties && {difficulties:[...w.difficulties]}),structuredOutput:!!w.structuredOutput,variant:!!w.variant,reviewPrompt:w.reviewPrompt,reviewMetrics:w.reviewMetrics,reviewInput:w.reviewInput ?? "",reviewSchema:w.reviewSchema ?? "",
     lanes:[...modelSelections[mode].lanes],graderIds:mode==="dataset"?[...datasetGradeSelection(activeDatasetGraderScope())]:[...(q?.saved ?? [])],
     measures:[...(q?.measures ?? [])].map(([metric,entry])=>{
       const {choice,removedChoice,judgeId,threshold,evidence,edited,binary,judgeEdited}=entry;
@@ -61,7 +61,7 @@ function installDraft(body:WorkbenchDraftBody,prepared:UiDraft|null){
   if(body.approvedId && !approved)throw Error("The saved prompt version is unavailable.");
   if(snapshot){packId=snapshot.pack;datasetId=snapshot.id;readDatasetSetup=true;missingDatasetSetup=false;}
   Object.assign(w,{objective:body.objective,metrics:body.metrics,domain:body.domain,chosenMetrics:body.chosenMetrics,criteria:body.criteria,inputCap:body.inputCap,outputCap:body.outputCap,
-    datasetId:body.datasetId,parentId:body.parentId,sourceRunId:body.sourceRunId,structuredOutput:body.structuredOutput,variant:body.variant,
+    datasetId:body.datasetId,parentId:body.parentId,sourceRunId:body.sourceRunId,difficulties:body.difficulties,structuredOutput:body.structuredOutput,variant:body.variant,
     reviewPrompt:body.reviewPrompt,reviewMetrics:body.reviewMetrics,reviewInput:body.reviewInput,reviewSchema:body.reviewSchema,caseJudgeId:body.caseJudgeId,draft:prepared,approved:approved || null});
   workflows[mode]=w;
   const previous=mode==="quick"?[...quickGradingPlans.values()]:[];

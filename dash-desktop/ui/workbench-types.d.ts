@@ -25,8 +25,10 @@ interface UiReviewEvidence {
 }
 interface UiPlanningReview { omitted:number; reasons:string[]; supplementSource?:string }
 interface UiPriorRun {id:string; candidates:{candidate:string;responses:number;errors:number;passed:number;scored:number}[]; graders:{grader:string;version:number;candidate:string;passed:number;scored:number}[]}
+type UiDifficulty="ambiguity"|"noise"|"false-premise";
 interface UiTaskInput {task:string;inputs:Record<string,string>}
 interface UiPrompt extends UiTokenCaps, UiReviewEvidence {
+  simulation?:{difficulties:UiDifficulty[];baseline:string;proposalHash:string;questionSource:"generated"|"composed"|"baseline";backgroundSource?:"generated"|"selected";belief?:string;counterevidence?:string;implementer:{domain:string;version:number;hash:string;origin?:"bundle"|"local";bundleVersion?:number}};
   schemaReview?:{taskEdited:boolean;declaredKeys?:boolean;decisionField?:string|null;fields:{name:string;type:string;nullable:boolean;aligned?:boolean;interval?:"lower"|"upper"|"text";note:{quote:string;explanation:string}|null}[]};
   input?:UiTaskInput;outputSchema?:Record<string,unknown>;
   promptRationale?:{kind?:"rewritten"|"retained"|"edited";original:string;addition:string;reason:string};
@@ -50,6 +52,7 @@ interface UiWorkflow {
   mode:UiMode; objective:string; metrics:string; domain:string; inputCap:string; outputCap:string;
   datasetId:string; parentId:string|null; sourceRunId:string|null; draft:UiDraft|null; approved:UiApproved|null;
   viewedStep?:0|1; structuredOutput?:boolean;reviewInput?:string;reviewSchema?:string;
+  difficulties?:UiDifficulty[];
   optimization?:{draft:UiDraft;sourceId:string;sourceText:string;sourceInput?:string;sourceSchema?:string};
   reviewPrompt:string; reviewMetrics:string; suggestion:UiSuggestion|null; chosenMetrics:string|null; criteria:string;
   busy:string; error:string; activity?:{requestId:string; startedAt?:number; calls:UiPlanningAttempt[]}; variant?:boolean; caseJudgeId?:string;
@@ -183,6 +186,7 @@ interface DashBridge {
  runProgress(id:string,revision:number,offset:number,usageRevision?:number):Promise<UiRunProgress>;
  runLaneProgress(id:string,revision:number,cursors:UiLaneCursor[]):Promise<UiLaneProgress>;
  generatePrompt(request:UiDesignInput):Promise<UiDraft>;
+ simulateDraft(request:{draftId:string;requestId?:string;prompt:string;difficulties:UiDifficulty[];input?:Record<string,unknown>;outputSchema?:Record<string,unknown>}):Promise<{draft:UiDraft|null;reason:string}>;
  optimizeDraft(request:{draftId:string;requestId?:string;prompt:string;input?:Record<string,unknown>;outputSchema?:Record<string,unknown>}):Promise<{draft:UiDraft|null;reason:string}>;
  designPrompt(request:UiDesignInput):Promise<UiDraft>;suggestMetrics(request:UiDesignInput):Promise<UiSuggestion>;
  previewStructuredPrompt(request:{input:Record<string,unknown>;outputSchema:Record<string,unknown>}):Promise<{role:string;content:string}[]>;

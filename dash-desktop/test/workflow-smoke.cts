@@ -107,6 +107,10 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
       reason:"The cited record allows a grader to check the requested inspection decision."}))};
   }
   if (stage === "implementer") {
+    const simulation=z.object({businessTask:z.string(),difficulties:z.array(z.string()),publicRecord:z.string()}).safeParse(raw);
+    if(simulation.success)return {subject:"inspection",questionStyle:"second look",colleagueQuestion:"Could you look at the inspection findings for the receiving team before we hand over?",
+      ...(simulation.data.difficulties.includes("noise") && {background:"I’m covering the early shift this week."}),
+      ...(simulation.data.difficulties.includes("false-premise") && {conflictingFactId:"F1"})};
     if(z.object({currentInstruction:z.string()}).safeParse(raw).success)
       return {prompt:"Explain the inspection findings for the receiving team, cite the controlling drawing and identify the evidence for the next step.",reason:"The inspection findings need a drawing citation."};
     const brief=z.looseObject({objective:z.string().min(1)}).parse(raw);
@@ -186,7 +190,7 @@ globalThis.fetch = async (url, options = {}) => {
   const props = schema?.properties ?? {};
   const evaluation = opikJudgeRequest(body.messages);
   const stage = evaluation?.stage ?? (props.M1 ? "grader-plan" : props.answer_relevance_score ? "native-relevance" : props.highlights ? "reporter" : props.evidence?.type === "array" ? "analyzer" :
-    props.audit ? "audit" : props.check ? "route" : props.requirements ? "expert" : props.prompt ? "implementer" : "candidate");
+    props.audit ? "audit" : props.check ? "route" : props.requirements ? "expert" : (props.prompt || props.colleagueQuestion || props.questionStyle) ? "implementer" : "candidate");
   const brief:unknown = evaluation ? evaluation.evidence : stage === "candidate" || stage === "native-relevance" ? null : JSON.parse(body.messages[body.messages.length - 1].content);
   calls.push({ stage, body, brief });
   if (stage==="route" && holdRouting) await holdRouting();
@@ -673,7 +677,7 @@ async function smoke() {
     await click("[data-opt-choice=use]");
     await wait(()=>exists("#wf-optimize"),"Structured alternative accepted");
     const alternative=z.object({task:z.string(),inputs:z.record(z.string(),z.string())}).parse(JSON.parse(await text("document.querySelector('#wf-json-input').value")));
-    assert.match(alternative.task,/^Explain the inspection findings/);
+    assert.match(alternative.task,/^Could you look at the inspection findings/);
     assert.deepEqual(alternative.inputs,reviewed.inputs);
     reviewed.task=alternative.task;
     assert.deepEqual(JSON.parse(await text("document.querySelector('#wf-json-schema').value")),contract);
@@ -1008,13 +1012,17 @@ async function smoke() {
   const approvedText = quickGoal + "\n\n" + guidance + "\nShow the lot identifier.";
   assert.match(await text("document.querySelector('#wf-approval-form').textContent"),/Why this prompt\?/);
   const reviewedMeasures=await text("document.querySelector('#wf-review-metrics').value");
+  assert.equal(await text("document.querySelector('#wf-optimize').textContent"),"Simulate Real World");
+  await click('[data-difficulty="ambiguity"]');
+  assert.equal(await js("document.querySelector('#wf-optimize').disabled"),true);
+  await click('[data-difficulty="noise"]');
   await fill("#wf-prompt","Create an inspection summary for the receiving team. Source: Lot K7 has a drawing and inspection record.");
   await click("#wf-optimize");await wait(()=>exists("[data-opt-choice=keep]"),"Proposed alternative");
   await click("[data-opt-choice=keep]");await wait(()=>exists("#wf-optimize"),"Kept original draft");
   assert.match(await text("document.querySelector('#wf-prompt').value"),/^Create an inspection summary/);
   await click("#wf-optimize");await wait(()=>exists("[data-opt-choice=use]"),"Second alternative");
   await click("[data-opt-choice=use]");await wait(()=>exists("#wf-optimize"),"Accepted proposed wording");
-  assert.match(await text("document.querySelector('#wf-prompt').value"),/^Explain the inspection findings/);
+  assert.match(await text("document.querySelector('#wf-prompt').value"),/^Could you look at the inspection findings/);
   assert.equal(await text("document.querySelector('#wf-review-metrics').value"),reviewedMeasures);
   await fill("#wf-prompt", approvedText);
   assert.equal(await js("document.querySelector('[data-prompt-edit-note]').hidden"),false);

@@ -100,6 +100,7 @@ function initialize():void {
   bind("cancelGuide",()=>guide.cancel());
   const onStage=(stage:UiPlanningEvent)=>win?.webContents.send("dash:planningStage",stage);
   bind("generatePrompt",value=>{guide.cancel();return bench.designPrompt(value,onStage,"generate");});
+  bind("simulateDraft",value=>{guide.cancel();return bench.optimizeDraft(value,onStage,true);});
   bind("optimizeDraft",value=>{guide.cancel();return bench.optimizeDraft(value,onStage);});
   bind("designPrompt",value=>{guide.cancel();return bench.designPrompt(value,onStage,"draft");});
   bind("suggestMetrics",value=>{guide.cancel();return bench.designPrompt(value,onStage,"suggest");});

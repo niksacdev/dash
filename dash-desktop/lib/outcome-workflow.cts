@@ -1,3 +1,4 @@
+import {composeSimulation,difficulties,exactSimulation,requireSimulationSource,simulationFormat,simulationSource,type SimulationProposal} from "./quick-simulation.cjs";
 import {asksForDecision,decisionField,proposeDecisionField,withDecisionEvidence} from "./quick-decision.cjs";
 import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
 import {quickStarterFor} from "./domain-starters.cjs";
@@ -416,16 +417,20 @@ export class OutcomeWorkflow {
       this.controllers.delete(controller);
     }
   }
-  async optimizeDraft(raw:unknown,onStage?:DesignContext["onStage"]):Promise<{draft:PromptDraft|null;reason:string}> {
+  async optimizeDraft(raw:unknown,onStage?:DesignContext["onStage"],simulate=false):Promise<{draft:PromptDraft|null;reason:string}> {
     if(!isRecord(raw))throw Error("Choose a generated Quick compare prompt to optimize.");
     const previous=this.preparedForSave(required(raw.draftId,"Draft ID",128));
     if(previous.mode!=="quick")throw Error("Optimize prompt is available in Quick compare.");
-    const task=required(raw.prompt,"Current candidate prompt");
+    const reviewed=required(raw.prompt,"Current candidate prompt");
+    const selected=simulate ? difficulties.parse(raw.difficulties) : null;
+    const task=selected && previous.simulation && exactSimulation(previous.simulation,reviewed) ? previous.simulation.baseline : reviewed;
     const requestId=optional(raw.requestId,"Planning request ID",64) || randomUUID();
     if(!previous.outputSchema && (raw.input!==undefined || raw.outputSchema!==undefined))
       throw Error("A plain-text prompt cannot acquire a JSON contract during optimization.");
     const schema=previous.outputSchema ? decodeQuickOutputSchema(raw.outputSchema) : undefined;
-    const input=schema ? decodeQuickTaskInput(raw.input,task) : undefined;
+    const input=schema ? decodeQuickTaskInput(raw.input,reviewed) : undefined;
+    const simulation=selected ? simulationSource(task,previous.objective,!!schema) : null;
+    const facts=simulation && selected ? requireSimulationSource(simulation.source,selected) : [];
     const {brief,tail}=splitReviewTask(task);
     // An operator can add a binding or constraint to the instruction before the labelled record.
     // Keep that edited instruction verbatim alongside any previously preserved context.
@@ -435,10 +440,17 @@ export class OutcomeWorkflow {
     const controller=new AbortController();
     this.controllers.add(controller);
     try {
-      const editor=this.registry.get("quick-draft-editor");
+      const editor=this.registry.get(selected ? "quick-real-world-simulator" : "quick-draft-editor");
+      const implementer=selected ? this.roles().find(role=>role.domain===previous.domain && role.role==="implementer") : undefined;
+      if(selected && !implementer)throw Error("The domain implementer for this simulation is unavailable.");
       const route=await PlanningRoute.start(this.adapters,this.planning,controller.signal,
         event=>onStage?.({mode:"quick",...event}),requestId);
-      const proposal=await route.ask("Optimize reviewed prompt",editor.instructions,
+      const proposal:SimulationProposal=selected && simulation && implementer ? await route.ask(previous.domain+" real-world simulation",
+        [implementer.origin==="local" ? implementer.instructions : implementer.instructions.split("\n\nSimulate Real World\n").at(-1),editor.instructions].join("\n\n"),
+        {domain:previous.domain,businessTask:simulation.brief,publicRecord:simulation.source,difficulties:selected,
+          ...(facts.length && {conflictingFacts:facts}),assignment:"As the requester, type a fresh, short question in your own words. Do not repeat the supplied business task."},simulationFormat(selected,facts,previous.domain),450,
+        result=>composeSimulation(result,simulation.brief,simulation.source,selected,[editor.instructions,implementer.instructions],previous.domain,facts)) :
+        await route.ask("Optimize reviewed prompt",editor.instructions,
         {domain:previous.domain,currentInstruction:brief,requiredResponseFields:schema?.required,
           assignment:"Revise the wording of the requested deliverable within the approved response fields. For a decision, ask for the recommendation and its basis. For extraction, ask for the requested facts."},
         implementerSchema,650,result=>quickPromptRewrite(brief,required(result.prompt,"Proposed instruction",1500),
@@ -448,7 +460,11 @@ export class OutcomeWorkflow {
         return {draft:null,reason:"The proposed wording asks for a decision. Add a required text field named decision to the response schema, or keep the current draft."};
       if(proposal.text.length>24000 || Object.values(input?.inputs ?? {}).some(value=>!proposal.text.includes(value)))
         return {draft:null,reason:"The revision would change a bound source value or exceed the prompt length limit. Your current draft is still available."};
-      const draft:PromptDraft={...previous,draftId:randomUUID(),prompt:proposal.text,
+      const {simulation:priorSimulation,...base}=previous;
+      const draft:PromptDraft={...base,draftId:randomUUID(),prompt:proposal.text,
+        ...(selected && implementer && proposal.questionSource && {simulation:{questionSource:proposal.questionSource,backgroundSource:proposal.backgroundSource,difficulties:selected,baseline:task,proposalHash:hash(proposal.text),
+          ...(proposal.belief && {belief:proposal.belief}),...(proposal.counterevidence && {counterevidence:proposal.counterevidence}),
+          implementer:{domain:implementer.domain,version:implementer.version,hash:implementer.hash,origin:implementer.origin,bundleVersion:implementer.bundle?.version}}}),
         ...(schema && input && {outputSchema:schema,input:{...input,task:proposal.text},
           ...(previous.schemaReview && {schemaReview:{...previous.schemaReview,taskEdited:true}})}),
         promptRationale:{kind:"rewritten",original:previous.objective,addition:"",reason:proposal.reason},
@@ -509,7 +525,7 @@ export class OutcomeWorkflow {
           schemaReview=review;
         }
       }
-      const {metricAudit,promptRationale,...record}=draft;
+      const {simulation,metricAudit,promptRationale,...record}=draft;
       const sameMetrics=JSON.stringify(finalMetrics)===JSON.stringify(draft.metrics);
       // Edited metrics may be reordered, renamed, or newly authored. Only carry a
       // prior criterion when the operator kept its exact reviewed metric.
@@ -523,7 +539,7 @@ export class OutcomeWorkflow {
       const finalRationale=unchanged ? promptRationale : promptRationale?.kind ? {kind:"edited" as const,original:draft.objective,addition:"",reason:"The operator edited the candidate prompt before approving this version."} : addition ? {original:draft.objective,addition,reason:"The operator edited the added instructions before approval."} : undefined;
       const entry = {
         ...record,...(schemaReview && {schemaReview:{...schemaReview,taskEdited:schemaReview.taskEdited || !unchanged}}),...(outputSchema && {outputSchema,input:taskInput}),...(finalRationale && {promptRationale:finalRationale}),
-        ...(metricAudit && unchanged && sameMetrics && {metricAudit}), id, familyId:parent?.familyId ?? id, version:parent ? parent.version + 1 : 1,
+        ...(simulation && unchanged && {simulation}),...(metricAudit && unchanged && sameMetrics && {metricAudit}), id, familyId:parent?.familyId ?? id, version:parent ? parent.version + 1 : 1,
         prompt:approvedText, metrics:finalMetrics, requirements:finalRequirements,
         metricCriteria:finalMetrics.flatMap(metric=>{
           const criterion=reviewedCriteria.get(metric);

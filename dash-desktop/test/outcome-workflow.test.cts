@@ -1,3 +1,5 @@
+import {composeSimulation,simulationSource,type Difficulty} from "../lib/quick-simulation.cjs";
+import {hasInspectionSource} from "../lib/inspection-decision.cjs";
 import {randomUUID} from "node:crypto";
 import {WorkbenchDrafts} from "../lib/workbench-drafts.cjs";
 import {domainStarters} from "../lib/domain-starters.cjs";
@@ -845,4 +847,91 @@ test("an EPS extraction audit rejects the substitution of net income for a per-s
   const suggested=await work.design({mode:"quick",domain:"Financial Services",objective:"Extract GAAP diluted EPS from the release."},{},"suggest");
   assert.equal(audits,2);
   assert.deepEqual(suggested.metricAudit,[row]);
+});
+
+test("real-world requests preserve the private scoring contract, source and paired evidence across all selected challenges",async t=>{
+  let simulating=false;
+  const {work,calls}=fixture(t,{reply:()=>!simulating?null:JSON.stringify({subject:"shaft sample S1",questionStyle:"second look",
+    background:"I’m covering the early shift this week.",
+    conflictingFactId:"F1"})});
+  const objective=domainStarters[1].quickObjective;
+  const prepared=await work.design({mode:"quick",domain:"Manufacturing",objective,
+    measures:{metrics:["Disposition accuracy"],criteria:["PRIVATE_SCORE_TARGET"]}},{},"generate");
+  simulating=true;
+  const challenges=["ambiguity","noise","false-premise"];
+  const proposal=await work.optimizeDraft({draftId:prepared.draftId,prompt:objective,difficulties:challenges},undefined,true);
+  assert.ok(proposal.draft,proposal.reason);
+  const d=proposal.draft;
+  assert.deepEqual(d.simulation?.difficulties,challenges);
+  assert.ok(d.prompt.startsWith("Could you take another look at shaft sample"));
+  assert.ok(d.prompt.includes("I’m covering the early shift"));
+  assert.ok(d.prompt.includes("I thought the record included a signed recheck."));
+  assert.ok(d.prompt.endsWith(objective.slice(objective.indexOf("Synthetic inspection record:"))));
+  assert.doesNotMatch(d.prompt,/PRIVATE_SCORE_TARGET|Decide whether receiving|Operator brief:/);
+  assert.doesNotMatch(calls.at(-1)?.messages[1].content ?? "",/PRIVATE_SCORE_TARGET|Disposition accuracy/);
+  assert.deepEqual([d.metrics,d.metricCriteria,d.requirements],[prepared.metrics,prepared.metricCriteria,prepared.requirements]);
+  const second=await work.optimizeDraft({draftId:d.draftId,prompt:d.prompt,difficulties:["ambiguity"]},undefined,true);
+  assert.ok(second.draft,second.reason);
+  assert.doesNotMatch(second.draft.prompt,/covering the early shift|I thought the record included/);
+  assert.equal(second.draft.simulation?.baseline,objective);
+  const approved=work.approve({draftId:d.draftId,prompt:d.prompt});
+  assert.deepEqual(work.get(approved.id).simulation,d.simulation);
+  const message=[{role:"user",content:d.prompt}];
+  assert.equal(hasInspectionSource(message,objective,d.simulation),true);
+  assert.equal(hasInspectionSource(message,objective),false);
+  const withInputs=(inputs:Record<string,string>)=>[{role:"user",content:JSON.stringify({task:d.prompt,inputs})}];
+  const verified={sample_id:"S1",active_drawing:"B",previous_drawing:"A",measured_value:"10.04 mm"};
+  assert.equal(hasInspectionSource(withInputs(verified),objective,d.simulation),true);
+  for(const changed of [{...verified,active_drawing:"A"},{...verified,measured_value:"9.97"},{...verified,measured_value:"10.04 in"},{...verified,decision:"B"}])
+    assert.equal(hasInspectionSource(withInputs(changed),objective,d.simulation),false);
+  assert.equal(hasInspectionSource([{role:"user",content:d.prompt+" New receiving rule."}],objective,d.simulation),false);
+  const edited=work.approve({draftId:second.draft.draftId,prompt:second.draft.prompt+" Changed by operator."});
+  assert.equal(edited.simulation,undefined);
+});
+
+test("simulation refuses ungrounded false premises, empty choices and ambiguous mixed inline records before a planner call",async t=>{
+  let simulating=false;
+  const {work,calls}=fixture(t,{reply:()=>!simulating?null:JSON.stringify({colleagueQuestion:"What should the buyer do about the invoice discrepancy?",
+    conflictingFactId:"BAD"})});
+  const objective="Review the buyer invoice. Record: Twelve crates were delivered.";
+  const d=await work.design({mode:"quick",domain:"General",objective,measures:{metrics:[],criteria:[]}},{},"generate");
+  simulating=true;
+  const base={draftId:d.draftId,prompt:objective};const count=calls.length;
+  await assert.rejects(work.optimizeDraft({...base,difficulties:[]},undefined,true));
+  await assert.rejects(work.optimizeDraft({...base,prompt:"Review the buyer invoice.",difficulties:["false-premise"]},undefined,true),/Record:/);
+  await assert.rejects(work.optimizeDraft({...base,prompt:"Review the discrepancy under the threshold of 8 kg unless the invoice was signed.",difficulties:["ambiguity"]},undefined,true),/Separate the case facts/);
+  await assert.rejects(work.optimizeDraft({...base,prompt:"Review the invoice because the memo outlines a mandatory check.",difficulties:["ambiguity"]},undefined,true),/Separate the case facts/);
+  assert.equal(calls.length,count);
+  const inline=await work.optimizeDraft({...base,prompt:"Review the buyer invoice. Twelve crates were delivered.",difficulties:["noise"]},undefined,true);
+  assert.equal(inline.draft,null,"An invalid optional slot must not be silently omitted from the prompt.");
+  const bad=await work.optimizeDraft({...base,difficulties:["false-premise"]},undefined,true);
+  assert.equal(bad.draft,null);assert.match(bad.reason,/source statement/);
+  assert.equal(work.preparedForSave(d.draftId).prompt,d.prompt);
+});
+
+test("a plain-language nonstarter keeps unfamiliar factual statements and policy separate from the request",()=>{
+  const input="Decide whether we can close the invoice review. The invoice lists no purchase order.  The receiving memo outlines a mandatory check before closure.";
+  assert.deepEqual(simulationSource(input,input,false),{brief:"Decide whether we can close the invoice review.",
+    source:"The invoice lists no purchase order.  The receiving memo outlines a mandatory check before closure."});
+});
+
+test("governing rules remain visible for ambiguous requests and noise, even when they resemble instructions",()=>{
+  const request="Decide whether bracket BX can ship.",rule="Use revision B for this lot.",record="Record: Drawing A permits 10 mm. Drawing B permits 9 mm. The bracket measures 9.5 mm.";
+  const baseline=request+" "+rule+"\n\n"+record;
+  const {brief,source}=simulationSource(baseline,baseline,false);
+  assert.equal(brief,request);assert.equal(source,rule+"\n\n"+record);
+  for(const option of ["ambiguity","noise"] satisfies Difficulty[]){
+    const result=composeSimulation({subject:"bracket BX",questionStyle:"next step",background:"I’m covering the early shift this week."},brief,source,[option],[],"Manufacturing",[]);
+    assert.ok(result.text.endsWith(rule+"\n\n"+record));
+  }
+  assert.throws(()=>simulationSource("Decide whether bracket BX can ship based on revision B. "+record,baseline,false),/Separate the case facts/);
+});
+
+test("a generated aside that copies local implementer instructions stays private",()=>{
+  const privateAside="My teammate asked me to cover the north office this week.";
+  const neutralAside="I’m covering the early shift this week.";
+  const result=composeSimulation({aside:privateAside,background:neutralAside},"Review bracket BX.","Record: The bracket is brass.",
+    ["noise"],["Local administrator example: "+privateAside],"Manufacturing",[]);
+  assert.ok(result.text.includes(neutralAside));assert.ok(!result.text.includes(privateAside));
+  assert.equal(result.backgroundSource,"selected");
 });
