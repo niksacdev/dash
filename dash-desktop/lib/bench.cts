@@ -222,8 +222,8 @@ export class Bench {
       return this.workflow.design(request, { ...context, onStage }, purpose);
     });
   }
-  optimizeDraft(raw:unknown,onStage?:DesignContext["onStage"]) {
-    return this.withPromptPlanning(()=>this.workflow.optimizeDraft(raw,onStage));
+  optimizeDraft(raw:unknown,onStage?:DesignContext["onStage"],simulate=false) {
+    return this.withPromptPlanning(()=>this.workflow.optimizeDraft(raw,onStage,simulate));
   }
   private async withPromptPlanning<T>(operation:()=>Promise<T>):Promise<T> {
     if(this.modelLoading)throw Error("Wait for the LM Studio model load to finish before preparing a prompt.");
@@ -276,7 +276,7 @@ export class Bench {
   }
   private sourcedInspection(approved:ApprovedPrompt|null) {
     if(approved?.mode!=="quick" || approved.domain!=="Manufacturing")return false;
-    return hasInspectionSource(candidateMessages({prompt:approved.prompt,approvedPrompt:approved},{}),approved.objective);
+    return hasInspectionSource(candidateMessages({prompt:approved.prompt,approvedPrompt:approved},{}),approved.objective,approved.simulation);
   }
   private sourceGraders(approved:ApprovedPrompt){
     return [inspectionRuleId,inspectionRangeId].map(id=>this.graders.get(id)).filter(g=>!inspectionSchemaIssue(g,approved.outputSchema,starterInspectionV1));
@@ -1284,7 +1284,7 @@ export class Bench {
       hasInspectionReference:!!inspectionReference(key?.inspection),
       hasInspectionRangeReference:!!inspectionRangeReference(key?.inspection),
       hasSourcedInspectionDecision:manifest.industry==="Manufacturing" && detail.results.length>0 &&
-        detail.results.every(r=>hasInspectionSource(r.dispatchedMessages,manifest.approvedPrompt?.objective)),
+        detail.results.every(r=>hasInspectionSource(r.dispatchedMessages,manifest.approvedPrompt?.objective,manifest.approvedPrompt?.simulation)),
     } : {};
     const reviewGraders=terminal && report ? [...this.graders.list(),...manifest.graders] : [];
     const conflictingReviewGraderIds=reviewGraders.length ? Object.keys(judgeConflictMap(reviewGraders,this.servers.flatMap(s=>s.models),manifest.candidates).judgeCandidateConflicts) : undefined;

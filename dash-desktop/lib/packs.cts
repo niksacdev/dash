@@ -1,13 +1,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import {createHash} from "node:crypto";
+import {hash} from "./content-hash.cjs";
 import {isDeepStrictEqual} from "node:util";
 import {validateCase} from "./evaluation-cases.cjs";
 import {jsonField as field,isRecord,isCaseRow,isScenarioPack,objectValue,stringValue,errorMessage,jsonText,duplicateKey} from "./run-types.cjs";
 import type {ScoredPack,ScenarioPack,DatasetCase,CaseRow} from "./run-types.cjs";
 
-export const hash = (value:unknown) =>
-  createHash("sha256").update(JSON.stringify(value)).digest("hex");
+export {hash};
 function decimal(value:unknown) {
   if (typeof value !== "string" || !/^-?\d+(?:\.\d+)?$/.test(value))
     return undefined;

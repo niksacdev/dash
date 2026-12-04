@@ -129,7 +129,7 @@ function suggestionEdited(w:UiWorkflow) {
 }
 function planningDetails(p:UiPrompt, promptEdited=false, metricsEdited=false) {
   if (!p.agents?.length) return "";
-  return metricExplanation(p,metricsEdited) + promptExplanation(p,promptEdited) + '<details class="wf-options"><summary>How the agents prepared this prompt</summary><div class="wf-options-body"><p>' + esc(planningDomainLabel(p.domain,p.domainSource)) + '</p>' +
+  return (p.simulation ? '<p><strong>Real-world simulation</strong> · '+esc(p.simulation.difficulties.map(id=>challengeChoices.find(c=>c.id===id)?.label).join(" · "))+'</p>' : "")+metricExplanation(p,metricsEdited) + promptExplanation(p,promptEdited) + '<details class="wf-options"><summary>How the agents prepared this prompt</summary><div class="wf-options-body"><p>' + esc(planningDomainLabel(p.domain,p.domainSource)) + '</p>' +
     '<p>'+esc(p.agents.map(a=>(a.role==="expert"?"Industry expert":"Industry implementer")+" v"+a.version).join(" → "))+
     (p.designer?.model?' · '+esc(p.designer.model):'')+'</p><h3>Success criteria</h3>'+metricList(p.requirements)+plannerAttempts(p)+refinementSummary(p.priorRun,p.sourceRunId)+'</div></details>';
 }
@@ -333,13 +333,27 @@ function pendingOptimization(w:UiWorkflow) {
   return opt && opt.sourceId===w.draft?.draftId && opt.sourceText===w.reviewPrompt &&
     opt.sourceInput===w.reviewInput && opt.sourceSchema===w.reviewSchema ? opt : null;
 }
+const challengeChoices:ReadonlyArray<{id:UiDifficulty;label:string;hint:string}>=[
+  {id:"ambiguity",label:"Add ambiguity",hint:"Imply part of the request or use shorthand."},
+  {id:"noise",label:"Add noise",hint:"Include irrelevant background from the person asking."},
+  {id:"false-premise",label:"Add a false premise",hint:"Include a mistaken belief the public record can disprove."},
+];
+function selectedChallenges(w:UiWorkflow):UiDifficulty[]{return w.difficulties ?? w.draft?.simulation?.difficulties ?? ["ambiguity"];}
+function simulationAttribution(s:NonNullable<UiPrompt["simulation"]>) {
+  const question={generated:"The implementer wrote the question.",composed:"DASH composed the question from the implementer’s selected subject and speaking style.",baseline:"DASH kept your direct question."}[s.questionSource];
+  const aside=s.backgroundSource==="generated"?" The implementer wrote the aside.":s.backgroundSource==="selected"?" The implementer selected a neutral aside.":"";
+  return question+aside;
+}
 function optimizationControl(w:UiWorkflow) {
   const opt=pendingOptimization(w);
-  if(opt)return '<section class="wf-options-body" aria-label="Proposed prompt"><h3>Proposed revision</h3><p>'+esc(opt.draft.promptRationale?.reason || "")+
-    '</p><pre>'+esc(opt.draft.prompt)+'</pre><div class="wf-actions"><button type="button" data-opt-choice="keep">Keep current draft</button>'+
-    '<button type="button" data-opt-choice="use">Use proposed revision</button></div></section>';
-  return '<div class="wf-actions"><button type="submit" id="wf-optimize" name="intent" value="optimize">'+
-    (w.busy==="optimize"?'Optimizing prompt…':'Optimize prompt')+'</button><small>Review an alternative wording for the current draft.</small></div>';
+  if(opt)return '<section class="wf-options-body" aria-label="Proposed prompt"><h3>Review the simulated request</h3><p>'+esc(opt.draft.promptRationale?.reason || "")+' '+esc(opt.draft.simulation ? simulationAttribution(opt.draft.simulation) : "")+
+    '</p>'+(opt.draft.simulation?.counterevidence? '<dl><dt>Speaker’s assumption</dt><dd>'+esc(opt.draft.simulation.belief || '')+'</dd><dt>Check against the public record</dt><dd>'+esc(opt.draft.simulation.counterevidence)+'</dd></dl>':'')+'<pre>'+esc(opt.draft.prompt)+'</pre><div class="wf-actions"><button type="button" data-opt-choice="keep">Keep current draft</button>'+
+    '<button type="button" data-opt-choice="use">Use simulated request</button></div></section>';
+  const selected=selectedChallenges(w);
+  return '<section class="simulation-controls" aria-label="Real-world simulation"><div class="simulation-choices" role="group" aria-label="Prompt challenges">'+
+    challengeChoices.map(c=>'<button type="button" data-difficulty="'+c.id+'" aria-pressed="'+selected.includes(c.id)+'"><strong>'+c.label+'</strong><small>'+c.hint+'</small></button>').join("")+
+    '</div><button type="submit" id="wf-optimize" name="intent" value="simulate"'+(selected.length?'':' disabled')+'>'+
+    (w.busy==="optimize"?'Simulating…':'Simulate Real World')+'</button></section>';
 }
 function workflowReview(w:UiWorkflow, grader=false) {
   const d = w.draft;
@@ -696,7 +710,7 @@ document.addEventListener("submit", async e=>{
   if (!design && !w.draft?.outputSchema && !w.reviewPrompt.trim()) {$("#wf-prompt",form).focus();return;}
   const intent=e.submitter instanceof HTMLButtonElement ? e.submitter.value : "";
   const suggest=design && intent==="suggest";
-  const optimize=!design && intent==="optimize" && w.mode==="quick";
+  const optimize=!design && intent==="simulate" && w.mode==="quick";
   w.error="";
   const grader=activeGraderPlanning();
   if (design || optimize) {
@@ -739,9 +753,9 @@ document.addEventListener("submit", async e=>{
       w.reviewSchema=draft.outputSchema ? JSON.stringify(draft.outputSchema,null,2) : undefined;
       w.draft=draft; w.reviewPrompt=draft.prompt; w.reviewMetrics=draft.metrics.join("\n");
     } else if(optimize && w.draft) {
-      if(!api.optimizeDraft)throw Error("Save your draft and reopen DASH to use optional prompt optimization.");
+      if(!api.simulateDraft)throw Error("Save your draft, quit DASH completely and reopen it to use Simulate Real World.");
       const source={sourceId:w.draft.draftId,sourceText:w.reviewPrompt,sourceInput:w.reviewInput,sourceSchema:w.reviewSchema};
-      const reply=await api.optimizeDraft({draftId:source.sourceId,requestId:w.activity?.requestId,prompt:w.reviewPrompt,...structuredApproval(w)});
+      const reply=await api.simulateDraft({difficulties:selectedChallenges(w),draftId:source.sourceId,requestId:w.activity?.requestId,prompt:w.reviewPrompt,...structuredApproval(w)});
       if(reply.draft)w.optimization={...source,draft:reply.draft};
       else w.error=reply.reason;
     } else {
@@ -768,6 +782,17 @@ document.addEventListener("submit", async e=>{
 document.addEventListener("click", async e=>{
   if (!(e.target instanceof Element)) return;
 
+  const chip=e.target.closest<HTMLButtonElement>("button[data-difficulty]");
+  if(chip){
+    const w=activeWorkflow(),choice=challengeChoices.find(c=>c.id===chip.dataset.difficulty);
+    if(!w || w.busy || !choice)return;
+    const choices=selectedChallenges(w);
+    w.difficulties=choices.includes(choice.id)?choices.filter(id=>id!==choice.id):[...choices,choice.id];
+    chip.setAttribute("aria-pressed",String(w.difficulties.includes(choice.id)));
+    const button=document.querySelector<HTMLButtonElement>("#wf-optimize");if(button)button.disabled=!w.difficulties.length;
+    markDraftInput(e);
+    return;
+  }
   const optChoice=e.target.closest<HTMLButtonElement>("[data-opt-choice]");
   if(optChoice){
     const w=activeWorkflow();if(!w || w.busy)return;

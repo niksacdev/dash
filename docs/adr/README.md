@@ -106,6 +106,7 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-04 | [0060 · Confirmed candidate token count](0060-confirmed-candidate-input-count.md) | Accepted | Merged the candidate-only confirmed token-count rule to main at `ad58a44`. | [PR #66](https://github.com/niksacdev/dash/pull/66) |
 | 2026-12-04 | [0058 · Structured decision responses](0058-decision-response-contract.md) | Accepted | Merged the decision-preserving Quick response contract to main at `67833ab`. | [PR #67](https://github.com/niksacdev/dash/pull/67) |
 | 2026-12-04 | [0059 · G-Eval judge task](0059-geval-instructions.md) | Accepted | Verified the task-specific judge instructions and evidence policy on main at `00a91c6`. | [PR #68](https://github.com/niksacdev/dash/pull/68) |
+| 2026-12-04 | [0061 · Real-world simulation](0061-real-world-prompt-simulation.md) | Proposed | Test a realistic handoff against the approved business criteria. | [Scenario](../reviews/outcome-workflow.md#simulate-a-real-world-request) |
 | 2026-12-04 | [0062 · Expert Log](0062-expert-log.md) | Proposed | Review case-level observations and proposed improvements against a local trace. | [Workflow review](../reviews/expert-log.md) |
 
 ## Maintaining the history

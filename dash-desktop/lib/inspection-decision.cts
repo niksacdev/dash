@@ -1,3 +1,5 @@
+import {splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
+import {exactSimulation,type PromptSimulation} from "./quick-simulation.cjs";
 import {isRecord,jsonText,duplicateKey} from "./run-types.cjs";
 import {inspectionDecisionObjective,inspectionHandoffObjectiveV1,starterInspectionV1} from "./domain-starters.cjs";
 import {quickSchemaInstruction,decodeQuickOutputSchema} from "./quick-structure.cjs";
@@ -45,7 +47,22 @@ export function inspectionReference(raw:unknown):Decision|undefined {
   return {sample,route,action,completed,basis:"Approved case disposition: "+route+"."};
 }
 
-export function hasInspectionSource(input:unknown,objective?:string):boolean {
+// Match a binding to the public fact it names. Finding its value somewhere in the
+// record is insufficient: assigning the previous drawing to the active field changes the case.
+function verifiedStarterBinding(rawKey:string,value:unknown):boolean {
+  if(typeof value!=="string")return false;
+  const key=rawKey.replace(/([a-z])([A-Z])/g,"$1_$2").toLowerCase();
+  const source=starterInspectionV1;
+  if(/^(?:lot|lot_(?:id|number))$/.test(key))return value===source.lot;
+  if(/^(?:sample|sample_(?:id|number))$/.test(key))return value===source.sample;
+  if(/^(?:current|active)_(?:drawing|revision)(?:_(?:id|revision))?$/.test(key))return value===source.active;
+  if(/^(?:previous|superseded)_(?:drawing|revision)(?:_(?:id|revision))?$/.test(key))return value===source.previous;
+  if(/^(?:reading|(?:reading|measured)_(?:value|diameter|mm))$/.test(key))return value===source.measured_mm || value===source.measured_mm+" mm";
+  if(/^(?:lower|upper)_(?:mm|limit)$/.test(key))return value===(key.startsWith("lower") ? source.lower_mm : source.upper_mm);
+  return false;
+}
+
+export function hasInspectionSource(input:unknown,objective?:string,simulation?:PromptSimulation):boolean {
   const original=objective===inspectionDecisionObjective ? inspectionDecisionObjective : inspectionHandoffObjectiveV1;
   if(objective!==original || !Array.isArray(input) || input.length<1 || input.length>2)return false;
   if(input.length===2){
@@ -62,19 +79,20 @@ export function hasInspectionSource(input:unknown,objective?:string):boolean {
     const decoded=readJson(task);
     if(!isRecord(decoded) || Object.keys(decoded).some(key=>key!=="task" && key!=="inputs"))return false;
     task=decoded.task;
-    // Named inputs in DASH Quick must be exact extracts from the approved task.
-    const bindings:Record<string,string>={lot:starterInspectionV1.lot,current_drawing:starterInspectionV1.active,previous_drawing:starterInspectionV1.previous,reading_value:starterInspectionV1.measured_mm};
-    if(!isRecord(decoded.inputs) || Object.entries(decoded.inputs).some(([key,value])=>!Object.hasOwn(bindings,key) || bindings[key]!==value))return false;
+    if(!isRecord(decoded.inputs) || !Object.entries(decoded.inputs).every(([key,value])=>verifiedStarterBinding(key,value)))return false;
   }
   if(typeof task!=="string")return false;
   if(task===original)return true;
+  // Only a server-created, approved variant with the exact public starter record
+  // can reuse its known source. Operator edits invalidate the proposal hash.
+  if(exactSimulation(simulation,task) && splitReviewTask(task).tail===splitQuickObjective(original).evidence)return true;
   // Structured optimization may repeat the operator's task instruction after the record.
   if(!task.startsWith(original+"\n\n"))return false;
   const repeated=task.slice(original.length+2);
   return !!repeated && original.split("\n\n")[0].includes(repeated);
 }
 function publicDispatch(e:GraderEvidence):boolean {
-  return !e.caseContext && e.inputSource==="recorded-dispatch" && hasInspectionSource(e.input,e.evaluationBrief?.objective);
+  return !e.caseContext && e.inputSource==="recorded-dispatch" && hasInspectionSource(e.input,e.evaluationBrief?.objective,e.simulation);
 }
 export function inspectionFacts(e:GraderEvidence):Decision|undefined {
   if(publicDispatch(e)){

@@ -36,6 +36,9 @@ async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=
     async invoke(model, messages, options) {
       if (options.planning) {
         const properties=requestProperties.parse(options.structured).properties;
+        if(properties.questionStyle)return reply(JSON.stringify({colleagueQuestion:"Can we get another look at shaft sample S1?",
+          subject:"shaft sample S1",questionStyle:"second look",aside:"My teammate asked me to cover mornings this week.",
+          background:"I’m covering the early shift this week.",conflictingFactId:"F1"}));
         if (properties.audit) {
           const result=auditReply(messages);
           if(paired)return reply(JSON.stringify({audit:result.audit.map(row=>({...row,metric:row.criterion===periodCriterion ? periodMetric : epsMetric,evidenceBasis:"task-answer",
@@ -644,6 +647,26 @@ test("Quick setup pins only the grounded inspection checks supported by the appr
     const scores=saved.assessments.filter(a=>a.graderId===check);
     assert.deepEqual(candidates.map(candidate=>scores.find(a=>a.candidate===candidate)?.value),[1,0]);
   }
+  const clean=bench.workflow.get("approved-inspection");
+  const bindings={sample_id:"S1",active_drawing:"B",previous_drawing:"A",measured_value:"10.04 mm"};
+  const prepared=bench.workflow.restorePrepared({...clean,input:{task:clean.prompt,inputs:bindings},draftId:"simulation-draft",parentId:clean.id},"simulation-draft","quick","");
+  const proposed=await bench.optimizeDraft({draftId:prepared.draftId,prompt:prepared.prompt,input:prepared.input,outputSchema:prepared.outputSchema,
+    difficulties:["ambiguity","noise","false-premise"]},undefined,true);
+  assert.ok(proposed.draft,proposed.reason);
+  assert.deepEqual([proposed.draft.simulation?.questionSource,proposed.draft.simulation?.backgroundSource],["generated","generated"]);
+  const approved=bench.workflow.approve({draftId:proposed.draft.draftId,prompt:proposed.draft.prompt});
+  assert.deepEqual(approved.outputSchema,clean.outputSchema);
+  assert.deepEqual(bench.quickGraderOptions(approved.id).automatic.map(g=>g.id),options.automatic.map(g=>g.id));
+  const simulatedId=bench.start({mode:"quick",candidateIds:candidates,approvedPromptId:approved.id});
+  await present(bench.active?.done);
+  const simulated=bench.detail(simulatedId);
+  assert.equal(simulated.hasSourcedInspectionDecision,true);
+  assert.deepEqual(simulated.results[0].dispatchedMessages,simulated.results[1].dispatchedMessages);
+  assert.match(simulated.results[0].dispatchedMessages?.at(-1)?.content ?? "",/My teammate asked me to cover/);
+  for(const check of [inspectionRuleId,inspectionRangeId]){
+    assert.deepEqual(candidates.map(candidate=>simulated.assessments.find(a=>a.graderId===check && a.candidate===candidate)?.value),[1,0]);
+  }
+  const dispatchedBeforeInvalid=candidateCalls.length;
   save("unverified-inspection","Inspect a different bearing against its drawing.",properties);
   assert.throws(()=>bench.start({mode:"quick",candidateIds:candidates,approvedPromptId:"unverified-inspection",graderIds:[inspectionRuleId]}),/approved JSON disposition/i);
   for(const type of ["boolean","integer"]){
@@ -651,12 +674,12 @@ test("Quick setup pins only the grounded inspection checks supported by the appr
     save(id,starter.quickObjective,{...properties,lower_mm:{type},upper_mm:{type}});
     assert.ok(!bench.quickGraderOptions(id).automatic.some(g=>g.id===inspectionRangeId));
     assert.throws(()=>bench.start({mode:"quick",candidateIds:candidates,approvedPromptId:id,graderIds:[inspectionRangeId]}),/drawing limits|incompatible|both lower_mm/i);
-    assert.equal(candidateCalls.length,2,"Invalid required inspection fields block both lanes before inference.");
+    assert.equal(candidateCalls.length,dispatchedBeforeInvalid,"Invalid required inspection fields block both lanes before inference.");
   }
   save("prose-inspection",starter.quickObjective,{explanation:{type:"string"}});
   assert.ok(!bench.quickGraderOptions("prose-inspection").automatic.some(g=>g.industry==="Manufacturing"));
   assert.throws(()=>bench.start({mode:"quick",candidateIds:candidates,approvedPromptId:"prose-inspection",graderIds:[inspectionRuleId]}),/JSON disposition or routing/);
-  assert.equal(candidateCalls.length,2);assert.equal(judgeCalls.length,0);
+  assert.equal(candidateCalls.length,dispatchedBeforeInvalid);assert.equal(judgeCalls.length,0);
 
   const pairs=[
     {metric:"Cite applicable drawing limit and reading",criterion:"Identify the correct drawing (B vs A) and state the permitted range for sample S1, and cite the actual reading."},
