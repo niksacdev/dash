@@ -62,7 +62,7 @@ To use an independently managed deployment, set `DASH_OPIK_API_URL` before start
 | Dataset snapshots | Versioned entries in the workspace’s SQLite dataset catalog. |
 | Total runs | All saved runs in the workspace, including failed runs and recorded-response tests. |
 
-**Workbench → Run series** groups saved run-and-candidate pairs under one correlation ID. Pin a baseline, track prompt and deployment revisions, and inspect score changes on matching cases and grading rules. [Track improvement across runs](docs/reader/src/results.md#track-improvement-across-runs)
+**Workbench → Run history** marks the first evaluation **Baseline · v1**. Both candidate models belong to that run. Repeat it or launch a revised setup to see v2 beside the baseline. **Compare versions** opens the original evidence, the named score reference candidate, and changes on matching cases and grading rules. [Track improvement across runs](docs/reader/src/results.md#track-improvement-across-runs) · [See an example version history](docs/design/run-history-versions.png)
 
 Run history preserves prompt versions, selected models, grader versions and measured telemetry in the Electron user-data directory. For dataset import, add a family, industry, snapshot version and split. A case can contain a prompt or conversation, an optional reference, an SME rationale and a rubric. Model-visible inputs and held-out evidence are stored separately. [Dataset and runtime guide](docs/guides/workbench.md)
 

@@ -91,7 +91,7 @@ function restoreActiveQuick() {
   else leaveQuickSetup();
 }
 interface DatasetSetupDraft {
-  snapshot:string;variant:string|null;lanes:(string|null)[];scorer:string|null;judge:string;inputCap:string;outputCap:string;
+  snapshot:string;variant:string|null;lineageParentId?:string;launchRequestId?:string;lanes:(string|null)[];scorer:string|null;judge:string;inputCap:string;outputCap:string;
 }
 const datasetSetupKey="dash.dataset-setup.v1";
 let readDatasetSetup=false;
@@ -105,7 +105,7 @@ function rememberDatasetSetup() {
   const d=dataset(),w=workflows.dataset;
   if(!d || missingDatasetSetup || (w.variant && !w.approved))return;
   currentDatasetScope=activeDatasetGraderScope();
-  const record:DatasetSetupDraft={snapshot:d.id,variant:w.approved?.id ?? null,lanes:[...modelSelections.dataset.lanes],
+  const record:DatasetSetupDraft={snapshot:d.id,variant:w.approved?.id ?? null,lineageParentId:w.lineageParentId,launchRequestId:w.launchRequestId,lanes:[...modelSelections.dataset.lanes],
     scorer:datasetScorerChoices.get(d.id) ?? null,judge:w.caseJudgeId || "",inputCap:w.inputCap,outputCap:w.outputCap};
   try {localStorage.setItem(datasetSetupKey,JSON.stringify(record));} catch { /* The active form remains usable. */ }
 }
@@ -124,6 +124,9 @@ function recoverDatasetSetup() {
     if (!d || (value.variant && !prompt)) {missingDatasetSetup=true;return;}
     if(prompt)useWorkflowPrompt(prompt,false,null);
     packId=d.pack;datasetId=d.id;workflows.dataset.datasetId=d.id;
+    for(const key of ["lineageParentId","launchRequestId"] as const){
+      const id=value[key];if(typeof id==="string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))workflows.dataset[key]=id;
+    }
     currentDatasetScope=activeDatasetGraderScope();
     modelSelections.dataset.lanes=value.lanes.map(id=>typeof id==="string"?id:null);
     if(typeof value.scorer==="string" && ["case-judge","selected-graders","exact-reference"].includes(value.scorer))datasetScorerChoices.set(d.id,value.scorer);

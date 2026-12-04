@@ -1,4 +1,4 @@
-import {randomUUID} from "node:crypto";
+import {RunLineages} from "./run-lineage.cjs";
 import type {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
 import {hash} from "./packs.cjs";
@@ -19,10 +19,10 @@ const receipt=z.object({
 });
 type Receipt=z.infer<typeof receipt>;
 
-function capture(run:RunDetail,candidateId:string,versionLabel:string,quickEvidence:unknown):Receipt {
+function capture(run:RunDetail,candidateId:string,versionLabel:string,quickEvidence:unknown,pending=false):Receipt {
   const m=run.manifest,c=m.candidates.find(candidate=>candidate.id===candidateId);
   if (!c) throw Error("Choose a candidate saved in this run.");
-  if (run.status==="running" || run.status==="queued") throw Error("Wait for the run to finish before adding it to a series.");
+  if (!pending && (run.status==="running" || run.status==="queued")) throw Error("Wait for the run to finish before adding it to a series.");
   const report=run.report,total=m.caseIds.length;
   const metrics=(report?.metrics ?? []).filter(metric=>!metric.informational);
   const marks:UiSeriesMark[]=metrics.map(metric=>{
@@ -81,6 +81,7 @@ function compared(entry:Receipt,base:Receipt):UiSeriesEntry {
 }
 
 export class RunSeries {
+  readonly lineages:RunLineages;
   constructor(private readonly db:DatabaseSync,private readonly detail:(id:string)=>RunDetail) {
     db.exec(`CREATE TABLE IF NOT EXISTS run_series(id TEXT PRIMARY KEY,name TEXT NOT NULL,base_run TEXT NOT NULL,base_candidate TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS run_series_members(series TEXT NOT NULL REFERENCES run_series(id),run TEXT NOT NULL REFERENCES runs(id),
@@ -90,6 +91,7 @@ export class RunSeries {
       CREATE TABLE IF NOT EXISTS quick_repeat_lineage(run TEXT PRIMARY KEY REFERENCES runs(id),series TEXT NOT NULL REFERENCES run_series(id),
         request TEXT UNIQUE,request_hash TEXT,attached INTEGER NOT NULL CHECK(attached IN (0,1)));
       CREATE INDEX IF NOT EXISTS pending_repeat_receipts ON quick_repeat_lineage(series) WHERE attached=0;`);
+    this.lineages=new RunLineages(db);
   }
   repeatSeriesId(run:string):string|undefined {
     const row=this.db.prepare("SELECT series FROM quick_repeat_lineage WHERE run=?").get(run);
@@ -100,21 +102,6 @@ export class RunSeries {
     if(!row)return;
     if(row.request_hash!==fingerprint)throw Error("This repeat request was used for a different setup. Open the saved run before starting another comparison.");
     return id.parse(row.run);
-  }
-  /** The caller's Quick launch transaction owns the source membership, queued child, and answer key. */
-  seriesForRepeat(source:RunDetail):string {
-    const run=source.manifest.id,existing=this.repeatSeriesId(run);
-    if(existing)return existing;
-    const series=randomUUID(),baseline=source.manifest.candidates[0];
-    if(!baseline)throw Error("This saved comparison has no baseline candidate.");
-    const name="Quick repeats · "+source.manifest.title.slice(0,80);
-    this.db.prepare("INSERT INTO run_series VALUES(?,?,?,?)").run(series,name,run,baseline.id);
-    this.attachReceipts(series,source,baseline.id,"",true);
-    this.db.prepare("INSERT INTO quick_repeat_lineage(run,series,attached) VALUES(?,?,1)").run(run,series);
-    return series;
-  }
-  recordRepeat(run:string,series:string,request:string,fingerprint:string) {
-    this.db.prepare("INSERT INTO quick_repeat_lineage(run,series,request,request_hash,attached) VALUES(?,?,?,?,0)").run(run,series,request,fingerprint);
   }
   completeRepeat(run:string) {
     this.db.exec("BEGIN IMMEDIATE");
@@ -130,18 +117,17 @@ export class RunSeries {
       this.db.exec("COMMIT");
     }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
-  recoverRepeats(scope?:{series:string}|{runs:string[]}):number {
+  recoverRepeats(scope?:{series:string}|{runs:string[]},limit=25):number {
     const bySeries=scope && "series" in scope;
     const filter=scope ? bySeries ? " AND q.series=?" : " AND q.run IN (SELECT value FROM json_each(?))" : "";
     const params=scope ? [bySeries?scope.series:JSON.stringify(scope.runs)] : [];
-    const rows=this.db.prepare(`SELECT q.run FROM quick_repeat_lineage q JOIN runs r ON r.id=q.run
-      WHERE q.attached=0 AND r.status NOT IN ('running','queued')`+filter).all(...params);
-    let pending=0;
+    const pendingSql=" FROM quick_repeat_lineage q JOIN runs r ON r.id=q.run LEFT JOIN run_series_versions v ON v.run=q.run WHERE q.attached=0 AND r.status NOT IN ('running','queued')"+filter;
+    const rows=this.db.prepare("SELECT q.run"+pendingSql+" ORDER BY COALESCE(v.attempts,0),r.created,q.run LIMIT ?").all(...params,limit);
     for(const row of rows){
       try {this.completeRepeat(id.parse(row.run));}
-      catch {pending++;} // A damaged receipt remains queued; other saved runs can still be recovered.
+      catch {this.db.prepare("UPDATE run_series_versions SET attempts=attempts+1 WHERE run=?").run(row.run);}
     }
-    return pending;
+    return Number(this.db.prepare("SELECT COUNT(*) AS n"+pendingSql).get(...params)?.n);
   }
   private attachReceipts(series:string,run:RunDetail,candidate:string,versionLabel:string,peers:boolean) {
     const runId=run.manifest.id;
@@ -167,10 +153,12 @@ export class RunSeries {
       membership(run,series) AS (
         SELECT m.run,m.series FROM run_series_members m JOIN selected USING(run)
         UNION SELECT q.run,q.series FROM quick_repeat_lineage q JOIN selected USING(run) JOIN runs r ON r.id=q.run
-          WHERE q.attached=0 AND r.status NOT IN ('running','queued'))
+          WHERE q.attached=0)
       SELECT m.run AS runId,s.id AS seriesId,s.name FROM membership m JOIN run_series s ON s.id=m.series
       ORDER BY s.name COLLATE NOCASE,s.id,m.run`).all(JSON.stringify(ids));
-    return rows.map(row=>entry.parse(row));
+    const versions=this.lineages.all(ids);
+    return rows.map(row=>{const result=entry.parse(row),lineage=versions.get(result.runId);
+      return lineage?.seriesId===result.seriesId?{...result,lineage}:result;});
   }
   list(runId?:unknown):UiSeriesSummary[] {
     const run=runId===undefined?null:id.parse(runId);
@@ -178,13 +166,14 @@ export class RunSeries {
     const filter=run?" WHERE s.id IN (SELECT series FROM run_series_members WHERE run=? UNION SELECT series FROM pending WHERE run=?)":"";
     const rows=this.db.prepare(`WITH pending AS (
         SELECT q.run,q.series FROM quick_repeat_lineage q JOIN runs r ON r.id=q.run
-        WHERE q.attached=0 AND r.status NOT IN ('running','queued'))
-      SELECT s.id,s.name,COUNT(m.run) AS members,(SELECT COUNT(*) FROM pending p WHERE p.series=s.id) AS pending
+        WHERE q.attached=0)
+      SELECT s.id,s.name,COUNT(m.run) AS members,(SELECT COUNT(*) FROM pending p JOIN runs r ON r.id=p.run WHERE p.series=s.id AND r.status NOT IN ('queued','running')) AS pending,
+      (SELECT COUNT(*) FROM run_series_versions v WHERE v.series=s.id) AS versionCount
       FROM run_series s LEFT JOIN run_series_members m ON m.series=s.id`+filter+" GROUP BY s.id ORDER BY s.name COLLATE NOCASE,s.id")
       .all(...(run?[run,run]:[]));
     return rows.map(row=>{
-      const {pending,...summary}=z.object({id:z.uuid(),name:text,members:z.number(),pending:z.number()}).parse(row);
-      return pending?{...summary,pendingReceipts:pending}:summary;
+      const {pending,versionCount,...summary}=z.object({id:z.uuid(),name:text,members:z.number(),pending:z.number(),versionCount:z.number()}).parse(row);
+      return {...summary,...(pending && {pendingReceipts:pending}),...(versionCount && {automatic:true as const,versionCount})};
     });
   }
   get(raw:unknown,requestedPage:unknown=1):UiRunSeries {
@@ -193,20 +182,33 @@ export class RunSeries {
     const row=this.db.prepare("SELECT * FROM run_series WHERE id=?").get(seriesId);
     if(!row) throw Error("This series could not be found. Open Run series and choose it again.");
     const baseRow=this.db.prepare("SELECT receipt FROM run_series_members WHERE series=? AND run=? AND candidate=?").get(seriesId,row.base_run,row.base_candidate);
-    if(!baseRow) throw Error("The baseline receipt is missing. Open the original reports in Run history.");
     const parse=(value:unknown)=>receipt.parse(JSON.parse(text.parse(value)));
-    const base=parse(baseRow.receipt),size=25;
-    const count=z.number().int().nonnegative().parse(this.db.prepare("SELECT COUNT(*) AS n FROM run_series_members WHERE series=?").get(seriesId)?.n);
+    const versionCount=Number(this.db.prepare("SELECT COUNT(*) AS n FROM run_series_versions WHERE series=?").get(seriesId)?.n);
+    const size=25,count=versionCount || Number(this.db.prepare("SELECT COUNT(*) AS n FROM run_series_members WHERE series=?").get(seriesId)?.n);
     const pages=Math.max(1,Math.ceil(count/size)),page=Math.min(pages,z.number().int().min(1).safe().parse(requestedPage));
-    const members=this.db.prepare("SELECT receipt FROM run_series_members WHERE series=? ORDER BY created,run,candidate LIMIT ? OFFSET ?")
-      .all(seriesId,size,(page-1)*size).map(r=>parse(r.receipt));
-    return {id:seriesId,name:text.parse(row.name),page,pages,...(pendingReceipts && {pendingReceipts}),baselineEntry:compared(base,base),entries:members.map(m=>compared(m,base))};
+    const versions=versionCount?this.lineages.page(seriesId,size,(page-1)*size):undefined;
+    let base:Receipt;
+    if(baseRow)base=parse(baseRow.receipt);
+    else if(versionCount){
+      const run=this.detail(id.parse(row.base_run));
+      base=capture({...run,report:null,results:[]},id.parse(row.base_candidate),"",null,true);
+    }else throw Error("The baseline receipt is missing. Open the original reports in Run history.");
+    const members=versions?this.db.prepare(`SELECT m.receipt FROM run_series_members m JOIN run_series_versions v ON v.run=m.run AND v.series=m.series
+      WHERE m.series=? AND v.version BETWEEN ? AND ? ORDER BY v.version,m.candidate`).all(seriesId,(page-1)*size+1,page*size):
+      this.db.prepare("SELECT receipt FROM run_series_members WHERE series=? ORDER BY created,run,candidate LIMIT ? OFFSET ?").all(seriesId,size,(page-1)*size);
+    const entries=members.map(r=>{const value=parse(r.receipt),lineage=versions?.find(v=>v.runId===value.runId)?.lineage;
+      return {...compared(value,base),...(lineage && {lineage})};});
+    const baseline=compared(base,base),baselineLineage=versionCount?this.lineages.forRun(base.runId):undefined;
+    return {id:seriesId,name:text.parse(row.name),page,pages,...(pendingReceipts && {pendingReceipts}),entries,
+      ...(versions && {automatic:true as const,versionCount,versions}),baselineEntry:{...baseline,...(baselineLineage && {lineage:baselineLineage})}};
   }
   save(raw:unknown):string {
     const q=command.parse(raw);
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const existing=this.db.prepare("SELECT name,base_run,base_candidate FROM run_series WHERE id=?").get(q.id);
+      if(existing && this.db.prepare("SELECT 1 FROM run_series_versions WHERE series=? LIMIT 1").get(q.id))
+        throw Error("This evaluation history keeps its original baseline and runs. Create a separate curated comparison to choose your own baseline.");
       const memberExists=!!this.db.prepare("SELECT 1 FROM run_series_members WHERE series=? AND run=? AND candidate=?").get(q.id,q.runId,q.candidateId);
       if(q.action==="create" && existing && (existing.name!==q.name || !memberExists)) throw Error("This series ID is already in use. Open Run series and try again.");
       if(q.action!=="create" && !existing) throw Error("Choose an existing run series.");

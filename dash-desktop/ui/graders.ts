@@ -22,10 +22,9 @@ function pendingDatasetGrading(snapshot:string|null):DatasetGradingRead {
   return {snapshot,pending:true,options:null,message:"Checking graders for this dataset snapshot…",restart:false};
 }
 let datasetGradingRead=pendingDatasetGrading(null);
-async function fetchDatasetGrading(snapshot:string):Promise<DatasetGradingRead> {
+async function fetchDatasetGrading(snapshot:string,promptId:string|null|undefined=workflows.dataset.approved?.datasetId===snapshot?workflows.dataset.approved.id:undefined):Promise<DatasetGradingRead> {
   try {
-    const approved=workflows.dataset.approved;
-    const options=await api.datasetGraderOptions(snapshot,approved?.datasetId===snapshot?approved.id:undefined);
+    const options=await api.datasetGraderOptions(snapshot,promptId ?? undefined);
     if(!isRecord(options) || ![options.automatic,options.available].every(list=>Array.isArray(list) && list.every(g=>isRecord(g) && typeof g.id==="string")))
       throw Error("The dataset grader list was incomplete.");
     if(options.scoringVersion!==1)return {snapshot,options:null,message:"Restart DASH to verify scoring coverage for this dataset.",restart:true};

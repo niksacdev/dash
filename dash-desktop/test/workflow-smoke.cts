@@ -1394,6 +1394,11 @@ async function smoke() {
     [["0 / 1\nBelow threshold","1 / 1\nPassed"],["1 / 1\nPassed","0 / 1\nBelow threshold"]]);
   await route("history/"+quick.id);
   await wait(()=>exists('a[href="#series/add/'+quick.id+'"]'),"Saved result links to Run series");
+  const quickHistory=await js("window.dash.detail("+q(quick.id)+").then(r=>r.lineage)");
+  const baselineId=z.object({seriesId:z.string(),version:z.literal(1),baselineRunId:z.literal(quick.id),parentRunId:z.null()}).parse(quickHistory).seriesId;
+  const quickGroup='#history-run [data-run-group="'+baselineId+'"]';
+  assert.match(await visibleText(quickGroup),/Baseline · v1/);
+  assert.ok(!(await exists(quickGroup+' a[href^="#series/"]')),"One version takes one history row");
   await click('a[href="#series/add/'+quick.id+'"]');
   await wait(()=>exists("[data-series-form]"),"Choose the baseline candidate");
   await fill("[name=seriesName]","Synthetic bearing revisions");
@@ -1533,7 +1538,17 @@ async function smoke() {
     assert.equal(body.messages[0].content, native.effectiveSystem);
     assert.doesNotMatch(body.messages.map(m=>m.content).join("\n"), /"gold":/);
   }
-  await route("new");
+  await route("run/"+native.id);
+  const nextDataset='[data-dataset-next="'+native.id+'"]';
+  await wait(()=>exists(nextDataset),"Open a new version from the completed native Dataset report");
+  const beforeDatasetVersion=calls.length;
+  await click(nextDataset);
+  await wait(()=>exists("#dataset-run-form"),"Continue the original dataset in shared setup");
+  assert.deepEqual(await js("selectedModels('dataset')"),native.candidates.map(c=>c.id));
+  assert.match(await visibleText(".run-version-context"),/from v2/,"The earlier blocked attempt stays the baseline when the operator fixes the setup and launches again");
+  assert.equal(await js("workflows.dataset.lineageParentId"),native.id);
+  assert.equal(await js("draftCard('dataset').enabled"),true);
+  assert.equal(calls.length,beforeDatasetVersion,"Opening next dataset version dispatches no inference");
   await click("#wf-variant");
   await click(earningsSample);
   const datasetObjective=await objectiveValue();
@@ -2907,6 +2922,7 @@ async function smoke() {
   const beforeRepeat=Number(db.prepare("SELECT count(*) n FROM runs").get()?.n);
   await click('[data-save-run-draft="quick"]');
   await wait(()=>js("document.querySelector('[data-saved-time]')?.textContent.includes('Saved draft')"),"Save the repeat intent");
+  const savedRepeatId=await text("mountedDrafts.get('quick').info.id");
   await route("drafts");
   await wait(()=>exists("[data-open-run-draft]"),"Repeat in Drafts");
   await click("[data-open-run-draft]");
@@ -2914,9 +2930,17 @@ async function smoke() {
   assert.equal(Number(db.prepare("SELECT count(*) n FROM runs").get()?.n),beforeRepeat);
   await click('[data-picker-submit="quick"]');
   await wait(()=>db.prepare("SELECT 1 FROM runs WHERE json_extract(manifest,'$.parentId')=? AND status='completed'").get(quick.id),"Repeat finished with its original prompt and scoring");
-  await wait(()=>exists('a[href^="#series/"]'),"Open the repeat series from the result");
-  await click('a[href^="#series/"]');
-  await wait(()=>js("document.querySelectorAll('.series-entry').length===4"),"Two runs, both model lanes, one repeat series");
+  const repeatChild=z.string().parse(db.prepare("SELECT id FROM runs WHERE json_extract(manifest,'$.parentId')=? AND status='completed' ORDER BY rowid DESC LIMIT 1").get(quick.id)?.id);
+  const savedContinuation=await js("window.dash.openWorkbenchDraft("+q(savedRepeatId)+").then(d=>d.body)");
+  assert.equal(z.object({lineageParentId:z.string(),repeat:z.object({sourceId:z.literal(repeatChild)})}).parse(savedContinuation).lineageParentId,repeatChild);
+  const versionHistory='a[href$="/'+baselineId+'"][href^="#history/"]';
+  await wait(()=>exists(versionHistory),"Repeat report links to its version group");
+  await click(versionHistory);
+  await click(quickGroup+' a[href="#series/'+baselineId+'"]');
+  await wait(()=>exists('.run-version-receipts[data-version="2"] .series-entry'),"Both runs visible in automatic version history");
+  assert.equal(await js("document.querySelectorAll("+q('.run-version-receipts[data-version="1"] .series-entry')+").length"),2);
+  assert.ok(!(await exists('[data-series-action], [data-series-form]')),"Automatic baseline is immutable");
+  assert.match(await visibleText("#screen"),/Score reference candidate/);
   db.close();
 }
 

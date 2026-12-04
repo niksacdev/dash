@@ -91,38 +91,55 @@ async function loadHistoryMemberships(runs:UiRunSummary[],seq:number) {
 
 function historyRunBrowser(runs:UiRunSummary[],membership:Awaited<ReturnType<typeof loadHistoryMemberships>>,selected:string,fromGroup?:string) {
   const byId=new Map(runs.map(run=>[run.id,run]));
-  const groups=new Map<string,{name:string;ids:Set<string>}>();
+  const groups=new Map<string,{name:string;ids:Set<string>;automatic:boolean}>();
   const linked=new Set<string>();
-  for(const row of membership.entries ?? []){
-    if(!byId.has(row.runId))continue;
-    const group=groups.get(row.seriesId) ?? {name:row.name,ids:new Set<string>()};
-    group.ids.add(row.runId);
-    linked.add(row.runId);
-    groups.set(row.seriesId,group);
+  const lineages=new Map<string,UiRunLineage>();
+  function addMember(runId:string,seriesId:string,name:string,lineage?:UiRunLineage) {
+    if(!byId.has(runId))return;
+    if(lineage)lineages.set(runId,lineage);
+    const group=groups.get(seriesId) ?? {name,ids:new Set<string>(),automatic:!!lineage};
+    group.ids.add(runId);linked.add(runId);groups.set(seriesId,group);
+  }
+  for(const row of membership.entries ?? [])addMember(row.runId,row.seriesId,row.name,row.lineage);
+  // The run summaries retain their automatic version even when a separate collection read fails.
+  for(const run of runs)if(run.lineage){
+    const l=run.lineage;
+    addMember(run.id,l.seriesId,byId.get(l.baselineRunId)?.title ?? run.title,l);
   }
   const ranked=new Map(runs.map((r,index)=>[r.id,index]));
-  const ordered=[...groups].sort(([,a],[,b])=>a.name.localeCompare(b.name));
-  const activeGroup=fromGroup && groups.get(fromGroup)?.ids.has(selected) ? fromGroup : ordered.find(([,g])=>g.ids.has(selected))?.[0];
-  function section(title:string,items:UiRunSummary[],groupId?:string) {
+  const recency=new Map<string,number>();
+  for(const [id,g] of groups){let rank=Infinity;for(const run of g.ids)rank=Math.min(rank,ranked.get(run) ?? Infinity);recency.set(id,rank);}
+  const ordered=[...groups].sort(([a],[b])=>(recency.get(a) ?? 0)-(recency.get(b) ?? 0));
+  const activeGroup=fromGroup && groups.get(fromGroup)?.ids.has(selected) ? fromGroup :
+    lineages.get(selected)?.seriesId ?? ordered.find(([,g])=>g.ids.has(selected))?.[0];
+  function section(title:string,items:UiRunSummary[],groupId?:string,automatic=false) {
     if(!items.length)return "";
-    const header='<div class="run-group-heading"><h3>'+esc(title)+' <small>· '+items.length+(items.length===1?' run':' runs')+'</small></h3>'+
-      (groupId?link("View series","series/"+encodeURIComponent(groupId),"link"):"")+'</div>'+
-      (groupId?'<small class="series-correlation">Correlation ID <code>'+esc(groupId)+'</code></small>':"");
+    const singleton=automatic && items.length===1;
+    const header=singleton?"":'<div class="run-group-heading"><h3>'+esc(title)+' <small>· '+items.length+(automatic?' versions':items.length===1?' run':' runs')+'</small></h3>'+
+      (groupId?link(automatic?"Compare versions":"View series","series/"+encodeURIComponent(groupId),"link"):"")+'</div>'+
+      (groupId?seriesCorrelation(groupId):"");
     const rows=items.map(run=>{
       const chosen=run.id===selected && groupId===activeGroup;
       const path="history/"+encodeURIComponent(run.id)+(groupId?"/"+encodeURIComponent(groupId):"");
+      const lineage=lineages.get(run.id);
       return '<li><a class="listrow history-choice" href="#'+esc(path)+'"'+(chosen?' aria-current="page"':"")+'><div><strong>'+esc(run.title)+'</strong><small>'+
-        esc(runKind(run))+' · '+esc(displayTime(run.created))+' · '+esc(run.id.slice(0,8))+'</small></div>'+tag(run.status,true)+'</a></li>';
+        esc(runKind(run))+' · '+esc(displayTime(run.created))+' · '+esc(run.id.slice(0,8))+'</small></div><span class="history-row-tags">'+
+        (lineage?runVersionBadge(lineage,!!run.fixture):"")+tag(run.status,true)+'</span></a></li>';
     }).join("");
     return '<section data-run-group="'+esc(groupId ?? "")+'">'+header+'<ul>'+rows+'</ul></section>';
   }
-  const named=ordered.map(([id,g])=>{
-    const items=[...g.ids].sort((a,b)=>(ranked.get(a) ?? 0)-(ranked.get(b) ?? 0)).flatMap(id=>byId.get(id) ?? []);
-    return section(g.name,items,id);
-  }).join("");
+  const groupMarkup=([id,g]:typeof ordered[number])=>{
+    const items=[...g.ids].sort((a,b)=>g.automatic?(lineages.get(b)?.version ?? 0)-(lineages.get(a)?.version ?? 0):(ranked.get(a) ?? 0)-(ranked.get(b) ?? 0)).flatMap(id=>byId.get(id) ?? []);
+    return section(g.name,items,id,g.automatic);
+  };
+  const automatic=ordered.filter(([,g])=>g.automatic).map(groupMarkup).join("");
+  const curated=ordered.filter(([,g])=>!g.automatic);
+  const manual=curated.length?'<details class="history-collections"'+(curated.some(([id])=>id===activeGroup)?' open':'')+
+    '><summary>Curated run series ('+curated.length+')</summary>'+curated.map(groupMarkup).join("")+'</details>':"";
+  const independent=runs.filter(run=>!linked.has(run.id));
   const notice=membership.retry ? membership.message : membership.message?'<p role="status">'+esc(membership.message)+'</p>':"";
   return '<nav id="history-run" class="panel run-browser" aria-label="Saved runs"><h2>Saved runs</h2>'+notice+
-    '<div class="run-browser-list">'+named+section(membership.entries?"Independent runs":"Series unavailable",runs.filter(r=>!linked.has(r.id)))+'</div></nav>';
+    '<div class="run-browser-list">'+automatic+section(membership.message?"Series unavailable":"Earlier evaluations",independent.filter(r=>!r.fixture))+section("Grader tests",independent.filter(r=>r.fixture))+manual+'</div></nav>';
 }
 
 function revealHistorySelection(screen:HTMLElement,focus:boolean) {
@@ -161,8 +178,8 @@ async function historyPage(key:string|undefined, seq:number, fromGroup?:string) 
   const errors=saved.results.filter(row=>row.error && !row.dispatchState).length;
   return layout+'<section class="panel inspected-run"><small>Selected run</small><h2>'+esc(s.title)+'</h2><p>'+esc(displayTime(s.created))+'</p>'+
     '<div class="bar"><div class="row">'+tag(runKind(s))+(s.mode==="quick" && !selectedRun.industry ? "" : tag(runIndustry(selectedRun)))+tag(saved.status, true)+(ds?tag((ds.metadata?.family || ds.name)+" · "+s.version+" · "+s.split):"")+'</div>'+
-    link("Open run details →","run/"+encodeURIComponent(s.id),"link")+(!live?repeatRunButton(saved.manifest):"")+repeatSeriesLink(saved)+
-    (["running","queued"].includes(saved.status)?"":link("Add to run series","series/add/"+encodeURIComponent(s.id),"link"))+'</div>'+
+    link("Open run details →","run/"+encodeURIComponent(s.id),"link")+(!live?repeatRunButton(saved.manifest):"")+repeatSeriesLink(saved,true)+
+    (["running","queued"].includes(saved.status)?"":link("Add to a curated series","series/add/"+encodeURIComponent(s.id),"link"))+'</div>'+
     '<p>Run ID <code>'+esc(s.id)+'</code></p>'+
     '<p>'+records+' of '+(s.perCandidate*s.candidates.length)+' candidate results recorded · '+s.perCandidate+(s.perCandidate===1?' case × ':' cases × ')+s.candidates.length+(s.candidates.length===1?' candidate':' candidates')+
       (unconfirmed?' · '+unconfirmed+' without a confirmed final response':'')+

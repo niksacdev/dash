@@ -52,6 +52,7 @@ const tokenCap=z.number().int().min(1).max(1_000_000).nullish();
 const startRequest=z.object({
   mode:z.enum(["quick","dataset"]), candidateIds:z.array(modelId).min(1).max(2),
   datasetId:idSchema.nullish(),caseId:idSchema.optional(),parentId:idSchema.optional(),
+  lineageParentId:z.uuid().optional(),launchRequestId:z.uuid().optional(),workbenchDraftId:z.uuid().optional(),
   repeatOf:z.uuid().optional(),repeatRequestId:z.uuid().optional(),
   approvedPromptId:idSchema.nullish(),caseJudgeId:modelId.optional(),graderIds:z.array(idSchema).max(8).optional(),
   allowHostedDecision:z.boolean().optional(),animation:z.boolean().optional(),inputCap:tokenCap,outputCap:tokenCap,
@@ -81,6 +82,9 @@ function owner():BrowserWindow {
 function initialize():void {
   if (cancelPlanning) return;
   const bench = new Bench(path.join(app.getPath("userData"), "dash.sqlite"));
+  const historyRestore=new AbortController();
+  app.once("will-quit",()=>historyRestore.abort());
+  void bench.series.lineages.restore(historyRestore.signal).catch(()=>console.error("Historical run versions will resume on the next workspace launch."));
   const guide = new PromptGuide(bench.adapters);
   const opik = new OpikExperiments(bench);
   let pendingImport:{token:string;name:string;pack:string;rows:DatasetCase[]}|null=null;

@@ -11,7 +11,7 @@ function captureRunDraft(mode:UiMode):WorkbenchDraftBody{
   const w=workflows[mode],q=mode==="quick"?quickGradePlan():undefined,d=mode==="dataset"?dataset():null;
   const criteria=scoreCriteria(mode);
   const scorer=d?(pack()?.kind==="reference"?datasetScoringMethod(d):"scenario"):null;
-  return {mode,...(w.repeat && {repeat:{sourceId:w.repeat.sourceId,requestId:w.repeat.requestId}}),datasetId:d?.id ?? "",approvedId:w.approved?.id ?? null,preparedId:w.approved?null:w.draft?.draftId ?? null,parentId:w.parentId,sourceRunId:w.sourceRunId,
+  return {mode,launchRequestId:w.launchRequestId,...(w.lineageParentId && {lineageParentId:w.lineageParentId}),...(w.repeat && {repeat:{sourceId:w.repeat.sourceId,requestId:w.repeat.requestId}}),datasetId:d?.id ?? "",approvedId:w.approved?.id ?? null,preparedId:w.approved?null:w.draft?.draftId ?? null,parentId:w.parentId,sourceRunId:w.sourceRunId,
     objective:w.objective,metrics:w.metrics,domain:w.domain,chosenMetrics:w.chosenMetrics,criteria:w.criteria,inputCap:w.inputCap,outputCap:w.outputCap,
     ...(w.difficulties && {difficulties:[...w.difficulties]}),structuredOutput:!!w.structuredOutput,variant:!!w.variant,reviewPrompt:w.reviewPrompt,reviewMetrics:w.reviewMetrics,reviewInput:w.reviewInput ?? "",reviewSchema:w.reviewSchema ?? "",
     lanes:[...modelSelections[mode].lanes],graderIds:mode==="dataset"?[...datasetGradeSelection(activeDatasetGraderScope())]:[...(q?.saved ?? [])],
@@ -57,6 +57,8 @@ function installDraft(body:WorkbenchDraftBody,prepared:UiDraft|null){
   if(body.datasetId && !snapshot)throw Error("The saved dataset snapshot is unavailable.");
   const approved=body.approvedId?state.prompts.find(p=>p.id===body.approvedId && p.mode===mode):null;
   if(body.repeat && (mode!=="quick" || !approved))throw Error("The saved repeat needs its original approved Quick prompt.");
+  if(body.launchRequestId)w.launchRequestId=body.launchRequestId;
+  if(body.lineageParentId)w.lineageParentId=body.lineageParentId;
   if(body.repeat)w.repeat={...body.repeat};
   if(body.approvedId && !approved)throw Error("The saved prompt version is unavailable.");
   if(snapshot){packId=snapshot.pack;datasetId=snapshot.id;readDatasetSetup=true;missingDatasetSetup=false;}
@@ -89,7 +91,8 @@ async function restoreNamedDraft(id:string,applies=()=>true){
   if(!applies())return;
   installDraft(saved.body,saved.prepared);
   const mode=saved.body.mode;
-  mountedDrafts.set(mode,{key:saved.info.id,info:saved.info,initial:saved.body,prepared:saved.prepared,privateEdited:false,edited:false,privateVersion:0,saving:false});
+  if(!saved.body.launchRequestId)workflows[mode].launchRequestId=saved.info.id;
+  mountedDrafts.set(mode,{key:saved.info.id,info:saved.info,initial:{...saved.body,launchRequestId:workflows[mode].launchRequestId},prepared:saved.prepared,privateEdited:false,edited:false,privateVersion:0,saving:false});
   recoveredDraftModes.add(mode);
   try{sessionStorage.setItem(draftSessionKey(mode),id);}catch{/* Drafts remains available after restart. */}
   return mode;

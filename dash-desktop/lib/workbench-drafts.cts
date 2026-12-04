@@ -1,3 +1,4 @@
+import {randomUUID} from "node:crypto";
 import {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
 import type {OutcomeWorkflow} from "./outcome-workflow.cjs";
@@ -8,6 +9,7 @@ const editor=z.strictObject({binary:z.boolean().optional(),judgeEdited:z.boolean
   evidence:z.enum(["task-answer","reference"]),edited:z.boolean()});
 const points=z.strictObject({key:id,weight:z.int().min(0).max(100),mandatory:z.boolean()});
 const form=z.strictObject({
+  lineageParentId:id.optional(),launchRequestId:z.uuid().optional(),
   repeat:z.strictObject({sourceId:z.uuid(),requestId:z.uuid()}).optional(),
   mode:z.enum(["quick","dataset"]),datasetId:z.string().max(256),approvedId:id.nullable(),preparedId:z.uuid().nullable(),parentId:id.nullable(),sourceRunId:id.nullable(),
   objective:text,metrics:text,domain:z.string().max(120),chosenMetrics:text.nullable(),criteria:text,inputCap:z.string().max(12),outputCap:z.string().max(12),
@@ -70,4 +72,23 @@ export class WorkbenchDrafts {
     const prepared=body.preparedId?this.workflow.restorePrepared(decode(r.prepared),body.preparedId,body.mode,body.datasetId):null;
     return {info:info.parse(r),body,prepared};
   }
+}
+
+
+/** Advance only the consumed intent in the named draft. The caller owns the queued-run transaction. */
+export function advanceLaunchedDraft(db:DatabaseSync,draftId:string,request:string,run:string,mode:"quick"|"dataset",strictRepeat:boolean){
+  const row=db.prepare(`SELECT d.body,json_extract(r.manifest,'$.parentId') AS parent,
+    json_extract(r.manifest,'$.approvedPromptId') AS approved,json_extract(r.manifest,'$.datasetId') AS dataset
+    FROM workbench_drafts d JOIN runs r ON r.id=? WHERE d.id=? AND d.mode=? AND json_valid(r.manifest)
+      AND json_extract(r.manifest,'$.id')=r.id AND json_extract(r.manifest,'$.mode')=d.mode`).get(run,draftId,mode);
+  if(!row)return;
+  const body=form.parse(decode(row.body));
+  const recorded=strictRepeat?body.repeat?.requestId:body.launchRequestId ?? draftId;
+  if(recorded!==request || (body.datasetId || null)!==row.dataset ||
+    (strictRepeat && (body.repeat?.sourceId!==row.parent || body.approvedId!==row.approved)))return;
+  body.lineageParentId=run;
+  body.launchRequestId=randomUUID();
+  if(strictRepeat && body.repeat)body.repeat={sourceId:run,requestId:randomUUID()};
+  db.prepare("UPDATE workbench_drafts SET body=?,revision=revision+1,updated=? WHERE id=?")
+    .run(JSON.stringify(body),new Date().toISOString(),draftId);
 }
