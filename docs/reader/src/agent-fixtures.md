@@ -12,7 +12,23 @@ From the DASH repository root with Docker Desktop running, load a tool-calling m
 docker compose -f examples/hermes/compose.yaml up --build --wait -d
 ```
 
-### Open the prepared evaluation
+## Compare two agent versions from one endpoint
+
+The commissioning reviewer has two published instruction sets. Version 1 asks for a brief disposition. Version 2 also asks for the index and signed inventory that justify the decision. Both consult the same read-only register. The sample owner serves them at one loopback endpoint with the same configured local model.
+
+With the model server running and a current DASH desktop build, run these commands from the repository root.
+
+```sh
+docker compose -f examples/hermes/versions.compose.yaml up --build --wait -d
+node examples/hermes/demo.mts --versions
+```
+
+The launcher opens **Workspace → Agents** in a separate demo workspace. Choose one release for a baseline or check **v1** and **v2**, then choose **Quick compare** or **Dataset run**. The launcher prepares the commissioning snapshot and two grader versions. In Dataset run, select the snapshot and attach the disposition and lookup graders before dispatch. Opening the catalogue alone runs zero model queries. The flow endpoint is `http://127.0.0.1:18652/v1`.
+
+The sample owner publishes `packet-review-vN.md` releases from its build. Add a new numbered file, retain the earlier files, and rebuild the versioned service to expose another instruction revision. An optional matching file such as `packet-review-v3.note.md` describes the change in the catalogue. Editing a release note alone keeps its digest. Use **Refresh versions** in DASH. A shared change to the tool or the configured model changes the release digests. To rerun an exact historical release, its owner must continue to serve the original deployment. Stop this versioned sample with `docker compose -f examples/hermes/versions.compose.yaml down`. [Select agent versions and inspect traces](agents.md)
+
+## Open the single-agent evaluation
+
 
 From the DASH repository root, run the following command. The launcher checks for a desktop build that supports agents. If the checkout predates that feature, it looks for your existing macOS DASH installation.
 
@@ -48,7 +64,7 @@ Use **JSON field matches reference** for the answer, with `disposition` as both 
 
 The example defines the agent in code. To change how it handles a packet, edit the instructions in `packet-review-v2.md`. To change what it can retrieve, edit the tool handler registered with `ctx.register_tool` in `packet-register/__init__.py`. The launcher in `serve.ts` selects the model, enables the packet toolset, and starts the authenticated Hermes gateway. If you add a tool, update the allowed tool names and the launcher's readiness check together.
 
-Rebuild the container and give the changed deployment a new revision in DASH. Keep the cases and grader versions fixed when comparing the new handoffs to the baseline. [Versioned sample code](https://github.com/niksacdev/dash/tree/main/examples/hermes) · [Hermes plugin API](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/)
+Rebuild the container and publish the changed deployment through the owner’s version catalogue, or update the deployment label for a single native profile. Keep the cases and grader versions fixed when comparing the new handoffs to the baseline. [Versioned sample code](https://github.com/niksacdev/dash/tree/main/examples/hermes) · [Hermes plugin API](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/)
 
 ## Start both profiles directly on a development host
 

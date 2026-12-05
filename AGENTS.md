@@ -16,6 +16,7 @@ DASH is a local-first domain assessment workbench. Keep the domain, scenario, ap
 - Use Opik's maintained primitives for datasets and their versions, prompt versions, experiments, traces, feedback and supported metrics. Check the installed SDK types and documentation before building a new integration. Keep any DASH-specific grading logic tied to a concrete domain requirement.
 - Keep inference local to the selected runtime or connected endpoint. Record provider, model or agent revision, actual dispatched input, grader versions, model output, and available measurements. Use the measured evidence when comparing runs. A missing score or sensor reading stays missing.
 - Evaluate an external agent through its owner-deployed inference interface. Verify the actual public case, isolated session, reported runtime and observed tool events. Keep host configuration and permissions with the agent owner, and preserve uncertainty when an action or completion was unobserved.
+- When comparing agent releases, verify which immutable deployment accepted each case. Test retirement and changed routing. Keep operator labels, owner release identity and reported backing model distinct.
 - Support disconnected runs. Show the Opik destination and scope before synchronizing recorded case data. Persist enough state to resume after an interrupted write and avoid duplicate experiments. Keep credentials and personal run databases out of Git.
 
 ## TypeScript and data contracts

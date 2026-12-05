@@ -32,6 +32,11 @@ export async function executeAgentCase(
     const receipt=agentRunReceiptSchema.parse(raw);
     if(receipt.sessionKey!==sessionKey || (result.agent?.remoteRunId && receipt.remoteRunId!==result.agent.remoteRunId))
       throw Error("The agent receipt does not identify this case attempt.");
+    // An uncertain admission may have only a run ID. Once attested, every later
+    // checkpoint must retain that identity, including optional trace enrichment.
+    if((receipt.servedRevision!==undefined && receipt.servedRevision!==candidate.flow?.digest) ||
+        (candidate.flow && (result.agent?.servedRevision || receipt.status==="completed") && receipt.servedRevision!==candidate.flow.digest))
+      throw Error("The agent receipt did not confirm the selected revision.");
     return receipt;
   };
   const onReceipt=(raw:unknown)=>{

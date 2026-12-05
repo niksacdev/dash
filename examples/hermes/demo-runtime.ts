@@ -10,19 +10,28 @@ const macLaunchers = process.platform === "darwin"
   ? [join(homedir(), "Applications"), "/Applications"].map(apps => join(apps, "DASH.app/Contents/Resources/dash-project.txt"))
   : [];
 
-async function supportsAgentDemo(directory: string): Promise<boolean> {
-  const files = await Promise.all(requiredFiles.map(file => stat(join(directory, file)).then(info => info.isFile(), () => false)));
+interface DemoRuntimeOptions {
+  versions?: boolean;
+  configured?: string;
+  launchers?: readonly string[];
+}
+
+async function supportsAgentDemo(directory: string, versions: boolean): Promise<boolean> {
+  const required = versions ? [...requiredFiles, "dist/lib/agent-versions.cjs"] : requiredFiles;
+  const files = await Promise.all(required.map(file => stat(join(directory, file)).then(info => info.isFile(), () => false)));
   return files.every(Boolean);
 }
 
-export async function findDemoRuntime(source: string, configured = process.env.DASH_DESKTOP_DIR, launchers = macLaunchers): Promise<string> {
+export async function findDemoRuntime(source: string, options: DemoRuntimeOptions = {}): Promise<string> {
+  const { configured = process.env.DASH_DESKTOP_DIR, launchers = macLaunchers, versions = false } = options;
   const first = resolve(configured || source);
-  if (await supportsAgentDemo(first)) return first;
+  if (await supportsAgentDemo(first, versions)) return first;
   if (!configured) {
     for (const marker of launchers) {
       const target = (await readFile(marker, "utf8").catch(() => "")).trim();
-      if (isAbsolute(target) && await supportsAgentDemo(target)) return resolve(target);
+      if (isAbsolute(target) && await supportsAgentDemo(target, versions)) return resolve(target);
     }
   }
+  if (versions) throw Error("This example needs a DASH desktop with the agent version catalogue. Build the current checkout or set DASH_DESKTOP_DIR to an installed desktop that supports agent versions.");
   throw Error("This example needs a built DASH desktop with Hermes agent support and Electron. Build the current checkout or set DASH_DESKTOP_DIR to a compatible installed desktop directory.");
 }

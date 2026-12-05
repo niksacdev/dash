@@ -216,7 +216,7 @@ function domainOutcomes(pack:ScenarioPack|null, cases:string[], candidates:Candi
 
 // Work only with the case IDs, output records and grader revisions pinned to this run.
 export function analyzeOutputs({ manifest, results, assessments }:Pick<RunData,"manifest"|"results"|"assessments">,verifyThreshold=!!manifest.scorecard) {
-  const candidates = (manifest.candidates || []).map(c => ({ id: c.id, label: c.model || c.id }));
+  const candidates = (manifest.candidates || []).map(c => ({ id: c.id, label: c.kind==="agent" && c.flow ? c.flow.name+" · "+c.flow.label+" · "+c.flow.digest.slice(0,8) : c.model || c.id }));
   const cases = [...new Set(manifest.caseIds || [])];
   const byCase = new Map(results.map(r => [coordinate(r.candidateId, r.caseId), r]));
   const specs:MetricSpec[] = (manifest.graders || []).map(g => ({

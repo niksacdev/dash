@@ -6,5 +6,5 @@
     "rootDir": "../..",
     "typeRoots": ["../../dash-desktop/node_modules/@types"]
   },
-  "include": ["demo.mts", "demo-runtime.test.mts", "serve.ts", "../../dash-desktop/ui/**/*.d.ts"]
+  "include": ["*.mts", "*.ts", "../../dash-desktop/ui/**/*.d.ts"]
 }

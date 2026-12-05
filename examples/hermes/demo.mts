@@ -14,11 +14,17 @@ import type { BrowserWindow } from "electron";
 
 const self = fileURLToPath(import.meta.url);
 const example = dirname(self);
-const endpoint = "http://127.0.0.1:18651/v1";
+const versions = process.argv.includes("--versions");
+const port = versions ? 18652 : 18651;
+const endpoint = "http://127.0.0.1:" + port + "/v1";
 const revision = "packet-review-v2";
-const profileName = "DASH Commissioning Demo";
+const profileName = versions ? "DASH Agent Versions Demo" : "DASH Commissioning Demo";
 const launchRequestId = "d9982f19-a557-4fa4-90be-18e174972134";
-const compose = join(example, "compose.yaml");
+const composeFile = versions ? "versions.compose.yaml" : "compose.yaml";
+const compose = join(example, composeFile);
+const service = versions ? "owner" : "agent";
+const project = versions ? "dash-packet-versions" : "dash-packet-agent";
+const composeCommand = "docker compose -f examples/hermes/" + composeFile;
 
 const exec = promisify(execFile);
 async function docker(args: string[]): Promise<string> {
@@ -26,7 +32,7 @@ async function docker(args: string[]): Promise<string> {
     const { stdout } = await exec("docker", args, { timeout: 15000, maxBuffer: 64 * 1024, encoding: "utf8", windowsHide: true });
     return stdout.trim();
   } catch {
-    throw Error("Check that Docker is running locally and the commissioning agent is healthy with docker compose -f examples/hermes/compose.yaml ps.");
+    throw Error("Check that Docker is running locally and the commissioning service is healthy with " + composeCommand + " ps.");
   }
 }
 
@@ -37,12 +43,13 @@ async function readProfileKey() {
   if (!socket.startsWith("unix:///") && !socket.startsWith("npipe:////./pipe/")) {
     throw Error("Choose a local Docker context on this computer before connecting the example.");
   }
-  const container = await docker(["compose", "-f", compose, "ps", "-q", "agent"]);
-  if (!/^[a-f0-9]{64}$/.test(container)) throw Error("Start the commissioning agent with docker compose -f examples/hermes/compose.yaml up -d --build --wait.");
+  const container = await docker(["compose", "-f", compose, "ps", "-q", service]);
+  if (!/^[a-f0-9]{64}$/.test(container)) throw Error("Start the commissioning service with " + composeCommand + " up -d --build --wait.");
   const binding = await docker(["port", container, "8642/tcp"]);
   const health = await docker(["inspect", "--format", "{{.State.Health.Status}}", container]);
-  if (binding !== "127.0.0.1:18651" || health !== "healthy") {
-    throw Error("The commissioning agent must be healthy and published on 127.0.0.1:18651. Check its Compose status and local model.");
+  const identity = await docker(["inspect", "--format", '{{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}}', container]);
+  if (binding !== "127.0.0.1:" + port || health !== "healthy" || identity !== project + "/" + service) {
+    throw Error("The commissioning service must be healthy and published on 127.0.0.1:" + port + ". Check " + composeCommand + " ps.");
   }
   const key = await docker(["exec", container, "cat", "/var/lib/packet-agent/profile-key"]);
   if (!/^[A-Za-z0-9_-]{43}$/.test(key)) throw Error("The commissioning agent key is unavailable. Check the agent service.");
@@ -70,13 +77,14 @@ async function desktop(root: string, directory: string) {
       if (window.isMinimized()) window.restore();
       window.show(); window.focus();
     }
-    console.log("The demo is already open. Close its window before starting an explicit --next iteration.");
+    console.log(versions ? "The agent version catalogue is already open." : "The demo is already open. Close its window before starting an explicit --next iteration.");
   });
   app.on("window-all-closed", () => app.quit());
   await app.whenReady();
 
   const { Bench }: { Bench: typeof DashBench } = require(join(root, "dist/lib/bench.cjs"));
   const ui: { openWindow: typeof openDashWindow; openWorkspaceWindow?: typeof openWorkspaceWindow } = require(join(root, "dist/desktop.cjs"));
+  if (versions && !ui.openWorkspaceWindow) throw Error("Build the current DASH desktop to open its agent version catalogue.");
   const bench = new Bench(join(directory, "dash.sqlite"));
   let runId: string | undefined, incident: string | undefined;
   try {
@@ -92,7 +100,7 @@ async function desktop(root: string, directory: string) {
         criteria: JSON.stringify({ outputField: "disposition", referenceField: "disposition" }) }, []),
       bench.graders.save({ ...common, name: "Commissioning register consulted", type: "trajectory", criteria: "lookup_packet" }, []),
     ];
-    const prior = bench.list().runs.filter(row => {
+    const last = versions ? undefined : bench.list().runs.find(row => {
       if (row.datasetId !== datasetId) return false;
       const manifest = bench.detail(row.id).manifest;
       const [agent] = manifest.candidates;
@@ -101,51 +109,61 @@ async function desktop(root: string, directory: string) {
         agent.revision === revision && manifest.datasetScorer === "selected-graders" && pinned.length === graderIds.length &&
         graderIds.every(id => pinned.some(grader => grader.id === id));
     });
-    const last = prior[0];
     runId = last?.id;
-    if (ui.openWorkspaceWindow) window = await ui.openWorkspaceWindow(bench);
+    if (!versions && ui.openWorkspaceWindow) window = await ui.openWorkspaceWindow(bench);
     try {
       const key = await readProfileKey();
-      const id = await bench.agentEndpoints.connect({ baseUrl: endpoint, key, revision });
-      if (!bench.agentEndpoints.list().some(agent => agent.id === id && agent.model === revision && agent.toolEvents && !agent.needsKey)) {
-        throw Error("The endpoint must identify the packet-review-v2 agent with recorded tool events.");
-      }
-      if (!last || process.argv.includes("--next")) {
-        runId = await bench.startReviewed({ mode: "dataset", datasetId, datasetScorer: "selected-graders", candidateIds: [id], graderIds,
-          launchRequestId: last ? randomUUID() : launchRequestId, ...(last && { lineageParentId: last.id }) }, async () => false);
-        console.log("Started commissioning run " + runId);
-        // Earlier DASH desktop builds construct their own workspace. Finish and close this writer before opening its report.
-        if (!ui.openWorkspaceWindow) await bench.active?.done;
+      if (versions) {
+        await bench.agentEndpoints.connect({ baseUrl: endpoint, key });
+        const available = bench.agentEndpoints.list().filter(agent => agent.flow?.id === "commissioning" &&
+          agent.flow.endpoint === endpoint && agent.flow.available && agent.toolEvents && !agent.needsKey);
+        if (!["v1", "v2"].every(label => available.some(agent => agent.flow?.label === label && agent.model === "packet-review-" + label))) {
+          throw Error("The sample owner must publish both commissioning revisions with recorded tool events. Check " + composeCommand + " ps.");
+        }
+      } else {
+        const id = await bench.agentEndpoints.connect({ baseUrl: endpoint, key, revision });
+        if (!bench.agentEndpoints.list().some(agent => agent.id === id && agent.model === revision && agent.toolEvents && !agent.needsKey)) {
+          throw Error("The endpoint must identify the packet-review-v2 agent with recorded tool events.");
+        }
+        if (!last || process.argv.includes("--next")) {
+          runId = await bench.startReviewed({ mode: "dataset", datasetId, datasetScorer: "selected-graders", candidateIds: [id], graderIds,
+            launchRequestId: last ? randomUUID() : launchRequestId, ...(last && { lineageParentId: last.id }) }, async () => false);
+          console.log("Started commissioning run " + runId);
+          // Earlier DASH desktop builds construct their own workspace. Finish and close this writer before opening its report.
+          if (!ui.openWorkspaceWindow) await bench.active?.done;
+        }
       }
     } catch (error) {
       incident = error instanceof Error ? error.message : "Check the commissioning agent's Docker status.";
     }
+    if (versions && ui.openWorkspaceWindow) window = await ui.openWorkspaceWindow(bench);
   } finally {
     if (!window) bench.db.close();
   }
   window ??= await ui.openWindow();
   window.on("page-title-updated", event => event.preventDefault());
-  window.setTitle("DASH · Commissioning agent demo");
-  if (runId) {
-    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(runId)) throw Error("The saved commissioning run ID is invalid.");
+  window.setTitle(versions ? "DASH · Agent version comparison" : "DASH · Commissioning agent demo");
+  if (versions || runId) {
+    if (runId && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(runId)) throw Error("The saved commissioning run ID is invalid.");
     if (window.webContents.getURL().split("#")[0] !== pathToFileURL(join(root, "dist/ui/index.html")).href) {
       throw Error("DASH could not verify its local report page.");
     }
     // Use DASH’s in-document report route. A second file navigation is blocked by the desktop window.
-    await window.webContents.executeJavaScript("location.hash=" + JSON.stringify("run/" + runId));
-    console.log("Commissioning run " + runId + " · " + directory);
+    await window.webContents.executeJavaScript("location.hash=" + JSON.stringify(versions ? "agents" : "run/" + runId));
+    console.log(versions ? "Agent version catalogue · " + directory : "Commissioning run " + runId + " · " + directory);
   }
   if (incident) {
     console.error(incident);
-    await dialog.showMessageBox(window, { type: "warning", message: "The commissioning agent could not connect or start a new run",
-      detail: incident + " Close the demo window and rerun the command after fixing the connection. An existing report remains available.", buttons: ["OK"] });
+    await dialog.showMessageBox(window, { type: "warning", message: versions ? "The demo could not connect to both commissioning revisions" : "The commissioning agent could not connect or start a new run",
+      detail: incident + " Close the demo window and rerun the command after fixing the connection." + (versions ? "" : " An existing report remains available."), buttons: ["OK"] });
   }
 }
 
 async function launch() {
+  if (versions && process.argv.includes("--next")) throw Error("Use --versions to open the catalogue and choose a comparison there. Use --next by itself for a commissioning iteration.");
   const directory = process.versions.electron ? acquireDemoProfile() : undefined;
   if (process.versions.electron && !directory) return;
-  const root = await findDemoRuntime(resolve(example, "../../dash-desktop"));
+  const root = await findDemoRuntime(resolve(example, "../../dash-desktop"), { versions });
   if (directory) return desktop(root, directory);
   const binary: unknown = createRequire(join(root, "package.json"))("electron");
   if (typeof binary !== "string") throw Error("The selected DASH runtime is missing its Electron executable.");

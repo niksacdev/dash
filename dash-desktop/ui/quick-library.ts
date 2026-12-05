@@ -79,7 +79,7 @@ function recoverQuickLineup(prompt:UiApproved) {
     modelSelections.quick=emptySelection();persistQuickSession();return;
   }
   pendingQuickLineup=null;
-  const lanes=(remembered?.lanes || [null,null]).map(id=>id && known.some(m=>m.id===id && !m.needsKey)?id:null);
+  const lanes=(remembered?.lanes || [null,null]).map(id=>id && (id.startsWith("hermes/") || known.some(m=>m.id===id && !m.needsKey))?id:null);
   if(remembered && remembered.lanes.some((id,i)=>id && !lanes[i]))
     workflows.quick.error="A saved model is unavailable or needs a session key. Reconnect it or choose a replacement for the open lane.";
   modelSelections.quick={...emptySelection(),lanes};
@@ -117,7 +117,7 @@ function rememberDatasetSetup() {
   try {localStorage.setItem(datasetSetupKey,JSON.stringify(record));} catch { /* The active form remains usable. */ }
 }
 function recoverDatasetSetup() {
-  if(readDatasetSetup || (trail()[0]!=="new" && runLibraryRoute()?.mode!=="dataset"))return;
+  if(readDatasetSetup || (trail()[0]!=="new" && runLibraryRoute()?.mode!=="dataset" && runAgentCatalogMode()!=="dataset"))return;
   readDatasetSetup=true;
   // An explicit catalogue launch has already selected its snapshot or variant.
   if(datasetId || workflows.dataset.datasetId || workflows.dataset.approved)return;

@@ -1,3 +1,4 @@
+import {agentDigest,matchesAgentVersion,savedAgentFlow,type AgentFlow} from "./agent-versions.cjs";
 import {z} from "zod";
 import {d1Panel,type PanelDecisionReceipt} from "./automotive-visual-contract.cjs";
 import {alpamayoFrameIssue,alpamayoVqa} from "./alpamayo-contract.cjs";
@@ -60,11 +61,13 @@ export interface AgentCandidate extends CandidateIdentity {
   keyRequired:boolean;
   needsKey?:boolean;
   toolEvents:boolean;
+  flow?:AgentFlow;
 }
 const agentIdentifier=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const hostModel=z.string().min(1).max(240).regex(/^[^\u0000-\u001f\u007f]+$/);
 export const agentRunReceiptSchema=z.strictObject({
   provider:z.literal("hermes"),
+  servedRevision:agentDigest.optional(),
   sessionKey:agentIdentifier,remoteRunId:agentIdentifier.optional(),
   status:z.enum(["accepted","running","completed","failed","cancelled","interrupted","unknown","waiting-for-approval","waiting-for-input"]),
   traceCoverage:z.enum(["complete","partial","unavailable"]),
@@ -274,7 +277,13 @@ export function isCandidate(value: unknown): value is Candidate {
     if (value[field] != null && !isPositiveInteger(value[field])) return false;
   }
   if(value.samplingControls!==undefined && (!Array.isArray(value.samplingControls) || !value.samplingControls.every(k=>samplingKeys.some(key=>key===k))))return false;
-  if (value.provider === "hermes")return value.kind==="agent" && typeof value.endpoint==="string" && typeof value.keyRequired==="boolean" && typeof value.toolEvents==="boolean" && (value.needsKey===undefined || typeof value.needsKey==="boolean");
+  if(value.provider==="hermes"){
+    if(value.kind!=="agent" || typeof value.endpoint!=="string" || typeof value.keyRequired!=="boolean" ||
+        typeof value.toolEvents!=="boolean" || (value.needsKey!==undefined && typeof value.needsKey!=="boolean"))return false;
+    if(value.flow===undefined)return true;
+    const flow=savedAgentFlow.safeParse(value.flow);
+    return flow.success && matchesAgentVersion(flow.data,value.endpoint,value.revision);
+  }
   if (value.provider === "fixture") return value.kind === "fixture";
   if (value.kind !== "model") return false;
   if(value.provider==="d1-omni")return value.id===d1Panel.id && value.model===d1Panel.model;

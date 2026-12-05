@@ -1,13 +1,13 @@
 # Evaluate an external Hermes agent
 
-Use **Quick compare** to test a single Hermes profile on an approved task. Use **Dataset run** to compare two deployments on the same cases. The agent host owns its instructions, model, tools and permissions. Each case opens a fresh session on each selected profile.
+Open **Workspace → Agents** to see the agents connected to this DASH workspace. Select one version and choose **Quick compare** to try it on a single task. Select two versions of the same agent to compare their answers to that task. Choose **Dataset run** to test the selections across a saved set of cases. **Set up evaluation → Model and agent roster → Agents** offers the same selection inside a run.
 
-## Connect the deployed profile
+## Connect an agent
 
-1. Open **Workspace → Local runtimes** and expand **Connect an external agent**. You can also connect a profile from the run setup.
-2. Enter the **Hermes profile URL** and its **Profile key for this session**. Use the URL your agent owner provides, such as `http://127.0.0.1:8642/p/receiving/v1` for a local profile. A remote gateway requires HTTPS.
-3. Enter an optional **Deployment revision**, such as `receiving-v2`. Use a different revision whenever the deployed instructions, tools or backing model change. This label comes from you. The case trace shows the serving model separately when Hermes supplies it.
-4. Choose **Discover and connect**. Check the discovered profile name and its tool-event capability. Repeat with the second profile if you want a comparison. DASH retains the profile registration across restarts. Enter its key again after quitting DASH.
+1. In **Workspace → Agents**, expand **Connect an external agent**. Enter the Hermes endpoint from the owner and its session key. Local endpoints can use loopback HTTP. Remote gateways require HTTPS.
+2. Choose **Discover and connect**. For a version-aware owner, use the flow's root URL. DASH lists its published releases together. Each has a readable version label and a shortened release digest.
+3. Use **Refresh versions** after the owner deploys an update. Choose one or two available releases. After quitting DASH, use **Reconnect** with the owner key.
+4. If your owner provides a native profile URL, such as `http://127.0.0.1:8642/p/receiving/v1`, you can connect it directly and enter an optional deployment label. To run two such deployments, the owner must keep both profiles reachable. A label on a single mutable URL cannot reopen an earlier deployment.
 
 Connecting reads the profile’s identity and capabilities. Starting a run sends its public input and allows the remote agent to use its configured tools. For a commissioning evaluation, give the agent a test lookup that reads synthetic packet records. Keep the expected closure decision in the case reference for grading.
 
@@ -34,3 +34,9 @@ Open the saved run in **Run history** and open the response and trace for a case
 When an agent waits for your approval or an answer, the running lane shows the Hermes run ID. Review the pending request in the owning Hermes profile and grant or decline it there. DASH continues observing that same run.
 
 DASH saves a confirmed final answer before requesting any missing usage or trace details. If the app stops during that step, the saved case can contain the answer while the overall run shows interrupted. If an accepted run loses contact before its answer arrives, use its recorded Hermes run ID to inspect the gateway before starting another attempt. To compare an agent change, keep the public cases, references and grader versions fixed. Run the revised deployment on the same snapshot and inspect where the answer or tool grade changed. [Compare runs in history](results.md)
+
+## Publish versions from your Hermes endpoint
+
+The Docker example includes an optional owner-operated extension to the native Hermes capabilities response. The owner lists available releases in `dash_agent_versions` at `GET /v1/capabilities`. The catalogue carries a stable flow ID, name, description and releases, current first. Each release gives a label, its native profile name and a lowercase SHA-256 digest. An owner using a different deployment system can implement the same contract. [Version discovery contract](https://github.com/niksacdev/dash/blob/main/dash-desktop/lib/agent-versions.cts)
+
+DASH uses the digest to form `/p/<digest>/v1` on the same origin. Before dispatch it verifies the native identity and the owner’s `dash_agent_version` capability. The owner acknowledges an accepted run with the `X-Dash-Agent-Version` header. Keep the artifact under that route immutable. Publish a new identity when its instructions, tools, model revision or behavior settings change. If the owner serves model weights under a mutable alias, tracking the actual weight revision requires the owner to pin that revision in its release. The saved trace shows the release acknowledgement and any separate serving-model identity Hermes reports. [Owner implementation](https://github.com/niksacdev/dash/blob/main/examples/hermes/owner.ts)

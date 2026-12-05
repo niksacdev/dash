@@ -753,14 +753,21 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   const source=present(agentSaved.results[0]);
   const candidate={id:"hermes/docs",kind:"agent" as const,provider:"hermes" as const,model:"docs",revision:"r1",toolEvents:true,
     endpoint:"http://127.0.0.1:8642",keyRequired:true};
-  agentSaved.manifest={...agentSaved.manifest,candidates:[candidate],parameters:{}};
+  const deploymentDigest="9".repeat(64);
+  const versioned={...candidate,revision:deploymentDigest,endpoint:candidate.endpoint+"/p/"+deploymentDigest+"/v1",
+    flow:{id:"case-review",name:"Case reviewer",description:"Check a fictional case.",endpoint:candidate.endpoint+"/v1",
+      digest:deploymentDigest,label:"v1",available:true,current:true}};
+  agentSaved.manifest={...agentSaved.manifest,candidates:[versioned],parameters:{}};
   agentSaved.results=[{...source,candidateId:candidate.id,trace:{...source.trace,candidateId:candidate.id,runId:agentSaved.manifest.id},
-    agent:{provider:"hermes",sessionKey:"secret-session-handle",remoteRunId:"secret-host-handle",status:"completed",traceCoverage:"complete",runtime:{provider:"lmstudio",model:"test-3b"},
+    agent:{provider:"hermes",sessionKey:"secret-session-handle",servedRevision:deploymentDigest,remoteRunId:"secret-host-handle",status:"completed",traceCoverage:"complete",runtime:{provider:"lmstudio",model:"test-3b"},
       actions:[{seq:1,tool:"lookup",phase:"started"},{seq:2,tool:"lookup",phase:"completed",at:"2026-01-01T00:00:00.080Z",durationMs:40}]} } ];
   const nativeAgent=await new OpikExperiments(bench(db,agentSaved),{env}).sync(agentSaved.manifest.id);
   const agentLink=present([...links.values()].find(link=>link.experiment_id===nativeAgent.experiments[0].id));
   const trace=present(traces.get(agentLink.trace_id));
   assert.equal(trace.metadata.agent_trace_coverage,"complete");
+  assert.equal(trace.metadata.agent_served_revision,deploymentDigest);
+  assert.equal(present(experiments.get(nativeAgent.experiments[0].id)).metadata.agent_flow_id,"case-review");
+  assert.ok(!JSON.stringify(trace).includes(candidate.endpoint));
   assert.equal(trace.metadata.agent_runtime_provider,"lmstudio");assert.equal(trace.metadata.agent_runtime_model,"test-3b");
   assert.ok(!JSON.stringify(trace).includes("secret-"));
   assert.equal(trace.metadata.candidate_sampling,undefined);

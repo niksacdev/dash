@@ -93,7 +93,7 @@ function candidateRace(run:UiRunDetail) {
     }
     const start=partial?.grading?.startedAt ?? partial?.startedAt;
     const clock=state==="active" && start ? planningClock(Date.parse(start)) : "";
-    const name=displayModel(candidate.model);
+    const name=candidateName(candidate);
     const count=total>0 ? saved.length+" / "+total+(total===1 ? " case" : " cases")+" recorded" : "";
     // A case count measures the dataset, never the fraction of the current answer generated.
     const reading=total>0 && (manifest.mode==="dataset" || state==="finished" || state==="error") ?

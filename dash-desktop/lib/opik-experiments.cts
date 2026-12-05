@@ -366,7 +366,7 @@ export class OpikExperiments {
         const e=await ensure(()=>api.experiments.getExperimentById(eid,{},options),
           ()=>api.experiments.createExperiment({id:eid,name,projectName,datasetName,datasetVersionId:version.id,status:"running",
             ...(promptVersion && {promptVersions:[{id:promptVersion.id}]}),
-            metadata:privacy.metadata({dash_run_id:m.id,...(!m.fixture && candidate.kind!=="agent" && candidate.provider!=="d1-omni" && {candidate_sampling:savedSampling(m.parameters)}),candidate_id:candidate.id,...(candidate.kind==="agent" ? {agent_profile:candidate.model,agent_provider:candidate.provider} : {model:candidate.model}),revision:candidate.revision,industry:m.industry,
+            metadata:privacy.metadata({dash_run_id:m.id,...(!m.fixture && candidate.kind!=="agent" && candidate.provider!=="d1-omni" && {candidate_sampling:savedSampling(m.parameters)}),candidate_id:candidate.id,...(candidate.kind==="agent" ? {agent_profile:candidate.model,agent_provider:candidate.provider,...(candidate.flow && {agent_flow_id:candidate.flow.id})} : {model:candidate.model}),revision:candidate.revision,industry:m.industry,
               fixture:m.fixture,dataset_id:m.datasetId,dataset_version:m.datasetVersion,dataset_family:metadata?.family,pinned_dataset_metadata:metadata,case_set_hash:m.caseSetHash,approved_prompt_id:m.approvedPromptId,policy_hash:m.policyHash,
               ...(card && {dash_scorecard:{...card.policy,rows:card.policy.rows.map(r=>({...r,key:r.key==="@scenario"?r.key:opaqueId(r.key)}))}}),token_budget:m.tokenBudget,run_status:saved.status,...(m.executionMode && {dash_execution_mode:m.executionMode}),...(publishedPins.length && {dash_grader_revisions:publishedPins})}),tags:["DASH",...(m.fixture?["fixture"]:[])]},options));
         if(e.name!==name || (e.datasetId && e.datasetId!==datasetId))throw problem("An experiment ID did not match this candidate and dataset.");
@@ -411,6 +411,7 @@ export class OpikExperiments {
         const trace:NativeTrace={id:traceId,projectName,name:result.caseId,startTime,endTime,input,output,source:"experiment",
           metadata:privacy.metadata({dash_trace_id:result.trace?.id,...(!m.fixture && candidate.kind!=="agent" && candidate.provider!=="d1-omni" && result.dispatchedMessages && {candidate_sampling:savedSampling(m.parameters)}),
             ...(result.agent && {agent_provider:result.agent.provider,agent_trace_coverage:result.agent.traceCoverage,agent_run_status:result.agent.status,
+              ...(result.agent.servedRevision && {agent_served_revision:result.agent.servedRevision}),
               ...(result.agent.runtime && {agent_runtime_provider:result.agent.runtime.provider,agent_runtime_model:result.agent.runtime.model}),
               ...(result.agent.remoteRunId && {agent_run_fingerprint:digest([candidate.id,result.agent.remoteRunId])}),
               agent_tool_events:result.agent.actions.map(({seq,tool,phase,at,durationMs})=>({seq,tool,phase,at,duration_ms:durationMs}))}),

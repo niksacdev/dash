@@ -2090,7 +2090,7 @@ async function smoke() {
   await wait(() => exists(directChoice), "Dataset starting line");
   await verifyRosterDestinations();
   assert.equal(await js("document.querySelector('[data-picker-submit=dataset]').disabled"), true);
-  assert.equal(await js("document.querySelectorAll('#dataset-models [aria-pressed=true]').length"), 0);
+  assert.equal(await js("document.querySelectorAll('#dataset-models [data-model][aria-pressed=true]').length"), 0);
   await fill("#model-search", models.ollama);
   await click(directChoice);
   await fill("#model-search", "");

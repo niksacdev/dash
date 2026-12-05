@@ -5,7 +5,7 @@ const recoveredDraftModes=new Set<UiMode>();
 const draftSessionKey=(mode:UiMode)=>"dash.workbenchDraft."+mode;
 function currentDraftMode(hash=visibleHash):UiMode|null{
   const page=hash.slice(1).split(/[/?]/)[0];
-  return page==="compare"?"quick":page==="new"?"dataset":runLibraryRoute()?.mode ?? null;
+  return page==="compare"?"quick":page==="new"?"dataset":runAgentCatalogMode(hash) ?? runLibraryRoute()?.mode ?? null;
 }
 function captureRunDraft(mode:UiMode):WorkbenchDraftBody{
   const w=workflows[mode],q=mode==="quick"?quickGradePlan():undefined,d=mode==="dataset"?dataset():null;
@@ -163,7 +163,7 @@ function departureMode(next:string):UiMode|null{
   if(!mode || !hasDepartureChanges(mode))return null;
   const own="#"+modeRoute(mode),picker="#"+runLibraryPath(mode);
   const path=next.split("?")[0];
-  if(path===own || (picker!=="#graders" && path===picker))return null;
+  if(path===own || (picker!=="#graders" && (path===picker || path==="#"+runAgentCatalogPath(mode))))return null;
   return mode;
 }
 function savedDraftControls(mode:UiMode){

@@ -1,0 +1,13 @@
+name: dash-packet-versions
+
+services:
+  owner:
+    extends:
+      file: compose.yaml
+      service: agent
+    command: ["versions", "8642", "${DASH_AGENT_MODEL:-google/gemma-4-26b-a4b-qat}", "/opt/hermes/.venv/bin/python", "/opt/hermes", "--container"]
+    ports: !override
+      - "127.0.0.1:18652:8642"
+
+volumes:
+  credentials:

@@ -712,7 +712,8 @@ export class Bench {
     const candidates = candidateIds.map((id) => {
       const c = all.find((x) => x.id === id);
       if (!c)
-        throw Error("Refresh local runtimes and select an available model.");
+        throw Error(id.startsWith("hermes/") ? "This agent registration is no longer available. Choose an available deployment from Agents." : "Refresh local runtimes and select an available model.");
+      if (c.kind==="agent" && c.flow && !c.flow.available)throw Error("The selected agent revision is no longer available. Refresh its versions and choose an available deployment.");
       if (c.kind==="agent" && c.needsKey) throw Error("Reconnect "+c.model+" with its agent profile key before starting.");
       if (c.provider==="compatible" && c.needsKey) throw Error("Enter the session key for " + c.model + " before starting.");
       return c;

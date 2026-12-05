@@ -98,3 +98,21 @@ The independent critic identified three deployment details to verify: the listen
 In the live desktop check, the evaluator registered the Docker endpoint, selected its two graders and started Dataset run. Hermes completed a `lookup_packet` call in each of three distinct case sessions. Each public request matched its case prompt. Reading the three handoffs confirmed the correct dispositions. The strict JSON-field grader awarded 2/3: the agent wrapped the RC-17 HOLD object in a Markdown fence. RC-18 returned CLOSE and RC-19 returned UNKNOWN as bare JSON. The action grader awarded 3/3. Hermes omitted the serving checkpoint from these receipts; the owner configured the container to use the resident Gemma model in LM Studio. These results describe this run of the synthetic cases.
 
 The one-command sample then ran a separate baseline in its dedicated DASH workspace. This time both graders awarded 3/3. The earlier formatting miss remains evidence of run-to-run variation on the same three cases.
+
+## Select and compare published versions of one agent
+
+A manufacturing QA lead wants to know whether a change to the commissioning reviewer improves its handoff. They know the agent's endpoint and have its access key. Its Hermes owner maintains the instructions, model and tools. The lead opens **Workspace → Agents**, sees which releases that owner serves, tests the current release alone, then selects an earlier and a later release to compare on the same task or dataset snapshot.
+
+The product and technical review identified a reproducibility gap. A label entered by an evaluator cannot route a request to a historical deployment. Preserve that label for legacy connections. For a version-aware owner, discover each release from one authenticated connection, address it immutably, and confirm which release accepted the request. A retired release stays identifiable in historical results. A failed refresh must preserve the last successful inventory.
+
+### Acceptance cases
+
+1. Connect a supported flow once. Both published releases appear together in the catalogue and in the shared run roster. Opening the catalogue uses zero candidate inference calls.
+2. Select one release to establish a baseline or two to compare. From Quick compare and Dataset run, open the catalogue and return to the same draft and selected graders. Every case has an isolated session per selected release.
+3. Give both releases the same public packet question. Check the actual request, the distinct Hermes run IDs, the deployment receipts, the reported tool actions, the final handoffs and the independent answer and action grades after reopening. Keep the held-out disposition inside DASH.
+4. If the owner withdraws or replaces a release, preserve its historical identity. Refuse dispatch to a misidentified release. If acknowledgement cannot establish the release after submission, retain the uncertain submission and avoid an automatic retry.
+5. The sample owner computes release identities from versioned behavior and effective model configuration. Test the same configuration across restarts, a change to instructions, and absence of an old release. An owner changing a checkpoint behind a mutable model alias must supply a new immutable model identifier for reproducibility.
+
+### Live commissioning comparison
+
+The same public RC-17 task was sent to both releases from the Quick compare roster. Both answered HOLD and completed the required register lookup. In Dataset run, the two releases each returned the three expected dispositions (HOLD, CLOSE and UNKNOWN) and completed all three lookups. That run provides no evidence of a quality difference. Across the two runs the eight submissions had eight distinct native run IDs and sessions. The per-case public inputs matched across the paired lanes. An evaluator quit and reopened DASH, then opened both saved reports and case traces without another candidate submission. The Hermes receipts omitted the backing checkpoint. The owner configured both revisions to use the local Gemma model.

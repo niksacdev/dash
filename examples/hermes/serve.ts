@@ -7,6 +7,8 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { packetToolsReady } from "./tool-scope.ts";
+import { ownerServer, type ServedRelease } from "./owner.ts";
+import { packetRevisions, releaseDigest, releaseNote } from "./release.ts";
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -17,10 +19,11 @@ if (process.platform !== "darwin" && process.platform !== "linux") {
 }
 const [revision, portText, model, interpreter, checkout, mode, ...extra] = process.argv.slice(2);
 const container = mode === "--container";
-if ((revision !== "v1" && revision !== "v2") || !portText || !/^\d{1,5}$/.test(portText) ||
+const versionHost = revision === "versions" && container;
+if ((!versionHost && revision !== "v1" && revision !== "v2") || !portText || !/^\d{1,5}$/.test(portText) ||
     Number(portText) < 1024 || Number(portText) > 65535 || !model || !interpreter || !checkout ||
     (mode !== undefined && !container) || extra.length > 0) {
-  throw new Error("Usage: node serve.ts <v1|v2> <loopback-port> <resident-LM-Studio-model> <Hermes-python> <Hermes-checkout> [--container]");
+  throw new Error("Usage: node serve.ts <v1|v2|versions> <loopback-port> <resident-LM-Studio-model> <Hermes-python> <Hermes-checkout> [--container]");
 }
 
 const lmBase = container ? "http://host.docker.internal:1234" : "http://127.0.0.1:1234";
@@ -43,8 +46,9 @@ try {
 }
 const python = resolve(interpreter); // Preserve virtual environment interpreter symlinks.
 const fixture = dirname(fileURLToPath(import.meta.url));
-const identity = "packet-review-" + revision;
-const origin = "http://127.0.0.1:" + portText;
+const identity = versionHost ? "commissioning-owner" : "packet-review-" + revision;
+const nativePort = versionHost ? "8643" : portText;
+const origin = "http://127.0.0.1:" + nativePort;
 const privateRoot = await mkdtemp(join(tmpdir(), "dash-packet-" + revision + "-"));
 const profile = join(privateRoot, "profile");
 const keyFile = join(container ? "/var/lib/packet-agent" : privateRoot, "profile-key");
@@ -97,10 +101,6 @@ try {
   const osHome = join(privateRoot, "home");
   for (const dir of [profile, working, scratch, osHome, join(profile, "plugins")]) await mkdir(dir, { mode: 0o700 });
   const key = await profileKey();
-  await cp(join(fixture, "packet-register"), join(profile, "plugins", "packet-register"), {
-    recursive: true, filter: path => !path.includes("__pycache__"),
-  });
-  await copyFile(join(fixture, identity + ".md"), join(profile, "SOUL.md"));
   const config = {
     _config_version: 54,
     model: { provider: "lmstudio", default: model, base_url: lmBase + "/v1" },
@@ -111,15 +111,47 @@ try {
     platform_toolsets: { api_server: ["packet_register"], cli: [] },
     memory: { memory_enabled: false, user_profile_enabled: false, nudge_interval: 0 },
     agent: { max_turns: 5 },
-    gateway: { api_server: { max_concurrent_runs: 2 } },
+    gateway: { ...(versionHost && { multiplex_profiles: true }), api_server: { max_concurrent_runs: 2 } },
   };
-  await writeFile(join(profile, "config.yaml"), JSON.stringify(config, null, 2), { mode: 0o600 });
+  async function installProfile(target: string, label: string) {
+    await mkdir(join(target, "plugins"), { recursive: true, mode: 0o700 });
+    await cp(join(fixture, "packet-register"), join(target, "plugins", "packet-register"), {
+      recursive: true, filter: path => !path.includes("__pycache__"),
+    });
+    await copyFile(join(fixture, "packet-review-" + label + ".md"), join(target, "SOUL.md"));
+    await writeFile(join(target, "config.yaml"), JSON.stringify(config, null, 2), { mode: 0o600 });
+  }
+  const releases: ServedRelease[] = [];
+  const nativeKey = versionHost ? randomBytes(32).toString("base64url") : key;
+  async function writeNativeEnvironment(target: string, name: string, credential: string) {
+    await writeFile(join(target, ".env"), [
+      "API_SERVER_ENABLED=true", "API_SERVER_HOST=127.0.0.1", "API_SERVER_PORT=" + nativePort,
+      "API_SERVER_MODEL_NAME=" + name, "API_SERVER_KEY=" + credential,
+    ].join("\n") + "\n", { mode:0o600 });
+  }
+  if (versionHost) {
+    const stamp: unknown = JSON.parse(await readFile(join(source, "install-stamp.json"), "utf8"));
+    if (!record(stamp) || typeof stamp.commit !== "string" || !/^[a-f0-9]{40}$/.test(stamp.commit))
+      throw Error("An owner catalogue requires a revision-stamped Hermes image.");
+    const labels = await packetRevisions(fixture);
+    await installProfile(profile, labels[0]);
+    await writeNativeEnvironment(profile, identity, nativeKey);
+    for (const label of labels) {
+      const name = "packet-review-" + label;
+      const target = join(profile, "profiles", name);
+      await installProfile(target, label);
+      const nativeKey = randomBytes(32).toString("base64url");
+      await writeNativeEnvironment(target, name, nativeKey);
+      const digest = await releaseDigest(fixture, label, config, stamp.commit);
+      releases.push({ label, model:name, digest, nativeKey, description:await releaseNote(fixture,label) });
+    }
+  } else { await installProfile(profile, revision); }
   const environment = {
     PATH: [dirname(python), "/usr/bin", "/bin"].join(delimiter),
     TMPDIR: scratch, HOME: osHome, HERMES_HOME: profile, PYTHONPATH: source,
     PYTHONNOUSERSITE: "1", PYTHONDONTWRITEBYTECODE: "1", PYTHONUNBUFFERED: "1", LANG: "en_US.UTF-8",
-    API_SERVER_ENABLED: "true", API_SERVER_HOST: container ? "0.0.0.0" : "127.0.0.1", API_SERVER_PORT: portText,
-    API_SERVER_MODEL_NAME: identity, API_SERVER_KEY: key,
+    API_SERVER_ENABLED: "true", API_SERVER_HOST: container && !versionHost ? "0.0.0.0" : "127.0.0.1", API_SERVER_PORT: nativePort,
+    API_SERVER_MODEL_NAME: identity, API_SERVER_KEY: nativeKey,
   };
   const gateway = spawn(python, ["-m", "hermes_cli.main", "gateway", "run"], {
     cwd: working, env: environment, stdio: ["ignore", "inherit", "inherit"],
@@ -138,8 +170,26 @@ try {
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
+  const server = versionHost ? ownerServer(origin, key, releases) : undefined;
   try {
-    await confirmToolScope(() => !stopped, gateway.pid, key);
+    await confirmToolScope(() => !stopped, gateway.pid, nativeKey);
+    if (server) {
+      for (const r of releases) {
+        const route = origin + "/p/" + r.model;
+        const inventory = await fetch(route + "/v1/models", { headers:{Authorization:"Bearer " + r.nativeKey},
+          redirect:"error", signal:AbortSignal.timeout(30_000) });
+        const result: unknown = await inventory.json();
+        if (!inventory.ok || !record(result) || !Array.isArray(result.data) ||
+            !result.data.some(row => record(row) && row.id === r.model && row.parent === null) ||
+            !(await packetToolsReady(route, r.nativeKey, 60_000))) {
+          throw Error("The owner could not verify the native identity and tool scope of " + r.model + ".");
+        }
+      }
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(Number(portText), "0.0.0.0", resolve);
+      });
+    }
     if (container) await writeFile("/tmp/packet-agent-ready", identity, { mode: 0o600 });
     const endpoint = container ? "the published Docker port" : origin + "/v1";
     console.log(`Ready: ${identity} at ${endpoint}. Private profile key file: ${keyFile}`);
@@ -149,6 +199,8 @@ try {
     await closed;
     throw error;
   } finally {
+    server?.close();
+    server?.closeAllConnections();
     clearTimeout(forceStop);
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
