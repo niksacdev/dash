@@ -159,6 +159,7 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0085 · Verify improvements](0085-verify-an-agent-improvement.md) | Proposed | Connect an approved change to matched saved cases and measured outcomes in Expert Log. | [Operator scenarios](../reviews/expert-log.md#automatic-publication-and-trace-review) |
 | 2026-12-05 | [0085 · Verify improvements](0085-verify-an-agent-improvement.md) | Accepted | The maintainer made measuring and improving the system under test the acceptance condition for Expert Log. | [Decision](0085-verify-an-agent-improvement.md) |
 | 2026-12-05 | [0086 · Workbench reading order](0086-workbench-reading-order.md) | Proposed | Prioritize evaluation, review and the next experiment across screen sizes. | [Operator workflow](../reader/src/index.md) |
+| 2026-12-05 | [0086 · Workbench reading order](0086-workbench-reading-order.md) | Accepted | Adopted the reviewed workbench design on main at `d74ba46`. | [Merged PR #101](https://github.com/niksacdev/dash/pull/101) |
 
 ## Maintaining the history
 

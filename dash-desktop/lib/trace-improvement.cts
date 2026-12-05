@@ -1,3 +1,4 @@
+import {lastLengthLimitedTurn} from "./agent-length-stop.cjs";
 import {publicAgentMetadata} from "./agent-public-text.cjs";
 import {opikAgentTools,type OpikAgentTools} from "./opik-agent-tools.cjs";
 import type {RunResult} from "./run-types.cjs";
@@ -100,4 +101,24 @@ export function linkedToolExperiment(result:RunResult,pair:readonly [TimedFact,T
       "Test a post-tool instruction to answer the business question once, citing the returned evidence and preserving required details.",
     retest:baseline+qualityTest,
     citations:[...pair.map(cite),{id:"tool-handoff",source:native?"Opik model context · tool handoff":"Pi model context · tool handoff",quote:handoff},...(reasoning?[{id:"turn-usage",source:"Pi turn "+slow.turn+" · reported token usage",quote:reasoning}]:[]),...quality.slice(0,reasoning?1:2).map(cite)]};
+}
+
+/** Explain a reported terminal length stop without treating the missing answer as an incorrect business decision. */
+export function lengthStopExperiment(result:RunResult,remote?:TraceReviewRemoteFacts):TraceReviewFinding|undefined {
+  const last=lastLengthLimitedTurn(result);
+  if(!last)return;
+  const spans=remote?.turns.filter(t=>t.turn===last.turn);
+  if(remote && (remote.localTraceId!==result.trace.id || spans?.length!==1 || !spans[0].lengthLimited))return;
+  const measured=spans?.[0],tokens=last.usage?.outputTokens,reasoning=last.thinking?.tokens;
+  const source=remote?"Opik model span":"Agent model turn";
+  const receipt="Turn "+last.turn+" reported stop reason length.";
+  const usage=tokens===undefined?"":" The deployment reported "+tokens.toLocaleString("en-US")+" output tokens"+
+    (reasoning!==undefined && reasoning<=tokens?", including "+reasoning.toLocaleString("en-US")+" reasoning tokens":"")+".";
+  const duration=measured?.durationMs ?? last.durationMs;
+  return {reviewer:"trace-performance-reviewer",category:"Runtime performance",target:"agent",
+    observation:"The agent returned no final answer. "+receipt+usage,
+    change:"Test one change to the deployment’s generation budget. Check the model’s context limit and input size first so the trial has room for a final answer.",
+    retest:"Repeat the same case with the same model, instructions and tool data. Compare final-answer completion, the reported stop reason, latency and output tokens. Grade any completed answer against the original business checks.",
+    citations:[{id:"terminal-stop",source:source+" "+last.turn,quote:receipt+(duration===undefined?"":" Duration: "+duration+" ms.")},
+      ...(usage?[{id:"terminal-usage",source:"Agent turn "+last.turn+" · reported usage",quote:usage.trim()}]:[])]};
 }

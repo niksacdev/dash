@@ -115,7 +115,8 @@ export async function readPublishedCase(api:NativeOpik, row:PublishedCase, signa
         const ms=span.duration ?? (span.endTime ? span.endTime.getTime()-span.startTime.getTime() : undefined);
         if(turn && Number.isSafeInteger(Number(turn[1])) && ms!==undefined && Number.isFinite(ms) && ms>=0 && ms<=86400000 && turns.length<64) {
           const output=span.usage?.completion_tokens;
-          turns.push({turn:Number(turn[1]),durationMs:ms,...(output!==undefined && Number.isSafeInteger(output) && output>=0 && {outputTokens:output})});
+          const lengthLimited=isRecord(span.metadata) && span.metadata.turn===Number(turn[1]) && span.metadata.stop_reason==="length";
+          turns.push({turn:Number(turn[1]),durationMs:ms,...(lengthLimited && {lengthLimited:true}),...(output!==undefined && Number.isSafeInteger(output) && output>=0 && {outputTokens:output})});
         }
       }else if(span.type==="tool" && identity.startsWith("agent-tool/")){
         toolSpans++;

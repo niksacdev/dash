@@ -193,13 +193,13 @@
     },
     {
       "id": "trace-grounding-reviewer",
-      "version": 1,
-      "path": "prompts/trace-grounding-reviewer-v1.md"
+      "version": 2,
+      "path": "prompts/trace-grounding-reviewer-v2.md"
     },
     {
       "id": "trace-performance-reviewer",
-      "version": 1,
-      "path": "prompts/trace-performance-reviewer-v1.md"
+      "version": 2,
+      "path": "prompts/trace-performance-reviewer-v2.md"
     }
   ]
 }

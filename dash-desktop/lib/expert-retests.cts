@@ -5,6 +5,7 @@ import type {Candidate} from "./runtime-types.cjs";
 import {hash} from "./packs.cjs";
 import {opikAgentTools} from "./opik-agent-tools.cjs";
 import {localHandoff} from "./trace-improvement.cjs";
+import {lastFailedTurn,lastLengthLimitedTurn} from "./agent-length-stop.cjs";
 import {matchesSavedAgentVersion} from "./agent-versions.cjs";
 
 const id=z.string().min(1).max(400);
@@ -17,9 +18,9 @@ function peerFamily(candidate:Candidate,other:Candidate) {
     return !!candidate.flow && candidate.flow.id===other.flow?.id && candidate.flow.endpoint===other.flow.endpoint && candidate.provider===other.provider;
   return candidate.kind==="model" && other.kind==="model" && candidate.provider===other.provider && candidate.model===other.model;
 }
-function served(candidate:Candidate,result:RunResult) {
+function served(candidate:Candidate,result:RunResult,allowVerifiedFailure=false) {
   if(candidate.kind==="agent")return candidate.flow && matchesSavedAgentVersion(candidate.flow,candidate.endpoint,candidate.revision) &&
-    result.agent?.status==="completed" && result.agent.servedRevision===candidate.flow.digest ? result.agent.servedRevision : null;
+    result.agent?.provider===candidate.provider && (result.agent.status==="completed" || (allowVerifiedFailure && lastFailedTurn(result))) && result.agent.servedRevision===candidate.flow.digest ? result.agent.servedRevision : null;
   return candidate.kind==="model"?candidate.revision ?? null:null;
 }
 function quality(run:RunDetail,result:RunResult){
@@ -41,7 +42,30 @@ function toolControl(result:RunResult,turns:{slow:number;fast:number}|undefined)
   }
   return records.length?hash(records):undefined;
 }
+// A generation can stop after a lookup succeeded. Only a correlated payload can hold the returned facts constant.
+function completionTools(result:RunResult) {
+  const agent=result.agent;
+  if(agent?.traceCoverage!=="complete" || !agent.turns?.length ||
+     new Set(agent.turns.map(t=>t.turn)).size!==agent.turns.length)return;
+  const links=opikAgentTools(result,"local retest");
+  if(!links)return;
+  const turns=[...links.turns.values()],requests=turns.flatMap(t=>t.requested ?? []),deliveries=turns.flatMap(t=>t.received ?? []);
+  const starts=agent.actions.filter(e=>e.phase==="started");
+  if(agent.actions.length!==starts.length*2 || requests.length!==starts.length || deliveries.length!==starts.length ||
+    agent.turns.some(t=>t.stopReason==="toolUse" && !t.requestedTools?.length))return;
+  const controls=[];
+  for(const start of starts){
+    const ref=links.actions.get(start.seq)?.call_ref;
+    const ends=agent.actions.filter(e=>e.phase==="completed" && links.actions.get(e.seq)?.call_ref===ref);
+    if(!ref || !start.request || ends.length!==1 || !ends[0].evidence || requests.filter(r=>r.call_ref===ref).length!==1 ||
+      deliveries.filter(d=>d.call_ref===ref && !d.error).length!==1)return;
+    controls.push([start.tool,start.request,ends[0].evidence]);
+  }
+  return hash(controls);
+}
 function measures(entry:ExpertObservation,baseline:RunDetail,result:RunResult) {
+  if(entry.traceReview?.provider==="dash" && entry.traceReview.revision==="recorded-length-stop-v1" && lastLengthLimitedTurn(result))
+    return [{key:"answer-completion",name:"Final answers recorded for this case"}];
   const turn=entry.traceReview?.measuredTurns?.slow;
   if(turn!==undefined)return [{key:"turn-ms",name:"Model turn "+turn+" duration (lower is better)"},
     {key:"turn-tokens",name:"Model turn "+turn+" output tokens (lower is better)"}];
@@ -73,9 +97,10 @@ export class ExpertRetests {
     view.measures=measures(entry,baseline,result);
     const lineage=this.bench.series.lineages.forRun(ref.run);
     if(!lineage){view.detail="This saved run has no verified version history.";return view;}
+    const completion=view.measures.some(m=>m.key==="answer-completion");
     const nextVersions=this.bench.db.prepare(`SELECT v.run,v.version,r.manifest FROM run_series_versions v
-      JOIN runs r ON r.id=v.run WHERE v.series=? AND v.version>=? AND r.status='completed' ORDER BY v.version DESC LIMIT 60`)
-      .all(lineage.seriesId,lineage.version);
+      JOIN runs r ON r.id=v.run WHERE v.series=? AND v.version>=? AND (r.status='completed' OR (? AND r.status='failed')) ORDER BY v.version DESC LIMIT 60`)
+      .all(lineage.seriesId,lineage.version,Number(completion));
     const family=z.object({candidates:z.array(z.object({id,model:id,kind:id,provider:id,flow:z.object({id,endpoint:id,label:id}).optional()}))});
     for(const version of nextVersions){
       if(typeof version.manifest!=="string" || typeof version.run!=="string")continue;
@@ -104,22 +129,57 @@ export class ExpertRetests {
     view.selection=selected;
     const after=follow.results.find(r=>r.caseId===entry.caseId && r.candidateId===next.id);
     if(after)view.trace=after.trace.id;
-    const beforeRev=served(candidate,result),afterRev=after && served(next,after);
+    const beforeRev=served(candidate,result,completion),afterRev=after && served(next,after,completion);
     const reject=(reason:string)=>{view.verdict="incomparable";view.detail=reason;};
-    if(!after || baseline.status!=="completed" || follow.status!=="completed" || !result.output || !after.output || after.error || result.error)
-      reject("Both versions need a completed answer for this case.");
+    const terminal=(r:RunDetail)=>r.status==="completed" || (completion && r.status==="failed");
+    if(!after || !terminal(baseline) || !terminal(follow))reject("Both versions need a finished run with a recorded result for this case.");
+    else if(!completion && (!result.output || !after.output || after.error || result.error))reject("Both versions need a completed answer for this case.");
     else if(!beforeRev || !afterRev)reject("The candidate revision or served deployment could not be verified for both cases.");
     else{
-      const baseBasis=this.bench.series.comparisonBasis(baseline,candidate.id),basis=this.bench.series.comparisonBasis(follow,next.id);
+      const baseBasis=this.bench.series.comparisonBasis(baseline,candidate.id,completion),basis=this.bench.series.comparisonBasis(follow,next.id,completion);
       if(!baseBasis.comparable || !basis.comparable || !basis.inputs || basis.inputs!==baseBasis.inputs ||
         basis.cases!==baseBasis.cases || basis.policy!==baseBasis.policy)
         reject("The dispatched inputs, dataset or case references, and pinned scoring rules must match for both versions.");
+      else if(completion)this.compareCompletion(view,baseline,result,follow,after,beforeRev===afterRev);
       else this.compare(view,entry,baseline,result,follow,after,beforeRev===afterRev);
     }
     if(requested)db.prepare(`INSERT INTO expert_finding_retests VALUES(?,?,?,?,?,?) ON CONFLICT(finding) DO UPDATE SET
       next_run=excluded.next_run,next_candidate=excluded.next_candidate,measure=excluded.measure`)
       .run(entry.id,ref.run,ref.trace,selected.run,selected.candidate,selected.measure);
     return view;
+  }
+  private compareCompletion(view:ExpertRetestView,baseline:RunDetail,before:RunResult,follow:RunDetail,after:RunResult,sameRevision:boolean) {
+    const answered=after.agent?.status==="completed" && !after.error && !after.dispatchState && !!after.output?.trim();
+    const failedTurn=lastFailedTurn(after);
+    if(!answered && !failedTurn){
+      view.verdict="incomparable";view.detail="The follow-up has neither a verified final answer nor an attributable failed generation.";return;
+    }
+    view.measurement={name:"Final answers recorded for this case",unit:"",before:0,after:answered?1:0};
+    const outcome=answered?"The follow-up returned a final answer.":failedTurn?.stopReason==="length"?
+      "The follow-up also reached a length limit without a final answer.":"The follow-up agent reported failure and returned no final answer.";
+    const reasons=[outcome,"Baseline answer correctness stays unscored."];
+    const b=quality(follow,after);
+    const a=quality(baseline,before);
+    const checks=b.filter(m=>a.some(n=>n.id===m.id && n.version===m.version && !n.issue) && !m.issue);
+    const failed=checks.filter(m=>m.pass===false).map(m=>m.label);
+    // A passed trajectory can coexist with a missing or incorrect final business decision.
+    const answerChecks=checks.filter(m=>follow.manifest.graders.find(g=>g.id===m.id)?.type!=="trajectory");
+    const allGraded=checks.length===a.length && checks.length===b.length && answerChecks.length>0 &&
+      checks.every(m=>m.score!==null && m.pass!==null);
+    if(answered) {
+      if(failed.length)reasons.push("Follow-up checks below threshold: "+failed.join(", ")+".");
+      else if(allGraded)reasons.push("All "+checks.length+" pinned follow-up checks passed, including answer quality.");
+      if(!allGraded)reasons.push("A pinned answer-quality check or its follow-up grade is missing.");
+    }
+    const left=completionTools(before),right=completionTools(after);
+    if(!left || left!==right){
+      view.verdict="incomparable";reasons.push("Tool requests, returned business facts or their delivery could not be matched across the two traces.");
+    }else if(sameRevision){
+      view.verdict="repeat";reasons.push("Both cases used the same deployment revision.");
+    }else if(!answered)view.verdict="unchanged";
+    else if(failed.length)view.verdict="mixed";
+    else view.verdict=allGraded?"improved":"incomparable";
+    view.detail=reasons.join(" ");
   }
   private compare(view:ExpertRetestView,entry:ExpertObservation,baseline:RunDetail,before:RunResult,follow:RunDetail,after:RunResult,sameRevision:boolean) {
     const a=quality(baseline,before),b=quality(follow,after);

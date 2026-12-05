@@ -6,6 +6,8 @@ In **Expert Log**, select a finding in the business domain to read the observati
 
 When you review saved answers, the selected grader can reuse the case’s verified evidence. If a value is missing, enter the value for that case using the same controls as a grader test. [Supply a case answer key](graders.md#supply-a-case-answer-key)
 
+For a failed or interrupted run, the report counts candidate cases that returned a final answer, answers with a recorded quality score, and cases without a recorded final answer. A tool check can pass even when the agent returns no answer.
+
 ## Start the next iteration
 
 Choose **Start next iteration** on a finished Quick compare or Dataset run. This opens the saved setup for review. To test the same prompt, select the candidates, edit **Candidate inference settings**, then launch. Use the prompt revision action when you want to change the question. The first run remains **Baseline · v1**. Each submitted iteration has a new run ID and shares the series correlation ID.

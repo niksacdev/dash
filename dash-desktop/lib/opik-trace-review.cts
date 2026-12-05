@@ -71,7 +71,10 @@ export class OpikTraceReview {
         this.db.prepare(`INSERT INTO expert_opik_cases(destination,run,candidate,case_id,trace)
           SELECT ?,run,candidate,case_id,json_extract(record,'$.trace.id') FROM results
           WHERE run=? AND CASE WHEN json_valid(record) THEN json_type(record,'$.trace.id')='text'
-            AND json_type(record,'$.output')='text' AND json_extract(record,'$.dispatchState') IS NULL ELSE 0 END
+            AND (json_type(record,'$.output')='text' OR
+              (json_extract(record,'$.agent.status')='failed' AND length(json_extract(record,'$.agent.remoteRunId'))>0
+               AND length(json_extract(record,'$.agent.servedRevision'))>0 AND json_array_length(record,'$.agent.turns')>0))
+            AND json_extract(record,'$.dispatchState') IS NULL ELSE 0 END
           ON CONFLICT(destination,run,candidate,case_id) DO UPDATE SET trace=excluded.trace,state='queued',attempts=0,due=0
           WHERE expert_opik_cases.trace IS NULL`).run(cfg.key,run);
         // A damaged row remains visible as unavailable without blocking its healthy siblings.

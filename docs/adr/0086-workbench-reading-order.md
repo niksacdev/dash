@@ -1,8 +1,8 @@
 # 0086. Put the operator’s next decision first
 
-**Status** Proposed
+**Status** Accepted
 
-The maintainer requested a clearer workbench that prioritizes evaluation choices, results and actionable agent findings. Once the maintainer adopts the reviewed implementation on `main`, record its acceptance in the log with the merged pull request and commit.
+The maintainer requested a clearer workbench that prioritizes evaluation choices, results and actionable agent findings. The reviewed implementation was adopted on main in [PR #101](https://github.com/niksacdev/dash/pull/101), at [d74ba46](https://github.com/niksacdev/dash/commit/d74ba46dd19c7c2432b7b7449e820be43771723f).
 
 Extends [domain-first Overview](0019-domain-first-overview.md), [Agent EvalBench](0078-agent-evalbench.md) and [verification of agent improvements](0085-verify-an-agent-improvement.md).
 

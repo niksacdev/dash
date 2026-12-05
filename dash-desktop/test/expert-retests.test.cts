@@ -4,6 +4,9 @@ import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {Bench} from "../lib/bench.cjs";
+import {agentNoAnswer} from "../lib/agent-length-stop.cjs";
+import {lengthStopExperiment} from "../lib/trace-improvement.cjs";
+import type {RunResult} from "../lib/run-types.cjs";
 import {ExpertRetests} from "../lib/expert-retests.cjs";
 import {TraceReviewWorker} from "../lib/trace-review-worker.cjs";
 import type {AgentCandidate,AgentRunReceipt,LocalCandidate} from "../lib/runtime-types.cjs";
@@ -71,5 +74,59 @@ test("verified agent retest keeps the finding, pinned case, timing and business 
     assert.equal(verify(better).verdict,"incomparable");
     bench.db.prepare("UPDATE results SET record=? WHERE run=?").run(JSON.stringify({...after,dispatchedMessages:[{role:"user",content:"New case."}]}),better);
     assert.equal(verify(better).verdict,"incomparable");assert.equal(calls,priorCalls);
+
+    await t.test("a verified length stop can recover a final answer while baseline quality stays unscored",()=>{
+      const write=(runId:string,r:RunResult)=>{
+        bench.db.prepare("UPDATE results SET record=? WHERE run=?").run(JSON.stringify(r),runId);
+        // This synthetic fixture replaces a terminal row directly, so rebuild its immutable report fixture as well.
+        bench.db.prepare("DELETE FROM run_reports WHERE run=?").run(runId);
+      };
+      const status=(runId:string,value:"failed"|"completed")=>bench.db.prepare("UPDATE runs SET status=? WHERE id=?").run(value,runId);
+      function withoutTools(saved:RunResult) {
+        const r=structuredClone(saved),agent=present(r.agent);
+        agent.actions=[];agent.turns=[{turn:1,stopReason:"stop",durationMs:120,usage:{outputTokens:10}}];
+        return r;
+      }
+      function lengthLimited(saved:RunResult) {
+        const r=structuredClone(saved),agent=present(r.agent);
+        agent.status="failed";present(agent.turns?.at(-1)).stopReason="length";
+        // Owner sends terminal evidence without the completed-case business payload.
+        for(const event of agent.actions)delete event.evidence;
+        return {...r,output:null,error:agentNoAnswer,score:null};
+      }
+      const original=withoutTools(result);
+      write(baseline,lengthLimited(original));status(baseline,"failed");
+      const current=bench.detail(baseline),failed=current.results[0],finding=present(lengthStopExperiment(failed));
+      const source={reviewer:finding.reviewer,version:1,hash:"v1",model:null,provider:"dash",revision:"recorded-length-stop-v1",status:"reviewed" as const};
+      assert.ok(bench.expertLog.captureTraceFinding(current,failed,finding,source,"local",""));
+      const entry=present(bench.expertLog.list({run:baseline,status:"pending"},key=>bench.detail(key)).entries.find(e=>e.traceReview?.revision===source.revision));
+      bench.expertLog.decide({id:entry.id,decision:"approved",category:entry.category,focus:"Test the generation budget."});
+      const ref={run:baseline,trace:failed.trace.id,findingId:entry.id};
+      const verify=(runId:string)=>tests.open({...ref,selection:{run:runId,candidate:model.id,measure:"answer-completion"}});
+      const success=withoutTools(after),wrong=withoutTools(bench.detail(unsafe).results[0]);
+      write(better,success);write(unsafe,wrong);
+      assert.deepEqual(tests.open(ref).measures.map(m=>m.key),["answer-completion"]);
+      const recovered=verify(better);
+      assert.equal(recovered.verdict,"improved",JSON.stringify(recovered));
+      assert.deepEqual([recovered.measurement?.before,recovered.measurement?.after],[0,1]);
+      assert.match(recovered.detail,/correctness stays unscored/);
+      const bad=verify(unsafe);assert.equal(bad.verdict,"mixed",JSON.stringify(bad));assert.match(bad.detail,/below threshold.*Exact reference match/);
+      write(better,lengthLimited(success));status(better,"failed");
+      assert.ok(tests.open(ref).options.some(o=>o.run===better));
+      const again=verify(better);assert.equal(again.verdict,"unchanged");assert.equal(again.measurement?.after,0);
+      assert.match(again.detail,/also reached a length limit/);
+      const otherFailure=lengthLimited(success);present(otherFailure.agent?.turns?.at(-1)).stopReason="error";
+      write(better,otherFailure);assert.equal(verify(better).measurement?.after,0);assert.match(verify(better).detail,/agent reported failure/);
+      const uncertain={...otherFailure,error:"The deployment could not be reached."};
+      write(better,uncertain);assert.equal(verify(better).measurement,undefined);
+      write(unsafe,{...wrong,score:null});const noGrade=verify(unsafe);
+      assert.equal(noGrade.verdict,"incomparable");assert.equal(noGrade.measurement?.after,1);assert.match(noGrade.detail,/grade is missing/);
+      write(better,{...success,dispatchedMessages:[{role:"user",content:"Different public evidence."}]});status(better,"completed");
+      assert.equal(verify(better).measurement,undefined);
+      write(baseline,lengthLimited(result));write(better,after);
+      const uncontrolled=verify(better);assert.equal(uncontrolled.verdict,"incomparable");assert.equal(uncontrolled.measurement?.after,1);
+      assert.match(uncontrolled.detail,/Tool requests, returned business facts/);
+      assert.equal(bench.detail(baseline).results[0].score,null);assert.equal(calls,priorCalls);
+    });
   }finally{bench.db.close();}
 });

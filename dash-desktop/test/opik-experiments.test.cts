@@ -28,6 +28,7 @@ import { hash,loadPacks } from "../lib/packs.cjs";
 import {completenessId,completenessPreset} from "../lib/semantic-completeness.cjs";
 import { decodeApprovedPrompt } from "../lib/outcome-contracts.cjs";
 import { present } from "./runtime-fixtures.cjs";
+import {startOpikWireFixture} from "./opik-wire-fixture.cjs";
 
 const guardrail: StoredGuardrail = {status:"unverified", requestedInputCap:256, requestedOutputCap:80,
   inputTokens:null, contextTokens:null, outputReserve:80, source:"Synthetic", message:""};
@@ -64,25 +65,7 @@ function approved(id:string, familyId:string, version:number, mode:RunManifest["
   return decodeApprovedPrompt({id,familyId,version,mode,prompt,requirements,domain:"Manufacturing",objective:"Inspect an incoming lot."});
 }
 
-// The isolated service observes JSON on the wire, after the official SDK has serialized it.
-const str = z.string(), fields = z.record(str,z.unknown());
-const datasetWire = z.looseObject({id:str,name:str,tags:z.array(str).optional(),project_id:str.optional(),project_name:str.optional()});
-const wireRow = z.looseObject({data:fields}), editedRow = wireRow.extend({id:str});
-const deltaWire = z.looseObject({base_version:str.nullable(),tags:z.array(str),metadata:fields.optional(),
-  deleted_ids:z.array(str).default([]),added_items:z.array(wireRow).default([]),edited_items:z.array(editedRow).default([])});
-const experimentWire = z.looseObject({id:str,name:str,status:str,dataset_version_id:str,
-  metadata:z.looseObject({token_budget:z.looseObject({outputCap:z.number()})}),
-  experiment_scores:z.array(z.unknown()).optional(),prompt_versions:z.array(z.object({id:str})).optional()});
-const updatedExperiment = z.looseObject({status:str,experiment_scores:z.array(z.unknown())});
-const linkWire = z.looseObject({id:str,experiment_id:str,dataset_item_id:str,trace_id:str});
-const traceWire = z.looseObject({id:str,start_time:str,end_time:str.optional(),
-  input:z.looseObject({messages:z.array(z.object({role:str,content:str}))}),
-  output:z.looseObject({partial:z.boolean().optional(),response:str.nullable()}),
-  metadata:z.looseObject({actual_usage:z.looseObject({latency_ms:z.number().optional()}),input_provenance:str,dispatch_state:str.optional()})});
-const spanWire = z.looseObject({id:str,type:str,usage:z.looseObject({total_tokens:z.number().optional()}).optional(),end_time:str.optional()});
-const scoreWire = z.looseObject({id:str,name:str,value:z.number()});
-const promptRequest = z.looseObject({name:str,version:z.looseObject({id:str,template:str})});
-interface MockVersion {id:string;version_hash:string;version_name:string;tags:string[];metadata?:Record<string,unknown>;items_total:number}
+const str=z.string();
 
 test("Opik status remains offline and unconfigured unless the DASH destination is explicit",()=>{
   const db=new DatabaseSync(":memory:"), run=savedRun();
@@ -319,128 +302,16 @@ test("native Opik sync keeps redirected writes inside the confirmed destination"
 });
 
 test("actual SDK syncs saved traces and scores into native version-pinned experiments and resumes a lost write acknowledgement",async t=>{
-  const datasets=new Map<string,z.infer<typeof datasetWire>>(), experiments=new Map<string,z.infer<typeof experimentWire>>();
-  const projects=new Map<string,string>();
-  const links=new Map<string,z.infer<typeof linkWire>>(), traces=new Map<string,z.infer<typeof traceWire>>();
-  const spans=new Map<string,z.infer<typeof spanWire>>(), scores=new Map<string,z.infer<typeof scoreWire>>();
-  const requests: [string,string][] = [], failures: string[] = [];
-  const prompts=new Map<string,string>(), promptVersions=new Map<string,z.infer<typeof promptRequest>["version"]>();
-  const versions=new Map<string,MockVersion[]>(), snapshots=new Map<string,Map<string,z.infer<typeof editedRow>>>();
-  const changes: z.infer<typeof deltaWire>[] = [];
-  const lastTrace = () => present([...traces.values()].at(-1));
-  const historyFor = (datasetId:string) => present(versions.get(datasetId));
-  const rowsFor = (datasetId:string) => present(snapshots.get(historyFor(datasetId)[0].version_hash));
-  let conflictName=false,interrupt=true, loseNextVersion=false, losePrompt=true, competingInitializer=true;
+  const service=await startOpikWireFixture({interrupt:true,losePrompt:true,competingInitializer:true});
+  t.after(()=>service.close());
+  const {datasets,experiments,links,traces,spans,scores,requests,failures,prompts,promptVersions,changes,lastTrace,historyFor,rowsFor,faults}=service;
   // The managed local destination presents no API key even when a cloud key exists in the process.
   const priorKey=process.env.OPIK_API_KEY;
   process.env.OPIK_API_KEY="isolated-cloud-key";
   t.after(()=>{if(priorKey===undefined)delete process.env.OPIK_API_KEY;else process.env.OPIK_API_KEY=priorKey;});
-  const server=http.createServer(async(req,res)=>{
-    try{
-      assert.doesNotMatch(JSON.stringify(req.headers),/isolated-cloud-key/);
-      const chunks: Buffer[]=[];
-      for await(const chunk of req){assert.ok(Buffer.isBuffer(chunk));chunks.push(chunk);}
-      const payload:unknown=chunks.length?JSON.parse(Buffer.concat(chunks).toString()):{};
-      assert.doesNotMatch(JSON.stringify(payload),/dash-synthetic-private|localhost:8181|Private grading instructions|PRIVATE_CUSTOMER_CATALOG|PRIVATE_CAMERA_TAG|RC-938177|owner-private-run|native-private-call|ambiguous-handle|local-only-evidence-plan|data:image/);
-      assert.ok(req.url && req.method);
-      const url=new URL(req.url,"http://localhost"), [group,sub,leaf]=url.pathname.replace("/api/v1/private/","").split("/");
-      requests.push([req.method,url.pathname]);res.setHeader("Content-Type","application/json");
-      function send(status:number,value?:unknown){res.writeHead(status);res.end(value===undefined?undefined:JSON.stringify(value));}
-      if(group==="prompts" && sub==="versions"){
-        if(req.method==="GET")return promptVersions.has(leaf)?send(200,promptVersions.get(leaf)):send(404,{message:"unknown prompt version"});
-        if(req.method==="POST"){
-          const body=promptRequest.parse(payload);
-          if(!prompts.has(body.name))prompts.set(body.name,randomUUID());
-          assert.ok(!promptVersions.has(body.version.id));assert.ok(!JSON.stringify(body).includes("PRIVATE_BLUEPRINT"));
-          const version={...body.version,prompt_id:prompts.get(body.name),commit:randomUUID().slice(0,8),version_number:"v"+(promptVersions.size+1)};
-          promptVersions.set(version.id,version);
-          if(losePrompt){losePrompt=false;return send(503,{message:"write committed"});}
-          return send(201,version);
-        }
-      }
-      if(group==="projects"){
-        const content=[...projects.entries()].map(([name,id])=>({id,name}));
-        if(sub){const found=content.find(p=>p.id===sub);return found?send(200,found):send(404);}
-        return send(200,{content:content.filter(p=>p.name===url.searchParams.get("name"))});
-      }
-      if(group==="datasets"){
-        if(req.method==="GET"&&!sub)return send(200,{content:[...datasets.values()].filter(d=>d.project_id===url.searchParams.get("project_id"))});
-        if(sub==="retrieve"){
-          const body=z.object({dataset_name:str}).parse(payload);
-          const found=[...datasets.values()].find(d=>d.name===body.dataset_name);
-          return found?send(200,found):send(404);
-        }
-        if(req.method==="POST"&&!sub){
-          const body=datasetWire.parse(payload),project=present(body.project_name);
-          if(conflictName){
-            conflictName=false;
-            const id=randomUUID();datasets.set(id,{id,name:body.name,tags:["Unrelated"],project_id:projects.get("QA Second")});versions.set(id,[]);
-          }
-          if([...datasets.values()].some(d=>d.name===body.name))return send(409,{message:"Dataset name is already taken"});
-          if(!projects.has(project))projects.set(project,randomUUID());
-          datasets.set(body.id,{...body,project_id:projects.get(project)});versions.set(body.id,[]);return send(201);
-        }
-        if(!datasets.has(sub))return send(404,{message:"missing"});
-        const history=historyFor(sub), head=history[0];
-        if(!leaf)return send(200,datasets.get(sub));
-        if(leaf==="versions")return send(200,{content:history,total:history.length});
-        if(req.method==="POST"&&url.pathname.endsWith("items/changes")){
-          const body=deltaWire.parse(payload);
-          if(!head && url.searchParams.get("override")!=="true")return send(400,{message:"Use override=true to create the first version without a base."});
-          if(head && body.base_version==null)return send(400,{message:"baseVersion is required when the dataset already has versions."});
-          if(head)assert.notEqual(url.searchParams.get("override"),"true","Every case-changing delta needs an explicit matching base version");
-          if((head?.id ?? null)!==body.base_version)return send(409,{message:"stale version"});
-          const rows=new Map(head ? present(snapshots.get(head.version_hash)) : []);
-          if(!head && body.added_items?.length)return send(400,{message:"First delta requires an empty base"});
-          for(const id of body.deleted_ids || [])rows.delete(id);
-          for(const item of body.added_items || []){const id=randomUUID();rows.set(id,{...item,id});}
-          for(const item of body.edited_items || []){
-            const was=rows.get(item.id);assert.ok(was);rows.set(item.id,{...was,data:{...was.data,...item.data}});
-          }
-          const version={id:randomUUID(),version_hash:randomUUID(),version_name:"v"+(history.length+1),tags:body.tags,
-            metadata:body.metadata,items_total:rows.size};
-          history.unshift(version);snapshots.set(version.version_hash,rows);if(head)changes.push(body);
-          if(!head && competingInitializer){
-            // Another publisher established the empty base after DASH listed the family.
-            competingInitializer=false;
-            return send(400,{message:"baseVersion is required when the dataset already has versions."});
-          }
-          // The server can accept the atomic version write and lose its response.
-          if(loseNextVersion){loseNextVersion=false;return send(503,{message:"version stored"});}
-          return send(201,version);
-        }
-        if(leaf==="items" && url.pathname.endsWith("experiments/items") && url.searchParams.has("experiment_ids") && url.searchParams.has("dataset_version"))return send(400,{message:"dataset_version can only be used when experiment_ids is omitted"});
-        if(leaf==="items"&&url.pathname.endsWith("experiments/items"))return send(200,{content:[...rowsFor(sub).values()].map(item=>({...item,experiment_items:[...links.values()].filter(link=>link.dataset_item_id===item.id)}))});
-        if(leaf==="items"){
-          const rows=snapshots.get(present(url.searchParams.get("version")));assert.ok(rows,"read by immutable hash");
-          return send(200,{content:[...rows.values()],total:rows.size});
-        }
-      }
-      if(group==="experiments"){
-        if(req.method==="POST"&&!sub){const body=experimentWire.parse(payload);experiments.set(body.id,body);return send(201);}
-        if(req.method==="POST"&&sub==="items"){
-          const body=z.object({experiment_items:z.array(linkWire)}).parse(payload);
-          if(body.experiment_items.every(item=>links.has(item.id)))return send(409,{message:"existing stable item ID"});
-          for(const item of body.experiment_items)links.set(item.id,item);
-          if(interrupt){interrupt=false;return send(503,{message:"write committed, response lost"});}
-          return send(204);
-        }
-        if(!experiments.has(sub)) return send(404,{message:"missing"});
-        if(req.method==="GET")return send(200,experiments.get(sub));
-        if(req.method==="PATCH"){Object.assign(present(experiments.get(sub)),updatedExperiment.parse(payload));return send(204);}
-      }
-      if(group==="traces"&&sub==="batch"){for(const item of z.object({traces:z.array(traceWire)}).parse(payload).traces)traces.set(item.id,item);return send(204);}
-      if(group==="spans"&&sub==="batch"){for(const item of z.object({spans:z.array(spanWire)}).parse(payload).spans)spans.set(item.id,item);return send(204);}
-      if(group==="traces"&&sub==="feedback-scores"){for(const score of z.object({scores:z.array(scoreWire)}).parse(payload).scores)scores.set(score.id+"/"+score.name,score);return send(204);}
-      throw Error("Unexpected SDK request "+req.method+" "+url.pathname);
-    }catch(e){failures.push(e instanceof Error ? e.message : String(e));res.statusCode=500;res.end("{}");}
-  });
-  server.listen(0,"127.0.0.1");await once(server,"listening");
-  t.after(()=>{server.closeAllConnections();server.close();});
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),"dash-opik-test-")), file=path.join(temp,"jobs.sqlite");
   t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
-  const endpoint=server.address();assert.ok(endpoint && typeof endpoint==="object");
-  const saved=savedRun(),env={DASH_OPIK_API_URL:"http://127.0.0.1:"+endpoint.port+"/api",OPIK_WORKSPACE:"test",OPIK_PROJECT_NAME:"QA"};
+  const saved=savedRun(),env={DASH_OPIK_API_URL:service.apiUrl,OPIK_WORKSPACE:"test",OPIK_PROJECT_NAME:"QA"};
   let db=new DatabaseSync(file);
   t.after(()=>db.close());
   let svc=new OpikExperiments(bench(db,saved),{env});
@@ -460,7 +331,7 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   assert.deepEqual([datasets.size,items.size,experiments.size,traces.size,spans.size,links.size,scores.size],[1,1,2,2,2,2,2]);
   assert.equal([...items.values()][0].data.sme_rationale,"Synthetic reference note");
   for(const e of experiments.values()){
-    assert.equal(e.dataset_version_id,version);assert.equal(e.status,"completed");assert.equal(e.metadata.token_budget.outputCap,80);
+    assert.equal(e.dataset_version_id,version);assert.equal(e.status,"completed");assert.equal(e.metadata.token_budget?.outputCap,80);
     assert.equal(e.metadata.dash_execution_mode,undefined,"release-era runs have no recorded execution mode");
     assert.equal(e.experiment_scores?.length,1);
   }
@@ -503,7 +374,7 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   const updated={...saved,cases:[nextRows[0]],sourceCases:nextRows,
     manifest:{...saved.manifest,id:"v3-subset",datasetVersion:"3",datasetId:"snapshot-v3",datasetMetadata:{...saved.manifest.datasetMetadata,changeNote:"Add new case"}}};
   // A case rerun publishes its complete dataset snapshot but only its observed responses.
-  loseNextVersion=true;
+  faults.loseNextVersion=true;
   const v3Service=new OpikExperiments(bench(db,updated),{env});
   await assert.rejects(v3Service.sync(updated.manifest.id),/503/);
   const v3=await v3Service.sync(updated.manifest.id);
@@ -751,7 +622,7 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   assert.equal(markerOnly.datasetId,receipt.datasetId);assert.equal(markerOnly.versionId,receipt.versionId);
   legacyHistory.forEach((v,i)=>{v.metadata=priorMetadata[i];});legacy.name=oldName;
   const countBeforeConflict=experiments.size;
-  conflictName=true;
+  faults.conflictName=true;
   const collision=familyRun("human-owned-name");collision.manifest={...collision.manifest,datasetMetadata:{...metadata,family:"Completely different"}};
   await assert.rejects(publishFromFresh(collision),/different project or source/);
   assert.equal(experiments.size,countBeforeConflict);

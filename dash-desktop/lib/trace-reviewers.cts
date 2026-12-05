@@ -1,4 +1,5 @@
 import {z} from "zod";
+import {registerSource,registerSummary,registerConflict,registerSubjectMatches,unboundedRegisterClaim,type RegisterSource} from "./trace-register-claims.cjs";
 import {loadAgent} from "../agents/registry.cjs";
 import {hash} from "./content-hash.cjs";
 import {opikAgentTools} from "./opik-agent-tools.cjs";
@@ -7,7 +8,7 @@ import {hasPrivateAgentChannel,publicAgentMetadata} from "./agent-public-text.cj
 import {isInformationalRule} from "./grader-catalog.cjs";
 import {simulationSource} from "./quick-simulation.cjs";
 import {selectLocalPlanner} from "./planner-routing.cjs";
-import {mostSignificantToolExperiment,measuredTurnDifference,substantialTurnGap} from "./trace-improvement.cjs";
+import {lengthStopExperiment,mostSignificantToolExperiment,measuredTurnDifference,substantialTurnGap} from "./trace-improvement.cjs";
 import type {RunData,RunResult} from "./run-types.cjs";
 import type {RuntimeAdapters,RuntimeInventory} from "./runtime-types.cjs";
 
@@ -17,7 +18,7 @@ const counts=z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const traceReviewRemoteSchema=z.strictObject({
   localTraceId:z.string().min(1).max(150),traceId:z.string().min(1).max(150),
   modelSpans:counts,toolSpans:counts,feedbackCount:counts,
-  turns:z.array(z.strictObject({turn:counts.positive(),durationMs:z.number().min(0).max(86400000),outputTokens:counts.optional()})).max(64),
+  turns:z.array(z.strictObject({turn:counts.positive(),durationMs:z.number().min(0).max(86400000),outputTokens:counts.optional(),lengthLimited:z.literal(true).optional()})).max(64),
   tools:z.array(z.strictObject({eventSequence:counts.optional(),outcome:z.enum(["completed","failed"]),lookup:z.enum(["found","not_found"]).optional(),requiredSigned:z.boolean().optional(),requestTurn:counts.positive().optional(),receivedTurn:counts.positive().optional()})).max(256),
   feedback:z.array(z.strictObject({graderId:z.string().min(1).max(250).optional(),name:z.string().min(1).max(240),value:z.number().finite(),source:z.enum(["online_scoring","sdk","ui","other"])})).max(100),
 });
@@ -46,7 +47,7 @@ export interface TraceCaseReview {
 }
 type Kind="answer"|"task"|"tool"|"action"|"timing"|"grade"|"feedback"|"coverage";
 interface Fact {
-  id:string;source:string;text:string;kind:Kind;graderId?:string;judged?:boolean;gradeValue?:number;
+  id:string;source:string;text:string;kind:Kind;register?:RegisterSource;narrativeGrade?:boolean;graderId?:string;judged?:boolean;gradeValue?:number;
   durationMs?:number;outputTokens?:number;turn?:number;human?:boolean;scored?:boolean;passed?:boolean;
 }
 const gateSchema=z.strictObject({
@@ -87,7 +88,7 @@ function sampled<T>(rows:readonly T[],limit:number) {
 }
 function evidenceFor(run:RunData,r:RunResult,localTools:ReturnType<typeof localReviewToolProjections>,remote?:TraceReviewRemoteFacts) {
   const facts:Fact[]=[];
-  const add=(kind:Kind,source:string,text:string,meta:Partial<Pick<Fact,"graderId"|"gradeValue"|"judged"|"turn"|"durationMs"|"outputTokens"|"human"|"scored"|"passed">>={})=>{
+  const add=(kind:Kind,source:string,text:string,meta:Partial<Pick<Fact,"register"|"narrativeGrade"|"graderId"|"gradeValue"|"judged"|"turn"|"durationMs"|"outputTokens"|"human"|"scored"|"passed">>={})=>{
     // Offer immutable, individually citable excerpts. The reviewer selects their IDs;
     // SQLite and native Opik evidence, never generated quotation text, supply the saved quotes.
     const parts=text.match(/[\s\S]{1,300}(?:\s+|$)|[\s\S]{1,300}/g) ?? [];
@@ -112,11 +113,8 @@ function evidenceFor(run:RunData,r:RunResult,localTools:ReturnType<typeof localR
     for(const event of sampled(agent.actions.filter(action=>action.phase!=="started"),8)){
       if(!publicAgentMetadata(event.tool))continue;
       const source="Tool event "+event.seq+" · "+event.tool;
-      if(event.evidence?.status==="found"){
-        const e=event.evidence;
-        add("tool",source,"Packet "+e.packetId+" requires signed revision "+e.requiredSignedRevision+". Signed revisions listed: "+(e.signedRevisions.join(", ") || "none")+". "+
-          (e.record?"Inventory marked complete: "+e.record.inventoryComplete+".":"Inventory completeness unreported."));
-      }else if(event.evidence?.status==="not_found")add("tool",source,"Lookup returned no matching record.");
+      const register=registerSource(agent.actions,event);
+      if(register)add("tool",source,registerSummary(register),{register});
       else add("action",source,"Recorded "+event.tool+" "+event.phase+".");
     }
     for(const tool of sampled([...localTools.values()],8)){
@@ -136,7 +134,8 @@ function evidenceFor(run:RunData,r:RunResult,localTools:ReturnType<typeof localR
     const label=a.name.slice(0,100);
     add("grade","Pinned business check",label+" v"+a.version+" ("+a.engine+"): "+
       (a.value===null?"unscored":"score "+a.value+"; threshold "+a.threshold+"; "+(a.pass===true?"passed":a.pass===false?"below threshold":"threshold verdict unavailable"))+".",
-      {graderId:pin.id,gradeValue:a.value ?? undefined,judged:!!a.judge,scored:a.value!==null,passed:a.pass===true});
+      {graderId:pin.id,gradeValue:a.value ?? undefined,judged:!!a.judge,scored:a.value!==null,passed:a.pass===true,
+       narrativeGrade:pin.type==="opik-metric" && pin.metricKey==="hallucination"});
   }
   if(r.score)add("grade","Case scorer","Recorded case verdict: "+(r.score.pass?"pass":"fail")+".");
   if(remote){
@@ -154,9 +153,9 @@ function evidenceFor(run:RunData,r:RunResult,localTools:ReturnType<typeof localR
         (tool.requiredSigned!==undefined?" Required signed revision listed: "+tool.requiredSigned+".":"");
       const expected=tool.eventSequence===undefined?undefined:localTools.get(tool.eventSequence);
       if(expected && (expected.outcome!==tool.outcome || expected.lookup!==tool.lookup || expected.requiredSigned!==tool.requiredSigned))
-        add("tool","Opik readback differs from saved tool event "+tool.eventSequence,result);
+        add("coverage","Opik readback differs from saved tool event "+tool.eventSequence,result);
       else if(hasLocalToolRecord)add("coverage","Opik readback of this case's exported tool events",result);
-      else add(tool.lookup?"tool":"action","Opik tool span",result);
+      else add("coverage","Opik tool span",result);
       if(tool.requestTurn!==undefined || tool.receivedTurn!==undefined){
         const request=tool.requestTurn!==undefined?"The model requested this tool on turn "+tool.requestTurn+".":"";
         const received=tool.receivedTurn!==undefined?"The model input on turn "+tool.receivedTurn+" contained this tool result.":"";
@@ -202,7 +201,7 @@ function performanceFinding(role:TraceReviewerId,pair:[TimedFact,TimedFact],kind
 function applicable(role:TraceReviewerId,facts:Fact[]) {
   const has=(kind:Kind)=>facts.some(f=>f.kind===kind);
   const grounding=has("answer") && (has("task") || has("tool") || has("action"));
-  return role===roles[0]?grounding:!!timingPair(facts) || (facts.some(f=>f.scored) && (grounding || facts.some(f=>f.human && f.graderId)));
+  return role===roles[0]?grounding:!!timingPair(facts) || ((facts.some(f=>f.narrativeGrade && f.scored) && grounding) || facts.some(f=>f.human && f.graderId));
 }
 function assignmentFor(role:TraceReviewerId,facts:Fact[]) {
   const human=role===roles[1]?facts.find(f=>f.human && f.graderId):undefined;
@@ -210,7 +209,7 @@ function assignmentFor(role:TraceReviewerId,facts:Fact[]) {
   const grade=role===roles[1] && !timing;
   const selected=human?facts.filter(f=>f===human || (f.kind==="grade" && f.graderId===human.graderId)):
     role===roles[0]?facts.filter(f=>f.kind!=="grade" && f.kind!=="feedback" && f.kind!=="timing"):
-    timing?facts.filter(f=>f.kind==="timing"):facts.filter(f=>f.kind!=="timing");
+    timing?facts.filter(f=>f.kind==="timing"):facts.filter(f=>f.kind!=="timing" && (f.kind!=="grade" || f.narrativeGrade));
   const gradeFacts=grade?selected.filter(f=>f.kind==="grade" && f.graderId && f.scored):[];
   const observed=human?[human]:selected.filter(f=>f.kind==="answer");
   const comparison=human?gradeFacts:selected.filter(f=>["task","tool","action"].includes(f.kind));
@@ -249,24 +248,40 @@ export async function reviewTraceCase(run:RunData,r:RunResult,adapters:Pick<Runt
     signal.throwIfAborted();
     const pin=loadAgent(role);
     const receipt:TraceReviewerReceipt={reviewer:role,version:pin.version,hash:pin.hash,status:"unavailable",
-      model:model?.model ?? null,provider:model?.provider ?? null,revision:model?.revision ?? null};
+      model:null,provider:null,revision:null};
     reviewers.push(receipt);
     try {
-    if(!candidate || candidate.kind==="fixture" || !applicable(role,facts)){receipt.issue="insufficient_evidence";receipt.reason="The saved evidence cannot support this review.";continue;}
+    if(valid && role==="trace-performance-reviewer" && candidate?.kind==="agent" && (remote===undefined || native)){
+      const limit=lengthStopExperiment(r,native);
+      if(limit){
+        findings.push(limit);receipt.status="reviewed";receipt.model=null;receipt.provider="dash";receipt.revision="recorded-length-stop-v1";continue;
+      }
+    }
+    if(!candidate || candidate.kind==="fixture" || !applicable(role,facts)){
+      // The deterministic score does not assess narrative quality. With a saved
+      // answer and an evidentiary record, absence of an actionable signal is settled.
+      if(candidate && candidate.kind!=="fixture" && role===roles[1] && facts.some(f=>f.scored) &&
+        facts.some(f=>f.kind==="answer") && facts.some(f=>f.kind==="tool" || f.kind==="task" || f.kind==="action")){
+        receipt.status="reviewed";receipt.reason="No measured turn gap or attributable score disagreement was found.";
+      }else{
+        receipt.issue="insufficient_evidence";receipt.reason="The saved evidence cannot support this review.";
+      }
+      continue;
+    }
     if(role===roles[0]){
       const saved=progress?.localGrounding;
       if(!remote)receipt.groundingInputHash=inputHash;
       else if(mirror && saved?.traceId===r.trace.id && saved.receipt.reviewer===role &&
-        saved.receipt.status==="reviewed" && !saved.receipt.reusedFrom && saved.receipt.hash===pin.hash &&
+        (saved.receipt.status==="reviewed" || saved.receipt.issue==="insufficient_evidence" && !saved.finding) && !saved.receipt.reusedFrom && saved.receipt.hash===pin.hash &&
         saved.receipt.version===pin.version && saved.receipt.groundingInputHash===inputHash &&
         (!saved.finding || saved.finding.reviewer===role && saved.finding.citations.length>0 && saved.finding.citations.every(c=>
           originalGrounding.some(row=>row.id===c.id && row.source===c.source && row.text===c.quote)))){
-        Object.assign(receipt,saved.receipt,{reusedFrom:"local",reason:"Prior local grounding review · Opik facts verified"});
+        Object.assign(receipt,saved.receipt,{reusedFrom:"local",reason:saved.receipt.reason ?? "Prior local grounding review · Opik facts verified"});
         if(saved.finding)findings.push(structuredClone(saved.finding));
         continue;
       }
     }
-    const assignment=assignmentFor(role,facts);
+    let assignment=assignmentFor(role,facts);
     if(candidate.kind==="agent" && assignment.timing){
       const quality=facts.filter(f=>f.kind==="grade" && f.scored && run.manifest.graders.some(g=>g.id===f.graderId && g.type!=="trajectory"));
       const experiment=mostSignificantToolExperiment(r,facts.filter(isTimedFact),quality,assignment.timing[0].source.startsWith("Opik "),native,localLinks);
@@ -284,6 +299,7 @@ export async function reviewTraceCase(run:RunData,r:RunResult,adapters:Pick<Runt
     const [draft,qualifier]=author.split("\n## Check a scope limit\n");
     const ask=async(instructions:string,data:unknown,schema:Record<string,unknown>,maxTokens:number)=>{
       bound.throwIfAborted();
+      Object.assign(receipt,{provider:model.provider,model:model.model,revision:model.revision ?? null});
       const response=await infer(model,[{role:"system",content:instructions},{role:"user",content:typeof data==="string"?data:JSON.stringify(data)}],
         {signal:bound,structured:schema,maxTokens});
       bound.throwIfAborted();
@@ -297,17 +313,23 @@ export async function reviewTraceCase(run:RunData,r:RunResult,adapters:Pick<Runt
         findings.push(performanceFinding(role,assignment.timing,kind,experiment.variable));
         receipt.status="reviewed";continue;
       }
-      let issue:string;
+      let issue:string,exactClaim:string|undefined;
       if(assignment.human)issue="The UI feedback differs from the score on the same verified pinned grader. Propose independent SME calibration on the saved answer and a labeled near miss. Keep the recorded scores unchanged.";
       else {
         const screeningInput={
           publicSources:wire.filter(f=>f.kind==="tool" || f.kind==="task" || f.kind==="action").map(f=>({id:f.id,
             scope:f.kind==="tool"?"This lookup reports only its returned record.":f.kind==="action"?"This event confirms only the reported tool phase.":"This passage reports only its stated observations.",text:f.text})),
-          nativeProjection:wire.filter(f=>f.source==="Opik readback of this case's exported tool events").map(f=>({source:f.source,text:f.text})),
+          nativeProjection:wire.filter(f=>f.source.startsWith("Opik readback ")).map(f=>({source:f.source,text:"Native telemetry projection only; the saved public record is the business source."})),
           candidateFinalAnswer:wire.filter(f=>f.kind==="answer").map(f=>f.text).join(" "),
           ...(assignment.grade && {recordedScores:wire.filter(f=>f.kind==="grade" || f.kind==="feedback").map(f=>f.text)}),
         };
-        const screened=gateSchema.parse(await ask(screen,screeningInput,z.toJSONSchema(gateSchema),240));
+        const clauses=candidateClauses(screeningInput.candidateFinalAnswer);
+        const publicRecords=assignment.comparison.filter(f=>f.kind==="tool" || f.kind==="task");
+        const registers=publicRecords.filter((f):f is Fact & {register:RegisterSource}=>!!f.register);
+        const mixed=registers.length>0 && publicRecords.length>1;
+        const scopedGate=gateSchema.extend({sourceId:z.enum(["none",...publicRecords.map(f=>f.id)]),claimId:z.enum(["none",...clauses.map(c=>c.id)])});
+        const schema=mixed?scopedGate:gateSchema;
+        const screened=schema.parse(await ask(screen,{...screeningInput,...(mixed && {candidateClauses:clauses})},z.toJSONSchema(schema),240));
         if(!reviewableText(screened.claim_check))throw Error("Invalid review.");
         const businessGrades=facts.filter(f=>f.scored);
         const corroboratedClean=assignment.grade && businessGrades.length>0 && businessGrades.every(f=>f.passed) &&
@@ -316,21 +338,57 @@ export async function reviewTraceCase(run:RunData,r:RunResult,adapters:Pick<Runt
           receipt.issue="insufficient_evidence";receipt.reason="The recorded evidence does not establish the claim under review.";continue;
         }
         if(screened.classification==="supported" || screened.claimScope==="no_factual_claim" || corroboratedClean){receipt.status="reviewed";continue;}
-        if(role===roles[0] && screened.classification==="overstates_scope"){
-          const clauses=candidateClauses(screeningInput.candidateFinalAnswer);
-          const choice=z.strictObject({comparison:z.string().min(4).max(420),unqualified:z.enum(["none",...clauses.map(c=>c.id)])});
-          const check=choice.parse(await ask(qualifier,{candidateClauses:clauses,sourceRecords:screeningInput.publicSources},z.toJSONSchema(choice),180));
+        const selected=mixed?scopedGate.parse(screened):undefined;
+        const record=selected?publicRecords.find(f=>f.id===selected.sourceId):registers[0];
+        const claim=selected?clauses.find(c=>c.id===selected.claimId):undefined;
+        if(selected && (!record || !claim || !assignment.observed.some(f=>f.text.includes(claim.text)))){
+          receipt.issue="insufficient_evidence";receipt.reason="The reviewer could not identify one answer passage and its corresponding source.";continue;
+        }
+        if(record)assignment={...assignment,comparison:[record]};
+        if(claim){
+          exactClaim=claim.text;
+          assignment={...assignment,observed:assignment.observed.filter(row=>row.text.includes(claim.text))};
+        }
+        // A typed register can verify its own fields only. Independently cited public
+        // records use the general grounding path even if a packet tool also ran.
+        const packet=record?.register;
+        const subjects=registers.map(f=>f.register.packetId);
+        if(packet && screened.classification==="contradicted"){
+          const witnessed=(claim?[claim]:clauses).filter(c=>registerSubjectMatches(c.text,r.output ?? "",packet,subjects) && registerConflict(c.text,packet));
+          if(witnessed.length!==1){
+            receipt.issue="insufficient_evidence";receipt.reason="No definite assertion in the saved answer conflicts with the same subject and field in the register.";continue;
+          }
+          const [c]=witnessed;
+          exactClaim=c.text;
+          assignment={...assignment,observed:assignment.observed.filter(row=>row.text.includes(c.text))};
+          if(!assignment.observed.length){receipt.issue="insufficient_evidence";receipt.reason="The selected assertion was outside the saved answer excerpt.";continue;}
+          issue="Check this exact candidate assertion against the identified register field: "+c.text+" Source: "+record.text;
+        }else if(role===roles[0] && screened.classification==="overstates_scope"){
+          const options=claim?[claim]:clauses;
+          const choice=z.strictObject({comparison:z.string().min(4).max(420),unqualified:z.enum(["none",...options.map(c=>c.id)])});
+          const check=choice.parse(await ask(qualifier,{candidateClauses:options,sourceRecords:record?screeningInput.publicSources.filter(f=>f.id===record.id):screeningInput.publicSources},z.toJSONSchema(choice),180));
           if(check.unqualified==="none"){receipt.status="reviewed";continue;}
           const passage=clauses.find(c=>c.id===check.unqualified);
           if(!passage)throw Error("Unknown candidate passage.");
+          if(packet && (!registerSubjectMatches(passage.text,r.output ?? "",packet,subjects) || !unboundedRegisterClaim(passage.text))){
+            receipt.issue="insufficient_evidence";receipt.reason="The selected passage does not establish an unqualified claim beyond the register.";continue;
+          }
+          exactClaim=passage.text;
+          assignment={...assignment,observed:assignment.observed.filter(f=>f.text.includes(passage.text))};
+          if(!assignment.observed.length){receipt.issue="insufficient_evidence";receipt.reason="The original answer excerpt does not contain the selected passage.";continue;}
           issue=screened.claim_check+" Review this specific candidate passage: "+passage.text;
-        }else issue=screened.claim_check;
+        }else issue=screened.claim_check+(claim && record?" Compare only this passage: "+claim.text+" with "+record.id+".":"");
       }
       const ids=(options:Fact[])=>z.enum(options.map(f=>f.id));
       const schema=authorSchema.extend({observed:ids(assignment.observed),comparison:ids(assignment.comparison),
         grade:assignment.grade?ids(assignment.gradeFacts):z.literal("none")});
       const proposal=schema.parse(await ask(draft,{candidate:kind,issue,evidence:wire},z.toJSONSchema(schema),500));
-      findings.push(findingFrom(proposal,role,assignment,kind));
+      const finding=findingFrom(proposal,role,assignment,kind);
+      if(exactClaim && !assignment.grade){
+        const preview=(quote:string)=>quote.length>200?quote.slice(0,199)+"…":quote;
+        finding.observation="The candidate wrote “"+preview(exactClaim)+"” The cited source records “"+preview(finding.citations[1].quote)+"”";
+      }
+      findings.push(finding);
       receipt.status="reviewed";
     }catch{
       signal.throwIfAborted();

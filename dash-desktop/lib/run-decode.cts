@@ -1,3 +1,4 @@
+import {agentNoAnswer,agentLengthStop,lastLengthLimitedTurn} from "./agent-length-stop.cjs";
 import {candidateScope,scopeForKinds} from "./candidate-scope.cjs";
 import {z} from "opik";
 import {panelDecisionReceipt} from "./automotive-visual-contract.cjs";
@@ -81,5 +82,6 @@ export function decodeManifest(raw:unknown):RunManifest {
 export function decodeResult(raw:unknown):RunResult {
   const row=result.parse(jsonText(raw));
   if(row.agent)bindPublicRationale(row.agent,row.output);
+  if(row.error===agentNoAnswer && lastLengthLimitedTurn(row))row.error=agentLengthStop;
   return row;
 }

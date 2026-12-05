@@ -195,7 +195,7 @@ export class TraceReviewWorker {
             writing=true;
             transaction(this.db,()=>{
               const added=materialize(outcome);
-              const receipt=outcome.reviewers.find(r=>r.reviewer==="trace-grounding-reviewer" && r.status==="reviewed");
+              const receipt=outcome.reviewers.find(r=>r.reviewer==="trace-grounding-reviewer" && (r.status==="reviewed" || r.issue==="insufficient_evidence"));
               if(job.source==="local" && receipt?.groundingInputHash){
                 const finding=outcome.findings.find(f=>f.reviewer===receipt.reviewer);
                 this.db.prepare("UPDATE expert_trace_jobs SET grounding=? WHERE "+identity)
@@ -217,7 +217,7 @@ export class TraceReviewWorker {
               try {
                 const saved=recordedGrounding.parse(jsonText(local));
                 if(saved.caseFingerprint===caseFingerprint() && saved.receipt.reviewer==="trace-grounding-reviewer" &&
-                   saved.receipt.status==="reviewed" && saved.receipt.groundingInputHash && (!saved.finding || saved.finding.reviewer===saved.receipt.reviewer))
+                   (saved.receipt.status==="reviewed" || saved.receipt.issue==="insufficient_evidence" && !saved.finding) && saved.receipt.groundingInputHash && (!saved.finding || saved.finding.reviewer===saved.receipt.reviewer))
                   localGrounding={traceId:job.trace,receipt:saved.receipt,...(saved.finding && {finding:saved.finding})};
               }catch{/* An old or unreadable local receipt supplies no grounding decision for native evidence. */}
             }

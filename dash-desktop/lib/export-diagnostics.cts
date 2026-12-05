@@ -1,3 +1,4 @@
+import {agentNoAnswer,agentLengthStop} from "./agent-length-stop.cjs";
 import {AgentCredentialExposure} from "./runtime-types.cjs";
 import {historicalOpenFailure,historicalOpenExplanation,judgeReadinessReasons,skippedJudgeReason,type JudgeIssue} from "./judge-readiness.cjs";
 import {invalidCheckpointVerdict,missingExpectedAnswer} from "./grading-errors.cjs";
@@ -14,7 +15,7 @@ const knownMessages=new Set([
   "Dispatch was checkpointed without a final response. The final candidate response is unknown.",
   "Agent dispatch was recorded without a final answer. Check the saved host run before starting another attempt.",
   "DASH could not confirm the agent’s final answer. Inspect the host run before starting another attempt.",
-  "The agent ended without a completed answer. Inspect the host run and its observed tool actions.",
+  agentNoAnswer,agentLengthStop,
   "The agent completed with an empty response.",
   "Hermes refused this profile key. Check the registered profile address and its key.",
   "Hermes is at its concurrent-run limit. Wait for a lane to finish before starting another evaluation.",

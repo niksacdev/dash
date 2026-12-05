@@ -1,3 +1,4 @@
+import {agentNoAnswer,agentLengthStop,lastLengthLimitedTurn} from "./agent-length-stop.cjs";
 import {randomUUID} from "node:crypto";
 import {AgentCredentialExposure,AgentPrivateChannelExposure,AgentWithheldAnswer,agentAnswerExposure,agentRunReceiptSchema,bindPublicRationale,ProviderPreflightError,ProviderRejectedError,type AgentCandidate,type AgentRunReceipt,type ChatTurn,type RuntimeAdapters} from "./runtime-types.cjs";
 import type {RunResult} from "./run-types.cjs";
@@ -104,7 +105,7 @@ export async function executeAgentCase(
       result.error=error.message;
     }else if(error instanceof ProviderRejectedError || result.agent?.status==="failed" || result.agent?.status==="cancelled"){
       delete result.dispatchState;
-      result.error=error instanceof ProviderRejectedError?error.message:"The agent ended without a completed answer. Inspect the host run and its observed tool actions.";
+      result.error=error instanceof ProviderRejectedError?error.message:lastLengthLimitedTurn(result)?agentLengthStop:agentNoAnswer;
     }else{
       result.dispatchState=signal.aborted?"canceled":"interrupted";
       result.error="DASH could not confirm the agent’s final answer. Inspect the host run before starting another attempt.";

@@ -276,7 +276,25 @@ function comparison(status:string, analysis:ReturnType<typeof analyzeOutputs>, g
   return { verdict: "winner", winnerId: winner.id, summary: winner.label + " led on at least one scored rubric and matched or exceeded its opponent on every other rubric." };
 }
 
+function withTerminalCoverage(run:RunData,report:RunReport):RunReport {
+  if(run.status==="completed" || report.verdict!=="incomplete" || !run.results.length)return report;
+  const expected=new Set(run.manifest.candidates.flatMap(c=>run.manifest.caseIds.map(caseId=>coordinate(c.id,caseId))));
+  if(!expected.size)return report;
+  const answered=new Set(run.results.filter(r=>!r.error && !r.dispatchState && r.output?.trim()).map(r=>coordinate(r.candidateId,r.caseId)).filter(k=>expected.has(k)));
+  const trajectory=new Set(run.manifest.graders.filter(g=>g.type==="trajectory").map(g=>g.id));
+  const graded=new Set(report.metrics.filter(m=>!m.informational && !trajectory.has(m.id)).flatMap(m=>m.caseScores.flatMap(c=>
+    c.values.filter(v=>v.score!==null && answered.has(coordinate(v.candidateId,c.caseId))).map(v=>coordinate(v.candidateId,c.caseId)))));
+  const summary=answered.size+" of "+expected.size+" candidate cases returned a final answer. "+graded.size+
+    " had at least one answer-quality score. "+(expected.size-answered.size)+" had no recorded final answer.";
+  return report.summary.startsWith(summary+" ")?report:{...report,summary:summary+" "+report.summary};
+}
+
 export function buildReport(run:RunData):RunReport|null {
+  const report=buildVerdict(run);
+  return report?withTerminalCoverage(run,report):null;
+}
+
+function buildVerdict(run:RunData):RunReport|null {
   if (pendingStatuses.has(run.status)) return null;
   const analysis = analyzeOutputs(run);
   const currentPolicy=!!run.manifest.graders?.some(g=>g.type==="catalog" && g.library?.automatic && isInformationalRule(g.ruleKey));
@@ -350,7 +368,11 @@ export class RunReports {
     const signature = this.signature(run);
     try {
       const existing=this.db.prepare("SELECT signature,report FROM run_reports WHERE run=?").get(run.manifest.id);
-      if (existing?.signature===signature) return reportSchema.parse(jsonText(existing.report));
+      if (existing?.signature===signature) {
+        const report=reportSchema.parse(jsonText(existing.report));
+        // Refresh older terminal summaries without replacing their saved grader receipts or report assistance.
+        return withTerminalCoverage(run,report);
+      }
     } catch { /* A missing or damaged cache must leave the primary evidence accessible. */ }
     return this.save(run, buildReport(run), signature);
   }
