@@ -1,4 +1,5 @@
 import {z} from "opik";
+import {panelDecisionReceipt} from "./automotive-visual-contract.cjs";
 import {pinnedVisualCases} from "./visual-cases.cjs";
 import {policySchema} from "./scorecard.cjs";
 import {pinnedMeasure} from "./measure-graders.cjs";
@@ -11,8 +12,8 @@ import {decodeApprovedPrompt} from "./outcome-workflow.cjs";
 const str = z.string(), num = z.number(), n = num.nullable(), nullable = str.nullable();
 const turn = z.object({role:z.enum(["system","user","assistant"]),content:str}).passthrough();
 const budget = z.object({inputCap:n,outputCap:n}).passthrough();
-const guardrailShape = {reasoningPolicy:str.optional(),status:z.enum(["verified","blocked","unverified"]),requestedInputCap:n,requestedOutputCap:n,
-  inputTokens:n,contextTokens:n,maxOutputTokens:n.optional(),outputReserve:num,source:str,message:str,
+const guardrailShape = {reasoningPolicy:str.optional(),status:z.enum(["verified","blocked","unverified","not-applicable"]),requestedInputCap:n,requestedOutputCap:n,
+  inputTokens:n,contextTokens:n,maxOutputTokens:n.optional(),outputReserve:n,source:str,message:str,
   inputOptimization:z.object({status:z.enum(["preserved","compacted","already_compact"]),charactersSaved:num}).optional()};
 const guardrail=z.object(guardrailShape).passthrough();
 export const savedMetadata=z.object({industry:str,family:str,category:str,source:str,tags:z.array(str),changeNote:str,parentId:nullable}).passthrough();
@@ -39,7 +40,7 @@ const manifest=z.object({visualEvidence:z.unknown().transform(value=>pinnedVisua
   prompt:nullable,effectiveSystem:nullable.optional(),objective:nullable.optional(),promptSource:str.optional(),tokenBudget:budget.optional(),
   datasetId:nullable,datasetMetadata:savedMetadata.partial({industry:true}).nullable().optional(),datasetVersion:nullable,split:nullable,industry:nullable.optional(),
   policyHash:nullable,promptHash:str,caseSetHash:str,invocations:z.array(z.object({candidateId:str,adapter:str,template:nullable.optional(),reasoning:str.optional()}).passthrough()).optional(),
-  outputPolicy:z.object({mode:str,automaticTarget:num,providerFallback:num}).passthrough().nullable().optional(),
+  outputPolicy:z.object({candidateIds:z.array(str).optional(),mode:str,automaticTarget:num,providerFallback:num}).passthrough().nullable().optional(),
   parameters:z.object({maxTokens:num.optional(),temperature:num.optional(),topP:samplingSchema.shape.topP,topK:samplingSchema.shape.topK}).passthrough(),device:z.object({platform:str,arch:str,release:str}).passthrough(),
   hostedDecisionApproved:z.boolean().optional(), parentId:nullable.optional(),repeatSeriesId:str.uuid().optional(),replayHash:nullable.optional(),animation:z.boolean(),error:str.optional(),
   guardrailFailure:z.object({...guardrailShape,candidateId:str,caseId:str}).passthrough().optional(),
@@ -59,7 +60,7 @@ const telemetry=z.object({
   return {...rest,cached_input_tokens:cachedInputTokenCount(rest.input_tokens,cached_input_tokens)};
 });
 export type StoredPower=z.infer<typeof power>;
-const result=z.object({agent:agentRunReceiptSchema.optional(),finalizedIndex:num.int().nonnegative().optional(),candidateId:str,caseId:str,output:nullable,error:nullable,gradingError:str.optional(),
+const result=z.object({panelDecision:panelDecisionReceipt.optional(),agent:agentRunReceiptSchema.optional(),finalizedIndex:num.int().nonnegative().optional(),candidateId:str,caseId:str,output:nullable,error:nullable,gradingError:str.optional(),
   structuredOutputCheck:z.object({valid:z.boolean(),message:str}).optional(),
   trace:z.object({id:str,runId:str,candidateId:str,caseId:str,started:str,finished:str.optional(),
     steps:z.array(z.object({at:str,action:str,guardrail:guardrail.optional()}).passthrough())}).passthrough(),

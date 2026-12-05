@@ -2,6 +2,8 @@
 // establish the exact count of a templated request before generation.
 import { isPositiveInteger as positive, ProviderPreflightError, isRecord, finite, type Candidate, type InferenceResult, type ChatTurn, type CheckInputBudget, type OutputSchema, type TokenReceipt } from "./runtime-types.cjs";
 
+import {d1Panel} from "./automotive-visual-contract.cjs";
+
 export const autoOutputTarget = 8192;
 interface ReasoningOptions {
   mode?: "quick" | "dataset";
@@ -15,14 +17,14 @@ interface InputOptimization {
 }
 export interface Guardrail {
   reasoningPolicy: string;
-  status: "unverified" | "blocked" | "verified";
+  status: "unverified" | "blocked" | "verified" | "not-applicable";
   requestedInputCap: number | null;
   requestedOutputCap: number | null;
   inputTokens: number | null;
   contextTokens: number | null;
   maxOutputTokens: number | null;
   inputOptimization: InputOptimization;
-  outputReserve: number;
+  outputReserve: number | null;
   source: string;
   message: string;
 }
@@ -85,7 +87,14 @@ export async function assessCase({ candidate, messages, serializedCaseInput = fa
   const prepared = prepareInput(messages, serializedCaseInput);
   const preparedMessages = prepared.messages === messages ? null : prepared.messages;
   const maxOutputTokens = positive(candidate.maxOutputTokens) ? candidate.maxOutputTokens : null;
-  const guardrail: Guardrail = {
+  if(candidate.provider==="d1-omni"){
+    const guardrail:Guardrail={status:"not-applicable",reasoningPolicy:"Native visual decisions",requestedInputCap,requestedOutputCap,
+      inputTokens:null,contextTokens:null,maxOutputTokens:null,outputReserve:null,inputOptimization:prepared.optimization,
+      source:"D1 Omni decision operation",message:d1Panel.budgetDescription};
+    if(requestedInputCap!==null || requestedOutputCap!==null)throw new GuardrailError({...guardrail,status:"blocked",message:d1Panel.tokenCapIssue});
+    return {guardrail,receipt:null,preparedMessages};
+  }
+  const guardrail: Guardrail & {outputReserve:number} = {
     reasoningPolicy: visualInput ? "runtime default" : reasoningPolicy(candidate, { mode, outputCap: requestedOutputCap, structured, verifiedAdapter: !!checkInputBudget }),
     status: "unverified", requestedInputCap, requestedOutputCap, inputTokens: null,
     contextTokens: positive(candidate.contextTokens) ? candidate.contextTokens : null,
@@ -153,7 +162,7 @@ export async function assessCase({ candidate, messages, serializedCaseInput = fa
 // fingerprinted template count. Accept only this observed direction and size.
 export function confirmedInputFitsBudget(check:Guardrail, response:InferenceResult):boolean {
   const {input_tokens:actual,output_tokens:produced}=response.telemetry;
-  return check.status==="verified" && check.inputTokens!==null && check.contextTokens!==null &&
+  return check.status==="verified" && check.outputReserve!==null && check.inputTokens!==null && check.contextTokens!==null &&
     positive(actual) && actual===check.inputTokens+1 && positive(produced) && produced<=check.outputReserve &&
     (check.requestedInputCap===null || actual<=check.requestedInputCap) &&
     actual<=check.contextTokens-check.outputReserve &&

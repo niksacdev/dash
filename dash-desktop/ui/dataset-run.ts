@@ -47,6 +47,8 @@ function missingCaseExamples(ids:string[]|undefined){return ids?.length?" Missin
 function datasetGraderEvidenceIssue(grader:UiGrader,options:UiGraderOptions|null,total:number) {
   const setup=options?.setupIssues?.[grader.id] || savedJudgeIssue("dataset",options,grader);
   if(setup)return setup;
+  // The main process validates the full inventory, including an explicitly clean panel.
+  if(automotivePanelRule(grader))return options?.setupIssues ? "" : "Restart DASH to verify each private panel inventory.";
   if(inspectionDecisionRule(grader)){
     const count=grader.ruleKey==="inspection-active-range" ? options?.inspectionRangeCount : options?.inspectionCaseCount;
     if(count===undefined)return "Restart DASH to verify the inspection facts for this grader.";
@@ -91,7 +93,7 @@ function referenceScoringIssue() {
   if(d.casesWithRubric && !explicitlySelected.some(g=>g.type==="judge" || (g.type==="opik" && (g.evidenceView ?? "case")==="case") ||
     (g.type==="decision" && (g.decisionView ?? "case")==="case")))
     return "Choose a rubric-aware judge to score the case-specific instructions.";
-  if(withoutGuidance && !meaningful.some(g=>g.type==="field" || (!needsGraderReference(g) && (hasAgentTraceLanes("dataset") || (g.type!=="trajectory" && !g.requiredEvidence?.includes("trajectory"))))))
+  if(withoutGuidance && !meaningful.some(g=>g.type==="field" || automotivePanelRule(g) || (!needsGraderReference(g) && (hasAgentTraceLanes("dataset") || (g.type!=="trajectory" && !g.requiredEvidence?.includes("trajectory"))))))
     return "Choose a grader that can score the input and response without a reference, such as Opik Usefulness.";
   return meaningful.length ? "" : "Choose a saved grader or enable a compatible cross-industry grader in the library.";
 }

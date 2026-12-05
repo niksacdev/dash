@@ -73,6 +73,7 @@ const bridge:DashBridge = {
   list: () => invoke("list"),
   refresh: () => invoke("refresh"),
   loadLocalModel: key => invoke("loadLocalModel",key),
+  automotiveExample:(mode,contextNoise)=>invoke("automotiveExample",mode,contextNoise),
   saveVisualEvidence: capture=>invoke("saveVisualEvidence",capture),
   readVisualEvidence: id=>invoke("readVisualEvidence",id),
   readVisualFrame: (id,index)=>invoke("readVisualFrame",id,index),

@@ -4,7 +4,7 @@ interface UiVisualRef {caseId:string;evidenceId:string}
 interface VisualEditorState {
   selected:string;snapshot?:string;cases?:string[];casesLoading?:boolean;caseError?:string;
   operation?:AbortController;notice?:string;
-  descriptions:Map<string,UiVisualEvidence>;layoutReads:Set<string>;failedReads:Set<string>;firstConversation?:string;
+  descriptions:Map<string,UiVisualEvidence>;layoutReads:Set<string>;failedReads:Set<string>;firstConversation?:string;firstNonPanelCase?:string;
 }
 const visualEditors=new WeakMap<UiWorkflow,VisualEditorState>();
 function visualEditorState(w:UiWorkflow):VisualEditorState {
@@ -26,6 +26,8 @@ function visualBindings(value:unknown):UiVisualRef[] {
     typeof row.evidenceId==="string" && /^[a-f0-9]{64}$/.test(row.evidenceId)?[{caseId:row.caseId,evidenceId:row.evidenceId}]:[]);
 }
 function visualLaneIssue(w:UiWorkflow,c:UiModel):string {
+  if(c.loadIssue)return c.loadIssue;
+  if(c.provider==="d1-omni")return visualD1Issue(w,c);
   if(c.provider==="alpamayo")return visualAlpamayoIssue(w,c);
   if(!w.visualEvidence?.length)return "";
   if(c.provider!=="lmstudio" || isAgentLane(c))return "Requires a local LM Studio image-input connection.";
@@ -61,8 +63,24 @@ async function checkVisualRefs(w:UiWorkflow) {
   }
   paintVisualEditor(w,true);
 }
+function panelBindingIssue(w:UiWorkflow):string {
+  const subject=w.approved?.id ?? (w.mode==="dataset"?dataset()?.id:undefined);
+  const allowed=subject && state.bundledPanelEvidence && Object.hasOwn(state.bundledPanelEvidence,subject)?state.bundledPanelEvidence[subject]:undefined;
+  if(!allowed?.length)return "";
+  const plan=w.mode==="quick"?quickGradePlan():undefined;
+  const ids=w.mode==="quick"?new Set(quickGradePayload(plan).graderIds):datasetGradeSelection(activeDatasetGraderScope());
+  const automatic=w.mode==="quick"?plan?.options?.automatic:datasetGradingChoices?.automatic;
+  if(!automatic?.some(automotivePanelRule) && !state.graders.some(g=>ids.has(g.id) && automotivePanelRule(g)))return "";
+  for(const caseId of new Set(allowed.map(row=>row.caseId))){
+    const actual=w.visualEvidence?.find(row=>row.caseId===caseId);
+    if(!actual || !allowed.some(ref=>ref.caseId===caseId && ref.evidenceId===actual.evidenceId))
+      return "The verified inventory for "+caseId+" belongs to the original panel evidence. Reload the door inspection example or start a new evaluation with a verified inventory for the replacement frames.";
+  }
+  return "";
+}
 function visualLaunchIssue(w:UiWorkflow):string {
   if(visualEditorState(w).operation)return "Finish attaching visual evidence before starting.";
+  const binding=panelBindingIssue(w);if(binding)return binding;
   const stored=visualStoredIssue(w);if(stored)return stored;
   if(w.visualEvidence?.length && (w.approved?.inputCap || w.inputCap.trim()))return "Clear the hard input token limit to compare frames. The runtime cannot verify an image token count before inference.";
   for(const c of rosterModels().filter(c=>selectedModels(w.mode).includes(c.id))){
@@ -135,6 +153,8 @@ async function visualDatasetCases(w:UiWorkflow) {
     const detail=await api.dataset(id);
     if(edit.snapshot!==id || workflows.dataset!==w)return;
     edit.cases=detail.rows.map(row=>row.case_id);
+    const task=state.automotivePanelTask;
+    edit.firstNonPanelCase=task?detail.rows.find(row=>!supportsPanelTask(row,w,task))?.case_id:undefined;
     edit.firstConversation=detail.rows.find(row=>row.messages && (row.messages.length>2 || row.messages.length===2 && (!isRecord(row.messages[0]) || row.messages[0].role!=="system")))?.case_id;
     if(!edit.cases.includes(edit.selected))edit.selected=w.visualEvidence?.find(ref=>edit.cases?.includes(ref.caseId))?.caseId ?? (edit.cases.length===1?edit.cases[0]:"") ?? "";
   }catch(error){if(edit.snapshot===id)edit.caseError=errorText(error);}
@@ -174,6 +194,7 @@ async function attachVisualFiles(w:UiWorkflow,files:File[]) {
     w.visualEvidence=[...(w.visualEvidence ?? []).filter(ref=>ref.caseId!==caseId),{caseId,evidenceId:receipt.evidenceId}];
     const mounted=mountedDrafts.get(w.mode);if(mounted)mounted.edited=true;
     edit.notice=receipt.frames.length+" "+(receipt.frames.length===1?"frame attached.":"frames attached.");
+    invalidateBundledPanelKey(w);
     clearBudgetPreviews();
   }catch(error){if(applies())edit.notice=errorText(error);}
   finally{
@@ -227,10 +248,35 @@ document.addEventListener("click",async e=>{
   if(button.hasAttribute("data-visual-retry")){delete edit.caseError;await visualDatasetCases(w);return;}
   edit.operation?.abort();delete edit.operation;
   w.visualEvidence=w.visualEvidence?.filter(ref=>ref.caseId!==edit.selected);
-  edit.notice="Evidence removed from this case.";clearBudgetPreviews();paintVisualEditor(w,true);
+  edit.notice="Evidence removed from this case.";invalidateBundledPanelKey(w);clearBudgetPreviews();paintVisualEditor(w,true);
   document.querySelector<HTMLInputElement>("[data-visual-files]")?.focus({preventScroll:true});
 });
 
+function visualD1Issue(w:UiWorkflow,model:UiModel):string {
+  if(!model.loaded || !model.vision)return "Refresh the native D1 Omni panel-inspection connection in Local runtimes.";
+  const task=state.automotivePanelTask;
+  if(!task)return visualRestart;
+  const refs=w.visualEvidence ?? [];
+  if(!refs.length)return "Attach panel images or sampled clip frames.";
+  if(w.approved?.outputSchema || (w.mode==="dataset" && pack()?.outputSchema))return "Use the public panel inventory task without an additional response schema.";
+  if(w.outputCap.trim() || w.inputCap.trim() || w.approved?.inputCap || w.approved?.outputCap)return "Clear token limits to run native D1 panel decisions.";
+  if(w.mode==="quick")return w.approved?.prompt.includes(task)?"":"Use the complete automotive panel inspection task before selecting D1 Omni.";
+  const edit=visualEditorState(w);
+  if(!edit.cases)return edit.caseError || "Checking each case for the D1 panel task.";
+  const missing=edit.cases.find(id=>!refs.some(ref=>ref.caseId===id));
+  if(missing)return "Attach visual evidence to "+missing+" before selecting D1 Omni.";
+  return edit.firstNonPanelCase?"Case "+edit.firstNonPanelCase+" needs the complete panel task in one question with optional system instructions.":"";
+}
+function supportsPanelTask(row:UiCase,w:UiWorkflow,task:string) {
+  if(pack()?.kind==="reference"){
+    if(!row.messages)return !!row.prompt?.includes(task) || (typeof row.input==="string" && row.input.includes(task));
+    if(row.messages.length<1 || row.messages.length>2)return false;
+    const last=row.messages.at(-1),first=row.messages[0];
+    return isRecord(last) && last.role==="user" && (row.messages.length===1 || (isRecord(first) && first.role==="system")) &&
+      row.messages.some(turn=>isRecord(turn) && typeof turn.content==="string" && turn.content.includes(task));
+  }
+  return !!(row.prompt?.includes(task) || w.approved?.prompt.includes(task) || pack()?.system.includes(task));
+}
 function visualAlpamayoIssue(w:UiWorkflow,model:UiModel):string {
   if(!model.loaded || !model.vision)return "Refresh the local Alpamayo scene Q&A connection.";
   const refs=w.visualEvidence ?? [];
@@ -327,7 +373,7 @@ async function editVisualFrameLabels(w:UiWorkflow,trigger:HTMLButtonElement) {
       w.visualEvidence=w.visualEvidence?.map(row=>row.caseId===caseId?{caseId,evidenceId:updated.evidenceId}:row);
       edit.descriptions.set(updated.evidenceId,updated);
       const mounted=mountedDrafts.get(w.mode);if(mounted)mounted.edited=true;
-      edit.notice="Saved frame details.";delete edit.operation;
+      edit.notice="Saved frame details.";invalidateBundledPanelKey(w);delete edit.operation;
       dialog.close();paintVisualEditor(w,true);
     }catch(e){if(current() && !controller.signal.aborted)error.textContent=errorText(e);}
     finally{if(edit.operation===controller)delete edit.operation;for(const el of controls)el.disabled=false;}

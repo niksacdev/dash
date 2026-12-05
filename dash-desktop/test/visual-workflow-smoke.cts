@@ -4,8 +4,12 @@ import {once} from "node:events";
 import {writeFileSync} from "node:fs";
 import {createServer} from "node:http";
 import {join} from "node:path";
+import {homedir} from "node:os";
+import {automotivePanelTask,d1Panel} from "../lib/automotive-visual-contract.cjs";
+import panelExamples = require("../lib/automotive-example.cjs");
+import {panelRuleIds} from "../lib/automotive-panel.cjs";
 import {mock} from "node:test";
-import {dialog} from "electron";
+import {dialog,nativeImage} from "electron";
 import {z} from "zod";
 import type {RunManifest} from "../lib/run-types.cjs";
 import {alpamayoVqa} from "../lib/alpamayo-contract.cjs";
@@ -15,7 +19,8 @@ import type {ChatTurn} from "../lib/runtime-types.cjs";
 const models=["qa-scene-alpha","qa-scene-bravo"];
 const textModel="qa-ledger-2b";
 const unloaded="qa-scene-on-disk";
-export const visualModelRows=[...models,textModel,unloaded].map(key=>({
+export const panelLfm="liquid/lfm3-omni-2b";
+export const visualModelRows=[...models,textModel,unloaded,panelLfm].map(key=>({
   key,type:"llm",capabilities:{vision:key!==textModel},max_context_length:8192,
   loaded_instances:key===unloaded?[]:[{id:key,config:{context_length:8192}}],
 }));
@@ -61,10 +66,25 @@ export async function visualGateway() {
           protocol:1,operation:"scene-vqa",ready:true,checkpoint:alpamayoVqa.checkpoint,runtime:alpamayoVqa.runtime,inputs:["image","six-camera-four-frame"],
         }}]}));return;
       }
-      assert.equal(req.method,"POST");assert.equal(req.url,"/v1/chat/completions");
+      if(req.method==="GET" && req.url==="/health"){
+        const model=join(homedir(),".lmstudio","models",d1Panel.checkpoint);
+        res.writeHead(200,{"content-type":"application/json"});
+        res.end(JSON.stringify({status:"healthy",preload_in_progress:false,loaded_models:{decision:{model,model_kind:"decision",adapter:null}}}));return;
+      }
+      assert.equal(req.method,"POST");
       let raw="";for await(const chunk of req)raw+=chunk;
+      if(req.url==="/v1/decisions"){
+        const body=z.object({model:z.string(),questions:z.record(z.string(),z.unknown()),images:z.array(z.string()),state:z.object({turns:z.array(z.object({content:z.string()})),frames:z.array(z.string())})}).parse(JSON.parse(raw));
+        const task=[...body.state.turns.map(t=>t.content),...body.state.frames].join("\n");
+        assert.ok(task.includes(automotivePanelTask));
+        assert.equal(Object.keys(body.questions).length,8);
+        received.push({model:d1Panel.model,task,digests:requestDigests(body.images),transport:"http"});
+        res.writeHead(200,{"content-type":"application/json"});
+        res.end(JSON.stringify({model:body.model,answers:Object.fromEntries(Object.keys(body.questions).map(key=>[key,{type:"bool",value:false,probability:.1}]))}));return;
+      }
+      assert.equal(req.url,"/v1/chat/completions");
       const body=candidateRequest.parse(JSON.parse(raw));
-      assert.ok(models.includes(body.model) || body.model===textModel || body.model===alpamayoVqa.model);
+      assert.ok(models.includes(body.model) || body.model===textModel || body.model===alpamayoVqa.model || body.model===panelLfm);
       const urls:string[]=[],text:string[]=[];
       for(const [i,message] of body.messages.entries()){
         if(typeof message.content==="string")text.push(message.content);
@@ -80,12 +100,13 @@ export async function visualGateway() {
       assert.ok(!task.includes(heldOut),"A reference leaked into a candidate request");
       assert.doesNotMatch(task,/private-operator|base64,/);
       received.push({model:body.model,task,digests:requestDigests(urls),transport:"http"});
+      const content=body.model===panelLfm?'{"findings":[],"unassessable_zones":[]}':answer;
       if(body.stream){
         res.writeHead(200,{"content-type":"text/event-stream"});
-        res.end("data: "+JSON.stringify({model:body.model,choices:[{delta:{content:answer},finish_reason:"stop"}],usage:{prompt_tokens:25,completion_tokens:6}})+"\n\ndata: [DONE]\n\n");
+        res.end("data: "+JSON.stringify({model:body.model,choices:[{delta:{content},finish_reason:"stop"}],usage:{prompt_tokens:25,completion_tokens:6}})+"\n\ndata: [DONE]\n\n");
       }else{
         res.writeHead(200,{"content-type":"application/json"});
-        res.end(JSON.stringify({object:"chat.completion",model:body.model,choices:[{message:{role:"assistant",content:answer},finish_reason:"stop"}],usage:{prompt_tokens:25,completion_tokens:6}}));
+        res.end(JSON.stringify({object:"chat.completion",model:body.model,choices:[{message:{role:"assistant",content},finish_reason:"stop"}],usage:{prompt_tokens:25,completion_tokens:6}}));
       }
     }catch(error){errors.push(String(error));res.writeHead(500);res.end("Fixture rejected request");}
   });
@@ -180,6 +201,7 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   async function verifyRoster(){
     await wait(()=>js("document.querySelector("+q(card(textModel))+")?.disabled===true"),"Text-only model is disabled for visual evidence");
     await wait(()=>js("document.querySelector("+q(card(unloaded))+")?.disabled===true"),"Downloaded vision weights require a loaded native instance");
+    assert.ok(await exists('[data-model="'+d1Panel.id+'"]:disabled'),"D1 is a bounded panel decision model and cannot perform general scene Q&A");
     for(const id of models)await click(card(id));
   }
   const grader=await text("window.dash.saveGrader("+q({intent:"create",name:"Observed scene requested",type:"contains",criteria:"observed scene",industry:"Manufacturing",category:"Scene review",threshold:1})+")");
@@ -223,6 +245,18 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   await verifyRoster();await wait(()=>js("document.querySelector("+q(alpa)+")?.disabled===true"),"An unmatched two-camera sequence cannot select Alpamayo");
   const mapped='[data-qc-measure="0"] [data-qc-field=choice]';
   await waitFor(mapped+' option[value="saved:'+grader+'"]');await fill(mapped,"saved:"+grader);
+  // This lane question has no panel-inventory objective. Panel rules stay accessible by deliberate catalogue attachment.
+  const manual=panelRuleIds[0],attachment='[data-use-version="'+manual+'"]';
+  assert.equal(await exists(mapped+' option[value="saved:'+manual+'"]'),false);
+  await click('#qc-grading a[href^="#graders/quick/"]:not([href*="?"])');await waitFor(attachment+" [data-quick-attach]");
+  await click(attachment+" [data-quick-attach]");await click(attachment+" [data-quick-confirm]");
+  await waitFor('#setup [data-run-remove="'+manual+'"]');
+  assert.ok(await exists('[data-picker-submit=quick]:disabled'),"Manual panel grading needs its verified inventory");
+  await fill("#qc-expected-answer",'{"findings":[],"unassessable_zones":[]}');
+  await waitFor("[data-picker-submit=quick]:enabled");await click('[data-run-remove="'+manual+'"]');
+  await waitFor('[data-run-restore="'+manual+'"]');
+  assert.equal(await exists(mapped+' option[value="saved:'+manual+'"]'),false);
+
   assert.equal(wire.received.length,0,"Preparation and changing lanes cannot run a candidate");
   await click("[data-picker-submit=quick]");const baseline=await ui.completedRun(1);
   assert.equal(baseline.approvedPrompt?.prompt,objective);
@@ -262,6 +296,49 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
     checkVisualSourceSizes(Array(8).fill(image));checkVisualSourceSizes([clip]);return true;
   })()`),true);
   await fill(chooseCase,"gate-B");await wait(async()=>!await exists("[data-visual-remove]"),"Adjacent case starts empty");
+  // Simulate a stale previous picture ending at the target. The next seek must
+  // discard it and choose the picture whose presentation starts at that target.
+  const boundary=await js(`(async()=>{
+    const NativeFrame=window.VideoFrame;
+    const colors=["blue","yellow"],closed=[];
+    let reads=0;
+    const video=new EventTarget();
+    Object.defineProperty(video,"currentTime",{set(){queueMicrotask(()=>video.dispatchEvent(new Event("seeked")));}});
+    try {
+      window.VideoFrame=class {
+        constructor(){
+          this.color=colors[reads++];
+          this.timestamp=this.color==="blue"?750000:1000000;
+          this.duration=250000;
+        }
+        close(){closed.push(this.color);}
+      };
+      const frame=await decodedVisualFrame(video,1000,new AbortController().signal);
+      const color=frame.color;
+      frame.close();
+      return {color,reads,closed};
+    } finally {window.VideoFrame=NativeFrame;}
+  })()`);
+  assert.deepEqual(boundary,{color:"yellow",reads:2,closed:["blue","yellow"]});
+  // Simulate a decoder with no frame duration. A timestamp at the sample is sufficient;
+  // an expired or unverified earlier timestamp must never be saved as the requested sample.
+  const unconfirmed=await text(`(async()=>{
+    const proto=VideoFrame.prototype;
+    const timestamp=Object.getOwnPropertyDescriptor(proto,"timestamp");
+    const duration=Object.getOwnPropertyDescriptor(proto,"duration");
+    const file=new File([Uint8Array.from(atob(${q(videoFixture)}),c=>c.charCodeAt(0))],"clip.webm");
+    try {
+      Object.defineProperty(proto,"duration",{...duration,get(){return null;}});
+      Object.defineProperty(proto,"timestamp",{...timestamp,get(){return Math.max(0,timestamp.get.call(this)-37000);}});
+      await captureVisualFiles([file],new AbortController().signal);
+      return "unexpected capture";
+    } catch(error) {return error.message;}
+    finally {
+      Object.defineProperty(proto,"timestamp",timestamp);
+      Object.defineProperty(proto,"duration",duration);
+    }
+  })()`);
+  assert.match(unconfirmed,/could not confirm the frame at 500 ms/);
   await attach(`Promise.resolve([new File([Uint8Array.from(atob(${q(videoFixture)}),s=>s.charCodeAt(0))],"private-operator.webm",{type:"video/webm"})])`);
   await preview();await click("[data-visual-edit]");await waitFor(".visual-label-dialog");
   assert.equal(await js("Array.from(document.querySelectorAll('.visual-label-dialog [data-time],.visual-label-dialog [data-order]')).every(input=>input.readOnly)"),true,"Clip sample positions and capture times are fixed");
@@ -276,7 +353,18 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
     assert.deepEqual(pinned?.frames.map(f=>f.sha256) ?? [],pair[0].digests,"Manifest records exactly what the HTTP server saw");
     if(index===1)assert.deepEqual(pinned?.frames.map(f=>f.timestampMs),[0,500,1000,1500]);
     if(index===0){assert.equal(pair[0].digests.length,1);assert.ok(!quick[0].digests.includes(pair[0].digests[0]));}
-    if(index===1){assert.equal(pair[0].digests.length,4);assert.ok(new Set(pair[0].digests).size>=2,"Chromium decoded visibly different times from the clip");}
+    if(index===1){
+      assert.ok(pinned);assert.equal(pair[0].digests.length,4);
+      const urls=await Promise.all(pinned.frames.map((_,i)=>text("window.dash.readVisualFrame("+q(pinned.evidenceId)+","+i+")")));
+      assert.deepEqual(requestDigests(urls),pair[0].digests);
+      const colors=urls.map(url=>{
+        const [blue,green,red]=nativeImage.createFromDataURL(url).toBitmap();
+        if(blue>230 && green<20 && red<20)return "blue";
+        if(blue<20 && green>230 && red>230)return "yellow";
+        return `rgb(${red},${green},${blue})`;
+      });
+      assert.deepEqual(colors,["blue","blue","yellow","yellow"],"Both candidate requests must carry the source color at each sampled time");
+    }
     assert.ok(pair.every(r=>r.transport===(index===2?"sdk":"http")));
     if(index===2)assert.deepEqual(pair[0].digests,[],"Adjacent frames never leak into a text-only request");
   }
@@ -313,5 +401,93 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   assert.deepEqual(bridge[0].digests,bridge[1].digests);assert.equal(bridge[0].digests.length,1);
   assert.equal(bridge[0].task,bridge[1].task);assert.ok(bridge.every(row=>row.transport==="http"));
   await runReport(scene.id);await preview(bridge[0].digests[0]);
+
+  // The trained decision operation and the visual chat model share the operator's public case.
+  const sampleQuick="[data-load-panel=quick]",sampleDataset="[data-load-panel=dataset]";
+  const showSample=()=>js("document.querySelector('[data-automotive-example]').open=true");
+  const quickForm="#setup [data-picker-submit=quick]";
+  const pair=[d1Panel.id,"lmstudio/"+panelLfm];
+  await click("#new-run-trigger");await click('[data-new-run="quick"]');await waitFor(sampleQuick);
+  await showSample();
+  let release=()=>{};
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const originalLoad=panelExamples.loadAutomotiveExample;
+  const held=mock.method(panelExamples,"loadAutomotiveExample",async(...args:Parameters<typeof originalLoad>)=>{
+    await gate;return originalLoad(...args);
+  });
+  try{
+    await click(sampleQuick);await waitFor(sampleQuick+":disabled");
+    await fill("#wf-objective","Keep my edited inspection task.");
+    release();await waitFor(sampleQuick+":enabled");
+    assert.equal(await js("document.querySelector('#wf-objective').value"),"Keep my edited inspection task.");
+    assert.equal(await exists("#setup"),false,"A delayed sample load leaves newer input intact");
+  }finally{release();held.mock.restore();}
+  await click(sampleQuick);await waitFor(".navigation-decision[open]");
+  await click('.navigation-decision button[value="stay"]');
+  assert.equal(await js("document.querySelector('#wf-objective').value"),"Keep my edited inspection task.");
+  await click("[data-panel-context]");await click(sampleQuick);await waitFor(".navigation-decision[open]");
+  await click('.navigation-decision button[value="leave"]');
+  await waitFor(quickForm+":enabled");
+  assert.deepEqual(await js("selectedModels('quick')"),pair);
+  const quickSetup=await text("workflows.quick.approved.prompt");
+  assert.ok(quickSetup.includes(automotivePanelTask) && quickSetup.includes("DR-44R"));
+  assert.deepEqual(await js("quickGradePayload(quickGradePlan()).measureGraders.map(row=>row.graderId)"),[...panelRuleIds]);
+  const supplied=await text("document.querySelector('#qc-expected-answer').value");
+  assert.ok(supplied && !quickSetup.includes(supplied));
+  await click("[data-visual-remove]");await waitFor(quickForm+":disabled");
+  assert.equal(await js("document.querySelector('#qc-expected-answer').value"),"");
+  await showSample();await click(sampleQuick);await waitFor(".navigation-decision[open]");
+  await click('.navigation-decision button[value="leave"]');await waitFor(quickForm+":enabled");
+  await ui.reload();await waitFor("#setup #qc-expected-answer");
+  assert.equal(await js("document.querySelector('#qc-expected-answer').value"),"","Private Quick answer text stays out of renderer persistence");
+  assert.equal(await js("workflows.quick.visualEvidence?.length"),1);
+  await showSample();await click(sampleQuick);await waitFor(quickForm+":enabled");
+  await click(quickForm);
+  const firstPanel=await ui.completedRun(5);
+  await runReport(firstPanel.id);await preview(firstPanel.visualEvidence?.[0].frames[0].sha256);
+  const generationSettings=await text("Array.from(document.querySelectorAll('.run-version-context')).find(el=>el.textContent.includes('Candidate inference settings'))?.textContent || ''");
+  assert.match(generationSettings,/LFM/i);assert.doesNotMatch(generationSettings,/D1 Omni/i);
+  const nativeIndex=await js("current.results.findIndex(row=>row.candidateId==="+q(d1Panel.id)+")");
+  assert.equal(typeof nativeIndex,"number");
+  await route("run/"+firstPanel.id+"/"+nativeIndex);await waitFor('[data-guardrail="not-applicable"]');
+  const nativeBudget=await text("document.querySelector('[data-guardrail]').textContent");
+  assert.match(nativeBudget,/Native decision settings/);assert.match(nativeBudget,/no generation budget or sampling controls/);
+  assert.doesNotMatch(nativeBudget,/Reserved output|output limit is sent/i);
+  assert.deepEqual(firstPanel.candidates.map(c=>c.id),pair);
+  assert.ok(panelRuleIds.every(id=>firstPanel.graders.some(g=>g.id===id)));
+  const comparison=wire.received.slice(-2);assert.deepEqual(comparison.map(r=>r.model).sort(),[panelLfm,d1Panel.model].sort());
+  assert.equal(comparison[0].task,comparison[1].task);assert.deepEqual(comparison[0].digests,comparison[1].digests);
+  assert.ok(comparison.every(r=>!r.task.includes(supplied) && r.task.includes(automotivePanelTask)));
+
+  await click("#new-run-trigger");await click('[data-new-run="dataset"]');await waitFor(sampleDataset);
+  await showSample();await click(sampleDataset);
+  const datasetReady="[data-picker-submit=dataset]:enabled";
+  await wait(()=>js("workflows.dataset.visualEvidence?.length===4"),"All four cases acquired their own evidence");
+  await waitFor(datasetReady);
+  const original=await js("workflows.dataset.visualEvidence");
+  await ui.reload();await waitFor(datasetReady);
+  assert.deepEqual(await js("workflows.dataset.visualEvidence"),original);
+  assert.deepEqual(await js("selectedModels('dataset')"),pair);
+  assert.deepEqual(await js("selectedGraderIds().slice().sort()"),[...panelRuleIds].sort());
+  await fill("[data-visual-case]","panel-04");await click("[data-visual-remove]");
+  await wait(()=>js("document.querySelector('[data-picker-submit=dataset]').disabled"),"A missing case must stop the D1 evaluation");
+  assert.match(await text("document.querySelector('#qc-launch-state').textContent"),/panel-04/);
+  await showSample();await click(sampleDataset);await waitFor(".navigation-decision[open]");
+  await click('.navigation-decision button[value="leave"]');await waitFor(datasetReady);
+  await click(datasetReady);const batch=await ui.completedRun(6);await runReport(batch.id);
+  assert.deepEqual(batch.caseIds,["panel-01","panel-02","panel-03","panel-04"]);
+  assert.deepEqual(batch.candidates.map(c=>c.id),pair);
+  assert.ok(panelRuleIds.every(id=>batch.graders.some(g=>g.id===id)));
+  const clip=batch.visualEvidence?.find(ref=>ref.caseId==="panel-02");
+  assert.equal(clip?.kind,"sampled-video");
+  assert.deepEqual(clip?.frames.map(frame=>frame.timestampMs),[0,500,1000,1500]);
+  const batchCalls=wire.received.slice(-8);
+  for(const link of batch.visualEvidence ?? []){
+    const bytes=link.frames.map(frame=>frame.sha256);
+    const calls=batchCalls.filter(call=>JSON.stringify(call.digests)===JSON.stringify(bytes));
+    assert.deepEqual(calls.map(c=>c.model).sort(),[panelLfm,d1Panel.model].sort());
+    assert.equal(calls[0].task,calls[1].task);
+  }
+  assert.deepEqual(wire.errors,[]);
 
 }

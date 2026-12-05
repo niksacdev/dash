@@ -397,7 +397,9 @@ function recordWorkspaceSave(items:SavedGraderChoice[],scope?:string) {
   showGraderAuthoring=false;samplePanelOpen=false;
 }
 function inspectionDecisionRule(g:UiGrader|undefined){return g?.type==="catalog" && (g.ruleKey==="inspection-sample-decision" || g.ruleKey==="inspection-active-range");}
+function automotivePanelRule(g:UiGrader|undefined) {return g?.type==="catalog" && g.ruleKey?.startsWith("automotive-")===true;}
 function needsGraderReference(g:UiGrader) {
+  if(automotivePanelRule(g))return true;
   if(inspectionDecisionRule(g))return true;
   return g.type==="field" || (g.type==="catalog" && !!g.library?.scenario) || g.metricKey==="hallucination" || !!g.requiredEvidence?.includes("reference");
 }
@@ -422,6 +424,7 @@ function includesJsonField(reference:unknown,field:string) {
   return reference!==undefined;
 }
 function expectedAnswerHelp(grader:UiGrader|undefined) {
+  if(automotivePanelRule(grader))return 'Use the verified JSON inventory with findings and unassessable_zones. Each finding needs zone (left or right) and defect (contour_deformation, scratch or paint_run). Both arrays are required. A fully visible clean panel has two empty arrays.';
   if(grader?.ruleKey==="inspection-active-range")return "Use the active drawing revision, its lower and upper limits, and the measured dimension, all in millimetres.";
   if(inspectionDecisionRule(grader))return "Use the approved disposition and any verified recheck requirement for this case.";
   const field=referenceFieldFor(grader);
@@ -453,7 +456,7 @@ function showSampleEvidence(g:UiGrader|undefined) {
 function graderUseActions(g:UiGrader,source?:string,versionAction?:"revise"|"customize") {
   const sampleOnly=g.type==="trajectory" || g.requiredEvidence?.includes("trajectory");
   const caseTest=g.type==="catalog" && !!g.library?.scenario;
-  const sampleAvailable=g.type!=="catalog" || inspectionDecisionRule(g);
+  const sampleAvailable=g.type!=="catalog" || inspectionDecisionRule(g) || automotivePanelRule(g);
   const run=!g.library?.automatic && !sampleOnly;
   if (!run && !sampleAvailable && !caseTest && !versionAction) return "";
   return '<div class="gc-use" data-use-version="'+esc(g.id)+'"'+(source?' data-source-dataset="'+esc(source)+'"':'')+'>'+
@@ -556,6 +559,7 @@ const scoringRuleLabels:Record<UiGradeType,string>={
 function graderInputs(g:UiGrader):string {
   if(g.presetId)return "The explicit deliverable list, candidate-visible task and candidate answer.";
   if(g.type==="catalog"){
+    if(automotivePanelRule(g))return "The candidate’s panel inventory and a separately verified private list of localized defects and unassessable zones.";
     if(inspectionDecisionRule(g))return "The approved inspection facts and the JSON decision from the candidate.";
     if(g.library?.scenario)return "Model answer and the labeled "+(graderScenario(g) || "scenario")+" case.";
     if(g.ruleKey==="completion")return "The runtime’s recorded stop reason.";
@@ -587,6 +591,7 @@ function gradingOutcome(g:UiGrader):string {
   if(g.type==="contains")return "1 when the answer contains the case-sensitive text, 0 otherwise.";
   if(g.type==="field")return "1 when the output field equals the expected field’s JSON value, 0 for a mismatch. Missing expected fields leave the case unscored.";
   if(g.type==="trajectory")return "1 when the recorded actions include the required sequence, 0 when one is missing or out of order.";
+  if(automotivePanelRule(g))return "Pass at "+g.threshold+" or higher. A missing or invalid reference stays unscored. A malformed candidate inventory earns zero.";
   if(g.type==="catalog" && (g.ruleKey==="inspection-fact-coverage" || g.ruleKey==="earnings-context-coverage"))
     return "The score is the fraction of verified fields matched. Partial matches earn partial credit. Pass at "+g.threshold+" or higher. Missing required reference facts leave the case unscored.";
   if(g.type==="catalog")return "1 when the check passes, 0 when it fails. A required observation that is unavailable stays unscored.";
@@ -991,7 +996,7 @@ async function scoreSample(form:HTMLFormElement) {
   try{
     const selected=state.graders.find(g=>g.id===draft.grader);
     if (!selected) throw Error("Choose a saved grader.");
-    const reference=sampleExpectedAnswer(draft.reference) ?? null;
+    const reference=automotivePanelRule(selected) ? draft.reference : sampleExpectedAnswer(draft.reference) ?? null;
     const field=referenceFieldFor(selected);
     if (field && !includesJsonField(reference,field)) {
       requireElement("[name=reference]",HTMLTextAreaElement,form).focus();

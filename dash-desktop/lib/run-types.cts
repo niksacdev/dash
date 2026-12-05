@@ -36,6 +36,7 @@ export type StoredGuardrail=Omit<Guardrail,LaterGuardrailFields> & Partial<Pick<
 export type StoredMetadata=Omit<DatasetMetadata,"industry"> & {industry?:string};
 export interface TraceStep {at:string; action:string; guardrail?:StoredGuardrail;}
 export interface RunResult {
+  panelDecision?:import("./automotive-visual-contract.cjs").PanelDecisionReceipt;
   agent?:AgentRunReceipt;
   finalizedIndex?:number;
   structuredOutputCheck?:StructuredOutputCheck;
@@ -69,7 +70,7 @@ export interface RunManifest {
   datasetVersion:string|null; split:string|null; industry?:string|null;
   policyHash:string|null; promptHash:string; caseSetHash:string;
   invocations?:{candidateId:string;adapter:string;template?:string|null;reasoning?:string}[];
-  outputPolicy?:{mode:string;automaticTarget:number;providerFallback:number}|null;
+  outputPolicy?:{candidateIds?:string[];mode:string;automaticTarget:number;providerFallback:number}|null;
   parameters:CandidateSampling & {maxTokens?:number}; device:{platform:string;arch:string;release:string};
   parentId?:string|null; repeatSeriesId?:string; replayHash?:string|null; animation:boolean; error?:string;
   guardrailFailure?:StoredGuardrail & {candidateId:string;caseId:string};

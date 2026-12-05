@@ -87,6 +87,28 @@ function visualVideoEvent(video:HTMLVideoElement,eventName:string,signal:AbortSi
   });
 }
 
+async function decodedVisualFrame(video:HTMLVideoElement,timestampMs:number,signal:AbortSignal):Promise<VideoFrame> {
+  const targetUs=timestampMs*1000;
+  // A loaded or seeked element can still paint black or expose the preceding frame.
+  // Explicitly seek even at zero. Retry the seek once if the decoder has not caught up.
+  for(let attempt=0;attempt<2;attempt++) {
+    await visualVideoEvent(video,"seeked",signal,()=>{video.currentTime=timestampMs/1000;});
+    visualAbort(signal);
+    let frame:VideoFrame;
+    try {frame=new VideoFrame(video);}
+    catch(error) {
+      if(error instanceof DOMException && error.name==="InvalidStateError")continue;
+      throw error;
+    }
+    // Presentation intervals include their start and exclude their end. A timestamp
+    // rounded up by one microsecond can still represent the requested start.
+    const offsetUs=targetUs-frame.timestamp;
+    if((offsetUs>=-1 && offsetUs<=0) || (offsetUs>0 && frame.duration!==null && offsetUs<frame.duration))return frame;
+    frame.close();
+  }
+  throw Error(`The video decoder could not confirm the frame at ${timestampMs} ms. Export the clip again or upload its frames.`);
+}
+
 async function captureVisualVideo(file:File,signal:AbortSignal):Promise<UiVisualCapture> {
   const video=document.createElement("video");
   video.preload="metadata";
@@ -103,8 +125,9 @@ async function captureVisualVideo(file:File,signal:AbortSignal):Promise<UiVisual
     if(video.readyState<video.HAVE_CURRENT_DATA)await visualVideoEvent(video,"loadeddata",signal,()=>{video.preload="auto";});
     const frames:UiVisualCapture["frames"]=[];
     for(const timestampMs of times) {
-      if(timestampMs!==0)await visualVideoEvent(video,"seeked",signal,()=>{video.currentTime=timestampMs/1000;});
-      frames.push({timestampMs,bytes:await visualCanvasFrame(video,video.videoWidth,video.videoHeight,signal)});
+      const frame=await decodedVisualFrame(video,timestampMs,signal);
+      try {frames.push({timestampMs,bytes:await visualCanvasFrame(frame,video.videoWidth,video.videoHeight,signal)});}
+      finally {frame.close();}
     }
     return {kind:"sampled-video",frames};
   } finally {

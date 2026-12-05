@@ -45,9 +45,10 @@ function capture(run:RunDetail,candidateId:string,versionLabel:string,quickEvide
     const evidenceId=row && visualInputs.get(row.caseId);
     return hash(evidenceId ? [row?.dispatchedMessages,evidenceId] : row?.dispatchedMessages);
   })) : null;
-  const sampling=c.kind==="agent"?{}:savedSampling(m.parameters);
+  const sampling=c.kind==="agent" || c.provider==="d1-omni"?{}:savedSampling(m.parameters);
   const filters=Object.keys(sampling).some(k=>k==="topP" || k==="topK") ? [sampling.topP ?? null,sampling.topK ?? null] : [];
-  const settings=cases.length && cases.every(r=>r?.guardrail?.outputReserve!=null) ? hash([m.parameters.temperature,m.approvedPrompt?.outputSchema ?? m.pack?.outputSchema,
+  const nativeSettings=c.provider==="d1-omni" && cases.length && cases.every(r=>r?.panelDecision && r.guardrail?.status==="not-applicable");
+  const settings=nativeSettings ? hash(cases.map(r=>r?.panelDecision?.operation)) : cases.length && cases.every(r=>r?.guardrail?.outputReserve!=null) ? hash([m.parameters.temperature,m.approvedPrompt?.outputSchema ?? m.pack?.outputSchema,
     cases.map(r=>[r?.guardrail?.outputReserve,r?.guardrail?.reasoningPolicy,r?.telemetry?.reasoning_control]),...filters]) : null;
   const gates=lane ? lane.failed.length : cases.filter(r=>r?.score?.falseAccept===true).length;
   return receipt.parse({inputs,settings,gates,...(!m.fixture && Object.keys(sampling).length && {sampling}),runId:m.id,candidateId,model:c.model,provider:c.provider,revision:c.revision ?? null,label:versionLabel,created:m.created,

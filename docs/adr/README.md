@@ -134,6 +134,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-04 | [0072 · Visual case evidence](0072-visual-case-evidence.md) | Accepted | The maintainer approved implementing and testing the shared visual comparison. | [Native comparison](../reviews/visual-case-evidence.md#native-controls-on-apple-silicon) |
 | 2026-12-04 | [0073 · Expert Log improvement targets](0073-expert-log-improvement-targets.md) | Proposed | Identify the component to improve and review the evidence behind a score. | [Scenario and critique](../reviews/expert-log.md#follow-an-observation-to-the-change-to-test) |
 | 2026-12-04 | [0073 · Expert Log improvement targets](0073-expert-log-improvement-targets.md) | Accepted | The maintainer requested component-specific feedback, SME review of judge scores, and domain-grouped cards. | [Decision](0073-expert-log-improvement-targets.md) |
+| 2026-12-05 | [0074 · Automotive panel inspection](0074-automotive-panel-inspection.md) | Proposed | Compare a case-bound visual inventory across native decision and chat runtimes. | [Scenario and measured evidence](../reviews/automotive-panel-inspection.md) |
+| 2026-12-05 | [0074 · Automotive panel inspection](0074-automotive-panel-inspection.md) | Accepted | The maintainer chose an independent local D1 and LFM visual comparison with automotive inventory graders. | [Decision](0074-automotive-panel-inspection.md) |
 
 ## Maintaining the history
 
