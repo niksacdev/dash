@@ -6,7 +6,7 @@ In a single-case run, enter the task and choose **Generate prompt**. Review the 
 
 ## Connect an agent
 
-For the bundled Docker example, choose **Connect local Pi sample**. DASH checks the running container and uses the access key Pi created when it started. Once connected, **Agents available** shows the business purpose, provider, local or remote endpoint and the available versions. Read each version’s description to choose one for a baseline or two for comparison. If you reopen DASH, choose **Reconnect local Pi sample** to authorize the new session. [Start the sample owner](agent-fixtures.md#run-the-agent-in-docker)
+For the bundled Docker example, choose **Connect local Pi sample**. DASH checks the running container and uses the access key Pi created when it started. Once connected, **Agents available** shows the business purpose, provider, local or remote hosting and the available versions. Open **Endpoint address** for the deployment URL. Read each version’s description to choose one for a baseline or two for comparison. If you reopen DASH, choose **Reconnect local Pi sample** to authorize the new session. [Start the sample owner](agent-fixtures.md#run-the-agent-in-docker)
 
 ![Agents available showing the Pi commissioning reviewer, its local endpoint, and two published versions](available-agents.png)
 

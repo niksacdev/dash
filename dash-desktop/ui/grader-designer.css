@@ -70,7 +70,7 @@
 .gc-context {display:block;color:var(--muted);font-size:.8rem;margin-top:.2rem}
 .gc-shelves {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));gap:1rem;align-items:start}
 .gc-industry {min-width:0;border:1px solid var(--border);border-radius:12px;background:var(--panel);overflow:clip}
-.gc-shelf-head {display:flex;align-items:center;gap:.75rem;padding:1rem;background:var(--surface-soft);border-bottom:1px solid var(--border)}
+.gc-shelf-head {display:flex;align-items:center;gap:.75rem;padding:.85rem 1rem;background:var(--panel);border-bottom:1px solid var(--border)}
 .gc-domain-mark {display:grid;place-items:center;width:2.6rem;height:2.6rem;border-radius:10px;background:var(--selected);color:var(--accent-strong)}
 .gc-domain-mark.factory-i {color:light-dark(#584497,#c8b6ff);background:light-dark(#ede8fa,#332c4a)}
 .gc-domain-mark .icon {width:1.52rem;height:1.52rem}
@@ -94,7 +94,8 @@
 .gc-section .gc-target:empty,.gc-section .gc-target[hidden] {display:none}
 .gc-target form {display:grid;gap:.65rem}
 .gc-target pre {max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
-.gc-jumps {display:flex;gap:.35rem;flex-wrap:wrap}
+.gc-jumps {display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
+.gc-jumps button {border:1px solid var(--border);font-family:var(--sans);background:var(--panel)}
 @media(pointer:coarse),(max-width:680px){.gc-section .gc-use button,.gc-card .gc-info,.gc-jumps button {min-height:44px}}
 
 .gd-model {display:block;color:var(--accent-strong);margin:.3rem 0}

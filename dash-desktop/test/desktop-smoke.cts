@@ -266,6 +266,11 @@ async function checkResponseSections(window:BrowserWindow, js:RendererEval) {
         })()`);
         const observed=z.object({lanes:z.array(z.tuple([z.number(),z.number()])).length(2),linksSeparate:z.boolean(),
           fits:z.boolean(),panelWidth:z.number(),colors:z.array(z.string()),actions:z.boolean(),bannerInk:z.boolean()}).parse(facts);
+        if(width===390)assert.ok(await js(`(() => {
+          const rows=document.querySelector('.er-case-comparison');
+          return rows.getBoundingClientRect().width>0 && rows.querySelectorAll('dt').length===2 &&
+            rows.getBoundingClientRect().bottom<=document.querySelector('.er-answer-section').getBoundingClientRect().top;
+        })()`),"Both candidate scores appear before the first long response");
         assert.ok(observed.fits && observed.linksSeparate && observed.actions,"Report and separated trace actions must fit "+width+" "+mode);
         assert.ok(observed.bannerInk,"The lane summary must stay legible on its dark photo in both themes");
         assert.equal(new Set(observed.colors).size,3,"Answer heading, grader heading and evidence must be visually distinct");
@@ -398,7 +403,9 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
   client.attach();
   const send = (method:string, args:Record<string,unknown>):Promise<unknown> => client.sendCommand(method, args);
   const point = async (selector:string) => pointShape.parse(await js(`(() => {
-    const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    const target = document.querySelector(${JSON.stringify(selector)});
+    target.scrollIntoView({block:"center"});
+    const r=target.getBoundingClientRect();
     return {x: r.x + r.width / 2, y: r.y + r.height / 2};
   })()`));
   const key = async (name:string, code:number) => {
@@ -463,7 +470,7 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
     assert.deepEqual(actionFocus, {visible:true, style:"solid", width:"2px", offset:"3px"}, "The borderless light action retains visible keyboard focus");
     await js("document.querySelector('#new-run-trigger').blur()");
     assert.equal(window.getTitle(), "DASH — Domain Assessment & Scoring Harness");
-    assert.equal(await js("Promise.all(Array.from(document.querySelectorAll('.dash-emblem, .brand img'), img => img.decode())).then(() => document.querySelectorAll('.dash-emblem, .brand img').length)"), 2);
+    assert.equal(await js("Promise.all(Array.from(document.querySelectorAll('.brand img'), img => img.decode())).then(() => document.querySelectorAll('.brand img').length)"), 1);
 
 
     assert.equal(await js("document.querySelector('.capability-reel').dataset.visual"), "industries");
@@ -499,8 +506,7 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
       "Moving across device stats leaves the workflow link reachable");
     assert.equal(detailedSamples,0,"Passing over the readout leaves live sampling idle");
     await send("Emulation.setFocusEmulationEnabled", {enabled:true});
-    await js("document.querySelector('[data-carousel=next]').focus()");
-    await key("Tab",9);
+    await js("document.querySelector('.device-stat').focus()");
     await wait("document.activeElement.matches('.device-stat') && !" + open);
     await key("Enter",13);
     await wait(open);
@@ -515,15 +521,26 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
       await wait("innerWidth === "+width);
       const bounds=await js(`(() => {
         const rect=selector=>document.querySelector(selector).getBoundingClientRect();
-        const viewport=document.documentElement.clientWidth,hero=rect('.hero'),controls=rect('#appearance');
-        const label=rect('.app-version'),repo=rect('#repository-link'),action=rect('.header-actions .button'),count=rect('#overview-total-runs');
-        return {overflow:document.documentElement.scrollWidth-viewport,left:hero.left-rect('aside').right,
-          top:hero.top-rect('header').bottom,controlsFit:label.width>0 && label.left>=hero.left && label.right<=controls.left && repo.width>=38 &&
-          controls.right<=action.left && repo.bottom<=action.top && repo.left>=hero.left &&
-          action.right<=viewport && repo.right<=viewport,countFits:count.right<=viewport};
+        const viewport=document.documentElement.clientWidth,menu=rect('#nav-toggle'),actions=['#appearance','#repository-link','#new-run-trigger','.app-version'].map(rect);
+        const order=(a,b)=>Boolean(document.querySelector(a).compareDocumentPosition(document.querySelector(b)) & Node.DOCUMENT_POSITION_FOLLOWING);
+        return {overflow:document.documentElement.scrollWidth-viewport,namedNav:menu.width>0 && menu.left>=0,
+          controlsFit:actions.every(r=>r.width>0 && r.left>=0 && r.right<=viewport),
+          launchesFirst:order('.tiles','.overview-runs') && order('.overview-runs','.capability-reel')};
       })()`);
-      assert.deepEqual(bounds,{overflow:0,left:0,top:0,controlsFit:true,countFits:true},"Overview controls at "+width+" px");
+      assert.deepEqual(bounds,{overflow:0,namedNav:true,controlsFit:true,launchesFirst:true},"Overview controls at "+width+" px");
     }
+    await js("document.querySelector('#nav-toggle').focus()");
+    await key("Enter",13);
+    await wait("document.querySelector('#workspace-sidebar').matches(':popover-open') && document.activeElement.getAttribute('aria-current')==='page'");
+    assert.ok(await js("document.querySelector('#work a[href=\"#eval-agent\"]').textContent.includes('Agent EvalBench')"));
+    assert.ok(await js(`(async()=>{
+      const agent=document.querySelector('#work a[href="#eval-agent"]');
+      agent.focus();
+      await render();
+      return agent.isConnected && document.activeElement===agent && document.querySelector('#workspace-sidebar').matches(':popover-open');
+    })()`),"A live redraw on the same page retains the focused destination in the open navigation");
+    await key("Escape",27);
+    await wait("!document.querySelector('#workspace-sidebar').matches(':popover-open') && document.activeElement.id==='nav-toggle'");
     const repository="https://github.com/niksacdev/dash";
     const opened=mock.method(shell,"openExternal",async (_url:string)=>{});
     try {
@@ -559,7 +576,7 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
     assert.ok(popup.width > 0 && popup.left >= 0 && popup.right <= viewport.width &&
       popup.top >= 0 && popup.bottom <= viewport.height, "Device popover outside viewport: "+JSON.stringify({popup,viewport}));
     await waitForSamples(beforeTap+2);
-    await tap(await point(".hero h1"));
+    await tap(await point(".overview-work h1"));
     await wait("!" + open);
     const closedSamples=detailedSamples;
     await delay(3700);
@@ -594,7 +611,7 @@ app
           (await js("document.body.innerText.slice(-1200)")),
       );
     };
-    await wait("document.querySelector('.hero h1')?.textContent==='DASH'");
+    await wait("document.querySelector('.overview-work h1')?.textContent==='Overview'");
     await wait("document.querySelector('#overview-total-runs')?.textContent === '0'");
     await checkIpc(window);
     await js("document.fonts.ready.then(()=>true)");

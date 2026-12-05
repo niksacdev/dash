@@ -137,7 +137,7 @@ function responseTimings(t:UiTelemetry|undefined|null) {
     '</details>';
 }
 
-function racerHeader(run:UiRunDetail,c:UiReportCandidate,candidates:UiReportCandidate[],caseId:string,result:UiResult|undefined) {
+function caseLaneIdentity(run:UiRunDetail,c:UiReportCandidate,candidates:UiReportCandidate[],caseId:string,result:UiResult|undefined) {
   const lane=run.manifest.candidates.findIndex(model=>model.id===c.id);
   const model=run.manifest.candidates[lane];
   const runtime=isAgentLane(model)?agentProviderName(model?.provider):model?.provider==="lmstudio"?"LM Studio":model?.provider==="ollama"?"Ollama":model?.section ?? model?.provider;
@@ -156,12 +156,15 @@ function racerHeader(run:UiRunDetail,c:UiReportCandidate,candidates:UiReportCand
   const flow=model?.flow;
   const duplicateLabel=flow && run.manifest.candidates.some(other=>other.id!==c.id && other.flow?.name===flow.name && other.flow.label===flow.label);
   const name=flow && !duplicateLabel ? flow.name+" · "+flow.label : isAgentLane(model)?candidateName(model):reportCandidateLabel(c,candidates);
+  return {lane,runtime,name,resultLabel};
+}
+function racerHeader({lane,runtime,name,resultLabel}:ReturnType<typeof caseLaneIdentity>) {
   return '<header class="racer-header" data-livery="'+(lane===1?'teal':'scarlet')+'"><div class="racer-identity">'+
     '<span class="racer-lane">'+(lane<0?'Candidate':'Lane '+String(lane+1).padStart(2,"0"))+(runtime?' · '+esc(runtime):'')+'</span>'+
     '<h3>'+esc(name)+'</h3><p>This case · <strong>'+esc(resultLabel)+'</strong></p></div></header>';
 }
 
-function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiReportCandidate[],caseId:string,detail=false) {
+function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiReportCandidate[],caseId:string,detail=false,identity?:ReturnType<typeof caseLaneIdentity>) {
   const report=run.report;
   const rows=(report?.metrics ?? []).filter(metric=>!metric.informational).map(metric=>({
     metric,values:metric.caseScores?.find(row=>row.caseId===caseId)?.values,
@@ -230,7 +233,7 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
   const answer='<section class="er-answer-section"><h4>'+(agent?"Agent response":"Model response")+'</h4>'+
     (partial?'<p><strong>'+esc(observed || "Final response unconfirmed")+'</strong> · Only the observed output is available.</p>':'')+
     (!partial && !result?.error ? candidateDecision(run.manifest.approvedPrompt?.schemaReview?.decisionField,result?.output) : "")+
-    (result?.output?agent?savedAgentAnswer(result.output,outputLabel):'<pre tabindex="0" aria-label="'+outputLabel+'">'+esc(result.output)+'</pre>':'<p>No final answer was saved.</p>')+
+    (result?.output?agent?savedAgentAnswer(result.output,outputLabel):'<pre class="'+(/^[{\[]/.test(result.output.trim())?'response-code':'response-prose')+'" tabindex="0" aria-label="'+outputLabel+'">'+esc(result.output)+'</pre>':'<p>No final answer was saved.</p>')+
     (result?.error?'<p>'+esc(result.error)+'</p>':'')+
     (!agent && !run.manifest.fixture ? responseTimings(result?.telemetry) : "")+(!agent?links:"")+
     '</section>';
@@ -239,7 +242,7 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
     '<section class="er-grades-section"><h4>Original grader results</h4>'+
     (checks?'<ul class="er-result-list">'+checks+'</ul>':report?'<p>No business grader was pinned.</p>':'<p>Scores are unavailable for this saved response.</p>')+'</section>'+
     (later?'<section class="er-grades-section"><h4>Saved-answer review</h4><ul class="er-result-list">'+later+'</ul></section>' :'');
-  const header=racerHeader(run,c,candidates,caseId,result);
+  const header=racerHeader(identity ?? caseLaneIdentity(run,c,candidates,caseId,result));
   if(agent){
     const grades=rows.map(row=>row.values?.find(value=>value.candidateId===c.id));
     const passed=grades.filter(grade=>grade?.pass===true).length,scored=grades.filter(grade=>grade?.pass!=null).length;
@@ -260,13 +263,22 @@ function responseComparison(run:UiRunDetail) {
   const index=responseCase?.runId===run.manifest.id && responseCase.index<ids.length ? responseCase.index : 0;
   const caseId=ids[index];
   const reviews=run.savedReviews?.filter(r=>r.caseId===caseId) ?? [];
-  const cards=candidates.map(c=>caseResponseCard(run,c,candidates,caseId)).join("");
+  const lanes=candidates.map(candidate=>{
+    const result=run.results.find(row=>row.candidateId===candidate.id && row.caseId===caseId);
+    return {candidate,identity:caseLaneIdentity(run,candidate,candidates,caseId,result),elapsed:result?.telemetry?.latency_ms};
+  });
+  const cards=lanes.map(({candidate,identity})=>caseResponseCard(run,candidate,candidates,caseId,false,identity)).join("");
+  const comparison=lanes.length>1?'<dl class="er-case-comparison" aria-label="Candidates for this case">'+lanes.map(({identity,elapsed})=>{
+    const {name,resultLabel}=identity;
+    return '<div><dt>'+esc(name)+'</dt><dd>'+esc(resultLabel)+
+      (!run.manifest.fixture && validTiming(elapsed)?' · '+esc(timingDuration(elapsed))+' request':'')+'</dd></div>';
+  }).join("")+'</dl>':"";
   const picker=ids.length>1?'<form data-response-pager><button type="button" aria-label="Previous case" data-case-step="-1" '+(index===0?'disabled':'')+'>←</button>'+
     '<label>Case <input type="number" name="caseNumber" aria-label="Case number" min="1" max="'+ids.length+'" value="'+(index+1)+'" required> of '+ids.length+'</label>'+
     '<button type="submit">Go to case</button><button type="button" aria-label="Next case" data-case-step="1" '+(index===ids.length-1?'disabled':'')+'>→</button></form>':'';
   const conclusion=report ? reviews.filter(r=>r.finding).map(r=>'<p><strong>'+esc(r.graderName+" v"+r.version)+'</strong> · '+esc(reviewFinding(r,report))+'</p>').join("") : "";
   return '<section class="panel er-responses" data-response-case="'+esc(caseId)+'" data-case-index="'+index+'" aria-label="Responses and grader results"><div class="er-response-heading"><h2>Responses and grader results</h2><span class="er-case-id">Case · '+esc(caseId)+'</span>'+picker+'</div>'+
-    visualReport(run.manifest,caseId)+'<div class="er-response-grid">'+cards+'</div>'+conclusion+
+    comparison+visualReport(run.manifest,caseId)+'<div class="er-response-grid">'+cards+'</div>'+conclusion+
     (isReportChallenge(run)?'<button type="button" data-open-challenge>Challenge verdict</button>':'')+'</section>';
 }
 function navigateResponseCase(form:HTMLFormElement,step?:number) {
@@ -452,11 +464,9 @@ document.addEventListener("submit",async e=>{
     if(stillHere())await render();
   } catch(error){if(stillHere()){status.textContent=errorText(error);button.disabled=false;}}
 });
-function evaluationReport(run: UiRunDetail) {
+function evaluationVerdict(run: UiRunDetail) {
   const r=run.report;
   if (!r || ["queued","running"].includes(run.status)) return "";
-  const mapped=new Set(run.manifest.measureGraders?.map(row=>row.graderId));
-  const remaining=r.metrics.map((metric,index)=>({metric,index})).filter(({metric})=>!mapped.has(metric.id));
   const winner=r.candidates.find(c=>c.id===r.winnerId);
   const name=winner && reportCandidateLabel(winner,r.candidates);
   const gaps=r.metrics.filter(m=>!m.informational && m.pairedCases<m.totalCases);
@@ -466,8 +476,15 @@ function evaluationReport(run: UiRunDetail) {
     winner:name ? name+" wins" : "Winner recorded", tie:r.scorecard?"Equal weighted totals":"Equal scores from the original graders", mixed:"The models lead on different measures",
     unsafe:"Quality winner withheld", ungraded:"No quality verdict", incomplete:"Incomplete comparison", single:"Single-candidate result"
   })[r.verdict] || "Evaluation report";
-  return '<section class="er-report" aria-labelledby="er-title" data-verdict="'+esc(r.verdict)+'">'+
-    '<div class="er-intro"><small class="er-kicker">Evaluation report</small><h2 id="er-title">'+esc(headline)+'</h2><p>'+esc(summary)+'</p></div>'+
+  return '<section class="er-verdict" aria-labelledby="er-title" data-verdict="'+esc(r.verdict)+'">'+
+    '<div class="er-intro"><h2 id="er-title">'+esc(headline)+'</h2><p>'+esc(summary)+'</p></div></section>';
+}
+function evaluationReport(run: UiRunDetail) {
+  const r=run.report;
+  if (!r || ["queued","running"].includes(run.status)) return "";
+  const mapped=new Set(run.manifest.measureGraders?.map(row=>row.graderId));
+  const remaining=r.metrics.map((metric,index)=>({metric,index})).filter(({metric})=>!mapped.has(metric.id));
+  return '<section class="er-report" aria-label="Grader scores" data-verdict="'+esc(r.verdict)+'">'+
     (r.cacheIssue ? '<p class="note">'+esc(r.cacheIssue)+'</p>' : "")+
     scorecardReport(run,r)+reportRecovery(run)+quickMeasureScores(run,r)+
     reportMetricGroups(remaining,r,run.manifest.id)+

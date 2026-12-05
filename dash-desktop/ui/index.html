@@ -93,23 +93,24 @@
         </symbol>
       </defs>
     </svg>
-    <aside>
+    <aside id="workspace-sidebar">
       <a href="#home" class="brand" aria-label="DASH home"
         ><img src="assets/dash-mark.svg" alt="">DASH</a
       >
       <div class="railgroup">Workbench</div>
-      <nav id="work"></nav>
+      <nav id="work" aria-label="Workbench"></nav>
       <div class="railgroup">Workspace</div>
-      <nav id="env"></nav>
+      <nav id="env" aria-label="Workspace settings"></nav>
       <div class="railfoot">
         <span class="dot"></span> Local workspace<small id="machine"></small>
       </div>
     </aside>
     <div class="desk">
       <header>
+        <button id="nav-toggle" type="button" popovertarget="workspace-sidebar" aria-label="Open navigation" aria-controls="workspace-sidebar" aria-expanded="false">Menu</button>
         <span class="breadcrumb">DASH <i>/</i> <strong id="crumb">Workbench</strong></span>
         <div class="header-actions">
-          <small class="app-version"><span class="visually-hidden">DASH version </span>v{{DASH_VERSION}}{{DASH_REVISION}}</small>
+          <small class="app-version"><span class="visually-hidden">DASH version </span><span>v{{DASH_VERSION}}</span><span>{{DASH_REVISION}}</span></small>
           <fieldset id="appearance">
             <legend class="visually-hidden">Appearance</legend>
             <label title="Light mode">

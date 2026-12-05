@@ -765,7 +765,7 @@ async function gradersPage(){
     calibrationField()+'<button class="yellow spacer" type="submit" '+(pendingSample || !state.graders.length?'disabled':'')+'>'+(pendingSample?'Scoring…':'Score this output')+'</button></fieldset><div data-sample-recovery>'+sampleRecovery()+'</div></form>'+
     '<div id="grade-sample-scores" tabindex="-1">'+history+'</div></details>';
   return heading("Workspace","Graders","A grader scores a model or agent answer against your success criteria. Create one or use a saved version below.")+
-    gradeCreate()+workspaceGraderReceipt()+bar("Grader library",'<div class="gc-jumps"><button type="button" data-catalog-jump="customer">My Graders ↓</button><button type="button" data-catalog-jump="general">General ↓</button></div>')+
+    gradeCreate()+workspaceGraderReceipt()+bar("Grader library",'<div class="gc-jumps" role="group" aria-label="Jump to grader collection"><button type="button" data-catalog-jump="industry">Industry</button><button type="button" data-catalog-jump="customer">My Graders</button><button type="button" data-catalog-jump="general">General</button></div>')+
     formField("Search graders",'<input type="search" id="grade-filter" value="'+esc(gradeFilter)+'" placeholder="Name, industry, scenario or criterion">')+
     catalogSection("industry","Industry catalogue")+catalogSection("customer","My Graders")+catalogSection("general","General")+
     '<p id="gc-no-matches" hidden role="status">No matching graders.</p>'+outputTest;

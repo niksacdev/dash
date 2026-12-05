@@ -1,5 +1,7 @@
 # Choose a grader for a run
 
+Use the collection links beside **Grader library** to jump to **Industry**, **My Graders** or **General**. Each card keeps its rubric details and actions available by keyboard or touch.
+
 ## Configure an Opik G-Eval rubric
 
 From an approved Quick compare or Dataset setup, open **Design graders** and review a proposed local Opik rubric. Quick compare also offers a generated rubric for each approved measure. **Judge task introduction** tells the judge what work to evaluate. **Evaluation criteria** describe what earns credit. Edit both before saving or launching. Inspect the pinned instructions in the grader library and run report. **Create a grader** also lets you enter them directly.

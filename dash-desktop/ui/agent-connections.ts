@@ -99,13 +99,13 @@ function agentFamilyView(family:UiModel[],mode:UiMode|null,catalog:boolean) {
     action='<button class="agent-secondary" type="button" data-agent-refresh="'+esc(representative.id)+'">Refresh versions</button>';
   }
   const hosting='<div class="agent-hosting"><dt>Hosting</dt><dd><strong>'+agentHosting(endpoint)+'</strong>'+
-    (endpoint?'<code>'+esc(endpoint)+'</code>':'')+'</dd></div>';
+    (endpoint?'<details><summary>Endpoint address</summary><code>'+esc(endpoint)+'</code></details>':'')+'</dd></div>';
   const purpose=f?.description?.trim();
   return '<section class="agent-family" aria-label="'+esc(qualifiedAgentName(name,representative.provider))+'">'+
     '<div class="agent-family-heading"><div class="agent-family-identity"><h3>'+esc(name)+'</h3>'+
     '<span class="agent-provider-tag">'+esc(agentProviderName(representative.provider))+'</span></div>'+
     (action?'<div class="agent-family-actions">'+action+'</div>':'')+'</div>'+
-    (catalog?'<dl class="agent-facts"><div><dt>Business purpose</dt><dd class="agent-purpose">'+esc(purpose || "The owner hasn’t supplied a business purpose.")+
+    (catalog?'<dl class="agent-facts"><div><dt class="visually-hidden">Business purpose</dt><dd class="agent-purpose">'+esc(purpose || "The owner hasn’t supplied a business purpose.")+
       '</dd></div>'+hosting+'</dl>':(purpose?'<p class="agent-purpose">'+esc(purpose)+'</p>':''))+
     '<fieldset class="agent-release-options"><legend>Versions</legend><div class="agent-version-list">'+rows+'</div></fieldset></section>';
 }
@@ -125,7 +125,7 @@ function agentCatalogPage(bench=false) {
   }
   const totals=selectable.length+(selectable.length===1?" agent":" agents")+" · "+versions+(versions===1?" version":" versions");
   const target=mode?entryName(mode,activeScopes[mode]):"Agent EvalBench";
-  const title=bench?heading("Workbench","Agent EvalBench","Evaluate a deployed agent on one case or a dataset. Select one agent for a baseline or compare two agents across providers on the same task."):
+  const title=bench?heading("Workbench","Agent EvalBench","Evaluate one deployed agent, compare releases, or compare agents across providers on the same case or dataset."):
     heading("Workspace","Agents","Connect owner-deployed agents. Compare two agents across providers or compare versions of the same agent.");
   return title+
     (valid?'<p>'+link("← Return to "+target,modeRoute(mode),"link")+'</p><p>Use your selected versions to replace the candidates in this draft. Return to keep the current lanes.</p>':'')+
@@ -136,8 +136,8 @@ function agentCatalogPage(bench=false) {
     (unavailable.length?'<section aria-labelledby="agent-unavailable-heading"><h2 id="agent-unavailable-heading">Unavailable agents</h2>'+
       unavailable.map(family=>agentFamilyView(family,mode,true)).join("")+'</section>':'')+
     (families.length || bench?'<div class="agent-launch-actions"><span data-agent-count role="status"></span>'+
-      (valid?'<button type="button" data-agent-attach="'+mode+'">Use in '+target+'</button>':
-        '<button type="button" data-agent-launch="quick">'+(bench?'Single case':'Agent EvalBench · Single case')+'</button><button type="button" data-agent-launch="dataset">'+(bench?'Dataset':'Agent EvalBench · Dataset')+'</button>')+
+      (valid?'<button type="button" class="primary-action" data-agent-attach="'+mode+'">Use in '+target+'</button>':
+        '<button type="button" class="primary-action" data-agent-launch="quick">'+(bench?'Single case':'Agent EvalBench · Single case')+'</button><button type="button" data-agent-launch="dataset">'+(bench?'Dataset':'Agent EvalBench · Dataset')+'</button>')+
       '</div>':'')+'</div>'+agentConnections(false)+(bench?'<p>'+link("View agent evaluation history →","history/agents","link")+'</p>':'');
 }
 function syncAgentCatalog() {

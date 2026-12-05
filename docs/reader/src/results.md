@@ -1,5 +1,9 @@
 # Read scores and timings
 
+A finished report opens with its recorded quality verdict. In **Responses and grader results**, select a case to read its candidate answers and individual checks. At narrow widths, both candidate names and recorded scores appear together above the answers. A request time appears when one was measured.
+
+In **Expert Log**, select a finding in the business domain to read the observation, next test and proposed change. **Open case trace** leads back to the evidence. Expand **Observation source** for the reviewer and full recorded identity, then approve or dismiss the proposed follow-up.
+
 When you review saved answers, the selected grader can reuse the case’s verified evidence. If a value is missing, enter the value for that case using the same controls as a grader test. [Supply a case answer key](graders.md#supply-a-case-answer-key)
 
 ## Start the next iteration

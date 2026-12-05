@@ -187,7 +187,7 @@ function quickCriteriaStage(w:UiWorkflow) {
     quickBusinessFields(w)+'<div class="criteria-add"><button type="button" class="criteria-secondary" id="wf-add-business"'+(count>=8?' disabled':'')+'><span aria-hidden="true">+</span> Add business measure</button>'+
     '<small id="wf-business-limit"'+(count>=8?'':' hidden')+'>All 8 measures are in use.</small></div>'+
     '<div class="criteria-navigation"><button type="button" class="criteria-secondary" data-wf-step="1"><span aria-hidden="true">←</span> Back to prompt</button>'+
-    '<button id="wf-approve" type="submit">'+(w.busy==="approve"?'Saving…':next+' <span aria-hidden="true">→</span>')+'</button></div>';
+    '<button class="primary-action" id="wf-approve" type="submit">'+(w.busy==="approve"?'Saving…':next+' <span aria-hidden="true">→</span>')+'</button></div>';
 }
 function quickStagedReview(w:UiWorkflow,criteria:boolean) {
   const activity=planningActivity(w);

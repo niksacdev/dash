@@ -59,11 +59,14 @@ try {
       win.webContents.once("did-finish-load", async () => {
         try {
           const brand = await win.webContents.executeJavaScript(\`(async () => {
-            for (let n = 0; n < 50 && !document.querySelector('.hero-purpose'); n++)
+            const tagline = 'Turn a business outcome into a scored model run.';
+            const visibleCopy = () => document.querySelector('main')?.innerText ?? '';
+            for (let n = 0; n < 50 && !visibleCopy().includes(tagline); n++)
               await new Promise(resolve => setTimeout(resolve, 100));
             const image = document.querySelector('.brand img');
             await image.decode();
-            return { iconWidth: image.naturalWidth, tagline: document.querySelector('.hero-purpose').textContent };
+            return { iconWidth: image.naturalWidth, hasTagline: visibleCopy().includes(tagline),
+              hasProductName: visibleCopy().includes('Domain Assessment & Scoring Harness') };
           })()\`);
           const result = { name: app.getName(), title: win.getTitle(), ...brand };
           fs.writeFileSync(${JSON.stringify(receipt + ".tmp")}, JSON.stringify(result));
@@ -97,7 +100,7 @@ try {
   assert.ok(observed, "Finder launcher did not open the DASH window");
   assert.deepEqual(JSON.parse(observed), {
     name: "DASH", title: "DASH — Domain Assessment & Scoring Harness",
-    iconWidth: 1024, tagline: "Turn a business outcome into a scored model run.",
+    iconWidth: 1024, hasTagline: true, hasProductName: true,
   });
   assert.ok((await stat(join(profile, "dash.sqlite"))).isFile());
   console.log("Verified Finder launch, DASH title, logo, tagline and isolated workspace.");
