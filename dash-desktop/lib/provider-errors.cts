@@ -6,6 +6,8 @@ export function reportsTemplateFailure(error:unknown):boolean {
   const message=typeof error==="string" ? error : isRecord(error) && typeof error.message==="string" ? error.message : "";
   return /\b(?:chat template|prompt template|jinja2?|template (?:could not render|rendering|error)|roles? must alternate)\b/i.test(message.slice(0,4096));
 }
+export const visualIdentityMissing="LM Studio did not identify the model in its visual response. Refresh Local runtimes and inspect the server receipt before another evaluation.";
+export const visualIdentityChanged="LM Studio returned a different model identity for the visual answer. Check the loaded instance before starting another evaluation.";
 export const templateAdvice="Check the model's chat template and supported message roles in its runtime.";
 export function httpGuidance(status:number):string {
   switch (status) {

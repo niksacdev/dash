@@ -1072,6 +1072,7 @@ document.addEventListener("change", (e) => {
   if (t.id==="pack" || t.id==="ds") {
     const previous=dataset();
     if(t.id==="pack"){packId=t.value;datasetId="";}else datasetId=t.value;
+    if(trail()[0]==="new" && dataset()?.id!==previous?.id)clearVisualSnapshot(workflows.dataset);
     if(trail()[0]==="new" && workflows.dataset.lineageParentId){
       const next=dataset(),info=previous && dsMeta(previous);
       if(!next || !previous || !info || next.pack!==previous.pack || !sameFamily(next,info.family,info.industry || "Unclassified")){
@@ -1148,7 +1149,7 @@ document.addEventListener("submit", async (e) => {
     if(!consent)return;
     const id = await api.start({
       ...consent, mode: runMode, datasetId: approved.datasetId || null, approvedPromptId: approved.id,
-      ...grading,...samplingLaunch(runMode),...(!repeat && launchWeights(runMode)),...versionLaunch(w), candidateIds,
+      ...grading,...(!repeat && visualLaunchFields(w)),...samplingLaunch(runMode),...(!repeat && launchWeights(runMode)),...versionLaunch(w), candidateIds,
       animation: !matchMedia("(prefers-reduced-motion: reduce)").matches,
     });
     await finishRunLaunch(w,id,ownsSetup);
@@ -1248,6 +1249,7 @@ document.addEventListener("click", async (e) => {
   }
 });
 function finishWorkspaceNavigation() {
+  for(const w of Object.values(workflows))cancelVisualPreparation(w);
   visit++;
   clearBudgetPreviews();
   baseline = "";

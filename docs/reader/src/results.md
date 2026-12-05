@@ -159,3 +159,5 @@ Open **Responses and grader results** to read the original candidate output. In 
 In Quick compare or Dataset run, use **Search models** to find a candidate. Quick compare uses two lanes. Dataset run accepts one or two. Read the status beside the launch button to find out which setup step still needs attention.
 
 Focus, hover over or tap the help control for a sampling setting or the weighted rubric. For example, **Top-k** limits how many next-token options the runtime considers at each step. The output token budget limits the length of the whole answer. Press **Escape** to close the tip and continue where you were.
+
+For a scene comparison, see [Attach and grade visual evidence](visual-evaluation.md).

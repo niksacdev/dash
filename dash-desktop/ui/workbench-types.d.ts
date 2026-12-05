@@ -6,6 +6,7 @@ type UiSampling=Partial<Record<UiSamplingKey,number>>;
 type UiSamplingForm=Partial<Record<UiSamplingKey,string>>;
 interface UiModelIdentity { model:string; provider:string; revision?:string|null }
 interface UiModel extends UiModelIdentity {
+  vision?:boolean;
   kind?:"model"|"agent"|"fixture"; toolEvents?:boolean;
   samplingControls?:UiSamplingKey[];
   nativeKey?:string; id: string; revision?: string | null; quantization?: string | null; loaded?: boolean | null;
@@ -63,6 +64,7 @@ interface UiRepeatSetup {
   pins?:{graders:UiGrader[]; measures:UiPinnedMeasure[]; weights:UiWeights; hasKey:boolean; inspection:boolean; seriesId?:string};
 }
 interface UiWorkflow extends UiQuickEditState {
+  visualEvidence?:UiVisualRef[];
   sampling?:UiSamplingForm;
   launchRequestId?:string; lineageParentId?:string;
   repeat?:UiRepeatSetup;
@@ -136,6 +138,7 @@ interface UiResult {agent?:UiAgentReceipt;dispatchedMessages?:{role:string;conte
   trace?:unknown;guardrail?:UiGuardrail|null;inputBudget?:{tokens:number;cap:number|null;source:string}|null}
 interface UiRunSummary {lineage?:UiRunLineage;id:string;mode:UiMode;status:string;title:string;created:string;fixture:boolean|number;industry?:string|null;datasetId?:string|null}
 interface UiManifest {
+  visualEvidence?:(UiVisualEvidence & {caseId:string})[];
   parameters?:(UiSampling & {maxTokens?:number});
   repeatSeriesId?:string; scorecard?:{rows:UiWeights};
   datasetScorer?: "scenario"|"selected-graders"|"exact-reference"|null;
@@ -180,6 +183,7 @@ interface UiState {rubricCheckpointVersion?:1;runLineageVersion?:1;graderInstruc
   scenarioCacheSupport?:{baseUrl:string;models:readonly string[];guideUrl:string}; agentEndpoints?:UiModel[]; endpoints:UiModel[];graders:UiGrader[];scorecardVersion?:1;opikReady:boolean;active:string|null;device:string;fixtureId:string}
 interface UiLaneBudget {candidateId?:string;status:"pending"|"verified"|"blocked"|"unverified";message?:string;inputTokens?:number|null;contextTokens?:number|null;outputReserve?:number|null}
 interface UiStartRun extends UiTokenCaps {
+ visualEvidence?:UiVisualRef[];
  sampling?:UiSampling;
  lineageParentId?:string;launchRequestId?:string;workbenchDraftId?:string;
  repeatOf?:string; repeatRequestId?:string;

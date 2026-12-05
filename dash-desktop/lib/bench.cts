@@ -1,3 +1,6 @@
+import {alpamayoChatIssue} from "./alpamayo-contract.cjs";
+import {VisualEvidenceStore} from "./visual-evidence.cjs";
+import {pinVisualCases,visualCaseLinks,type PinnedVisualCase} from "./visual-cases.cjs";
 import {samplingSchema, savedSampling, checkSampling} from "./candidate-sampling.cjs";
 import {packStarterCatalog} from "./domain-starters.cjs";
 import {exportDiagnostics,publicProviderError} from "./export-diagnostics.cjs";
@@ -40,7 +43,7 @@ import {pinScorecard} from "./scorecard.cjs";
 import {decodeManifest,decodeResult,decodeRunSummary,decodeDatasetSummary} from "./run-decode.cjs";
 import {errorMessage,isCaseRow,jsonText,stringValue,statusValue} from "./run-types.cjs";
 import type {CaseRow,DatasetCase,DatasetSnapshot,PackBundle,ScoredPack,RunPartial,RunCandidatePartial,RunLaneCursor,RunLaneProgress,RunData,RunDetail,RunManifest,CurrentManifest,StartRun,RunResult,RunStatus,ScenarioPack} from "./run-types.cjs";
-import {scenarioCacheSupport,cachedInputTokenCount,ConfirmedInputMismatch, ProviderFailure, ProviderPreflightError, ProviderRejectedError} from "./runtime-types.cjs";
+import {visualCandidateIssue,scenarioCacheSupport,cachedInputTokenCount,ConfirmedInputMismatch, ProviderFailure, ProviderPreflightError, ProviderRejectedError} from "./runtime-types.cjs";
 import type {Candidate,RuntimeAdapters,RuntimeInventory,FixtureCandidate,ModelLoadReceipt} from "./runtime-types.cjs";
 import {caseAnswerKeySchema,type CaseAnswerKey,decodeFieldAnswer,quickGradingReference,hasExpectedAnswerFor,graderRequiredEvidence,parseFieldRule,requireAssessmentEvidence} from "./grader-types.cjs";
 import {AssessmentStorageError} from "./grading-errors.cjs";
@@ -112,6 +115,7 @@ function evidenceCoverage(rows:readonly CaseRow[],matches:(row:CaseRow)=>boolean
 export class Bench {
   readonly db:DatabaseSync;
   readonly reports:RunReports;
+  readonly visualEvidence:VisualEvidenceStore;
   readonly expertLog:ExpertLog;
   readonly series:RunSeries;
   readonly packs:PackBundle[];
@@ -147,6 +151,7 @@ export class Bench {
     this.db.exec("CREATE TABLE IF NOT EXISTS quick_expected_answers(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, answer TEXT NOT NULL)");
     // A separate row format keeps historical free-form answers literal, even when they look like a structured key.
     this.db.exec("CREATE TABLE IF NOT EXISTS quick_case_answer_keys(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, facts TEXT, inspection TEXT, CHECK(facts IS NOT NULL OR inspection IS NOT NULL))");
+    this.visualEvidence=new VisualEvidenceStore(this.db);
     this.reports = new RunReports(this.db);
     this.expertLog = new ExpertLog(this.db);
     this.scoreReviews=new SavedScoreReviews(this.db);
@@ -481,6 +486,7 @@ export class Bench {
       .all();
     const lineages=this.series.lineages.all();
     return {
+      visualEvidenceVersion:1 as const,
       packs: this.packs.map(({pack})=>({...pack,...packStarterCatalog(pack.id)})),
       datasets: datasets.map(decodeDatasetSummary),
       runs:runs.map(row=>{
@@ -547,6 +553,12 @@ export class Bench {
           const latest=await checkRunJudges(preview.graders.filter(g=>!checked.issues.has(judgeRouteKey(g) ?? "")),this.adapters,AbortSignal.timeout(30000),preview.candidates);
           if(latest.warnings.length)throw Error("Another judge became unavailable. Review the setup again. No candidate requests were sent.");
         }
+        // A model can be unloaded while the operator reviews the judge warning.
+        if(preview.visualEvidence?.length){
+          await this.refresh();
+          this.checkVisualCandidates(preview.candidates,preview.visualEvidence);
+          await this.verifyVisualFrames(preview.visualEvidence,this.exitSignal.signal);
+        }
         return this.prepareLaunch(request,false,checked);
       });
     }finally{this.reviewingLaunch=false;}
@@ -557,6 +569,28 @@ export class Bench {
     if(request.approvedPromptId || request.parentId || request.repeatOf || request.lineageParentId)
       while(this.series.lineages.restoreBatch()){ /* Each committed batch resumes from its durable cursor. */ }
     return this.prepareLaunch(request,false);
+  }
+  private async verifyVisualFrames(visuals:readonly PinnedVisualCase[],signal:AbortSignal){
+    // Validate all bundles before either lane spends tokens, without retaining pixels.
+    for(const id of new Set(visuals.map(item=>item.evidenceId))){
+      signal.throwIfAborted();
+      this.visualEvidence.verifyFrames(id);
+      await new Promise<void>(resolve=>setImmediate(resolve));
+    }
+  }
+  private checkVisualCandidates(candidates:readonly Candidate[],visuals:readonly PinnedVisualCase[]) {
+    const live=this.servers.filter(server=>server.online).flatMap(server=>server.models);
+    for(const candidate of candidates){
+      const issue=visualCandidateIssue(candidate,visuals[0]?.frames);
+      if(issue)throw Error(candidate.model+" · "+issue);
+      const model=live.find(item=>item.id===candidate.id && item.provider===candidate.provider && item.model===candidate.model);
+      if(!model || candidate.revision && model.revision!==candidate.revision)
+        throw Error(candidate.model+" is unavailable or changed. Refresh the local models and select the loaded vision model again.");
+      for(const visual of visuals){
+        const runtimeIssue=visualCandidateIssue(model,visual.frames);
+        if(runtimeIssue)throw Error(candidate.model+" · "+visual.caseId+" · "+runtimeIssue);
+      }
+    }
   }
   private prepareLaunch(request:StartRun,preview:true):CurrentManifest|string;
   private prepareLaunch(request:StartRun,preview:false,checked?:CheckedJudges):string;
@@ -584,6 +618,7 @@ export class Bench {
     inspectionOnly,
     expectedAnswer,
     caseAnswerKey,
+    visualEvidence,
     sampling,
     animation = true,
   }:StartRun,preview:boolean,checked?:CheckedJudges):CurrentManifest|string {
@@ -600,10 +635,16 @@ export class Bench {
     const dispatchRequest=repeatRequestId ?? launchRequestId;
     const parsedSampling=samplingSchema.optional().safeParse(sampling);
     if(!parsedSampling.success)throw Error("Check candidate inference settings. Temperature must be 0–1, top-p greater than 0 and at most 1, and top-k a positive 32-bit integer.");
+    const suppliedLinks=visualCaseLinks.optional().safeParse(visualEvidence);
+    if(!suppliedLinks.success)throw Error("Choose one saved visual attachment for each case.");
+    const links=(suppliedLinks.data ?? []).sort((a,b)=>a.caseId<b.caseId?-1:a.caseId>b.caseId?1:0);
+    if((repeatOf || parentId) && visualEvidence!==undefined)
+      throw Error("A repeat uses the visual evidence pinned in the source run. Start a new iteration to change it.");
+    const evidenceFingerprint=links.length?[links]:[];
     const samplingFingerprint=parsedSampling.data===undefined ? [] : [parsedSampling.data];
     const fingerprint=repeatOf?hash([repeatOf,approvedPromptId,candidateIds,allowHostedDecision,animation,...samplingFingerprint]):
       hash([mode,datasetId,candidateIds,approvedPromptId,datasetScorer,caseJudgeId,inputCap,outputCap,caseId,parentId,lineageParentId,
-        graderIds,allowHostedDecision,outcomeRubric,measureGraders,scorecard,inspectionOnly,expectedAnswer,caseAnswerKey,animation,...samplingFingerprint]);
+        graderIds,allowHostedDecision,outcomeRubric,measureGraders,scorecard,inspectionOnly,expectedAnswer,caseAnswerKey,animation,...samplingFingerprint,...evidenceFingerprint]);
     if(workbenchDraftId && (!z.uuid().safeParse(workbenchDraftId).success || !dispatchRequest))throw Error("A saved draft needs its original draft and launch IDs.");
     const acceptedRequest=()=>{
       if(!dispatchRequest)return;
@@ -720,8 +761,16 @@ export class Bench {
         throw Error("Enter a prompt up to 24,000 characters.");
       rows = [{ case_id: "prompt", input: { text: prompt } }];
     }
+    const savedVisual=original?.visualEvidence?.filter(item=>!caseId || item.caseId===caseId);
+    const pinnedVisual=pinVisualCases(this.visualEvidence,savedVisual ?? links,rows.map(row=>row.case_id));
+    if(savedVisual?.length && hash(pinnedVisual)!==hash(savedVisual))
+      throw Error("The original visual evidence could not be verified. Restore it before repeating this case.");
+    const dedicatedVision=candidates.some(candidate=>candidate.provider==="alpamayo");
+    if(dedicatedVision && pinnedVisual.length!==rows.length)throw Error("Alpamayo needs camera evidence for every case. Attach the required frames to each case or choose a different model.");
+    if(pinnedVisual.length)this.checkVisualCandidates(candidates,pinnedVisual);
     const pinnedGraders = original?.graders ?? this.graders.select(graderIds);
     const outputSchema=pack?.outputSchema ?? approved?.outputSchema;
+    if(dedicatedVision && outputSchema)throw Error("Alpamayo scene understanding returns a text answer. Choose a prompt and dataset without a required JSON schema or use another vision model.");
     const defaults = original ? [] : this.automaticGraders(!!outputSchema);
     const sourcedInspection=this.sourcedInspection(approved);
     const measurePolicy=approved && !!(approved.metricCriteria ?? approved.metricAudit) && approved.metrics.length>0;
@@ -793,9 +842,18 @@ export class Bench {
     for (const cap of [caps.inputCap, caps.outputCap]) {
       if (cap != null && (!Number.isSafeInteger(cap) || cap < 1 || cap > 1000000)) throw Error("Token limits must be whole numbers from 1 to 1,000,000.");
     }
+    if(pinnedVisual.length && caps.inputCap!=null)throw Error("A strict input token limit cannot be verified for images or sampled video. Remove the input cap before starting. You can keep an output cap.");
     if(hasAgent && (caps.inputCap!=null || caps.outputCap!=null))throw Error("The agent host controls its token limits. Remove explicit DASH token limits before running this evaluation.");
     const effectiveSystem = pack && pack.kind !== "reference" ? (approved ? approved.prompt +
       "\n\nRequired scenario instructions and output format (apply to every case):\n" : "") + systemPrompt(pack) : null;
+    if(dedicatedVision){
+      for(const row of rows){
+        const issue=alpamayoChatIssue(candidateMessages({pack,prompt,effectiveSystem,approvedPrompt:approved},row));
+        if(issue)throw Error(row.case_id+" · "+issue);
+      }
+    }
+    const promptIdentity=pack ? [effectiveSystem,rows.map(row=>candidateMessages({pack,effectiveSystem},row))] :
+      approved?.outputSchema ? [candidateMessages({prompt,approvedPrompt:approved},{}),approved.outputSchema] : prompt;
     const id = randomUUID();
     const manifest:CurrentManifest = {
       format: 2,
@@ -824,13 +882,16 @@ export class Bench {
       caseIds: rows.map((r) => r.case_id),
       candidates,
       policyHash: original ? original.policyHash : pack ? hash([pack, scorerDigest, datasetScorer, pinnedGraders.map(g=>g.id)]) : null,
-      promptHash: hash(pack ? [effectiveSystem, rows.map(r=>candidateMessages({pack,effectiveSystem},r))] :
-        approved?.outputSchema ? [candidateMessages({prompt,approvedPrompt:approved},{}),approved.outputSchema] : prompt),
-      caseSetHash: hash(rows),
+      ...(pinnedVisual.length && {visualEvidence:pinnedVisual}),
+      promptHash: hash(pinnedVisual.length ? [promptIdentity,pinnedVisual] : promptIdentity),
+      caseSetHash: hash(pinnedVisual.length ? [rows,pinnedVisual] : rows),
       prompt: mode === "quick" ? prompt ?? null : null,
       invocations: candidates.map((c) => ({
         candidateId: c.id,
         adapter:
+          c.provider==="alpamayo" ? "Alpamayo local scene understanding" :
+          pinnedVisual.length===rows.length ? "LM Studio visual chat completions" :
+          pinnedVisual.length ? "LM Studio text and visual inference by case" :
           c.provider === "lmstudio" && c.loaded && this.adapters.checkInputBudget
             ? "LM Studio SDK · verified model template"
             : c.provider === "lmstudio" && mode === "dataset" && c.nativeChat
@@ -839,7 +900,7 @@ export class Bench {
               ? "LM Studio chat completions"
               : c.provider,
         template: c.kind==="agent" ? "Agent host configuration" : fixture ? null : "Runtime model chat template",
-        reasoning: c.kind==="agent" ? "Agent host configuration" : reasoningPolicy(c, {
+        reasoning: pinnedVisual.length ? "See each case guardrail" : c.kind==="agent" ? "Agent host configuration" : reasoningPolicy(c, {
           mode, outputCap: caps.outputCap, structured: outputSchema, verifiedAdapter: !!this.adapters.checkInputBudget,
         }),
       })),
@@ -895,7 +956,7 @@ export class Bench {
         manifest.scorecard=pinScorecard(scorecard,manifest);
         manifest.policyHash=hash([manifest.policyHash,manifest.scorecard.id]);
       }
-      needsReview=preview && (hasAgent || manifest.graders.some(g=>g.judge || g.type==="decision"));
+      needsReview=preview && (pinnedVisual.length>0 || hasAgent || manifest.graders.some(g=>g.judge || g.type==="decision"));
       if(needsReview)return;
       if(checked){
         if(checked.signature!==judgeSetupSignature(manifest.graders))throw Error("The selected judges changed during the readiness check. Review setup and try again.");
@@ -1019,6 +1080,12 @@ export class Bench {
       // Complete all lane/case checks before generating the first candidate response.
       type TimedDecision = GuardrailDecision & { checkMs:number };
       const decisions = new Map<string,Map<string,TimedDecision>>();
+      const visuals=new Map(m.visualEvidence?.map(item=>[item.caseId,item.evidenceId]));
+      if(m.visualEvidence?.length && !judgesChecked){
+        await this.refresh();
+        this.checkVisualCandidates(m.candidates,m.visualEvidence);
+        await this.verifyVisualFrames(m.visualEvidence,signal);
+      }
       if(!judgesChecked){
         await this.checkAgentDeployments(m.candidates,signal);
         const checks=await checkRunJudges(m.graders,this.adapters,signal,m.candidates);
@@ -1038,7 +1105,8 @@ export class Bench {
               const decision = await assessCase({
                 candidate, messages: candidateMessages(m, row), serializedCaseInput: !!m.pack && m.pack.kind !== "reference" && !row.prompt && !row.messages,
                 mode: m.mode, structured: m.pack?.outputSchema ?? m.approvedPrompt?.outputSchema, budget: m.tokenBudget,
-                defaultOutput: m.parameters.maxTokens ?? providers.settings.maxTokens, checkInputBudget: this.adapters.checkInputBudget, signal,
+                defaultOutput: m.parameters.maxTokens ?? providers.settings.maxTokens,
+                visualInput:visuals.has(row.case_id),checkInputBudget:this.adapters.checkInputBudget,signal,
               });
               cases.set(row.case_id, {...decision, checkMs:Math.round(performance.now()-checkStarted)});
             } catch (error) {
@@ -1132,12 +1200,15 @@ export class Bench {
               const checkpointAbort = new AbortController();
               try {
                 signal.throwIfAborted();
+                const evidenceId=visuals.get(row.case_id);
+                const visualFrames=evidenceId ? this.visualEvidence.readFrames(evidenceId) : undefined;
                 rec.dispatchedMessages = messages;
                 rec.dispatchState = "pending";
                 saveResult(rec);
                 const response = await this.adapters.invoke(c, messages, {
                   observeStart: true,
-                  sampling:savedSampling(m.parameters),
+                  ...(visualFrames && {visualFrames}),
+                  ...(c.provider!=="alpamayo" && {sampling:savedSampling(m.parameters)}),
                   signal: AbortSignal.any([signal, checkpointAbort.signal]),
                   apiKey: this.endpoints.keys.get(c.id),
                   ...(m.pack && m.pack.kind !== "reference" && m.effectiveSystem && {sharedScenarioSystem:m.effectiveSystem}),

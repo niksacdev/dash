@@ -132,3 +132,5 @@ An explicit input cap requires a runtime that can verify the rendered prompt’s
 The loaded LM Studio model or connected provider manages prefix reuse. Running two cases with the same approved instructions on the same model can produce a cache hit. Selecting a different model starts a separate candidate request. Expand a planning attempt or case to see the runtime's own cache receipt. [Read cached input tokens](results.md#read-cached-input-tokens)
 
 When configuring a supported Anthropic Claude model on OpenRouter, the endpoint editor offers five-minute caching of shared scenario instructions. Select the option before saving the endpoint if you want DASH to mark that prefix on scenario dataset requests. OpenRouter can charge a cache write; short prefixes may never qualify. Quick prompts and imported case-authored conversations do not receive this marker. Reopen the endpoint settings and turn the option off to stop sending the marker. [OpenRouter’s Claude caching rules](https://openrouter.ai/docs/guides/best-practices/prompt-caching#anthropic-claude)
+
+For a scene comparison, see [Attach and grade visual evidence](visual-evaluation.md).

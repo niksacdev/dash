@@ -3,11 +3,11 @@ import {historicalOpenFailure,historicalOpenExplanation,judgeReadinessReasons,sk
 import {invalidCheckpointVerdict,missingExpectedAnswer} from "./grading-errors.cjs";
 import {graderRequiredEvidence,type RecordedAssessment} from "./grader-types.cjs";
 import type {RunDetail} from "./run-types.cjs";
-import {httpGuidance,operatorProviderMessage,templateAdvice} from "./provider-errors.cjs";
+import {httpGuidance,operatorProviderMessage,templateAdvice,visualIdentityChanged,visualIdentityMissing} from "./provider-errors.cjs";
 
 const opaqueProviderError="Model endpoint did not return a confirmed successful response.";
 const knownMessages=new Set([
-  templateAdvice,new AgentCredentialExposure().message,
+  templateAdvice,visualIdentityChanged,visualIdentityMissing,new AgentCredentialExposure().message,
   "Preparation canceled before candidate inference was sent.",
   "Observation canceled after dispatch. The final candidate response is unknown.",
   "Observation interrupted after dispatch. The final candidate response is unknown.",

@@ -1,4 +1,6 @@
 import {z} from "zod";
+import {alpamayoFrameIssue,alpamayoVqa} from "./alpamayo-contract.cjs";
+import type {VisualFrameDescriptor,VisualWireFrame} from "./visual-evidence.cjs";
 import {samplingKeys, type CandidateSampling, type SamplingKey} from "./candidate-sampling.cjs";
 
 /** Carries only an operator-facing diagnostic constructed by DASH. */
@@ -32,9 +34,11 @@ interface CandidateIdentity {
   nativeChat?: boolean;
 }
 export interface LocalCandidate extends CandidateIdentity {
+  /** Explicit native image-input capability. Older or compatible-only catalogs may omit it. */
+  vision?:boolean;
   nativeKey?:string;
   nativePublisher?:string;
-  provider: LocalProvider;
+  provider: LocalProvider|"alpamayo";
   kind: "model";
 }
 export interface CompatibleCandidate extends CandidateIdentity {
@@ -88,6 +92,20 @@ export interface FixtureCandidate extends CandidateIdentity {
 export type ModelCandidate = LocalCandidate | CompatibleCandidate;
 export type Candidate = ModelCandidate | AgentCandidate | FixtureCandidate;
 
+/** A visual selection must be revalidated against live inventory at dispatch. */
+export function visualCandidateIssue(candidate:Candidate,frames?:readonly VisualFrameDescriptor[]):string|null {
+  if(candidate.provider==="alpamayo"){
+    if(candidate.model!==alpamayoVqa.model || candidate.revision!==alpamayoVqa.checkpoint || !candidate.loaded || !candidate.vision)
+      return "Refresh the verified local Alpamayo scene Q&A bridge.";
+    return alpamayoFrameIssue(frames);
+  }
+  if(candidate.provider!=="lmstudio")return "Visual evidence requires a local LM Studio image model.";
+  if(candidate.vision===false)return "This model accepts text only. Choose an image-capable model.";
+  if(candidate.vision!==true)return "LM Studio has not confirmed image input for this model. Refresh Local runtimes.";
+  if(candidate.loaded!==true)return "Load this image model in LM Studio, then refresh Local runtimes.";
+  return null;
+}
+
 export interface RuntimeInstance {
   model: string;
   id: string;
@@ -96,7 +114,7 @@ export interface RuntimeInstance {
   quantization: string | null;
 }
 interface ServerStatus {
-  provider: LocalProvider;
+  provider: LocalProvider|"alpamayo";
   title: string;
   address: string;
   checkedAt: string;
@@ -123,6 +141,8 @@ export type PlanningProgress =
   | {phase:"processing-prompt";percent:number;inputTokens?:number;cachedInputTokens?:number|null}
   | {phase:"generating";approximateOutputTokens:number|null};
 export interface InvokeOptions {
+  /** Verified, local frame bytes for the final candidate turn only. */
+  visualFrames?:readonly VisualWireFrame[];
   sampling?: CandidateSampling;
   observeStart?: boolean;
   onPlanningProgress?: (progress:PlanningProgress) => void;
@@ -235,7 +255,7 @@ export function supportsScenarioCache(endpoint: string, model: string): boolean 
 export function isCandidate(value: unknown): value is Candidate {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.model !== "string") return false;
   if (value.loaded != null && typeof value.loaded !== "boolean") return false;
-  for (const field of ["reasoningOff", "nativeChat"]) {
+  for (const field of ["reasoningOff", "nativeChat", "vision"]) {
     if (value[field] !== undefined && typeof value[field] !== "boolean") return false;
   }
   for (const field of ["revision", "parameterSize", "quantization"]) {
@@ -248,6 +268,7 @@ export function isCandidate(value: unknown): value is Candidate {
   if (value.provider === "hermes")return value.kind==="agent" && typeof value.endpoint==="string" && typeof value.keyRequired==="boolean" && typeof value.toolEvents==="boolean" && (value.needsKey===undefined || typeof value.needsKey==="boolean");
   if (value.provider === "fixture") return value.kind === "fixture";
   if (value.kind !== "model") return false;
+  if (value.provider==="alpamayo")return value.id==="alpamayo/"+alpamayoVqa.model && value.model===alpamayoVqa.model && value.revision===alpamayoVqa.checkpoint;
   if (value.provider === "lmstudio" || value.provider === "ollama") return true;
   return value.provider === "compatible" && typeof value.endpoint === "string" && typeof value.keyRequired === "boolean" &&
     (value.cacheScenarioInstructions === undefined || typeof value.cacheScenarioInstructions === "boolean") &&

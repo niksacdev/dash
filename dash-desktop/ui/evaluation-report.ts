@@ -237,7 +237,7 @@ function responseComparison(run:UiRunDetail) {
     '<button type="submit">Go to case</button><button type="button" aria-label="Next case" data-case-step="1" '+(index===ids.length-1?'disabled':'')+'>→</button></form>':'';
   const conclusion=report ? reviews.filter(r=>r.finding).map(r=>'<p><strong>'+esc(r.graderName+" v"+r.version)+'</strong> · '+esc(reviewFinding(r,report))+'</p>').join("") : "";
   return '<section class="panel er-responses" data-response-case="'+esc(caseId)+'" data-case-index="'+index+'" aria-label="Responses and grader results"><div class="er-response-heading"><h2>Responses and grader results</h2><span class="er-case-id">Case · '+esc(caseId)+'</span>'+picker+'</div>'+
-    '<div class="er-response-grid">'+cards+'</div>'+conclusion+
+    visualReport(run.manifest,caseId)+'<div class="er-response-grid">'+cards+'</div>'+conclusion+
     (isReportChallenge(run)?'<button type="button" data-open-challenge>Challenge verdict</button>':'')+'</section>';
 }
 function navigateResponseCase(form:HTMLFormElement,step?:number) {

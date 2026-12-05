@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { InferenceResult, InferenceTelemetry, LocalCandidate, LocalProvider, RuntimeInventory } from "../lib/runtime-types.cjs";
+import type { InferenceResult, InferenceTelemetry, LocalCandidate, RuntimeInventory } from "../lib/runtime-types.cjs";
 import type { startPower } from "../lib/power.cjs";
 
 export function present<T>(value: T | null | undefined): T {
@@ -7,7 +7,7 @@ export function present<T>(value: T | null | undefined): T {
   return value;
 }
 
-export function inventory(models: LocalCandidate[], provider: LocalProvider = models[0]?.provider ?? "lmstudio"): RuntimeInventory {
+export function inventory(models: LocalCandidate[], provider: RuntimeInventory["provider"] = models[0]?.provider ?? "lmstudio"): RuntimeInventory {
   return { provider, models, online: true, instances: null, title: provider,
     address: "http://127.0.0.1", checkedAt: "2026-01-01T00:00:00Z" };
 }

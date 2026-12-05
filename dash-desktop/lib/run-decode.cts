@@ -1,4 +1,5 @@
 import {z} from "opik";
+import {pinnedVisualCases} from "./visual-cases.cjs";
 import {policySchema} from "./scorecard.cjs";
 import {pinnedMeasure} from "./measure-graders.cjs";
 import {jsonText,isScenarioPack} from "./run-types.cjs";
@@ -28,7 +29,7 @@ const candidate=z.preprocess(v=>{
 const devicePowerSummary=z.object({scope:z.literal("Whole device"),source:nullable,samples:num.int().nonnegative(),average_w:n,peak_w:n,sampled_seconds:num.nonnegative(),estimated_energy_j:n});
 import {samplingSchema} from "./candidate-sampling.cjs";
 
-const manifest=z.object({executionMode:z.enum(["single-lane","parallel-lanes"]).optional(),sharedDevicePower:devicePowerSummary.optional(),format:num,id:str,created:str,title:str,mode:z.enum(["quick","dataset"]),fixture:z.boolean(),
+const manifest=z.object({visualEvidence:z.unknown().transform(value=>pinnedVisualCases.parse(value)).optional(),executionMode:z.enum(["single-lane","parallel-lanes"]).optional(),sharedDevicePower:devicePowerSummary.optional(),format:num,id:str,created:str,title:str,mode:z.enum(["quick","dataset"]),fixture:z.boolean(),
   candidates:z.array(candidate),caseIds:z.array(str),pack:z.custom<ScenarioPack>(isScenarioPack).nullable(),
   graders:z.array(z.unknown().transform(decodeGraderSpec)).default([]),approvedPrompt:z.unknown().transform(v=>v==null?v:decodeApprovedPrompt(v)).optional(),
   skippedJudges:z.array(z.object({graderId:str,issue:z.enum(["unavailable","unloaded","unverified","native"])})).optional(),

@@ -2,8 +2,11 @@ import {supportedSampling,type CandidateSampling} from "./candidate-sampling.cjs
 import {loadSdkModel,type LoadedHandle} from "./lmstudio-load.cjs";
 import { checkInputBudget, invokeBudgeted, invokeJudge, invokePlanner } from "./token-budget.cjs";
 import { readProviderJson, parseProviderObject, providerChunks } from "./provider-response.cjs";
-import {httpGuidance, reportsTemplateFailure, templateAdvice} from "./provider-errors.cjs";
-import { ProviderFailure, ProviderPreflightError, ProviderRejectedError, isRecord, finite, errorText, isPositiveInteger, cachedInputTokenCount, reportedTokenCount, supportsScenarioCache, type StartEvidence, type LocalProvider, type LocalCandidate, type RuntimeInstance,
+import {httpGuidance, reportsTemplateFailure, templateAdvice, visualIdentityChanged, visualIdentityMissing} from "./provider-errors.cjs";
+import {alpamayoChatIssue} from "./alpamayo-contract.cjs";
+import {discoverAlpamayo,invokeAlpamayo} from "./alpamayo-provider.cjs";
+import {VISUAL_FRAME_LIMIT,type VisualWireFrame} from "./visual-evidence.cjs";
+import { visualCandidateIssue, ProviderFailure, ProviderPreflightError, ProviderRejectedError, isRecord, finite, errorText, isPositiveInteger, cachedInputTokenCount, reportedTokenCount, supportsScenarioCache, type StartEvidence, type LocalProvider, type LocalCandidate, type RuntimeInstance,
   type RuntimeInventory, type ModelLoadReceipt, type ModelCandidate, type InvokeOptions, type ChatTurn, type InferenceResult, type InferenceTelemetry } from "./runtime-types.cjs";
 export { checkInputBudget };
 export async function probeChatJudge(judge:LocalCandidate,signal:AbortSignal):Promise<void> {
@@ -67,17 +70,18 @@ function isRemoteModel(row:Record<string,unknown>,id:string):boolean {
 }
 interface NativeModel {
   key: string; publisher?:string; type: string | null; remote:boolean; quantization: string | null; parameterSize: string | null;
-  maxContextTokens: number | null; maxOutputTokens: number | null; reasoningOff: boolean; instances: RuntimeInstance[];
+  maxContextTokens: number | null; maxOutputTokens: number | null; vision?:boolean; reasoningOff: boolean; instances: RuntimeInstance[];
 }
 function nativeModel(raw: Record<string,unknown>): NativeModel {
   const key = modelId(raw.key), type = string(raw.type);
   const quantization = isRecord(raw.quantization) ? string(raw.quantization.name) : null;
+  const vision=isRecord(raw.capabilities)?raw.capabilities.vision:undefined;
   const reasoning = isRecord(raw.capabilities) ? raw.capabilities.reasoning : null;
   const modes = isRecord(reasoning) ? reasoning.allowed_options : null;
   const instances=entries(raw.loaded_instances);
   const remote=isRemoteModel(raw,key) || instances.some(i=>isRemoteModel(i,modelId(i.id)));
   const publisher=string(raw.publisher);
-  return { key, type, remote, quantization,...(publisher && /^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(publisher) && {publisher}), parameterSize:string(raw.params_string), maxContextTokens:tokens(raw.max_context_length),
+  return { key, type, remote, quantization,...(typeof vision==="boolean" && {vision}),...(publisher && /^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(publisher) && {publisher}), parameterSize:string(raw.params_string), maxContextTokens:tokens(raw.max_context_length),
     maxOutputTokens:tokens(raw.max_output_tokens), reasoningOff:Array.isArray(modes) && modes.includes("off"),
     instances:instances.map(i=>({ model:key, type, id:modelId(i.id), quantization,
       context:isRecord(i.config) ? tokens(i.config.context_length) : null })),
@@ -186,6 +190,7 @@ async function inventory(provider: LocalProvider): Promise<RuntimeInventory> {
         loaded:ollama ? running?.has(model) ?? null : meta ? meta.instances.length > 0 : null,
         contextTokens:(ollama ? running?.get(model) : instance?.context) ?? null,
         maxOutputTokens:meta?.maxOutputTokens ?? tokens(m.max_output_tokens), maxContextTokens:meta?.maxContextTokens ?? null,
+        ...(meta?.type==="llm" && meta.vision!==undefined && {vision:meta.vision}),
         nativeChat:!!meta, reasoningOff:meta?.reasoningOff===true,
       });
       if (models.length===200) break;
@@ -195,8 +200,9 @@ async function inventory(provider: LocalProvider): Promise<RuntimeInventory> {
     return {...status,checkedAt:new Date().toISOString(),online:false,models:[],instances:null,error:errorText(error)};
   }
 }
-export function discover(): Promise<RuntimeInventory[]> {
-  return Promise.all(localProviders.map(inventory));
+export async function discover(): Promise<RuntimeInventory[]> {
+  const [local,scene]=await Promise.all([Promise.all(localProviders.map(inventory)),discoverAlpamayo(AbortSignal.timeout(800))]);
+  return scene?[...local,scene]:local;
 }
 function httpSampling(sampling?:CandidateSampling) {
   return {temperature:sampling?.temperature ?? settings.temperature,
@@ -271,7 +277,57 @@ async function residencyAtDispatch(candidate:LocalCandidate, signal:AbortSignal)
   return names.includes(candidate.model) ? "inventory-loaded" : "inventory-unloaded";
 }
 
+// Retain the validated text turns as the recorded public input. Expand the final
+// turn only at the local HTTP boundary, using the stored frame order for every lane.
+function withVisualFrames(messages:ChatTurn[],frames:readonly VisualWireFrame[]) {
+  const last=messages.at(-1);
+  if(!frames.length || frames.length>VISUAL_FRAME_LIMIT || last?.role!=="user")
+    throw new ProviderPreflightError("Attach at least one image and end the case with a user question.");
+  const content:({type:"text";text:string}|{type:"image_url";image_url:{url:string}})[]=[{type:"text",text:last.content}];
+  frames.forEach((frame,index)=>{
+    if(!frame.dataUrl.startsWith("data:image/jpeg;base64,"))
+      throw new ProviderPreflightError("Reattach the evidence. The local frame has an unsupported format.");
+    const label=[`Frame ${index+1}`,frame.timestampMs===undefined?null:`${frame.timestampMs} ms`,frame.camera].filter(Boolean).join(" · ");
+    content.push({type:"text",text:label},{type:"image_url",image_url:{url:frame.dataUrl}});
+  });
+  return [...messages.slice(0,-1),{role:"user",content}];
+}
+
+async function verifyResidentVision(candidate:ModelCandidate,options:InvokeOptions):Promise<number>{
+  const start=performance.now();
+  const signal=AbortSignal.any([options.signal,AbortSignal.timeout(3000)]);
+  let rows:NativeModel[];
+  try { rows=await nativeInventory(signal); }
+  catch {
+    options.signal.throwIfAborted();
+    throw new ProviderPreflightError("DASH could not verify the loaded image model. Refresh Local runtimes and retry.");
+  }
+  const matches=rows.filter(row=>row.instances.some(i=>i.id===candidate.model));
+  const [model]=matches;
+  if(matches.length!==1 || model.type!=="llm" || model.remote || model.vision!==true ||
+      (candidate.provider==="lmstudio" && candidate.nativeKey && candidate.nativeKey!==model.key))
+    throw new ProviderPreflightError("The selected image model is no longer confirmed as loaded. Refresh Local runtimes and select a loaded image model.");
+  return Math.round(performance.now()-start);
+}
+
 export async function invoke(candidate:ModelCandidate, messages:ChatTurn[], options:InvokeOptions):Promise<InferenceResult> {
+  if(options.visualFrames!==undefined){
+    const issue=visualCandidateIssue(candidate,options.visualFrames);
+    if(issue)throw new ProviderPreflightError(issue);
+    if(options.inputBudget || options.judging || options.planning)
+      throw new ProviderPreflightError("Use visual evidence for candidate inference with the runtime input budget.");
+    if(candidate.provider==="alpamayo"){
+      const turnIssue=alpamayoChatIssue(messages);
+      if(turnIssue)throw new ProviderPreflightError(turnIssue);
+      return invokeAlpamayo(withVisualFrames(messages,options.visualFrames),options);
+    }
+    const lookup=await verifyResidentVision(candidate,options);
+    const result=await invokeRequest(candidate,messages,options);
+    result.telemetry.residency_check_ms=lookup;
+    result.telemetry.start_evidence="inventory-loaded";
+    return result;
+  }
+  if(candidate.provider==="alpamayo")throw new ProviderPreflightError("Attach visual evidence for Alpamayo scene Q&A.");
   if (!options.observeStart || candidate.provider === "compatible" || options.inputBudget || options.planning || options.judging)
     return invokeRequest(candidate, messages, options);
   const started = performance.now();
@@ -290,7 +346,8 @@ export async function invoke(candidate:ModelCandidate, messages:ChatTurn[], opti
   return result;
 }
 
-async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { signal, structured, strictSchema, onText, onCandidateUsage, apiKey, sharedScenarioSystem, inputBudget, planning, onPlanningProgress, judging, sampling, maxTokens = settings.maxTokens }: InvokeOptions): Promise<InferenceResult> {
+async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { signal, visualFrames, structured, strictSchema, onText, onCandidateUsage, apiKey, sharedScenarioSystem, inputBudget, planning, onPlanningProgress, judging, sampling, maxTokens = settings.maxTokens }: InvokeOptions): Promise<InferenceResult> {
+  if(candidate.provider==="alpamayo")throw new ProviderPreflightError("Alpamayo requires the visual scene Q&A connection.");
   const explicitCache = candidate.provider === "compatible" && candidate.cacheScenarioInstructions === true;
   if (explicitCache && !supportsScenarioCache(candidate.endpoint, candidate.model))
     throw new ProviderPreflightError("Shared-instruction caching requires a supported Anthropic Claude model on the OpenRouter API.");
@@ -300,7 +357,7 @@ async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { 
     return invokeJudge(candidate, messages, { maxTokens, signal, structured });
   if (planning && candidate.provider === "lmstudio")
     return invokePlanner(candidate, messages, { maxTokens, signal, structured, onPlanningProgress });
-  if (structured && !strictSchema && candidate.provider === "lmstudio" && candidate.nativeChat && messages.length === 2 && messages[0].role === "system" && messages[1].role === "user")
+  if (visualFrames===undefined && structured && !strictSchema && candidate.provider === "lmstudio" && candidate.nativeChat && messages.length === 2 && messages[0].role === "system" && messages[1].role === "user")
     return nativeDataset(candidate, messages, signal, maxTokens, sampling);
   const native = candidate.provider === "ollama";
   const system = messages[0];
@@ -319,7 +376,7 @@ async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { 
       }
     : {
         model: candidate.model,
-        messages: markSystem ? [
+        messages: visualFrames!==undefined ? withVisualFrames(messages,visualFrames) : markSystem ? [
           {role:"system", content:[{type:"text", text:system.content, cache_control:{type:"ephemeral"}}]},
           ...messages.slice(1),
         ] : messages,
@@ -356,7 +413,7 @@ async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { 
     cachedInputTokens: number | null = null,
     outputTokens: number | null = null,
     bytes = 0;
-  let timing: Pick<InferenceTelemetry, "load_ns" | "prompt_ns" | "generation_ns"> = {},
+  let timing: Pick<InferenceTelemetry, "load_ns" | "prompt_ns" | "generation_ns" | "model_instance_id"> = {},
     finishReason: string | null = null, reportedFinishReason: string | null = null;
   function line(raw: string): void {
     let text = raw.trim();
@@ -373,6 +430,11 @@ async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { 
     if (d.error) {
       // Streaming errors may echo authorization headers, model inputs or provider internals.
       throw new ProviderFailure(reportsTemplateFailure(d.error) ? templateAdvice : "Model provider reported an error during generation. Check the server activity before starting another request.");
+    }
+    if(visualFrames && d.model!==undefined){
+      if(d.model!==candidate.model)
+        throw new ProviderFailure(visualIdentityChanged);
+      timing.model_instance_id=candidate.model;
     }
     const previousCache = cachedInputTokens;
     if (native && d.done === true) {
@@ -415,7 +477,8 @@ async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { 
         onCandidateUsage?.({firstTokenMs:Math.round(first)});
       }
       output += chunk;
-      onText?.(output);
+      // Never checkpoint a fragment as this visual candidate's text before it has identified itself.
+      if(!visualFrames || timing.model_instance_id===candidate.model)onText?.(output);
     }
   }
   const decoder = new TextDecoder();
@@ -442,6 +505,7 @@ async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { 
   }
   if (!ended)
     throw Error("Provider disconnected before completing the response");
+  if(visualFrames && timing.model_instance_id!==candidate.model)throw new ProviderFailure(visualIdentityMissing);
   return {
     output,
     finishReason,

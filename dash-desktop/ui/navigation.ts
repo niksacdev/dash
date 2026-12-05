@@ -170,6 +170,7 @@ function runResetScopes(mode:UiMode) {
 }
 function clearActiveRun(mode:UiMode) {
   const workflow=workflows[mode];
+  cancelVisualPreparation(workflow);
   if(workflow.activity)planningRequests.delete(workflow.activity.requestId);
   for(const scope of runResetScopes(mode)){
     graderDesignDrafts.delete("run/"+scope);

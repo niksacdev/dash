@@ -12,7 +12,7 @@ import {analyzeOutputs,type RunReport} from "./run-report.cjs";
 import {caseMessages} from "./evaluation-cases.cjs";
 import {prepareInput} from "./guardrail.cjs";
 import {resolveDatasetFamily} from "./opik-dataset-family.cjs";
-import {caseData,nativeVersion} from "./opik-dataset-versions.cjs";
+import {caseData,nativeVersion,visualReceipt} from "./opik-dataset-versions.cjs";
 import type {RunManifest,CaseRow} from "./run-types.cjs";
 import {cachedInputTokenCount,isRecord} from "./runtime-types.cjs";
 import {datasetVersion,promptLink,syncReceipt,statusCode,type SyncOptions,type SyncStore,type SyncReceipt,type Checkpoint,
@@ -324,9 +324,15 @@ export class OpikExperiments {
     const industry=m.industry || metadata?.industry || "Unclassified";
     const normalized=(value:string)=>value.trim().toLowerCase();
     const identity=digest([source?"dataset":"quick",normalized(industry),m.pack?.id || "",normalized(family)]);
-    const snapshot=digest([m.datasetId || m.approvedPromptId || "quick",rows]);
+    const visuals=new Map((m.visualEvidence ?? []).map(item=>[item.caseId,visualReceipt(item)]));
+    const snapshotParts:unknown[]=[m.datasetId || m.approvedPromptId || "quick",rows];
+    if(visuals.size) snapshotParts.push(rows.flatMap(row=>{
+      const visual=visuals.get(row.case_id);
+      return visual ? [[row.case_id,visual.evidence_id]] : [];
+    }));
+    const snapshot=digest(snapshotParts);
     const provisionalId=this.stableId("dataset-family/"+identity), dsKey="dataset/"+provisionalId;
-    const items=rows.map(row=>({source:"sdk" as const,data:caseData(row)}));
+    const items=rows.map(row=>({source:"sdk" as const,data:caseData(row,visuals.get(row.case_id))}));
     const byCase=new Map(rows.map(r=>[r.case_id,r]));
     const binding=await step(dsKey+"/native-family",z.object({id:z.string(),projectId:z.string()}),()=>resolveDatasetFamily(api,{
       provisionalId,identity,snapshot,title:source?family:"Quick compare",pack:m.pack?.id || "",industry,
@@ -385,7 +391,9 @@ export class OpikExperiments {
           provenance=m.fixture ? "Fixture replay; reconstructed case only, no inference request" : result.error ?
             "Reconstructed legacy input; dispatch may have failed" : "Reconstructed from the saved run, case and input optimization";
         }
-        const input={messages};
+        const visual=visuals.get(result.caseId);
+        const input=visual ? {messages,visual_evidence:visual} : {messages};
+        if(visual) provenance+=". Visual evidence retained in DASH on the source device.";
         const output={response:result.output ?? null,...(unconfirmed && {partial:true}),...(result.error && {error:privacy.label(candidate.provider==="fixture" ? result.error : publicProviderError(result.error))})};
         const caseEvidence=metrics.flatMap(metric=>{
           const grade=metric.caseScores.find(row=>row.caseId===result.caseId)?.values.find(value=>value.candidateId===candidate.id);

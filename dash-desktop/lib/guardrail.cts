@@ -38,6 +38,7 @@ interface AssessmentOptions {
   candidate: Candidate;
   messages: ChatTurn[];
   serializedCaseInput?: boolean;
+  visualInput?: boolean;
   mode?: "quick" | "dataset";
   structured?: OutputSchema | null;
   budget?: { inputCap?: number | null; outputCap?: number | null };
@@ -77,7 +78,7 @@ export function prepareInput(messages: ChatTurn[], serializedCaseInput: boolean)
   return { messages: prepared, optimization: { status: charactersSaved ? "compacted" : "already_compact", charactersSaved } };
 }
 
-export async function assessCase({ candidate, messages, serializedCaseInput = false, mode, structured, budget, defaultOutput, checkInputBudget, signal }: AssessmentOptions): Promise<GuardrailDecision> {
+export async function assessCase({ candidate, messages, serializedCaseInput = false, visualInput = false, mode, structured, budget, defaultOutput, checkInputBudget, signal }: AssessmentOptions): Promise<GuardrailDecision> {
   signal.throwIfAborted();
   const requestedInputCap = budget?.inputCap ?? null;
   const requestedOutputCap = budget?.outputCap ?? null;
@@ -85,7 +86,7 @@ export async function assessCase({ candidate, messages, serializedCaseInput = fa
   const preparedMessages = prepared.messages === messages ? null : prepared.messages;
   const maxOutputTokens = positive(candidate.maxOutputTokens) ? candidate.maxOutputTokens : null;
   const guardrail: Guardrail = {
-    reasoningPolicy: reasoningPolicy(candidate, { mode, outputCap: requestedOutputCap, structured, verifiedAdapter: !!checkInputBudget }),
+    reasoningPolicy: visualInput ? "runtime default" : reasoningPolicy(candidate, { mode, outputCap: requestedOutputCap, structured, verifiedAdapter: !!checkInputBudget }),
     status: "unverified", requestedInputCap, requestedOutputCap, inputTokens: null,
     contextTokens: positive(candidate.contextTokens) ? candidate.contextTokens : null,
     inputOptimization: prepared.optimization, maxOutputTokens,
@@ -96,7 +97,9 @@ export async function assessCase({ candidate, messages, serializedCaseInput = fa
   }
   if (maxOutputTokens !== null && requestedOutputCap !== null && requestedOutputCap > maxOutputTokens)
     block(`The model advertises an output ceiling of ${maxOutputTokens} tokens. Lower the requested ${requestedOutputCap}-token output cap or choose a model with a higher ceiling.`);
-  const canInspect = candidate.provider === "lmstudio" && candidate.loaded === true && checkInputBudget;
+  if(visualInput && requestedInputCap!==null)
+    block("A strict input token limit cannot be verified for images or sampled video. Remove the input cap before starting. You can keep an output cap.");
+  const canInspect = !visualInput && candidate.provider === "lmstudio" && candidate.loaded === true && checkInputBudget;
   if (!canInspect) {
     if (requestedInputCap !== null)
       block("A strict input limit needs the loaded model's tokenizer. Choose a loaded LM Studio model or remove the input cap.");
@@ -107,7 +110,7 @@ export async function assessCase({ candidate, messages, serializedCaseInput = fa
         block("The active context cannot hold both an input and a response. Load a larger context.");
       guardrail.outputReserve = Math.min(guardrail.outputReserve, guardrail.contextTokens - 1);
     }
-    guardrail.message = "This connection cannot verify the complete input before dispatch. The output limit is sent to the provider.";
+    guardrail.message = visualInput ? "The runtime has no exact preflight count for image inputs. The requested output limit is sent with the frames." : "This connection cannot verify the complete input before dispatch. The output limit is sent to the provider.";
     return { guardrail, receipt: null, preparedMessages };
   }
 

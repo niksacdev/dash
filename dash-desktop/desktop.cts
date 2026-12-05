@@ -1,5 +1,5 @@
 import {judgeReadinessReasons} from "./lib/judge-readiness.cjs";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, shell } from "electron";
 import * as path from "node:path";
 import * as fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -13,6 +13,8 @@ import {taskIntroductionSchema} from "./lib/grader-types.cjs";
 import {measureGraderRequest} from "./lib/measure-graders.cjs";
 import {operatorRunDetail} from "./lib/export-diagnostics.cjs";
 import { desktopFailure } from "./lib/desktop-errors.cjs";
+import {alpamayoFrameIssue} from "./lib/alpamayo-contract.cjs";
+import type {VisualDescriptor} from "./lib/visual-evidence.cjs";
 import type {JudgeComparison} from "./lib/judge-independence.cjs";
 import { WorkbenchDrafts } from "./lib/workbench-drafts.cjs";
 import { Bench } from "./lib/bench.cjs";
@@ -46,12 +48,14 @@ function bind<K extends Command>(name:K, handler:(...args:unknown[])=>Reply<K>|P
   });
 }
 
+import {visualCaseLinks} from "./lib/visual-cases.cjs";
 import {samplingSchema} from "./lib/candidate-sampling.cjs";
 
 const idSchema=z.string().min(1).max(200);
 const modelId=z.string().min(1).max(400);
 const tokenCap=z.number().int().min(1).max(1_000_000).nullish();
 const startRequest=z.object({
+  visualEvidence:visualCaseLinks.optional(),
   sampling:samplingSchema.optional(),
   mode:z.enum(["quick","dataset"]), candidateIds:z.array(modelId).min(1).max(2),
   datasetId:idSchema.nullish(),caseId:idSchema.optional(),parentId:idSchema.optional(),
@@ -116,6 +120,16 @@ function initialize():void {
   bind("list",()=>bench.list());
   bind("refresh",()=>bench.refresh());
   bind("loadLocalModel",raw=>bench.loadLocalModel(z.string().min(1).max(300).parse(raw)));
+  const visualReview=(value:VisualDescriptor):UiVisualEvidence=>({...value,alpamayoFrameIssue:alpamayoFrameIssue(value.frames)});
+  bind("saveVisualEvidence",async raw=>visualReview(await bench.visualEvidence.save(raw,(bytes,width,height)=>{
+    const image=nativeImage.createFromBuffer(bytes);
+    const size=image.getSize();
+    if(image.isEmpty() || size.width!==width || size.height!==height)throw Error("The visual frame could not be decoded.");
+    return image.toJPEG(90);
+  })));
+  bind("readVisualEvidence",id=>visualReview(bench.visualEvidence.describe(id)));
+  bind("readVisualFrame",(id,index)=>bench.visualEvidence.readFrame(id,index));
+  bind("reviseVisualEvidence",(id,frames)=>visualReview(bench.visualEvidence.revise(id,frames)));
   bind("dataset",raw=>bench.dataset(identifier(raw)));
   bind("detail",raw=>operatorRunDetail(bench.detail(identifier(raw))));
   const cursorNumber=z.number().int().nonnegative().safe();
@@ -134,6 +148,8 @@ function initialize():void {
   bind("suggestMetrics",value=>{guide.cancel();return bench.designPrompt(value,onStage,"suggest");});
   bind("previewStructuredPrompt",value=>previewStructuredMessages(value));
   const drafts=new WorkbenchDrafts(bench.db,bench.workflow);
+  try {bench.visualEvidence.pruneUnusedOnStartup();}
+  catch {console.warn("Unused visual attachments could not be reclaimed during this startup.");}
   bind("expertLog",filter=>bench.expertLog.list(filter,id=>bench.detail(id)));
   bind("reviewExpertObservation",request=>bench.expertLog.decide(request));
   bind("copyExpertObservations",filter=>{

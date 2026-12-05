@@ -11,7 +11,7 @@ function captureRunDraft(mode:UiMode):WorkbenchDraftBody{
   const w=workflows[mode],q=mode==="quick"?quickGradePlan():undefined,d=mode==="dataset"?dataset():null;
   const criteria=scoreCriteria(mode);
   const scorer=d?(pack()?.kind==="reference"?datasetScoringMethod(d):"scenario"):null;
-  return {mode,...(w.sampling && {sampling:{...w.sampling}}),launchRequestId:w.launchRequestId,...(w.lineageParentId && {lineageParentId:w.lineageParentId}),...(w.repeat && {repeat:{sourceId:w.repeat.sourceId,requestId:w.repeat.requestId}}),datasetId:d?.id ?? "",approvedId:w.approved?.id ?? null,preparedId:w.approved?null:w.draft?.draftId ?? null,parentId:w.parentId,sourceRunId:w.sourceRunId,
+  return {mode,...visualLaunchFields(w),...(w.sampling && {sampling:{...w.sampling}}),launchRequestId:w.launchRequestId,...(w.lineageParentId && {lineageParentId:w.lineageParentId}),...(w.repeat && {repeat:{sourceId:w.repeat.sourceId,requestId:w.repeat.requestId}}),datasetId:d?.id ?? "",approvedId:w.approved?.id ?? null,preparedId:w.approved?null:w.draft?.draftId ?? null,parentId:w.parentId,sourceRunId:w.sourceRunId,
     objective:w.objective,metrics:w.metrics,domain:w.domain,chosenMetrics:w.chosenMetrics,criteria:w.criteria,inputCap:w.inputCap,outputCap:w.outputCap,
     ...(w.clarification && {clarification:w.clarification}),
     ...(w.quickStep!==undefined && {quickStep:w.quickStep}),...(w.inlineMarks && {inlineMarks:w.inlineMarks.map(mark=>({...mark}))}),
@@ -67,6 +67,7 @@ function installDraft(body:WorkbenchDraftBody,prepared:UiDraft|null){
   if(body.lineageParentId)w.lineageParentId=body.lineageParentId;
   if(body.repeat)w.repeat={...body.repeat};
   if(body.sampling)w.sampling={...body.sampling};
+  if(body.visualEvidence)w.visualEvidence=visualBindings(body.visualEvidence);
   if(body.approvedId && !approved)throw Error("The saved prompt version is unavailable.");
   if(snapshot){packId=snapshot.pack;datasetId=snapshot.id;readDatasetSetup=true;missingDatasetSetup=false;}
   Object.assign(w,{objective:body.objective,metrics:body.metrics,domain:body.domain,chosenMetrics:body.chosenMetrics,criteria:body.criteria,inputCap:body.inputCap,outputCap:body.outputCap,
@@ -134,6 +135,7 @@ async function saveNamedDraft(mode:UiMode){
   establishDraft(mode);
   const m=mountedDrafts.get(mode);
   if(!m)throw Error("Open an evaluation setup before saving.");
+  if(visualEditors.get(workflows[mode])?.operation)throw Error("Wait for the visual evidence to finish attaching before saving the draft.");
   if(workflows[mode].busy)throw Error("Wait for the current operation to finish before saving.");
   if(m.saving)throw Error("The draft is being saved. Wait for the save to finish.");
   m.saving=true;
@@ -154,7 +156,7 @@ async function saveNamedDraft(mode:UiMode){
   }finally{m.saving=false;}
 }
 function hasDepartureChanges(mode:UiMode) {
-  return mountedIsDirty(mode) || cancelableDraftPlanning(workflows[mode]);
+  return mountedIsDirty(mode) || !!visualEditors.get(workflows[mode])?.operation || cancelableDraftPlanning(workflows[mode]);
 }
 function departureMode(next:string):UiMode|null{
   const mode=currentDraftMode();

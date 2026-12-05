@@ -59,6 +59,7 @@ function laneBudgetText(budget:UiLaneBudget,model:UiModel) {
   return esc(prefix+[input,output,context].filter(Boolean).join(" · "));
 }
 function laneBudgetMarkup(model:UiModel, approved:UiApproved|null) {
+  if(workflows.quick.visualEvidence?.length)return '<small>Image token count is available when reported by the runtime after inference.</small>';
   const budget=laneBudgetState(model, approved);
   return '<div class="qc-lane-budget" data-qc-budget="'+esc(model.id)+'" data-budget-status="'+esc(budget.status)+'" aria-live="polite">'+quickBudgetContent(budget,model)+'</div>';
 }
@@ -88,7 +89,7 @@ function paintBudgetPreviews() {
 function scheduleBudgetPreview() {
   clearTimeout(budgetPreviews.timer);
   const approved=workflows.quick.approved;
-  if (trail()[0]!=="compare" || !approved || !document.querySelector("#quick-models")) {
+  if (workflows.quick.visualEvidence?.length || trail()[0]!=="compare" || !approved || !document.querySelector("#quick-models")) {
     clearBudgetPreviews(); return;
   }
   if (typeof api.previewQuickBudget!=="function" || budgetPreviews.refreshing || workflows.quick.busy || state.active) return;
@@ -126,6 +127,7 @@ function quickLaunchIssue() {
   if (!approved) return "Approve a task to start.";
   if (state.active) return "Wait for the active run to finish.";
   if (workflows.quick.busy || gradeDesignerDraft("prompt:"+approved.id).busy) return "Wait for the current preparation to finish.";
+  const visual=visualLaunchIssue(workflows.quick);if(visual)return visual;
   const models=selectedModels();
   if (models.length!==2 && !singleQuickAgent()) return models.length ? "Choose a second model." : "Choose two models or a connected agent from the roster.";
   const blocked=rosterModels().find(c=>models.includes(c.id) && laneBudgetState(c,approved).status==="blocked");
@@ -166,12 +168,12 @@ function rosterGroups(mode:UiMode){
     const items=group.filter(c=>(c.model+" "+c.provider+" "+section+" "+(c.endpoint||"")).toLowerCase().includes(search));
     return '<section class="roster-group"><div class="group-name"><strong>'+esc(section)+'</strong><small>'+items.length+'</small></div><div class="roster-list">'+
       (items.length ? items.map(c=>{
-        const entered=selection.lanes.includes(c.id);
+        const entered=selection.lanes.includes(c.id),visualIssue=visualLaneIssue(workflows[mode],c);
         const runtime=c.endpoint?(isAgentLane(c)?"Hermes · ":"")+new URL(c.endpoint).host:(c.provider==="lmstudio"?"LM Studio":c.provider==="ollama"?"Ollama":c.provider);
         const status=c.needsKey?"Enter session key":isAgentLane(c)?[c.revision,c.toolEvents?"Tool events":"Final answers"].filter(Boolean).join(" · "):c.loaded===true?"Loaded":c.loaded===false?"On disk":"";
         return '<button type="button" class="roster-model" data-model="'+esc(c.id)+'" aria-pressed="'+entered+'" '+
-          ((selectedModels(mode).length===2&&!entered)||c.needsKey?'disabled':'')+' title="'+esc(c.model)+'">'+rosterMark(c)+'<span><b>'+esc(displayModel(c.model))+'</b>'+
-          '<small>'+esc([runtime,status].filter(Boolean).join(" · "))+'</small></span><i aria-hidden="true">'+(entered?'✓':'+')+'</i></button>';
+          ((!entered && (selectedModels(mode).length===2 || visualIssue)) || c.needsKey?'disabled':'')+' title="'+esc(c.model)+'">'+rosterMark(c)+'<span><b>'+esc(displayModel(c.model))+'</b>'+
+          '<small>'+esc([runtime,status,visualIssue].filter(Boolean).join(" · "))+'</small></span><i aria-hidden="true">'+(entered?'✓':'+')+'</i></button>';
       }).join("") : '<small class="roster-empty">'+(search?"No matches":section==="Local"?"Refresh local runtimes":"No models connected")+'</small>')+'</div></section>';
   }).join("");
 }
@@ -194,6 +196,7 @@ function datasetCaseCount() {
 function datasetLaunchIssue() {
   if(state.active)return "Wait for the active run to finish.";
   if(workflows.dataset.busy || gradeDesignerDraft(activeDatasetGraderScope()).busy)return "Wait for the current preparation to finish.";
+  const visual=visualLaunchIssue(workflows.dataset);if(visual)return visual;
   const count=selectedModels("dataset").length;
   if(selectedModels("dataset").some(id=>!rosterModels().some(m=>m.id===id && !m.needsKey)))return "Reconnect or remove the unavailable candidate.";
   for(const agent of selectedAgentLanes("dataset")){
@@ -209,7 +212,7 @@ function runSetupControls(mode:UiMode) {
   const issue=quick ? quickLaunchIssue() : datasetLaunchIssue();
   const message=issue || (quick?quickReadyLabel():"Ready to evaluate "+datasetCaseCount()+".");
   const count=quick ? quickSetupCounts(quickGradeSummary().coverage) : datasetCaseCount();
-  return '<div class="qc-setup-columns">'+picker+'<div class="qc-grader-column">'+
+  return visualEditor(workflows[mode])+'<div class="qc-setup-columns">'+picker+'<div class="qc-grader-column">'+
     (quick && workflows.quick.repeat ? repeatGradingPanel(workflows.quick.repeat) : (quick?quickGradePicker():graderPicker())+launchScorecard(mode))+'</div></div>'+
     '<div class="qc-launch"><div><strong id="qc-launch-state" role="status">'+esc(message)+'</strong>'+
     '<p id="qc-setup-counts">'+esc(count)+'</p></div><button type="submit" class="go-button" data-picker-submit="'+mode+'" aria-describedby="qc-launch-state" '+
@@ -323,7 +326,7 @@ document.addEventListener("click",e=>{
     return;
   }
   const b=e.target.closest<HTMLButtonElement>("[data-model],[data-remove]");
-  if(!b)return;
+  if(!b || b.disabled)return;
   const id=b.dataset.model || b.dataset.remove;
   if (!id) return;
   const prior=lineup.indexOf(id);
