@@ -670,11 +670,11 @@ export class Graders {
         ...(err instanceof DecisionDispatchError && {decisionAttempt:err.attempt})};
     }
   }
-  async record(g:GraderSpec,e:GraderEvidence,where:{run?:string;candidate?:string;caseId?:string;datasetCase?:DatasetCaseSource;calibrationTarget?:number|null},adapters:RuntimeAdapters,signal:AbortSignal,allowHostedDecision=false,comparison?:JudgeComparison){
+  async record(g:GraderSpec,e:GraderEvidence,where:{source?:"saved-output";run?:string;candidate?:string;caseId?:string;datasetCase?:DatasetCaseSource;calibrationTarget?:number|null},adapters:RuntimeAdapters,signal:AbortSignal,allowHostedDecision=false,comparison?:JudgeComparison){
     const verdict=await this.assess(g,e,adapters,signal,allowHostedDecision,comparison), id=randomUUID(),created=new Date().toISOString();
     // A catalog test can recover its source labels from the saved snapshot.
     const sample=where.datasetCase ? {datasetCase:where.datasetCase,evidence:{output:e.output}} : {evidence:disclosedEvidence(e)};
-    const item={...verdict,id,created,...(where.run?{}:{...sample,calibrationTarget:where.calibrationTarget})};
+    const item={...verdict,id,created,...(where.source && {source:where.source}),...(where.run?{}:{...sample,calibrationTarget:where.calibrationTarget})};
     try {
       this.db.prepare("INSERT INTO assessments VALUES(?,?,?,?,?,?)").run(id,where.run||null,where.candidate||null,where.caseId||null,created,JSON.stringify(item));
     } catch (error) {throw new AssessmentStorageError(error);}

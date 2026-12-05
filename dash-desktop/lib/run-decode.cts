@@ -1,3 +1,4 @@
+import {candidateScope,scopeForKinds} from "./candidate-scope.cjs";
 import {z} from "opik";
 import {panelDecisionReceipt} from "./automotive-visual-contract.cjs";
 import {pinnedVisualCases} from "./visual-cases.cjs";
@@ -17,9 +18,13 @@ const guardrailShape = {reasoningPolicy:str.optional(),status:z.enum(["verified"
   inputOptimization:z.object({status:z.enum(["preserved","compacted","already_compact"]),charactersSaved:num}).optional()};
 const guardrail=z.object(guardrailShape).passthrough();
 export const savedMetadata=z.object({industry:str,family:str,category:str,source:str,tags:z.array(str),changeNote:str,parentId:nullable}).passthrough();
-const runSummary=z.object({id:str,created:str,status:z.enum(["queued","running","completed","failed","canceled","interrupted"]),title:str,mode:z.enum(["quick","dataset"]),fixture:z.union([z.literal(0),z.literal(1)]),industry:nullable,datasetId:nullable});
-export type RunSummary=z.infer<typeof runSummary>;
-export const decodeRunSummary=(row:unknown):RunSummary=>runSummary.parse(row);
+const runSummary=z.object({candidateScope:candidateScope.nullish(),id:str,created:str,status:z.enum(["queued","running","completed","failed","canceled","interrupted"]),title:str,mode:z.enum(["quick","dataset"]),fixture:z.union([z.literal(0),z.literal(1)]),industry:nullable,datasetId:nullable});
+export type RunSummary=Omit<z.infer<typeof runSummary>,"candidateScope"> & {candidateScope:z.infer<typeof candidateScope>};
+export const decodeRunSummary=(row:unknown):RunSummary=>{
+  const summary=runSummary.parse(row);
+  const lanes=z.object({firstKind:z.string().nullish(),secondKind:z.string().nullish()}).parse(row);
+  return {...summary,candidateScope:summary.candidateScope ?? scopeForKinds([lanes.firstKind,lanes.secondKind].filter((k):k is string=>!!k))};
+};
 const datasetSummary=z.object({id:str,pack:str,name:str,count:num,casesWithoutReference:num,casesWithRubric:num,version:str,split:z.enum(["development","holdout"]),origin:z.enum(["bundled","legacy","import"]),metadata:z.unknown().transform(v=>savedMetadata.parse(jsonText(v)))});
 export type DatasetSummary=z.infer<typeof datasetSummary>;
 export const decodeDatasetSummary=(row:unknown):DatasetSummary=>datasetSummary.parse(row);
@@ -30,7 +35,7 @@ const candidate=z.preprocess(v=>{
 const devicePowerSummary=z.object({scope:z.literal("Whole device"),source:nullable,samples:num.int().nonnegative(),average_w:n,peak_w:n,sampled_seconds:num.nonnegative(),estimated_energy_j:n});
 import {samplingSchema} from "./candidate-sampling.cjs";
 
-const manifest=z.object({visualEvidence:z.unknown().transform(value=>pinnedVisualCases.parse(value)).optional(),executionMode:z.enum(["single-lane","parallel-lanes"]).optional(),sharedDevicePower:devicePowerSummary.optional(),format:num,id:str,created:str,title:str,mode:z.enum(["quick","dataset"]),fixture:z.boolean(),
+const manifest=z.object({candidateScope:candidateScope.optional(),visualEvidence:z.unknown().transform(value=>pinnedVisualCases.parse(value)).optional(),executionMode:z.enum(["single-lane","parallel-lanes"]).optional(),sharedDevicePower:devicePowerSummary.optional(),format:num,id:str,created:str,title:str,mode:z.enum(["quick","dataset"]),fixture:z.boolean(),
   candidates:z.array(candidate),caseIds:z.array(str),pack:z.custom<ScenarioPack>(isScenarioPack).nullable(),
   graders:z.array(z.unknown().transform(decodeGraderSpec)).default([]),approvedPrompt:z.unknown().transform(v=>v==null?v:decodeApprovedPrompt(v)).optional(),
   skippedJudges:z.array(z.object({graderId:str,issue:z.enum(["unavailable","unloaded","unverified","native"])})).optional(),
@@ -69,5 +74,8 @@ const result=z.object({panelDecision:panelDecisionReceipt.optional(),agent:agent
   finishReason:nullable.optional(),reportedFinishReason:nullable.optional(),telemetry:telemetry.nullable(),guardrail:guardrail.optional(),dispatchedMessages:z.array(turn).optional(),
   inputBudget:z.object({tokens:num,source:str,cap:n}).passthrough().optional(),
 }).passthrough();
-export function decodeManifest(raw:unknown):RunManifest {return manifest.parse(jsonText(raw));}
+export function decodeManifest(raw:unknown):RunManifest {
+  const saved=manifest.parse(jsonText(raw));
+  return {...saved,candidateScope:saved.candidateScope ?? scopeForKinds(saved.candidates.map(c=>c.kind))};
+}
 export function decodeResult(raw:unknown):RunResult {return result.parse(jsonText(raw));}

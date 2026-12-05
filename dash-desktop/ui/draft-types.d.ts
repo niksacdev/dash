@@ -1,4 +1,5 @@
 interface WorkbenchDraftBody extends UiQuickEditState {
+  candidateScope?:UiCandidateScope;
   visualEvidence?:UiVisualRef[];
   sampling?:UiSamplingForm;
   launchRequestId?:string; lineageParentId?:string;
@@ -10,5 +11,5 @@ interface WorkbenchDraftBody extends UiQuickEditState {
   lanes:(string|null)[]; graderIds:string[]; measures:{metric:string;customRubric:boolean;checkpoints?:CheckpointSetting;customIntroduction?:boolean;editor:Omit<UiMeasureEditor,"taskIntroduction"|"restoreGeneratedIntroduction"|"criteria"|"restoreGeneratedCriteria"|"restoredChoice"|"checkpointText"|"restoreCheckpoints">}[]; designed:boolean; inspectionOnly:boolean;
   scorer:string|null; caseJudgeId:string; weights:{enabled:boolean;rows:UiWeights}|null;
 }
-interface WorkbenchDraftInfo {id:string;revision:number;mode:UiMode;title:string;snapshot:string;stage:string;updated:string}
+interface WorkbenchDraftInfo {candidateScope?:UiCandidateScope;id:string;revision:number;mode:UiMode;title:string;snapshot:string;stage:string;updated:string}
 interface WorkbenchDraftRecord {info:WorkbenchDraftInfo;body:WorkbenchDraftBody;prepared:UiDraft|null}

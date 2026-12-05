@@ -137,7 +137,7 @@ export function expertReceiptProjection(run:RunData,ref:ExpertReceiptRef,caseRow
   const name=excerpt(metric.label,180),caseId=excerpt(result.caseId,150),scorer=scorerIdentity(metric);
   const publicTargets=expertTargets(m,candidate,result,metric,{...cell,score:cell.score,pass:cell.pass},grader);
   const targets=publicTargets.map(t=>({...t}));
-  const original=grader && run.assessments.find(a=>a.caseId===result.caseId && a.candidate===candidate.id &&
+  const original=grader && run.assessments.find(a=>a.source!=="saved-output" && a.caseId===result.caseId && a.candidate===candidate.id &&
     a.graderId===metric.id && a.version===grader.version && a.engine===grader.type && a.judge===metric.judge);
   if(original?.judgeConflict)throw unavailable();
   const candidateTarget=targets[0],evidence:ExpertReceiptView["evidence"]=[];

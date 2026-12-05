@@ -9,7 +9,7 @@ function gradeScopeRecord(scope:string) {
   return null;
 }
 function gradeDesignerDraft(scope:string,workspace=false) {
-  const key=(workspace?"workspace/":"run/")+scope;
+  const key=graderDesignKey(scope,workspace);
   const existing=graderDesignDrafts.get(key);
   if (existing) return existing;
   const record=gradeScopeRecord(scope), scenario=state.packs.find(p=>p.id===(record && "pack" in record ? record.pack : null));
@@ -167,7 +167,7 @@ function activeDatasetGraderScope() {
 // Persist saved version IDs and positions in an immutable prompt. Planning text stays in the renderer.
 function readGraderAttachment(scope:string) {
   try {
-    const saved:unknown=JSON.parse(localStorage.getItem("dash.attachedGraders.v1."+scope) || "null");
+    const saved:unknown=JSON.parse(localStorage.getItem(graderSettingsKey("dash.attachedGraders.v1.",scope)) || "null");
     if (!isRecord(saved) || !Array.isArray(saved.ids)) return null;
     const known=new Set((state.graders || []).map(g=>g.id));
     const mapped=new Map<number,string|null>();
@@ -179,7 +179,7 @@ function readGraderAttachment(scope:string) {
   } catch {return null;}
 }
 function writeGraderAttachment(scope:string,ids:Iterable<string>,generic=false,mapped?:{index:number;id:string|null}[]) {
-  try {localStorage.setItem("dash.attachedGraders.v1."+scope,JSON.stringify({ids:[...ids],generic,...(mapped && {mapped})}));}
+  try {localStorage.setItem(graderSettingsKey("dash.attachedGraders.v1.",scope),JSON.stringify({ids:[...ids],generic,...(mapped && {mapped})}));}
   catch { /* Selections remain in the current workspace session. */ }
 }
 function retainedGraderIds(selected:Iterable<string>,approved:UiEditableGrader[]) {
@@ -363,7 +363,7 @@ function updateGraderActivity(event:UiPlanningEvent) {
   const d=graderPlanningRequests.get(event.requestId);
   if (!d) return;
   const panel=Array.from(document.querySelectorAll<HTMLElement>("[data-gd-scope]")).find(el=>
-    graderDesignDrafts.get((el.hasAttribute("data-gd-workspace")?"workspace/":"run/")+el.dataset.gdScope) === d);
+    el.dataset.gdScope && graderDesignDrafts.get(graderDesignKey(el.dataset.gdScope,el.hasAttribute("data-gd-workspace")))===d);
   updatePlanningActivity(d,event,panel?.querySelector<HTMLElement>("[data-gd-query]") ?? null,
     panel?.querySelector<HTMLElement>("[data-gd-progress]") ?? null);
 }
@@ -425,15 +425,16 @@ document.addEventListener("click", async e=>{
       await proposeGraderChecks(scope,d);
     } else if (action==="confirm") {
       const choices=reviewChoices(d),definitions=choices.map(c=>d.checks[c.index]);
+      const key=graderDesignKey(scope,workspace);
       const selected=workspace?null:gradeSelectionForScope(scope);
       if (selected && retainedGraderIds(selected,definitions).length+definitions.length>8)
         throw Error("A run supports up to eight graders. Deselect existing graders or exclude checks before saving.");
       const ids=await api.confirmGraders({draftId:d.draftId,choices});
-      if(!workspace){
+      if(!workspace && graderRunKey(scope)===key && graderDesignDrafts.get(key)===d){
         attachDesignedGraders(scope,ids,definitions);
-        const hints=cardSuggestions.get(scope) ?? new Map<string,{priority:number;reason:string}>();
+        const hints=cardSuggestions.get(key) ?? new Map<string,{priority:number;reason:string}>();
         definitions.forEach((def,i)=>{if(def.priority && ids[i])hints.set(ids[i],{priority:def.priority,reason:def.reason});});
-        cardSuggestions.set(scope,hints);
+        cardSuggestions.set(key,hints);
       }
       d.saved=ids.map((id,i)=>({id,label:definitions[i].name}));d.hasPlan=false;d.checks=[];
       if(workspace)recordWorkspaceSave(d.saved,scope);

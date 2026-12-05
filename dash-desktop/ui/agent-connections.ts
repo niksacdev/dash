@@ -10,12 +10,11 @@ function candidateName(model:UiModel|undefined,fallback="") {
   return isAgentLane(model)?[model.model,model.revision].filter(Boolean).join(" · "):displayModel(model.model);
 }
 function selectAgentVersions(mode:UiMode,ids:string[]) {
-  modelSelections[mode]={...emptySelection(),kind:"agents",lanes:[ids[0] ?? null,ids[1] ?? null]};
+  modelSelections[mode]={...emptySelection(),lanes:[ids[0] ?? null,ids[1] ?? null]};
 }
 function runAgentCatalogPath(mode:UiMode) {return runLibraryPath(mode).replace(/^graders/,"agents");}
 function runAgentCatalogMode(hash=visibleHash):UiMode|null {
-  const [page,mode,key]=hash.slice(1).split("?")[0].split("/");
-  return page==="agents" && isRunMode(mode) && key?mode:null;
+  return hash.startsWith("#agents/")?entryFromHash(hash)?.mode ?? null:null;
 }
 function agentFamilies(search="") {
   const families=new Map<string,UiModel[]>();
@@ -27,7 +26,10 @@ function agentFamilies(search="") {
     const family=families.get(key);
     if(family)family.push(agent);else families.set(key,[agent]);
   }
-  return [...families.values()].map(family=>family.sort((a,b)=>Number(!!b.flow?.current)-Number(!!a.flow?.current)));
+  return [...families.values()].map(family=>family.sort((a,b)=>
+    Number(!agentUnavailable(b))-Number(!agentUnavailable(a)) ||
+    Number(b.flow?.available!==false)-Number(a.flow?.available!==false) ||
+    Number(!!b.flow?.current)-Number(!!a.flow?.current)));
 }
 // Keep lane order and unchecked choices through a same-page refresh. A new visit starts from the run’s saved pins.
 let catalogSelection:{current:()=>boolean;ids:string[]}|undefined;
@@ -58,25 +60,30 @@ function agentFamilyView(family:UiModel[],mode:UiMode|null,catalog:boolean) {
     (f?.description?'<p>'+esc(f.description)+'</p>':'')+(catalog && endpoint?'<small>'+esc(endpoint)+'</small>':'')+
     '<div class="agent-version-list">'+rows+'</div></section>';
 }
-function agentCatalogPage() {
+function agentCatalogPage(bench=false) {
   const mode=runAgentCatalogMode(), valid=mode && "#"+runAgentCatalogPath(mode)===visibleHash.split("?")[0];
   if(mode && !valid)return heading("Workspace","Agents","This run setup is no longer available.")+link("Open the agents catalogue","agents","link");
+  if(mode && activeScopes[mode]==="models")return heading("Workspace","Agent EvalBench","Choose an agent version in Agent EvalBench.")+
+    link("Open Agent EvalBench","eval-agent","link")+' '+link("Return to "+modeName(mode),modeRoute(mode),"link");
+  if(mode && activeScopes[mode]==="legacy-mixed")return heading("Agent EvalBench","Original comparison","This historical run keeps its original model and agent.")+link("Return to the evaluation",modeRoute(mode),"link");
   const families=agentFamilies();
-  const target=mode==="dataset"?"Dataset run":"Quick compare";
-  return heading("Workspace","Agents","Evaluate an owner-deployed agent on your cases. Select one version for a baseline or two to compare.")+
+  const target=mode?entryName(mode,activeScopes[mode]):"Agent EvalBench";
+  const title=bench?heading("Workbench","Agent EvalBench","Evaluate a deployed agent on one case or a dataset. Select one version for a baseline or two to compare."):
+    heading("Workspace","Agents","Connect owner-deployed agents and select versions for Agent EvalBench.");
+  return title+
     (valid?'<p>'+link("← Return to "+target,modeRoute(mode),"link")+'</p><p>Use your selected versions to replace the candidates in this draft. Return to keep the current lanes.</p>':'')+
-    '<div data-agent-catalog>'+families.map(family=>agentFamilyView(family,mode,true)).join("")+
-    (families.length?'<div class="agent-launch-actions"><span data-agent-count role="status"></span>'+
+    '<div data-agent-catalog="'+(bench?'bench':'catalog')+'">'+(!families.length?'<p class="card">Connect an agent to discover its versions. You can also prepare a case before choosing an agent.</p>':'')+families.map(family=>agentFamilyView(family,mode,true)).join("")+
+    (families.length || bench?'<div class="agent-launch-actions"><span data-agent-count role="status"></span>'+
       (valid?'<button type="button" data-agent-attach="'+mode+'">Use in '+target+'</button>':
-        '<button type="button" data-agent-launch="quick">Quick compare</button><button type="button" data-agent-launch="dataset">Dataset run</button>')+
-      '</div>':'<p class="card">Connect your agent’s inference endpoint to see its available versions.</p>')+'</div>'+agentConnections(false);
+        '<button type="button" data-agent-launch="quick">'+(bench?'Single case':'Agent EvalBench · Single case')+'</button><button type="button" data-agent-launch="dataset">'+(bench?'Dataset':'Agent EvalBench · Dataset')+'</button>')+
+      '</div>':'')+'</div>'+agentConnections(false)+(bench?'<p>'+link("View agent evaluation history →","history/agents","link")+'</p>':'');
 }
 function syncAgentCatalog() {
   const catalog=document.querySelector<HTMLElement>("[data-agent-catalog]");if(!catalog)return;
   const count=catalog.querySelectorAll("input[data-agent-version]:checked:not(:disabled)").length;
   const status=catalog.querySelector("[data-agent-count]");
-  if(status)status.textContent=count+" of 2 selected"+(!count?" · Choose a version to continue.":"");
-  for(const button of catalog.querySelectorAll<HTMLButtonElement>("[data-agent-launch],[data-agent-attach]"))button.disabled=count<1 || count>2;
+  if(status)status.textContent=count+" of 2 selected"+(!count?(catalog.dataset.agentCatalog==="bench"?" · You can choose an agent after preparing the case.":" · Choose a version to continue."):"");
+  for(const button of catalog.querySelectorAll<HTMLButtonElement>("[data-agent-launch],[data-agent-attach]"))button.disabled=(count<1 && catalog.dataset.agentCatalog!=="bench") || count>2;
 }
 document.addEventListener("change",event=>{
   const input=event.target;
@@ -99,14 +106,14 @@ document.addEventListener("click",async event=>{
   const attach=button.dataset.agentAttach,launch=button.dataset.agentLaunch;
   if(isRunMode(attach) || isRunMode(launch)){
     const ids=catalogVersions(runAgentCatalogMode()).filter(id=>state.agentEndpoints?.some(agent=>agent.id===id && !agentUnavailable(agent)));
-    if(!ids.length || ids.length>2)return;
+    if((!ids.length && button.closest<HTMLElement>("[data-agent-catalog]")?.dataset.agentCatalog!=="bench") || ids.length>2)return;
     if(isRunMode(attach)){
       if(currentDraftMode()!==attach || "#"+runAgentCatalogPath(attach)!==visibleHash)return;
       selectAgentVersions(attach,ids);
       if(attach==="quick")rememberQuickLineup(true);else rememberDatasetSetup();
       location.hash=modeRoute(attach);
     }else if(isRunMode(launch)){
-      try{await startFreshRun(launch,"new",ids);}catch(error){inlineError(button.closest<HTMLElement>("[data-agent-catalog]") ?? button,error);}
+      try{await startFreshRun(launch,"new",ids,"agents");}catch(error){inlineError(button.closest<HTMLElement>("[data-agent-catalog]") ?? button,error);}
     }
     return;
   }
@@ -159,18 +166,8 @@ function singleQuickAgent() {return selectedModels().length===1 && selectedAgent
 function quickReadyLabel() {return singleQuickAgent()?"Ready to evaluate the agent’s answer.":"Ready to evaluate both answers.";}
 
 function agentTracePanel(receipt:UiAgentReceipt|undefined, deployment:UiModel|undefined) {
-  if(!receipt)return "";
-  const coverage={complete:"All reported tool events received",partial:"Partial tool trace",unavailable:"Tool trace unavailable"}[receipt.traceCoverage];
-  const events=receipt.actions.map(action=>'<li><strong>'+esc(action.tool)+'</strong> · '+esc(action.phase)+
-    (isNumber(action.durationMs)?' · '+esc(action.durationMs)+' ms':'')+'</li>').join("");
-  return '<section class="card spacer"><h3>Agent trace · Hermes</h3>'+
-    (deployment?'<p><strong>'+esc(candidateName(deployment))+'</strong> · '+(deployment.revision?'Deployment revision '+esc(deployment.revision)+' (owner supplied)':'Deployment revision unreported')+'</p>':'')+
-    '<p>'+esc(coverage)+' · '+esc(receipt.status)+'</p>'+
-    (receipt.servedRevision?'<p>Served revision <code>'+esc(receipt.servedRevision)+'</code></p>':'')+
-    (receipt.remoteRunId?'<p>Hermes run <code>'+esc(receipt.remoteRunId)+'</code></p>':'')+
-    '<p>Case session <code>'+esc(receipt.sessionKey)+'</code></p>'+
-    (receipt.runtime?'<p>Served by '+esc([receipt.runtime.provider,receipt.runtime.model].filter(Boolean).join(" · "))+'</p>':'<p>Hermes did not report the serving model for this case. Judge independence from that model is unverified.</p>')+
-    (events?'<ol>'+events+'</ol>':receipt.traceCoverage==="complete"?'<p>Hermes reported no tool calls for this case.</p>':'')+'</section>';
+  if(!receipt)return '<section class="agent-trace"><h3>Tool activity</h3><p>No Hermes receipt was recorded for this attempt.</p></section>';
+  return recordedAgentTrace(receipt,deployment);
 }
 
 document.addEventListener("submit",async event=>{
@@ -187,6 +184,6 @@ document.addEventListener("submit",async event=>{
       await api.connectAgent(request);
     }finally{unlock();}
     consumeSavedForm(form);
-    if(stillHere()){const mode=currentDraftMode();if(mode)modelSelections[mode].kind="agents";await render();message("Agent profile connected. Select it in the run roster.");}
+    if(stillHere()){await render();message("Agent profile connected. Select it in the run roster.");}
   }catch(error){inlineError(form,error);}
 });

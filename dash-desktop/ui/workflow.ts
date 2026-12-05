@@ -2,7 +2,7 @@
 
 const planningDomains = ["Financial Services", "Manufacturing", "General"];
 const modeName = (mode:UiMode) => mode === "quick" ? "Quick compare" : "Dataset run";
-const modeRoute = (mode:UiMode) => mode === "quick" ? "compare" : "new";
+const modeRoute = (mode:UiMode) => evalEntry(mode,activeScopes[mode]);
 const plannerState = (mode:UiMode):UiWorkflow => ({
   mode, launchRequestId:crypto.randomUUID(), objective: "", metrics: "", domain: "", inputCap: "", outputCap: "",
   datasetId: "", parentId: null, sourceRunId: null, draft: null, approved: null, reviewPrompt: "",
@@ -62,12 +62,12 @@ function workflowPage(mode:UiMode) {
       if(step===2)body='<section class="wf-panel"><h2>Approved success criteria</h2>'+metricList((w.approved.metricCriteria ?? []).map(row=>row.metric+' — '+row.criterion))+'<button type="button" data-wf-step="3">Set up evaluation →</button></section>';
       else body=previousStep(w,step===0?0:1);
     }else body=step===0?workflowCompose(w):quickStagedReview(w,step===2);
-    return savedDraftControls(mode)+runVersionContext(w)+'<section class="wf-page"><div class="wf-title"><h1>'+modeName(mode)+'</h1>'+workflowSteps(w,step,reached,true)+'</div>'+
+    return savedDraftControls(mode)+runVersionContext(w)+'<section class="wf-page"><div class="wf-title"><h1>'+entryName(mode,activeScopes[mode])+'</h1>'+workflowSteps(w,step,reached,true)+'</div>'+
       (w.error?'<div role="alert" class="wf-error">'+esc(w.error)+'</div>':'')+body+'</section>';
   }
   const reached=reachedStep(w);
   const step=w.viewedStep!==undefined && w.viewedStep<reached ? w.viewedStep : reached;
-  return savedDraftControls(mode)+runVersionContext(w)+'<section class="wf-page"><div class="wf-title"><h1>' + modeName(mode) + '</h1>' + workflowSteps(w,step,reached) + '</div>' +
+  return savedDraftControls(mode)+runVersionContext(w)+'<section class="wf-page"><div class="wf-title"><h1>' + entryName(mode,activeScopes[mode]) + '</h1>' + workflowSteps(w,step,reached) + '</div>' +
     (w.error ? '<div role="alert" class="wf-error">' + esc(w.error) + '</div>' : '') +
     (mode === "dataset" && !w.parentId && !w.busy ? '<button class="quiet" type="button" id="dataset-native">← Use dataset instructions</button>' : '') +
     (w.clarification && mode==="quick" ? workflowCompose(w) : step<reached && step!==2 ? previousStep(w,step) : w.approved ? workflowReady(w) : w.draft ? workflowReview(w) : workflowCompose(w)) + '</section>';
@@ -85,10 +85,10 @@ function outcomeExamples(w:UiWorkflow) {
   const examples=objectiveExamples(w.mode);
   if (!examples.length) return w.mode==="quick" && state.packs.some(p=>p.id==="earnings" || p.id==="manufacturing")
     ? '<p class="wf-hint">Quit and reopen DASH to load the bundled industry examples.</p>' : "";
-  return '<div class="wf-examples"><small>'+ (w.mode==="quick" ? "Language model examples" : "Dataset objective") +'</small>'+examples.map(p=>'<button type="button" data-wf-example="'+esc(p.id)+'">'+esc(p.title)+'</button>').join("")+'</div>';
+  return '<div class="wf-examples"><small>'+ (w.mode==="quick" ? (activeScopes.quick==="models"?"Language model examples":"Sample tasks") : "Dataset objective") +'</small>'+examples.map(p=>'<button type="button" data-wf-example="'+esc(p.id)+'">'+esc(p.title)+'</button>').join("")+'</div>';
 }
 function automotiveExampleControl(w:UiWorkflow):string {
-  if(typeof api.automotiveExample!=="function" || !state.automotivePanelTask || w.repeat)return "";
+  if(typeof api.automotiveExample!=="function" || !state.automotivePanelTask || w.repeat || activeScopes[w.mode]!=="models")return "";
   const cases=w.mode==="quick"?"one door panel":"four door panels";
   return '<details class="wf-options" data-automotive-example><summary>Automotive door panel inspection</summary><div class="wf-options-body">'+
     '<p>Compare D1 Omni and LFM3 Omni on '+cases+'. The example includes visual evidence, a private defect inventory and four saved graders.</p>'+
@@ -430,10 +430,10 @@ function currentSchemaNotes(w:UiWorkflow) {
 function structuredReview(w:UiWorkflow) {
   const draft=w.draft;
   if (!draft) return "";
-  return '<section aria-label="Candidate instructions"><h3>What each model receives</h3><p>Both models receive your task and source fields. The system message asks for one JSON object with the approved field names and types.</p>'+
+  return '<section aria-label="Candidate instructions"><h3>What each candidate receives</h3><p>Each candidate receives your task and source fields. The system message asks for one JSON object with the approved field names and types.</p>'+
     '<details id="wf-request-preview" class="wf-options"><summary>Inspect exact system and user messages</summary><div data-exact-messages></div></details></section>'+
     '<details open class="wf-options"><summary>Why these response fields?</summary>'+schemaAttribution(draft)+'<div data-schema-field-notes>'+currentSchemaNotes(w)+'</div></details>'+
-    '<p id="wf-json-edit-status" role="status" class="wf-error" hidden></p><label class="field wf-json-field"><span>JSON input for both models</span><textarea id="wf-json-input" required rows="8" spellcheck="false" aria-describedby="wf-json-input-hint">'+
+    '<p id="wf-json-edit-status" role="status" class="wf-error" hidden></p><label class="field wf-json-field"><span>JSON input sent to each candidate</span><textarea id="wf-json-input" required rows="8" spellcheck="false" aria-describedby="wf-json-input-hint">'+
     esc(w.reviewInput)+'</textarea></label><p class="wf-hint" id="wf-json-input-hint">Edit the task and its source fields. Each source value must appear verbatim in the task.</p>'+
     '<label class="field wf-json-field"><span>Required output schema</span><textarea id="wf-json-schema" required rows="9" spellcheck="false" aria-describedby="wf-json-schema-hint">'+
     esc(w.reviewSchema)+'</textarea></label><p class="wf-hint" id="wf-json-schema-hint">Use 1–12 required fields. Values can be strings, numbers, integers or booleans. Allow null when the source may omit a value.</p>';
@@ -531,12 +531,12 @@ function workflowReview(w:UiWorkflow, grader=false) {
       '<p class="wf-hint">Operator-edited measures need a pass condition, supporting evidence and a matching grader. Confirm each check in evaluation setup.</p>' : '')+
     planningDetails(d,w.reviewPrompt.trim()!==d.prompt,!sameMeasureText(w.reviewMetrics,d.metrics)) + scenarioContract({...d,mode:w.mode,datasetId:w.datasetId}) +
     '<div class="wf-actions"><button type="button" data-wf-edit>Edit outcome or domain</button><button class="yellow" type="submit" id="wf-approve">' +
-    (w.busy ? 'Saving version…' : grader?'Approve prompt &amp; propose graders':'Approve &amp; choose models →') + '</button></div></fieldset></form>';
+    (w.busy ? 'Saving version…' : grader?'Approve prompt &amp; propose graders':activeScopes[w.mode]==='agents'?'Approve &amp; choose agents →':'Approve &amp; choose models →') + '</button></div></fieldset></form>';
 }
 function promptActions(p:UiApproved, {use=false,runId=null,lineageParentId=runId,reviseLabel="Revise"}:{use?:boolean;runId?:string|null;lineageParentId?:string|null;reviseLabel?:string} = {}) {
   const head=(state.prompts || []).reduce((latest,v)=>v.familyId===p.familyId && v.version>latest.version ? v : latest,p);
   const older=head.id!==p.id;
-  const useButton=use?'<button type="button" data-wf-use="'+esc(p.id)+'"'+(runId?' data-source-run="'+esc(runId)+'"':"")+'>Use v'+esc(p.version)+' for run →</button>':'';
+  const useButton=use?'<button type="button" data-wf-use="'+esc(p.id)+'"'+(runId?' data-source-run="'+esc(runId)+'"':"")+'>Use v'+esc(p.version)+' for run →</button>'+(!runId?'<button type="button" class="quiet" data-wf-use="'+esc(p.id)+'" data-for-agents>Use in Agent EvalBench</button>':''):'';
   const description=older?'<p class="wf-hint">Version '+esc(p.version)+' is saved. New revisions start from v'+esc(head.version)+'.</p>':'';
   return description+'<div class="wf-version-actions">'+useButton+'<button type="button" data-wf-revise="'+esc(head.id)+'"'+
     (lineageParentId?' data-lineage-run="'+esc(lineageParentId)+'"':'')+(runId && !older?' data-source-run="'+esc(runId)+'"':'')+'>'+esc(older?'Revise latest · v'+head.version:reviseLabel)+'</button></div>';
@@ -557,7 +557,7 @@ function workflowReady(w:UiWorkflow) {
     esc(p.version) + '</small><h2>' + esc(p.title || p.objective) + '</h2></div>' + tag(p.domain) + '</div>' +
     '<details class="wf-options"><summary>Inspect approved prompt and success metrics</summary><div class="wf-options-body">' + reviewedPromptContent(p) + metricList(p.metrics) + '<small>' + esc(capLabel(p)) + '</small></div></details>' + planningDetails(p) + scenarioContract(p) +
     promptActions(p, {reviseLabel:"Revise outcome",runId:w.sourceRunId,lineageParentId:w.lineageParentId ?? w.sourceRunId}) + '<button class="wf-new" type="button" data-wf-reset>New outcome</button></section>' +
-    '<form id="setup" class="qc-workbench">'+runSetupControls("dataset")+'</form>'+endpointForm();
+    '<form id="setup" class="qc-workbench">'+runSetupControls("dataset")+'</form>'+endpointForm("dataset");
 }
 function promptCatalogPage() {
   const prompts = state.prompts || [];
@@ -566,7 +566,7 @@ function promptCatalogPage() {
       '<article class="wf-panel"><div class="wf-section-head"><div><small class="wf-eyebrow">' + esc(modeName(p.mode)) + ' · v' + esc(p.version) +
       '</small><h2>' + esc(p.title || p.objective) + '</h2></div>' + tag(p.domain) + '</div><p>' + esc(p.objective) +
       '</p><details class="wf-options"><summary>View prompt and proposed metrics</summary><div class="wf-options-body">' + reviewedPromptContent(p) + metricList(p.metrics) + '<small>' + esc(capLabel(p)) + '</small></div></details>' + planningDetails(p) + promptActions(p,{use:true}) + '</article>').join("") + '</div>' :
-      '<div class="wf-panel"><h2>No approved prompts yet</h2><p>Approve a draft in Quick compare or Dataset run to save its first version.</p>' +
+      '<div class="wf-panel"><h2>No approved prompts yet</h2><p>Approve a prompt in Quick compare, Agent EvalBench or Dataset run to save its first version.</p>' +
       link("Start with an outcome →", "compare") + '</div>') + '</section>';
 }
 function domainRolesPage() {
@@ -586,12 +586,13 @@ function roleEditor(r:UiRole) {
       '<li><strong>'+esc(s.title)+'</strong><small>'+esc(s.url)+'</small></li>').join("")+'</ul></details>' : '') +
     '<div class="wf-version-actions"><button type="submit">Save agent version</button><button type="button" data-wf-restore>Reload saved instructions</button></div></form>';
 }
-function versionLaunch(w:UiWorkflow):Pick<UiStartRun,"lineageParentId"|"launchRequestId"|"workbenchDraftId"> {
+function versionLaunch(w:UiWorkflow):Pick<UiStartRun,"lineageParentId"|"launchRequestId"|"workbenchDraftId"|"candidateScope"> {
   const workbenchDraftId=mountedDrafts.get(w.mode)?.info?.id;
-  if(w.repeat)return workbenchDraftId?{workbenchDraftId}:{};
+  const candidateScope=activeScopes[w.mode];
+  if(w.repeat)return {candidateScope,...(workbenchDraftId && {workbenchDraftId})};
   const parent=w.lineageParentId ?? w.sourceRunId;
   if(parent && state.runLineageVersion!==1)throw Error("Save your draft, quit DASH completely and reopen the updated app to launch this run version.");
-  return {launchRequestId:w.launchRequestId,...(workbenchDraftId && {workbenchDraftId}),...(parent && {lineageParentId:parent})};
+  return {candidateScope,launchRequestId:w.launchRequestId,...(workbenchDraftId && {workbenchDraftId}),...(parent && {lineageParentId:parent})};
 }
 function runVersionLabel(lineage:UiRunLineage,fixture=false) {return (fixture?"Fixture · ":"")+(lineage.version===1?"Baseline · v1":(fixture?"v":"Iteration · v")+lineage.version);}
 function runVersionBadge(lineage:UiRunLineage,fixture:boolean) {
@@ -692,7 +693,7 @@ function useWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:string|null
   else {resetModelSelection(p.mode);if(p.mode==="quick")leaveQuickSetup();}
   return true;
 }
-async function openWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:string|null = null, repeatId?:string, lineageParentId?:string) {
+async function openWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:string|null = null, repeatId?:string, lineageParentId?:string, fromAgents=false) {
   const prior=workflows[p.mode],stillHere=currentVisit();
   if(prior.busy){message("Wait for the current evaluation setup operation to finish.");return;}
   const active=currentDraftMode()===p.mode && mountedIsDirty(p.mode);
@@ -700,6 +701,7 @@ async function openWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:stri
     await allowPageReplacement("Discard and open prompt",unapprovedWorkflowLoss(prior));
   if(!allowed || !stillHere() || (!active && prior!==workflows[p.mode]))return;
   let source:UiRunDetail|undefined;
+  let targetScope:UiCandidateScope=fromAgents?"agents":workflowMode()===p.mode?activeScopes[p.mode]:"models";
   const iterationId=repeatId ?? lineageParentId ?? sourceRunId;
   const continuing=!!iterationId && (prior.repeat?.sourceId ?? prior.lineageParentId ?? prior.sourceRunId)===iterationId && currentDraftMode()===p.mode;
   let previousSampling=continuing?prior.sampling:undefined;
@@ -708,6 +710,7 @@ async function openWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:stri
   if(repeatId){
     try {
       source=current?.manifest.id===repeatId ? current : await api.detail(repeatId);
+      targetScope=manifestScope(source.manifest);
       if(source.manifest.mode!=="quick" || source.manifest.approvedPrompt?.id!==p.id || ["running","queued"].includes(source.status))
         throw Error("Choose a finished Quick compare with this approved prompt.");
     }catch(error){if(stillHere())message(errorText(error));return;}
@@ -716,12 +719,14 @@ async function openWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:stri
   if(!repeatId && iterationId && !continuing) {
     try {
       const record=current?.manifest.id===iterationId ? current : await api.detail(iterationId);
+      targetScope=manifestScope(record.manifest);
       previousSampling=samplingFromRun(record.manifest.parameters);
       previousVisual=visualBindings(record.manifest.visualEvidence);
       iterationLanes=[record.manifest.candidates[0]?.id ?? null,record.manifest.candidates[1]?.id ?? null];
     } catch(error){if(stillHere())message(errorText(error));return;}
     if(!stillHere() || (!active && workflows[p.mode]!==prior))return;
   }
+  activateScope(p.mode,targetScope);
   if (!useWorkflowPrompt(p,revise,sourceRunId,source)) return;
   if(previousSampling && (!source || continuing))workflows[p.mode].sampling={...previousSampling};
   if(previousVisual || source)workflows[p.mode].visualEvidence=previousVisual ?? visualBindings(source?.manifest.visualEvidence);
@@ -731,7 +736,7 @@ async function openWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:stri
     if(p.mode==="quick" && !revise)rememberQuickLineup();
   }
   detachWorkbenchDraft(p.mode);
-  if (trail()[0] === modeRoute(p.mode)) render(true); else navigateAfterDecision(modeRoute(p.mode));
+  if (visibleHash === "#"+modeRoute(p.mode)) render(true); else navigateAfterDecision(modeRoute(p.mode));
 }
 function workflowRunSummary(m:UiManifest, status:string) {
   const p=m.approvedPrompt;
@@ -1269,7 +1274,7 @@ document.addEventListener("click", async e=>{
   const id=button.dataset.wfUse || button.dataset.wfRevise;
   if (id) {
     const p=workflowRecord(id);
-    if (p) await openWorkflowPrompt(p, !!button.dataset.wfRevise, button.dataset.sourceRun || null,button.dataset.repeatRun,button.dataset.lineageRun);
+    if (p) await openWorkflowPrompt(p, !!button.dataset.wfRevise, button.dataset.sourceRun || null,button.dataset.repeatRun,button.dataset.lineageRun,button.hasAttribute("data-for-agents"));
     else message("This saved prompt could not be loaded.");
     return;
   }

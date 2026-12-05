@@ -177,8 +177,8 @@ function clearActiveRun(mode:UiMode) {
   cancelVisualPreparation(workflow);
   if(workflow.activity)planningRequests.delete(workflow.activity.requestId);
   for(const scope of runResetScopes(mode)){
-    graderDesignDrafts.delete("run/"+scope);
-    cardSuggestions.delete(scope);
+    graderDesignDrafts.delete(graderRunKey(scope,mode));
+    cardSuggestions.delete(graderRunKey(scope,mode));
   }
   detachWorkbenchDraft(mode);
   workflows[mode]=plannerState(mode);
@@ -198,14 +198,14 @@ function clearActiveRun(mode:UiMode) {
     }
   }
 }
-async function startFreshRun(mode:UiMode, targetSetup:"new"|"dataset-instructions"="new",agentIds:string[]=[]) {
+async function startFreshRun(mode:UiMode, targetSetup:"new"|"dataset-instructions"="new",agentIds:string[]=[],scope:UiCandidateScope=agentIds.length?"agents":"models") {
   if(!state){message("The workspace is loading. Choose New run again when it opens.");return;}
   navigationAttempts++;
   const origin=currentDraftMode();
   const resetScopes=runResetScopes(mode);
-  const pendingScopes=new Set(resetScopes);
-  if(origin)pendingScopes.add(cardScope(origin));
-  const gradingPending=[...pendingScopes].some(scope=>graderDesignDrafts.get("run/"+scope)?.busy);
+  const pendingScopes=new Set([...resetScopes].map(subject=>graderRunKey(subject,mode,scope)));
+  if(origin)pendingScopes.add(graderRunKey(cardScope(origin),origin));
+  const gradingPending=[...pendingScopes].some(scope=>graderDesignDrafts.get(scope)?.busy);
   if(gradingPending || [mode,origin].some(target=>target && workflows[target].busy && !cancelableDraftPlanning(workflows[target]))){
     message("Wait for the current setup operation to finish, then choose New run.");
     return;
@@ -214,14 +214,19 @@ async function startFreshRun(mode:UiMode, targetSetup:"new"|"dataset-instruction
   const parentRun=targetSetup==="dataset-instructions" ? workflows.dataset.lineageParentId : undefined;
   const sampling=parentRun?workflows.dataset.sampling:undefined;
   const active=origin && hasDepartureChanges(origin) ? origin : null;
-  const pendingPlan=[...resetScopes].some(scope=>graderDesignDrafts.get("run/"+scope)?.hasPlan);
+  const pendingPlan=[...resetScopes].some(subject=>graderDesignDrafts.get(graderRunKey(subject,mode,scope))?.hasPlan);
   const loss=[navigationLoss(),pendingPlan?"the unconfirmed grader plan":""].filter(Boolean).join(" and ");
   if(!await confirmNavigationLoss(loss,"Discard and start a new run",active) || !stillHere())return;
-  // The menu can replace the current route, where no hashchange guard would run.
-  if(mode!==origin && hasDepartureChanges(mode) &&
-      (!await confirmNavigationLoss("","Start a new run",mode) || !stillHere()))return;
   if(agentIds.some(id=>!state.agentEndpoints?.some(agent=>agent.id===id && !agentUnavailable(agent)))){
     message("A chosen agent version is unavailable. Refresh the connected agent and choose an available version.");return;
+  }
+  // Check the workspace that will be replaced, including a parked model or agent draft.
+  const previousScope=activeScopes[mode];
+  activateScope(mode,scope);
+  if((mode!==origin || previousScope!==scope) && hasDepartureChanges(mode) &&
+      (!await confirmNavigationLoss("","Start a new run",mode) || !stillHere())){
+    if(stillHere())activateScope(mode,previousScope);
+    return;
   }
   clearActiveRun(mode);
   if(agentIds.length){
@@ -236,6 +241,10 @@ async function startFreshRun(mode:UiMode, targetSetup:"new"|"dataset-instruction
   }else navigateAfterDecision(target);
 }
 document.addEventListener("click",async event=>{
+  if(event.target instanceof Element && event.target.closest("[data-new-agent-bench]")){
+    document.getElementById("new-run-choices")?.hidePopover();
+    location.hash="eval-agent";return;
+  }
   const choice=event.target instanceof Element?event.target.closest<HTMLButtonElement>("button[data-new-run]"):null;
   if(!choice || !isRunMode(choice.dataset.newRun))return;
   document.getElementById("new-run-choices")?.hidePopover();

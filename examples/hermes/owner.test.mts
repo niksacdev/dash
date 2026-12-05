@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { PacketEvidenceStore } from "./packet-evidence.ts";
 import { ownerServer } from "./owner.ts";
 import { packetRevisions, releaseDigest, releaseNote } from "./release.ts";
 
@@ -23,7 +24,7 @@ test("release identity follows the served behavior and a newly added instruction
   const source = fileURLToPath(new URL(".", import.meta.url));
   const fixture = await mkdtemp(join(tmpdir(), "packet-revisions-"));
   try {
-    for (const file of ["Dockerfile","serve.ts","tool-scope.ts","owner.ts","release.ts","packet-review-v1.md","packet-review-v2.md","packet-register"])
+    for (const file of ["Dockerfile","serve.ts","tool-scope.ts","owner.ts","packet-evidence.ts","release.ts","packet-review-v1.md","packet-review-v2.md","packet-register"])
       await cp(join(source,file),join(fixture,file),{recursive:true});
     const digest = (label = "v1", model = "owner-model", harness = "owner-commit") =>
       releaseDigest(fixture, label, { model }, harness);
@@ -105,4 +106,29 @@ test("the owner key opens the release catalogue, and each pinned native request 
     assert.equal(override.status,400);
     assert.equal(received.length,requests);
   } finally {await close(owner);await close(native);}
+});
+
+test("public evidence rejects reused sessions and unbound runs, survives optional read failures, and never crosses a release",async () => {
+  const store = new PacketEvidenceStore(":memory:");
+  const digest = "a".repeat(64), other = "b".repeat(64);
+  store.reserve("sample",digest);
+  store.admitted("sample",digest,"run-1");
+  assert.deepEqual(store.receipt(digest,"run-1")?.actions,[]);
+  assert.equal(store.receipt(other,"run-1"),undefined);
+  store.reserve("sample",other);
+  store.admitted("sample",other,"run-2");
+  assert.equal(store.receipt(digest,"run-1"),undefined);
+  assert.equal(store.receipt(other,"run-2"),undefined);
+  const native = createServer((_req,res)=>res.end("{}"));
+  const origin = await listen(native);
+  const host = ownerServer(origin,"sample-key",[{digest,label:"v1",model:"packet-review-v1",nativeKey:"native"}],store);
+  const base = await listen(host), path=base+"/p/"+digest+"/v1/runs/run-1/tool-evidence";
+  try {
+    assert.equal((await fetch(path)).status,401);
+    store.close();
+    const response=await fetch(path,{headers:{Authorization:"Bearer sample-key"}});
+    assert.equal(response.status,503);
+    assert.doesNotMatch(await response.text(),/sqlite|closed|SELECT/i);
+    assert.equal((await fetch(base+"/health")).status,200);
+  } finally {await close(host);await close(native);}
 });

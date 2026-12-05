@@ -133,7 +133,7 @@ function visualEditor(w:UiWorkflow):string {
   return '<section class="visual-editor" data-visual-editor="'+w.mode+'" aria-label="Attach case evidence">'+visualEditorContents(w)+'</section>';
 }
 function paintVisualEditor(w:UiWorkflow,updateRoster=false) {
-  if(workflows[w.mode]!==w || trail()[0]!==modeRoute(w.mode))return;
+  if(workflows[w.mode]!==w || workflowMode()!==w.mode)return;
   const editor=document.querySelector<HTMLElement>('[data-visual-editor="'+w.mode+'"]');
   if(editor)editor.innerHTML=visualEditorContents(w);
   if(w.mode==="quick")updateQuickPromptButtons(w);
@@ -143,7 +143,7 @@ function paintVisualEditor(w:UiWorkflow,updateRoster=false) {
   }
 }
 async function visualDatasetCases(w:UiWorkflow) {
-  if(workflows.dataset!==w || trail()[0]!==modeRoute("dataset"))return;
+  if(workflows.dataset!==w || workflowMode()!=="dataset")return;
   const id=w.approved?.datasetId || dataset()?.id;
   if(!id)return;
   const edit=visualEditorState(w);
@@ -175,7 +175,7 @@ function visualReport(manifest:UiManifest,caseId:string):string {
 }
 function visualRouteWorkflow(target:Element):UiWorkflow|undefined {
   const mode=target.closest<HTMLElement>("[data-visual-editor]")?.dataset.visualEditor;
-  return isRunMode(mode) && trail()[0]===modeRoute(mode)?workflows[mode]:undefined;
+  return isRunMode(mode) && workflowMode()===mode?workflows[mode]:undefined;
 }
 async function attachVisualFiles(w:UiWorkflow,files:File[]) {
   const edit=visualEditorState(w),caseId=edit.selected;
@@ -183,7 +183,7 @@ async function attachVisualFiles(w:UiWorkflow,files:File[]) {
   edit.operation?.abort();
   const controller=new AbortController(),stillHere=currentVisit();
   const applies=()=>stillHere() && !controller.signal.aborted && edit.operation===controller && workflows[w.mode]===w &&
-    trail()[0]===modeRoute(w.mode) && edit.selected===caseId && (!edit.snapshot || dataset()?.id===edit.snapshot);
+    workflowMode()===w.mode && edit.selected===caseId && (!edit.snapshot || dataset()?.id===edit.snapshot);
   edit.operation=controller;edit.notice="Preparing frames on this device…";paintVisualEditor(w,true);
   try {
     const capture=await captureVisualFiles(files,controller.signal);

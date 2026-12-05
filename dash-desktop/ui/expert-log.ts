@@ -29,7 +29,10 @@ function expertReceiptLink(run:UiRunDetail,result:UiResult|undefined,metric:UiRe
   if(!trace || !result?.output?.trim() || result.error || result.dispatchState || run.manifest.fixture ||
     ["queued","running"].includes(run.status) || metric.informational || !isNumber(grade?.score))return "";
   if(!api.expertReceipt)return grade?.pass===false?link("Review in Expert Log",expertListPath({status:"pending",trace,page:0}),"link"):"";
-  return link("Review this score",expertDetailPath({run:run.manifest.id,trace,grader:metric.id}),"link expert-receipt-link");
+  const reviewed=run.smeFeedbackTargets?.filter(item=>item.trace===trace && item.grader===metric.id);
+  const label=reviewed?.length?"SME feedback · "+reviewed.map(note=>expertTargets[note.target]).join(", "):"Review this score";
+  return link(esc(label),expertDetailPath({run:run.manifest.id,trace,grader:metric.id}),"link expert-receipt-link");
+
 }
 function expertCategoryOptions(selected?:ExpertCategory) {
   return expertCategories.map(c=>opt(c,c,selected)).join("");

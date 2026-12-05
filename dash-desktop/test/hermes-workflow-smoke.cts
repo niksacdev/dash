@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {once} from "node:events";
+import {randomUUID} from "node:crypto";
 import {createServer} from "node:http";
 import {writeFileSync} from "node:fs";
 import {join} from "node:path";
@@ -8,6 +9,8 @@ import {app,dialog} from "electron";
 import {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
 import type {RunManifest} from "../lib/run-types.cjs";
+import {verifyDelayedGraderScope,verifyLegacyGrading} from "./agent-workbench-recovery-smoke.cjs";
+import {verifyAgentCaseReview} from "./agent-case-review-smoke.cjs";
 
 interface WindowChecks {
   route:(name:string)=>Promise<void>;
@@ -22,6 +25,7 @@ interface WindowChecks {
   completedRun:(count:number)=>Promise<RunManifest>;
   allowOrigin:(url:string)=>void;
   reload:()=>Promise<void>;
+  holdQuickGraders:()=>{pending:()=>boolean;release:()=>void};
   profile:string;
 }
 
@@ -113,8 +117,7 @@ export async function verifyHermesWorkflow(ui:WindowChecks) {
   }
   const card=(id:string)=>'[data-model="'+id+'"]';
   const catalogue=(id:string)=>'[data-agent-version="'+id+'"]';
-  const switchKind=async(kind:"agents"|"models")=>click('[data-roster-kind="'+kind+'"]');
-  const choose=async(id:string)=>{await switchKind(id.startsWith("hermes/")?"agents":"models");await click(card(id));};
+  const choose=async(id:string)=>click(card(id));
   const chooseGrader=async(id:string)=>{
     await click("[data-run-choose-graders]");
     const version='[data-grade-version="'+id+'"] [data-use-version="'+id+'"]';
@@ -122,7 +125,9 @@ export async function verifyHermesWorkflow(ui:WindowChecks) {
     await wait(()=>exists('[data-selected-graders] [data-run-remove="'+id+'"]'),"Grader attaches to the same setup");
   };
   try{
-    await route("agents");await connect();
+    await route("eval-agent");
+    await wait(()=>js("document.querySelector('#screen h1')?.textContent==='Agent EvalBench'"),"Agent EvalBench offers the live catalogue");
+    await connect();
     const flowId=(label:string)=>text("state.agentEndpoints.find(a=>a.flow?.label==="+q(label)+").id");
     const current=await flowId("v2"),archive=await flowId("v1");
     assert.equal(await js("document.querySelectorAll('.agent-family').length"),1);
@@ -132,7 +137,7 @@ export async function verifyHermesWorkflow(ui:WindowChecks) {
     await click("#wf-design");await fill("#wf-prompt",singleTask);await ui.generateCriteria();await click("#wf-approve");
     await wait(()=>exists("#setup"),"Approved Quick opens the shared roster");
     assert.deepEqual(await js("modelSelections.quick.lanes"),[current,null]);
-    await click('a[href^="#agents/quick/"].link');
+    await click('a[href^="#agents/agent-quick/"].link');
     await wait(()=>exists('[data-agent-attach="quick"]'),"Contextual agent catalogue opens for this approved Quick case");
     await ui.reload();
     await wait(()=>js("document.querySelector("+q(catalogue(current))+")?.checked===true"),"Reload retains the pinned Quick lane inside the catalogue");
@@ -149,10 +154,9 @@ export async function verifyHermesWorkflow(ui:WindowChecks) {
     await wait(()=>exists(option),"The traced profile can select an ordered-action grader");
     assert.equal(await js("document.querySelector("+q(option)+").disabled"),false);
     await fill(mapped,"saved:"+action);
-    await choose("lmstudio/qa-ledger-2b");
-    await wait(()=>js("document.querySelector("+q(option)+")?.disabled && document.querySelector('[data-picker-submit=quick]')?.disabled"),"Mixed Quick lanes disable the tool grader and require changing its existing measure mapping");
+    assert.equal(await exists(card("lmstudio/qa-ledger-2b")),false,"Agent EvalBench offers only agent releases");
+    assert.equal(await exists("[data-roster-kind]"),false);
     assert.equal(gateway.requests.length,0);
-    await click('[data-remove="lmstudio/qa-ledger-2b"]');
     const rows=z.array(z.string()).parse(await js("Array.from(document.querySelectorAll('[data-qc-measure]'),e=>e.dataset.qcMeasure)"));
     assert.ok(rows.length);for(const index of rows)await fill('[data-qc-measure="'+index+'"] [data-qc-field=choice]',"saved:"+answer);
     assert.equal(await js("document.querySelector('[data-picker-submit=quick]').disabled"),false);
@@ -174,6 +178,48 @@ export async function verifyHermesWorkflow(ui:WindowChecks) {
     assert.deepEqual(await js("modelSelections.quick.lanes"),[current,archive]);
     assert.deepEqual(await js("workflows.quick.repeat.pins.graders.map(g=>g.id)"),baseline.graders.map(g=>g.id));
     assert.equal(gateway.requests.length,1,"Saving and reopening never reruns an agent");
+    await route("prompts");await click('[data-wf-use="'+baseline.approvedPromptId+'"]:not([data-for-agents])');
+    await wait(()=>exists(card("lmstudio/qa-ledger-2b")),"A model prompt opens Quick compare");
+    assert.equal(await text("location.hash"),"#compare");
+    assert.equal(await exists(card(current)),false,"Model-only Quick never offers a connected agent");
+    assert.equal(await exists("[data-roster-kind],#agent-endpoint-form"),false);
+    await click(card("lmstudio/qa-ledger-2b"));await click('[data-save-run-draft="quick"]');
+    await wait(()=>js("document.querySelector('[data-saved-time]')?.textContent.includes('Saved draft')"),"Save the independent model draft");
+    const modelDraft=await text("mountedDrafts.get('quick').info.id");assert.notEqual(modelDraft,draftId);
+    assert.deepEqual(await js("window.dash.openWorkbenchDraft("+q(draftId)+").then(r=>[r.body.candidateScope,r.body.lanes])"),["agents",[current,archive]]);
+    assert.deepEqual(await js("window.dash.openWorkbenchDraft("+q(modelDraft)+").then(r=>[r.body.candidateScope,r.body.lanes])"),["models",["lmstudio/qa-ledger-2b",null]]);
+    const legacyId=randomUUID(),legacy=new DatabaseSync(join(ui.profile,"dash.sqlite"));
+    try{
+      // Reopen the exact persisted shape from before typed workbench scopes existed.
+      legacy.prepare("INSERT INTO workbench_drafts(id,revision,mode,title,snapshot,stage,updated,body,prepared) "+
+        "SELECT ?,1,mode,'Earlier comparison',snapshot,stage,updated,json_set(json_remove(body,'$.candidateScope'),'$.lanes',json(?)),prepared FROM workbench_drafts WHERE id=?")
+        .run(legacyId,JSON.stringify(["lmstudio/qa-ledger-2b",current]),modelDraft);
+    }finally{legacy.close();}
+    await route("drafts");await click('[data-open-run-draft="'+legacyId+'"]');
+    await wait(()=>exists("#quick-models"),"A historical mixed comparison reopens at its setup");
+    assert.equal(await text("location.hash"),"#eval-agent/legacy-single");
+    assert.deepEqual(await js("modelSelections.quick.lanes"),["lmstudio/qa-ledger-2b",current]);
+    assert.ok((await text("document.querySelector('#screen h1').textContent")).includes("Legacy mixed comparison"));
+    assert.equal(gateway.requests.length,1);
+    const designScope="prompt:"+baseline.approvedPromptId;
+    const designer='[data-gd-scope="'+designScope+'"]';
+    // Two plans on the same approved prompt, using the designer’s result shape without judge inference.
+    const seedPlan=async(label:string)=>{
+      await js("(()=>{const scope="+q(designScope)+",d=gradeDesignerDraft(scope);d.hasPlan=true;d.summary="+q(label)+
+        ";cardSuggestions.set(graderRunKey(scope),new Map([['review',{priority:2,reason:"+q(label)+"}]]));repaintGradeDesigner(scope,false);})()");
+      await ui.reveal(designer+" [data-gd-action=discard]");
+    };
+    await route("prompts");await click('[data-for-agents][data-wf-use="'+baseline.approvedPromptId+'"]');await wait(()=>exists(designer),"Agent grader designer");
+    await seedPlan("Agent release scoring priority");
+    await route("prompts");await click('[data-wf-use="'+baseline.approvedPromptId+'"]:not([data-for-agents])');await wait(()=>exists(designer),"Model grader designer on the same prompt");
+    assert.equal(await js("gradeDesignerDraft("+q(designScope)+").hasPlan"),false);
+    await seedPlan("Model scoring priority");await click(designer+" [data-gd-action=discard]");
+    await route("eval-agent/single");await wait(()=>exists(designer),"Return to the agent designer");
+    assert.equal(await js("gradeDesignerDraft("+q(designScope)+").summary"),"Agent release scoring priority");
+    assert.equal(await js("cardSuggestions.get(graderRunKey("+q(designScope)+")).get('review').reason"),"Agent release scoring priority");
+    await click(designer+" [data-gd-action=discard]");
+    assert.ok(baseline.approvedPromptId);
+    await verifyDelayedGraderScope(ui,baseline.approvedPromptId,answer,action);
     const imported=join(ui.profile,"agent-packet.jsonl"),heldOut="SME_APPROVED_RECEIVING_KEY";
     writeFileSync(imported,JSON.stringify({case_id:"RC-18",dataset_version:"1",split:"development",prompt:"Review receiving packet RC-18.",reference:heldOut})+"\n");
     const pick=mock.method(dialog,"showOpenDialog",async()=>({canceled:false,filePaths:[imported]}));
@@ -185,17 +231,18 @@ export async function verifyHermesWorkflow(ui:WindowChecks) {
     await route("agents");await click(catalogue(archive));await click(catalogue(current));await click('[data-agent-launch="dataset"]');await fill("#pack","reference");await fill("#ds",datasetId);
     await fill("[name=datasetScorer]","selected-graders");
     assert.deepEqual(await js("modelSelections.dataset.lanes"),[archive,current]);
-    await click('a[href^="#agents/dataset/"].link');
+    await click('a[href^="#agents/agent-dataset/"].link');
     await ui.reload();await click('[data-agent-attach="dataset"]');
     await wait(()=>exists("#dataset-models"),"Reloaded catalogue returns to the same Dataset setup");
     assert.deepEqual(await js("modelSelections.dataset.lanes"),[archive,current],"Keep lane order even when catalogue order differs");
     await chooseGrader(action);await chooseGrader(answer);
-    await click('[data-remove="'+archive+'"]');await choose("lmstudio/qa-ledger-2b");
-    await wait(()=>js("document.querySelector('[data-picker-submit=dataset]')?.disabled"),"A model lane cannot supply an agent action");
+    assert.equal(await exists(card("lmstudio/qa-ledger-2b")),false,"Agent dataset setup excludes ordinary models");
     assert.equal(gateway.requests.length,1);
-    await click('[data-remove="lmstudio/qa-ledger-2b"]');await choose(archive);
     await click("[data-picker-submit=dataset]");const run=await ui.completedRun(2);
     assert.deepEqual(run.candidates.map(c=>c.id),[archive,current]);
+    assert.equal(await js("window.dash.detail("+q(run.id)+").then(r=>r.manifest.candidateScope)"),"agents");
+    await route("history/agents");await wait(()=>exists(".history-choice"),"Agent evaluation history lists saved releases");
+    assert.ok((await text("document.querySelector('#screen h1').textContent")).includes("Agent EvalBench"));
     assert.equal(gateway.requests.length,3);assert.equal(gateway.requests[1].input,gateway.requests[2].input);
     assert.ok(gateway.requests[2].input.includes("RC-18"));assert.ok(gateway.requests.every(row=>!row.input.includes(heldOut)));
     const result=z.object({results:z.array(z.object({candidateId:z.string(),agent:z.object({remoteRunId:z.string(),traceCoverage:z.string()})})),
@@ -213,12 +260,13 @@ export async function verifyHermesWorkflow(ui:WindowChecks) {
     for(const expected of ["All reported tool events received","lookup_packet","failed","Receiving packet reviewer · v1","Served revision","Public input sent to Hermes","RC-18",result.results[index].agent.remoteRunId])assert.ok(caseView.includes(expected),expected);
     assert.doesNotMatch(caseView,/PRIVATE_TOOL_ARGUMENTS|PRIVATE_TOOL_RESULT|session-only-/);
     assert.equal(result.results[index].agent.traceCoverage,"complete");
+    await verifyAgentCaseReview(ui);
     // Re-register the same deployment without event support. Its identity and the saved case remain stable.
     gateway.withoutEvents.add("archive");
     await route("agents");await click("[data-agent-refresh]");
     await wait(()=>js("state.agentEndpoints?.some(a=>a.id==="+q(archive)+" && a.toolEvents===false)"),"Capability refresh records final-answer-only profiles");
     assert.ok(baseline.approvedPromptId);
-    await route("prompts");await click('[data-wf-use="'+baseline.approvedPromptId+'"]');
+    await route("prompts");await click('[data-wf-use="'+baseline.approvedPromptId+'"][data-for-agents]');
     await wait(()=>exists(card(archive)),"Reuse the approved prompt to inspect the final-answer-only profile");
     const selected=z.array(z.string()).parse(await js("Array.from(document.querySelectorAll('[data-remove]'),el=>el.dataset.remove)"));
     for(const id of selected)await click('[data-remove="'+id+'"]');
@@ -237,6 +285,7 @@ export async function verifyHermesWorkflow(ui:WindowChecks) {
     gateway.publish(1);await fill(form+' [name=key]',"session-only-fixture");await click(form+" button[type=submit]");
     await wait(()=>js("document.querySelector("+q(catalogue(current))+")?.disabled===false"),"Reconnect reactivates the owner’s republished version");
     assert.deepEqual(gateway.errors,[]);assert.equal(gateway.requests.length,3);
+    await verifyLegacyGrading(ui,baseline.approvedPromptId,datasetId,current,answer,action);
     // Send a real app quit while a fourth admitted agent is waiting on the host.
     // Cancel only the final will-quit so the smoke can inspect the durable checkpoint.
     const closingRun=await text("window.dash.start("+q({mode:"dataset",datasetScorer:"exact-reference",datasetId,candidateIds:[current]})+")");

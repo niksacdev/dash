@@ -237,6 +237,14 @@ export class ExpertLog {
     if(!db.prepare("SELECT 1 FROM pragma_table_info('expert_log_runs') WHERE name='retry_count'").get())
       db.exec("ALTER TABLE expert_log_runs ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0");
   }
+  feedbackTargets(run:string) {
+    const rows=this.db.prepare("SELECT DISTINCT trace,grader,CASE WHEN json_valid(body) THEN json_extract(body,'$.target') END AS target FROM expert_sme_feedback WHERE run=? ORDER BY trace,grader,target").all(run);
+    return rows.flatMap(row=>{
+      const target=targetKind.safeParse(row.target);
+      return target.success && typeof row.trace==="string" && typeof row.grader==="string" ?
+        [{trace:row.trace,grader:row.grader,target:target.data}] : [];
+    });
+  }
   capture(run:string,flags:Flag[]){
     transaction(this.db,()=>{
       const insert=this.db.prepare("INSERT OR IGNORE INTO expert_observations VALUES(?,?,?,?,?,'pending',?,NULL)");

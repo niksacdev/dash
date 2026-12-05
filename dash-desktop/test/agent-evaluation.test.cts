@@ -5,6 +5,7 @@ import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {randomUUID} from "node:crypto";
+import {WorkbenchDrafts} from "../lib/workbench-drafts.cjs";
 import {Bench} from "../lib/bench.cjs";
 import {agentCaseInput} from "../lib/agent-case.cjs";
 import {decodeApprovedPrompt} from "../lib/outcome-contracts.cjs";
@@ -85,7 +86,7 @@ test("single Quick agent establishes a baseline and an intentional repeat adds o
   t.mock.method(bench.agentEndpoints,"list",()=>profiles);
   for(const p of profiles)bench.agentEndpoints.keys.set(p.id,"test-only");
   const grader=bench.graders.save(responseRule,[]);
-  const setup={mode:"quick" as const,candidateIds:[profiles[0].id],approvedPromptId:approved.id};
+  const setup={mode:"quick" as const,candidateScope:"agents" as const,candidateIds:[profiles[0].id],approvedPromptId:approved.id};
   const id=bench.start({...setup,graderIds:[grader]});await present(bench.active).done;
   const baseline=bench.detail(id);assert.equal(baseline.report?.verdict,"single");assert.equal(baseline.lineage?.version,1);
   const request={...setup,repeatOf:id,repeatRequestId:randomUUID()};
@@ -293,4 +294,70 @@ test("shared launch checks the whole roster before either deployment receives a 
   const id=bench.start(setup);await present(bench.active).done;
   const run=bench.detail(id);assert.equal(run.status,"failed");assert.equal(run.results.length,0);assert.equal(calls,0);
   assert.ok(!JSON.stringify(run).includes("private upstream diagnostic"));
+});
+
+test("workbench intent fences candidate and judge dispatch, survives history and permits an intentional saved mixed repeat",async t=>{
+  const model={id:"lmstudio/test-model",kind:"model" as const,provider:"lmstudio" as const,model:"test-model",loaded:true};
+  let submits=0,probes=0;
+  const bench=new Bench(":memory:",{discover:async()=>[inventory([model])],invoke:async()=>{submits++;return reply("HOLD",{},"stop");},
+    checkAgent:async()=>{probes++;},invokeAgent:async(_candidate,_input,options)=>{
+      submits++;
+      return {...reply("HOLD",{},"stop"),agent:{provider:"hermes",sessionKey:options.sessionKey,remoteRunId:"run-"+options.sessionKey,
+        status:"completed",traceCoverage:"unavailable",actions:[]}};
+    }},withoutPower);t.after(()=>bench.db.close());
+  await bench.refresh();
+  const approved=decodeApprovedPrompt({id:randomUUID(),familyId:randomUUID(),version:1,title:"Packet decision",mode:"quick",
+    domain:"Manufacturing",prompt:"Inspect RC-17.",objective:"Decide whether to hold RC-17.",metrics:[],requirements:[]});
+  t.mock.method(bench.workflow,"get",()=>approved);
+  t.mock.method(bench.agentEndpoints,"list",()=>profiles);
+  for(const p of profiles)bench.agentEndpoints.keys.set(p.id,"test-only");
+  const base={mode:"quick" as const,approvedPromptId:approved.id,candidateIds:[profiles[0].id]};
+  const mixed=[profiles[0].id,model.id];
+  const judgeCheck=async()=>assert.fail("An incompatible lineup must not reach judge review");
+  await assert.rejects(bench.startReviewed({...base,candidateScope:"models"},judgeCheck),/different workflow/);
+  await assert.rejects(bench.startReviewed({...base,candidateIds:mixed,candidateScope:"agents"},judgeCheck),/accepts deployed agents/);
+  await assert.rejects(bench.startReviewed({...base,candidateIds:mixed,candidateScope:"legacy-mixed"},judgeCheck),/only repeat/);
+  await assert.rejects(bench.startReviewed(base,judgeCheck),/Open Agent EvalBench/);
+  const datasetId=bench.importRows("reference","Inspection",[{case_id:"one",prompt:"Review RC-17.",reference:"HOLD",dataset_version:"1",split:"development"}]);
+  await assert.rejects(bench.startReviewed({mode:"dataset",datasetId,candidateIds:[model.id],candidateScope:"agents"},judgeCheck),/accepts deployed agents/);
+  assert.equal(probes,0);assert.equal(submits,0);assert.equal(bench.list().runs.length,0);
+  const trajectory=bench.graders.save(toolRule,[]);
+  assert.ok(bench.quickGraderOptions(approved.id,"agents").available.some(g=>g.id===trajectory));
+  assert.ok(!bench.quickGraderOptions(approved.id,"models").available.some(g=>g.id===trajectory));
+  const run=bench.start({...base,candidateScope:"agents",inspectionOnly:true});
+  await present(bench.active).done;
+  assert.equal(bench.detail(run).manifest.candidateScope,"agents");assert.equal(bench.list().runs[0].candidateScope,"agents");
+  // Simulate the exact stored layout of a pre-scope, mixed-lane Quick compare.
+  bench.db.prepare("UPDATE runs SET manifest=json_insert(json_remove(manifest,'$.candidateScope'),'$.candidates[#]',json(?)) WHERE id=?").run(JSON.stringify(model),run);
+  const archived=bench.db.prepare("SELECT manifest FROM runs WHERE id=?").get(run)?.manifest;
+  assert.equal(bench.list().runs[0].candidateScope,"legacy-mixed");
+  assert.equal(bench.detail(run).manifest.candidateScope,"legacy-mixed");
+  const repeat={...base,candidateIds:mixed,repeatOf:run,repeatRequestId:randomUUID()};
+  const child=bench.start(repeat);await present(bench.active).done;
+  assert.equal(bench.detail(child).manifest.candidateScope,"legacy-mixed");
+  assert.equal(bench.start({...repeat,candidateScope:"legacy-mixed"}),child);
+  assert.throws(()=>bench.start({...repeat,candidateScope:"models"}),/different setup/);
+  assert.equal(bench.db.prepare("SELECT manifest FROM runs WHERE id=?").get(run)?.manifest,archived);
+  assert.equal(submits,3);
+});
+
+test("draft catalogues distinguish empty agent setups and preserve pre-workbench mixed drafts on reopen",async t=>{
+  const bench=new Bench(":memory:",{discover:async()=>[],invoke:async()=>assert.fail()},withoutPower);t.after(()=>bench.db.close());
+  const drafts=new WorkbenchDrafts(bench.db,bench.workflow);
+  const initial:WorkbenchDraftBody={mode:"quick",candidateScope:"agents",datasetId:"",approvedId:null,preparedId:null,parentId:null,sourceRunId:null,
+    objective:"Review a packet",metrics:"",domain:"Manufacturing",chosenMetrics:null,criteria:"",inputCap:"",outputCap:"",structuredOutput:false,variant:false,
+    reviewPrompt:"",reviewMetrics:"",reviewSchema:"",reviewInput:"",lanes:[null,null],graderIds:[],measures:[],designed:false,inspectionOnly:false,
+    scorer:null,caseJudgeId:"",weights:null};
+  const id=randomUUID();drafts.save({id,revision:0,body:initial});
+  assert.equal(drafts.open(id).body.candidateScope,"agents");
+  assert.equal(drafts.list()[0].candidateScope,"agents");
+  const mixed=[profiles[0].id,"lmstudio/test-model"];
+  assert.throws(()=>drafts.save({id:randomUUID(),revision:0,body:{...initial,lanes:mixed,candidateScope:"legacy-mixed"}}),/resumed from its saved draft/);
+  const vintage={...initial,lanes:mixed};delete vintage.candidateScope;
+  bench.db.prepare("UPDATE workbench_drafts SET body=? WHERE id=?").run(JSON.stringify(vintage),id);
+  assert.equal(drafts.list()[0].candidateScope,"legacy-mixed");
+  const restored=drafts.open(id);assert.equal(restored.body.candidateScope,"legacy-mixed");
+  const updated=drafts.save({id,revision:restored.info.revision,body:restored.body});
+  assert.equal(updated.candidateScope,"legacy-mixed");
+  assert.equal(drafts.open(id).info.candidateScope,"legacy-mixed");
 });

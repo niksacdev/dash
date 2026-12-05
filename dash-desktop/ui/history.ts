@@ -15,7 +15,7 @@ async function runPerformance(id: string, loadedRun?: UiRunDetail): Promise<UiPe
     datasetId:m.datasetId,version:m.datasetVersion,split:m.split,perCandidate:m.caseIds.length,
     candidates:candidateMetrics(m.candidates,records),history:[]};
 }
-const runKind = (r: { fixture: boolean | number; mode: string }) => r.fixture ? "Grader test" : r.mode === "quick" ? "Quick compare" : "Live evaluation";
+const runKind = (r: { fixture: boolean | number; mode: string; candidateScope?:UiCandidateScope }) => r.fixture ? "Grader test" : r.candidateScope && r.candidateScope!=="models" && isRunMode(r.mode)?entryName(r.mode,r.candidateScope):r.mode === "quick" ? "Quick compare" : "Live evaluation";
 const metricNumber = (n: number) => n.toLocaleString(undefined, {maximumFractionDigits: 1});
 const measuredNumber = (value:number) => value.toLocaleString(undefined,{maximumSignificantDigits:4});
 
@@ -89,7 +89,7 @@ async function loadHistoryMemberships(runs:UiRunSummary[],seq:number) {
   }
 }
 
-function historyRunBrowser(runs:UiRunSummary[],membership:Awaited<ReturnType<typeof loadHistoryMemberships>>,selected:string,fromGroup?:string) {
+function historyRunBrowser(runs:UiRunSummary[],membership:Awaited<ReturnType<typeof loadHistoryMemberships>>,selected:string,fromGroup?:string,agentsOnly=false) {
   const byId=new Map(runs.map(run=>[run.id,run]));
   const groups=new Map<string,{name:string;ids:Set<string>;automatic:boolean}>();
   const linked=new Set<string>();
@@ -120,7 +120,7 @@ function historyRunBrowser(runs:UiRunSummary[],membership:Awaited<ReturnType<typ
       (groupId?seriesCorrelation(groupId):"");
     const rows=items.map(run=>{
       const chosen=run.id===selected && groupId===activeGroup;
-      const path="history/"+encodeURIComponent(run.id)+(groupId?"/"+encodeURIComponent(groupId):"");
+      const path=(agentsOnly?"history/agents/":"history/")+encodeURIComponent(run.id)+(groupId?"/"+encodeURIComponent(groupId):"");
       const lineage=lineages.get(run.id);
       return '<li><a class="listrow history-choice" href="#'+esc(path)+'"'+(chosen?' aria-current="page"':"")+'><div><strong>'+esc(run.title)+'</strong><small>'+
         esc(runKind(run))+' · '+esc(displayTime(run.created))+' · '+esc(run.id.slice(0,8))+'</small></div><span class="history-row-tags">'+
@@ -152,18 +152,19 @@ function revealHistorySelection(screen:HTMLElement,focus:boolean) {
 
 let historyIndustry="All industries";
 const runIndustry=(r: UiRunSummary)=>r.industry || state.datasets.find(d=>d.id===r.datasetId)?.metadata?.industry || "Unclassified";
-async function historyPage(key:string|undefined, seq:number, fromGroup?:string) {
+async function historyPage(key:string|undefined, seq:number, fromGroup?:string,agentsOnly=false) {
   const linked=state.runs.find(r=>r.id===key);
   if(linked && historyIndustry!=="All industries" && runIndustry(linked)!==historyIndustry) historyIndustry="All industries";
   const selector='<label class="field"><span>Industry</span><select id="history-industry">'+industryOptions(historyIndustry,true)+'</select></label>';
-  const runs=state.runs.filter(r=>historyIndustry==="All industries" || runIndustry(r)===historyIndustry);
-  const title=heading("Workbench","Run history")+selector;
+  const runs=state.runs.filter(r=>(!agentsOnly || r.candidateScope==="agents" || r.candidateScope==="legacy-mixed") && (historyIndustry==="All industries" || runIndustry(r)===historyIndustry));
+  const title=heading("Workbench",agentsOnly?"Agent EvalBench · Run history":"Run history")+selector+
+    (agentsOnly?'<p>'+link("← Agent EvalBench","eval-agent","link")+'</p>':'');
   if(!runs.length)return title+'<p class="panel">No saved runs match this industry.</p>';
   const selectedRun=runs.find(r=>r.id===key) ?? runs[0];
   const [membership,detail]=await Promise.allSettled([loadHistoryMemberships(runs,seq),api.detail(selectedRun.id)]);
   if(seq!==token)return "";
   const groups=membership.status==="fulfilled"?membership.value:{message:"Series membership is unavailable."};
-  const browser=historyRunBrowser(runs,groups,selectedRun.id,fromGroup);
+  const browser=historyRunBrowser(runs,groups,selectedRun.id,fromGroup,agentsOnly);
   const layout=title+'<div class="history-master">'+browser;
   if(detail.status==="rejected")return layout+readFailure("Couldn’t open the selected run",detail.reason,"Retry run details")+'</div>';
   const saved=detail.value, s=await runPerformance(selectedRun.id,saved);
@@ -177,7 +178,7 @@ async function historyPage(key:string|undefined, seq:number, fromGroup?:string) 
   const unconfirmed=saved.results.filter(row=>row.dispatchState).length;
   const errors=saved.results.filter(row=>row.error && !row.dispatchState).length;
   return layout+'<section class="panel inspected-run"><small>Selected run</small><h2>'+esc(s.title)+'</h2><p>'+esc(displayTime(s.created))+'</p>'+
-    runToolbar(tag(runKind(s))+(s.mode==="quick" && !selectedRun.industry ? "" : tag(runIndustry(selectedRun)))+
+    runToolbar(tag(runKind(selectedRun))+(s.mode==="quick" && !selectedRun.industry ? "" : tag(runIndustry(selectedRun)))+
       tag(saved.status, true)+(ds?tag((ds.metadata?.family || ds.name)+" · "+s.version+" · "+s.split):"")+runVersionStatus(saved),
       link("Open run details →","run/"+encodeURIComponent(s.id),"link")+(!live?repeatRunButton(saved.manifest):"")+
       (!saved.lineage ? runVersionLink(saved) : "")+
@@ -194,4 +195,4 @@ async function historyPage(key:string|undefined, seq:number, fromGroup?:string) 
     (isReportChallenge(saved)?reportRecovery(saved):"")+(await opikExperimentPanel(saved))+(saved.manifest.datasetScorer==="selected-graders"?"":historyTrend(s));
 }
 
-document.addEventListener("change", e=>{if(e.target instanceof HTMLSelectElement && e.target.id==="history-industry"){historyIndustry=e.target.value; if(trail()[1])location.hash="history";else render();}});
+document.addEventListener("change", e=>{if(e.target instanceof HTMLSelectElement && e.target.id==="history-industry"){historyIndustry=e.target.value; if(trail()[1]==="agents")location.hash="history/agents";else if(trail()[1])location.hash="history";else render();}});

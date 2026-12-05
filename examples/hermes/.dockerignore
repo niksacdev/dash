@@ -4,6 +4,7 @@
 !tool-scope.ts
 !release.ts
 !owner.ts
+!packet-evidence.ts
 !packet-review-v*.md
 !packet-register
 packet-register/*

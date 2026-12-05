@@ -1375,7 +1375,7 @@ async function smoke() {
   }
   if(process.argv.includes("--external-agents")){
     try{
-      await verifyHermesWorkflow({route,click,fill,js,text,wait,exists,reveal,generateCriteria,completedRun,profile,
+      await verifyHermesWorkflow({route,click,fill,js,text,wait,exists,reveal,generateCriteria,completedRun,profile,holdQuickGraders:()=>holdReply("quickGraderOptions"),
         allowOrigin:url=>{agentOrigin=url;},reload:async()=>{
           const loaded=once(win.webContents,"did-finish-load");win.webContents.reload();await loaded;
         }});

@@ -142,6 +142,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0076 · Infer a Quick task from its public evidence](0076-infer-quick-task.md) | Accepted | The Quick planner and optional clarification reached main with the grounded selection checks. | [PR #91](https://github.com/niksacdev/dash/pull/91) |
 | 2026-12-05 | [0077 · Owner-published agent versions](0077-owner-published-agent-versions.md) | Proposed | Discover one owner flow and verify each selected deployment on dispatch. | [Acceptance cases](../reviews/agent-runs-feasibility.md#select-and-compare-published-versions-of-one-agent) |
 | 2026-12-05 | [0077 · Owner-published agent versions](0077-owner-published-agent-versions.md) | Accepted | The maintainer requested a selectable catalogue and same-case comparison of externally managed agent versions in both run workflows. | [Decision](0077-owner-published-agent-versions.md) |
+| 2026-12-05 | [0078 · Agent EvalBench](0078-agent-evalbench.md) | Proposed | Give deployed agents a dedicated workspace and connect output, grading and observed tool evidence. | [Acceptance cases](../reviews/agent-runs-feasibility.md#agent-evalbench) |
+| 2026-12-05 | [0078 · Agent EvalBench](0078-agent-evalbench.md) | Accepted | The maintainer requested a separate Agent EvalBench, model-only Quick compare and human review of judge and agent performance. | [Decision](0078-agent-evalbench.md) |
 
 ## Maintaining the history
 

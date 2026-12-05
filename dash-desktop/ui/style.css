@@ -12,9 +12,10 @@
   --button-hover: #ffdf55;
   --button-active: #e8b700;
   --button-ink: #252116;
-  --button-border: #806300;
-  --button-disabled: #ded4b0;
-  --button-disabled-ink: #534c38;
+  --button-border: light-dark(transparent, #806300);
+  --button-disabled: light-dark(#e9eef2, #ded4b0);
+  --button-disabled-ink: light-dark(#586878, #534c38);
+  --button-disabled-border: light-dark(transparent, var(--button-disabled-ink));
   --accent: light-dark(#276579, #88cfda);
   --accent-strong: light-dark(#164d61, #ace4eb);
   --selected: light-dark(#e4f2f5, #233d49);
@@ -110,7 +111,7 @@ button[aria-pressed="true"], :where(.wf-domain) input:checked + span {
 button:disabled, :where(.wf-domain) input:disabled + span {
   color: var(--button-disabled-ink);
   background-color: var(--button-disabled);
-  border-color: var(--button-disabled-ink);
+  border-color: var(--button-disabled-border);
   cursor: not-allowed;
 }
 .link {
@@ -578,9 +579,8 @@ summary:focus-visible {
   outline-offset: 3px;
 }
 button:focus-visible, a.button:focus-visible, :where(.wf-domain) input:focus-visible + span {
-  outline: 2px solid #252116;
-  outline-offset: 1px;
-  box-shadow: 0 0 0 5px #fff, inset 0 0 0 1px var(--button-ink);
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
 }
 button:is([aria-pressed], .choose-slot, .remove-model):focus-visible,
 .wf-domain input:focus-visible + span {
@@ -593,6 +593,11 @@ button[aria-pressed="true"]:focus-visible, .wf-domain input:checked:focus-visibl
 }
 a.link:hover {
   text-decoration: underline;
+}
+@media (forced-colors: active) {
+  button, .button { border: 1px solid ButtonText; }
+  button:disabled { border-color: GrayText; }
+  button:focus-visible, a.button:focus-visible { outline-color: Highlight; }
 }
 @media (max-width: 950px) {
   aside {

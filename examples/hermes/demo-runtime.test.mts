@@ -28,8 +28,10 @@ test("a pre-agent checkout falls back to a compatible installed desktop", async 
   await addFiles(source, adapters);
   assert.equal(await findDemoRuntime(source, { configured: "", launchers: [marker] }), source);
   const options = { configured: "", launchers: [marker], versions: true };
-  await assert.rejects(findDemoRuntime(source, options), /agent version catalogue.*DASH_DESKTOP_DIR/);
+  await assert.rejects(findDemoRuntime(source, options), /Agent EvalBench.*DASH_DESKTOP_DIR/);
   await addFiles(installed, ["dist/lib/agent-versions.cjs"]);
+  await assert.rejects(findDemoRuntime(source, options), /Agent EvalBench/);
+  await addFiles(installed, ["dist/ui/agent-workbench.js"]);
   assert.equal(await findDemoRuntime(source, options), installed);
-  await assert.rejects(findDemoRuntime(source, { ...options, configured: source }), /agent version catalogue/);
+  await assert.rejects(findDemoRuntime(source, { ...options, configured: source }), /Agent EvalBench/);
 });

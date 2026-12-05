@@ -2,16 +2,15 @@
 interface MountedDraft {key:string;info:WorkbenchDraftInfo|null;initial:WorkbenchDraftBody;prepared:UiDraft|null;edited:boolean;privateEdited:boolean;privateVersion:number;saving:boolean;acceptedRun?:string}
 const mountedDrafts=new Map<UiMode,MountedDraft>();
 const recoveredDraftModes=new Set<UiMode>();
-const draftSessionKey=(mode:UiMode)=>"dash.workbenchDraft."+mode;
+const draftSessionKey=(mode:UiMode)=>scopedStorage("dash.workbenchDraft."+mode,mode);
 function currentDraftMode(hash=visibleHash):UiMode|null{
-  const page=hash.slice(1).split(/[/?]/)[0];
-  return page==="compare"?"quick":page==="new"?"dataset":runAgentCatalogMode(hash) ?? runLibraryRoute()?.mode ?? null;
+  return entryFromHash(hash)?.mode ?? null;
 }
 function captureRunDraft(mode:UiMode):WorkbenchDraftBody{
   const w=workflows[mode],q=mode==="quick"?quickGradePlan():undefined,d=mode==="dataset"?dataset():null;
   const criteria=scoreCriteria(mode);
   const scorer=d?(pack()?.kind==="reference"?datasetScoringMethod(d):"scenario"):null;
-  return {mode,...visualLaunchFields(w),...(w.sampling && {sampling:{...w.sampling}}),launchRequestId:w.launchRequestId,...(w.lineageParentId && {lineageParentId:w.lineageParentId}),...(w.repeat && {repeat:{sourceId:w.repeat.sourceId,requestId:w.repeat.requestId}}),datasetId:d?.id ?? "",approvedId:w.approved?.id ?? null,preparedId:w.approved?null:w.draft?.draftId ?? null,parentId:w.parentId,sourceRunId:w.sourceRunId,
+  return {mode,candidateScope:activeScopes[mode],...visualLaunchFields(w),...(w.sampling && {sampling:{...w.sampling}}),launchRequestId:w.launchRequestId,...(w.lineageParentId && {lineageParentId:w.lineageParentId}),...(w.repeat && {repeat:{sourceId:w.repeat.sourceId,requestId:w.repeat.requestId}}),datasetId:d?.id ?? "",approvedId:w.approved?.id ?? null,preparedId:w.approved?null:w.draft?.draftId ?? null,parentId:w.parentId,sourceRunId:w.sourceRunId,
     objective:w.objective,metrics:w.metrics,domain:w.domain,chosenMetrics:w.chosenMetrics,criteria:w.criteria,inputCap:w.inputCap,outputCap:w.outputCap,
     ...(w.clarification && awaitingObjectiveDetail(w) && {clarification:w.clarification}),
     ...(w.quickStep!==undefined && {quickStep:w.quickStep}),...(w.inlineMarks && {inlineMarks:w.inlineMarks.map(mark=>({...mark}))}),
@@ -58,7 +57,9 @@ function detachWorkbenchDraft(mode:UiMode){
   try{sessionStorage.removeItem(draftSessionKey(mode));}catch{/* The persistent copy lives in SQLite. */}
 }
 function installDraft(body:WorkbenchDraftBody,prepared:UiDraft|null){
-  const mode=body.mode,w=plannerState(mode);
+  const mode=body.mode;
+  activateScope(mode,inferredScope(body.lanes,body.candidateScope));
+  const w=plannerState(mode);
   const snapshot=body.datasetId?state.datasets.find(d=>d.id===body.datasetId):null;
   if(body.datasetId && !snapshot)throw Error("The saved dataset snapshot is unavailable.");
   const approved=body.approvedId?state.prompts.find(p=>p.id===body.approvedId && p.mode===mode):null;
@@ -96,8 +97,8 @@ function installDraft(body:WorkbenchDraftBody,prepared:UiDraft|null){
   }
   installScorecardDraft(mode,scope,body.weights);
 }
-async function restoreNamedDraft(id:string,applies=()=>true){
-  const saved=await api.openWorkbenchDraft(id);
+async function restoreNamedDraft(id:string,applies=()=>true,record?:WorkbenchDraftRecord){
+  const saved=record ?? await api.openWorkbenchDraft(id);
   if(!applies())return;
   installDraft(saved.body,saved.prepared);
   const mode=saved.body.mode;
@@ -111,7 +112,17 @@ async function recoverNamedDraft(mode:UiMode,applies:()=>boolean){
   if(recoveredDraftModes.has(mode))return;
   let id:string|null=null;
   try{id=sessionStorage.getItem(draftSessionKey(mode));}catch{/* Use the Drafts destination instead. */}
-  if(id)await restoreNamedDraft(id,applies);
+  if(id){
+    const record=await api.openWorkbenchDraft(id);
+    if(!applies())return;
+    const scope=inferredScope(record.body.lanes,record.body.candidateScope);
+    if(scope===activeScopes[mode])await restoreNamedDraft(id,applies,record);
+    else {
+      // Older sessions used a single pointer for Quick compare and Agent EvalBench.
+      const old=draftSessionKey(mode),next="dash.workbenchDraft."+mode+(scope==="models"?"":"."+scope);
+      try{if(!sessionStorage.getItem(next))sessionStorage.setItem(next,id);sessionStorage.removeItem(old);}catch{/* The named draft remains in Drafts. */}
+    }
+  }
   if(applies())recoveredDraftModes.add(mode);
 }
 // The runner advances a named draft's revision and next request ID in the run transaction.
@@ -188,9 +199,9 @@ function refreshDraftHints(){
 async function workbenchDraftPage(){
   const drafts=await api.listWorkbenchDrafts();
   return heading("Workbench","Drafts","Resume an evaluation setup saved on this device.")+(drafts.length?
-    '<div class="panel">'+table(["Evaluation","Run type","Stage","Dataset snapshot","Saved",""],drafts.map(d=>[esc(d.title),esc(modeName(d.mode)),esc(d.stage),esc(d.snapshot || "—"),esc(displayTime(d.updated)),
+    '<div class="panel">'+table(["Evaluation","Run type","Stage","Dataset snapshot","Saved",""],drafts.map(d=>[esc(d.title),esc(entryName(d.mode,d.candidateScope ?? "models")),esc(d.stage),esc(d.snapshot || "—"),esc(displayTime(d.updated)),
       '<button type="button" class="quiet" data-open-run-draft="'+esc(d.id)+'" aria-label="Resume '+esc(d.title)+'">Resume</button>']))+'</div>':
-    '<p>No saved drafts. Choose <strong>Save draft</strong> in Quick compare or Dataset run.</p>');
+    '<p>No saved drafts. Choose <strong>Save draft</strong> in Quick compare, Agent EvalBench or Dataset run.</p>');
 }
 document.addEventListener("click",async e=>{
   const button=e.target instanceof Element?e.target.closest<HTMLButtonElement>("[data-open-run-draft],[data-save-run-draft]"):null;

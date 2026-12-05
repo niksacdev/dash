@@ -1148,10 +1148,10 @@ test("a persisted five-field strict repeat receipt returns the original run and 
   assert.equal(await bench.startReviewed({...original,workbenchDraftId:draftId},async()=>assert.fail("No fresh judge check")),child);
   const next=drafts.open(draftId);
   assert.equal(next.body.lineageParentId,child);assert.equal(next.body.repeat?.sourceId,child);assert.notEqual(next.body.repeat?.requestId,requestId);
-  assert.equal(next.info.revision,2);assert.deepEqual(drafts.open(copyId).body,draft);
+  assert.equal(next.info.revision,2);assert.deepEqual(drafts.open(copyId).body,{...draft,candidateScope:"models"});
   const staleId=randomUUID(),stale={...draft,repeat:{sourceId:child,requestId}};
   drafts.save({id:staleId,revision:0,body:stale});
-  assert.equal(bench.start({...original,workbenchDraftId:staleId}),child);assert.deepEqual(drafts.open(staleId).body,stale);
+  assert.equal(bench.start({...original,workbenchDraftId:staleId}),child);assert.deepEqual(drafts.open(staleId).body,{...stale,candidateScope:"models"});
   assert.equal(bench.start({...original,workbenchDraftId:draftId}),child);assert.equal(drafts.open(draftId).info.revision,2);
   assert.throws(()=>bench.start({...original,workbenchDraftId:draftId,candidateIds:[...candidateIds].reverse()}),/different setup/);
   assert.equal(bench.list().runs.length,count);assert.equal(candidateCalls.length,calls);

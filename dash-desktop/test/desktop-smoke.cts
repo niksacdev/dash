@@ -425,14 +425,17 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
       const fill = element => getComputedStyle(element).backgroundColor;
       return {
         action: fill(document.querySelector('.header-actions .button')),
+        actionBorder: getComputedStyle(document.querySelector('.header-actions .button')).borderTopColor,
+        appearance: document.documentElement.dataset.appearance,
         readout: fill(document.querySelector('.device-stat')),
         selected: fill(document.querySelector('#appearance input:checked + span')),
         idle: fill(document.querySelector('#appearance input:not(:checked) + span')),
         carousel: Array.from(document.querySelectorAll('[data-carousel]'), fill),
       };
     })()`);
-    const palette = z.object({action:z.string(), readout:z.string(), selected:z.string(), idle:z.string(), carousel:z.array(z.string()).length(3)}).parse(colors);
+    const palette = z.object({action:z.string(), actionBorder:z.string(), appearance:z.enum(["light","dark"]), readout:z.string(), selected:z.string(), idle:z.string(), carousel:z.array(z.string()).length(3)}).parse(colors);
     assert.equal(palette.action, "rgb(255, 207, 0)");
+    if (palette.appearance === "light") assert.equal(palette.actionBorder, "rgba(0, 0, 0, 0)", "The light primary action has a solid fill and no dark resting stroke");
     assert.notEqual(palette.selected, palette.idle, "The selected theme has a distinct surface");
     for (const fill of [palette.readout, palette.selected, palette.idle, ...palette.carousel])
       assert.notEqual(fill, palette.action, "Presentation controls have a separate style from New run");
@@ -448,6 +451,15 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
     await overviewLoaded;
     await wait("document.querySelector('#overview-total-runs')?.textContent === '2'");
     await wait(themeIs("light"));
+    await key("Tab", 9);
+    const actionFocus = await js(`(() => {
+      const action = document.querySelector("#new-run-trigger");
+      action.focus();
+      const style = getComputedStyle(action);
+      return {visible:action.matches(":focus-visible"), style:style.outlineStyle, width:style.outlineWidth, offset:style.outlineOffset};
+    })()`);
+    assert.deepEqual(actionFocus, {visible:true, style:"solid", width:"2px", offset:"3px"}, "The borderless light action retains visible keyboard focus");
+    await js("document.querySelector('#new-run-trigger').blur()");
     assert.equal(window.getTitle(), "DASH — Domain Assessment & Scoring Harness");
     assert.equal(await js("Promise.all(Array.from(document.querySelectorAll('.dash-emblem, .brand img'), img => img.decode())).then(() => document.querySelectorAll('.dash-emblem, .brand img').length)"), 2);
 
@@ -526,8 +538,9 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
     await key("Enter",13);
     await wait("document.querySelector('#new-run-choices').matches(':popover-open')");
     const menuBounds=rectShape.parse(await js("document.querySelector('#new-run-choices').getBoundingClientRect().toJSON()"));
-    assert.ok(menuBounds.left>=0 && menuBounds.right<=390,"Both run types fit at phone width");
+    assert.ok(menuBounds.left>=0 && menuBounds.right<=390,"The run menu fits at phone width");
     await key("Tab",9);await wait("document.activeElement.dataset.newRun==='quick'");
+    await key("Tab",9);await wait("document.activeElement.hasAttribute('data-new-agent-bench')");
     await key("Tab",9);await wait("document.activeElement.dataset.newRun==='dataset'");
     await key("Escape",27);await wait("!document.querySelector('#new-run-choices').matches(':popover-open')");
     assert.equal(await js("document.activeElement.id"),"new-run-trigger");
