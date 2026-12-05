@@ -19,6 +19,7 @@ function scoreCriteria(mode:UiMode):ScoreCriterion[]{
     if(m.kind==="rubric")rows.push({key:"@measure/"+index,label:m.metric,rule:m.criteria ?? m.metric});
   });
   if(payload?.outcomeRubric)rows.push({key:"@outcome",label:"Combined outcome rubric",rule:payload.outcomeRubric.criteria});
+  if(mode==="quick" && payload?.caseJudgeId)rows.push({key:"@case",label:"GDPval text rubric",rule:"The independent judge applies the selected source criteria to the written response."});
   if(mode==="dataset"){
     const d=dataset();
     if(d && pack()?.kind!=="reference")rows.unshift({key:"@scenario",label:"Scenario check",rule:"All checks in the pinned scenario policy. Set its weight to zero if separate criteria already measure the same outcome."});

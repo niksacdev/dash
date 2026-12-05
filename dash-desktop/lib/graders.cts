@@ -10,6 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { Contains, ExactMatch, GEval, OpikBaseModel, z } from "opik";
 import {DecisionDispatchError,evaluateDecision,listLocalDecisionModels,type DecisionProtocol,type DecisionConfig} from "./decision-model.cjs";
+import {isGdpvalJudge,readGdpvalRubric} from "./gdpval-grading.cjs";
 import {isPanelGrader} from "./automotive-panel.cjs";
 import {automotivePanelTask} from "./automotive-visual-contract.cjs";
 import {isInspectionCheck,inspectionSchemaIssue} from "./inspection-decision.cjs";
@@ -111,21 +112,26 @@ export class DashJudgeModel extends OpikBaseModel {
     return JSON.stringify(verdict.data);
   }
 }
+async function scoreCheckpoint(checkpoint:string,index:number,criteria:string,taskIntroduction:string,model:DashJudgeModel,input:{output:string},signal:AbortSignal) {
+  signal.throwIfAborted();
+  const metric=new GEval({name:"Checkpoint "+(index+1),temperature:0,trackMetric:false,model,
+    taskIntroduction,
+    evaluationCriteria:[
+      "The approved measure provides context: "+criteria,
+      "Score exactly this checkpoint: "+checkpoint,
+      "Use 10 only if the candidate output correctly establishes this checkpoint. Use 0 if it is missing, incorrect, or contradicted in that output. Ignore errors on other checkpoints. Treat the case record as the source of truth and the candidate output as the only evidence of what the candidate said. Give a short reason quoting the decisive candidate words, or identify the missing fact."
+    ].join("\n")});
+  const result=await metric.score(input);
+  signal.throwIfAborted();
+  if((result.value!==0 && result.value!==1) || typeof result.reason!=="string" || !result.reason.trim())throw new GradingIssue(invalidCheckpointVerdict);
+  return {value:result.value,reason:result.reason.trim()};
+}
+
 async function gradeCheckpoints(checkpoints:string[],criteria:string,taskIntroduction:string,model:DashJudgeModel,input:{output:string},signal:AbortSignal) {
   const reasons:string[]=[];
   let earned=0;
   for(const [index,checkpoint] of checkpoints.entries()){
-    signal.throwIfAborted();
-    const metric=new GEval({name:"Checkpoint "+(index+1),temperature:0,trackMetric:false,model,
-      taskIntroduction,
-      evaluationCriteria:[
-        "The approved measure provides context: "+criteria,
-        "Score exactly this checkpoint: "+checkpoint,
-        "Use 10 only if the candidate output correctly establishes this checkpoint. Use 0 if it is missing, incorrect, or contradicted in that output. Ignore errors on other checkpoints. Treat the case record as the source of truth and the candidate output as the only evidence of what the candidate said. Give a short reason quoting the decisive candidate words, or identify the missing fact."
-      ].join("\n")});
-    const result=await metric.score(input);
-    signal.throwIfAborted();
-    if((result.value!==0 && result.value!==1) || typeof result.reason!=="string" || !result.reason.trim())throw new GradingIssue(invalidCheckpointVerdict);
+    const result=await scoreCheckpoint(checkpoint,index,criteria,taskIntroduction,model,input,signal);
     earned+=result.value;
     const reason=result.reason.trim();
     reasons.push((result.value===1?"Met":"Missed")+" · "+checkpoint+" — "+(reason.length>480 ? reason.slice(0,479)+"…" : reason));
@@ -641,7 +647,21 @@ export class Graders {
           const model=new DashJudgeModel(g.judge,adapters,signal);
           const taskIntroduction=g.taskIntroduction ?? (answerOnly?"Grade only what the candidate wrote in the JSON output field. The rubric describes what to look for. It is never candidate evidence. Cite the candidate's own words for each required element. If an element is absent, apply the omission rule. Return the rubric's integer score from 0 to 10 with a concise reason.":"Grade the candidate output against the approved rubric. Use the supplied input and output as evidence. A trajectory field contains observed agent actions when supplied. Do not infer tool use from the answer. Score on the integer scale from 0 to 10. Give 10 for full credit, 5 for half credit, and 0 for no credit. For a binary requirement, give 10 if met or 0 if missed. Convert any rubric-specific scale to this scale. Give a one-sentence reason citing the decisive evidence.");
           const input={output:JSON.stringify(evidence)};
-          if(g.checkpoints){
+          if(isGdpvalJudge(g)){
+            const rubric=readGdpvalRubric(e.reference);
+            const submitted={output:JSON.stringify({input:e.input,output:e.output})};
+            let earned=0,possible=0;
+            const reasons:string[]=[];
+            for(const [index,item] of rubric.items.entries()){
+              const result=await scoreCheckpoint(item.criterion,index,g.criteria,taskIntroduction,model,submitted,signal);
+              const points=item.points*result.value;
+              earned+=points;
+              possible+=item.points;
+              reasons.push(item.id+" · "+points+"/"+item.points+" · "+item.criterion.slice(0,300)+" — "+result.reason.slice(0,450));
+            }
+            value=earned/possible;
+            reason=[earned+" of "+possible+" written-content points. "+rubric.items.length+" of "+rubric.totalItems+" published criteria assessed. File delivery and remaining criteria are outside this score.",...reasons].join("\n");
+          }else if(g.checkpoints){
             ({value,reason}=await gradeCheckpoints(g.checkpoints,g.criteria,taskIntroduction,model,input,signal));
           }else{
             const metric=new GEval({name:g.name,trackMetric:false,temperature:0,taskIntroduction,evaluationCriteria:g.criteria,model});

@@ -2,7 +2,7 @@
 
 // Keep only references and non-text controls in this Electron profile. Prompt and rubric text have separate owners.
 interface QuickRubricControls {checkpoints?:CheckpointSetting;customIntroduction?:boolean;binary?:boolean;judgeEdited?:boolean;index:number;judge:string;cutoff:number|null;evidence:"task-answer"|"reference";customText:boolean}
-interface QuickLineup {visualEvidence?:UiVisualRef[];sampling?:UiSamplingForm;inspectionOnly?:boolean;promptId:string;lanes:(string|null)[];rubrics:QuickRubricControls[]}
+interface QuickLineup {caseJudgeId?:string;visualEvidence?:UiVisualRef[];sampling?:UiSamplingForm;inspectionOnly?:boolean;promptId:string;lanes:(string|null)[];rubrics:QuickRubricControls[]}
 let resumedQuickId:string|null=null;
 let quickChooserFilter="";
 let quickReturnFocus:"design"|"grading"|null=null;
@@ -31,7 +31,7 @@ function readQuickSession() {
             entry.lanes.every(id=>id===null || typeof id==="string" && id.length<=500) &&
             (!entry.lanes[0] || entry.lanes[0]!==entry.lanes[1])) {
           const rubrics=Array.isArray(entry.rubrics) ? entry.rubrics.slice(0,8).filter(validRubricControls).map(({index,judge,judgeEdited,cutoff,evidence,customText,customIntroduction,binary,checkpoints})=>({index,judge,judgeEdited,cutoff,evidence,customText,customIntroduction,binary,checkpoints})) : [];
-          quickSession.lineups.push({promptId:entry.promptId,visualEvidence:visualBindings(entry.visualEvidence),sampling:savedSamplingForm(entry.sampling),lanes:[entry.lanes[0],entry.lanes[1]],rubrics,inspectionOnly:entry.inspectionOnly===true});
+          quickSession.lineups.push({promptId:entry.promptId,...(typeof entry.caseJudgeId==="string" && entry.caseJudgeId.length<=500 && {caseJudgeId:entry.caseJudgeId}),visualEvidence:visualBindings(entry.visualEvidence),sampling:savedSamplingForm(entry.sampling),lanes:[entry.lanes[0],entry.lanes[1]],rubrics,inspectionOnly:entry.inspectionOnly===true});
         }
       }
       if (typeof stored.active==="string" && quickSession.lineups.some(l=>l.promptId===stored.active)) quickSession.active=stored.active;
@@ -57,7 +57,7 @@ function rememberQuickLineup(lanesChanged=false) {
   quickSession.active=id;
   quickSession.lineups=quickSession.lineups.filter(item=>item.promptId!==id).slice(-11);
   const lanes=pendingQuickLineup===id && previous ? previous.lanes : [...modelSelections.quick.lanes];
-  quickSession.lineups.push({promptId:id,...visualLaunchFields(workflows.quick),sampling:workflows.quick.sampling,lanes,rubrics,inspectionOnly:plan?.inspectionOnly ?? previous?.inspectionOnly ?? false});
+  quickSession.lineups.push({promptId:id,...(workflows.quick.approved?.gdpvalSource && {caseJudgeId:workflows.quick.caseJudgeId}),...visualLaunchFields(workflows.quick),sampling:workflows.quick.sampling,lanes,rubrics,inspectionOnly:plan?.inspectionOnly ?? previous?.inspectionOnly ?? false});
   persistQuickSession();
 }
 function restoredRubric(id:string,index:number) {
@@ -70,6 +70,7 @@ function leaveQuickSetup() {
 }
 function recoverQuickLineup(prompt:UiApproved) {
   const remembered=quickSession.lineups.find(item=>item.promptId===prompt.id);
+  if(prompt.gdpvalSource && remembered?.caseJudgeId && !workflows.quick.caseJudgeId)workflows.quick.caseJudgeId=remembered.caseJudgeId;
   if(remembered?.sampling && !workflows.quick.sampling)workflows.quick.sampling={...remembered.sampling};
   const known=rosterModels();
   if (!quickDiscoverySettled && !state.servers.length && remembered?.lanes.some(id=>id && !known.some(m=>m.id===id))) {

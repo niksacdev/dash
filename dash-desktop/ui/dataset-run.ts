@@ -1,10 +1,13 @@
 "use strict";
 
-function datasetCaseDetails(row:UiCase, pack?:UiPack|null) {
+function datasetCaseDetails(row:UiCase,pack?:UiPack|null,snapshot?:UiDataset) {
   const prompt = row.messages ? box("Model-visible conversation", row.messages) : row.prompt ?
     box("Case prompt", row.prompt) : box("Shared scenario instruction", pack?.system || "");
   const answer = row.reference ?? row.gold;
-  return prompt + (row.input != null ? box("Case input",row.input) : "") +
+  const source=row.source_locator;
+  const attribution=gdpvalSnapshot(snapshot) && isRecord(source) && source.kind==="gdpval-content-v1" && typeof source.occupation==="string" && typeof source.taskId==="string"
+    ? '<p class="wf-hint">OpenAI GDPval · '+esc(source.occupation)+' · '+esc(source.taskId)+'</p>' : "";
+  return attribution+prompt + (row.input != null ? box("Case input",row.input) : "") +
     (answer == null && !row.rubric && !row.sme_rationale ? '<p class="muted">The selected grader defines success for this case.</p>' : '<details class="wf-options"><summary>Held-out grading evidence</summary><div class="wf-options-body">' +
     (answer != null ? box("Expected response",answer) : "") +
     (row.sme_rationale ? box("SME rationale",row.sme_rationale) : "") +
@@ -19,22 +22,29 @@ function datasetImportHelp(packId:string) {
     '</pre><small>Use development or holdout for split. All cases in a file share the same version and split.</small></div></details>';
 }
 
-function datasetCaseJudge(w:UiWorkflow) {
-  const loaded=models().filter(m=>m.loaded);
-  return w.caseJudgeId || loaded.find(m=>!judgeOverlap("dataset",datasetGradingChoices?.modelCandidateConflicts,m.id))?.id || "";
+function caseJudgeConflicts(w:UiWorkflow) {
+  return w.mode==="quick"?quickGradePlan()?.options?.modelCandidateConflicts:datasetGradingChoices?.modelCandidateConflicts;
 }
-function caseJudgeOptions(w:UiWorkflow) {
+function datasetCaseJudge(w:UiWorkflow) {
+  if(w.caseJudgeId || w.approved?.gdpvalSource || (w.mode==="dataset" && gdpvalSnapshot(dataset())))return w.caseJudgeId || "";
+  return models().find(m=>m.loaded && !judgeOverlap(w.mode,caseJudgeConflicts(w),m.id))?.id || "";
+}
+function caseJudgeOptions(w=workflows.dataset) {
   const pool=models().filter(m=>m.loaded),id=datasetCaseJudge(w);
   return opt("",id && !pool.some(m=>m.id===id)?"Unavailable judge · "+id:"Choose an independent local judge",id)+
-    pool.map(m=>gradingOption(m.id,m.model,id,judgeOverlap("dataset",datasetGradingChoices?.modelCandidateConflicts,m.id))).join("");
+    pool.map(m=>gradingOption(m.id,m.model,id,judgeOverlap(w.mode,caseJudgeConflicts(w),m.id))).join("");
 }
 function caseJudgePicker(w:UiWorkflow) {
-  return '<label class="field"><span>Opik G-Eval judge for SME references and case rubrics</span><select name="caseJudgeId" required>'+
-    caseJudgeOptions(w)+'</select></label><small>The judge scores the answer against each case and explains its decision. A score of 0.80 passes.</small>';
+  const source=w.approved?.gdpvalSource || (w.mode==="dataset" && gdpvalSnapshot(dataset()));
+  return '<label class="field"><span>'+ (source?'Independent local judge for the GDPval text rubric':'Opik G-Eval judge for SME references and case rubrics')+
+    '</span><select name="caseJudgeId" required>'+caseJudgeOptions(w)+'</select></label><small>'+
+    (source?'DASH scores the written response against the applicable source criteria. File creation and formatting are outside this score.':
+    'The judge scores the answer against each case and explains its decision. A score of 0.80 passes.')+'</small>';
 }
 
 let datasetScorerChoices=new Map<string,string>();
 function datasetScoringMethod(d:UiDataset) {
+  if(gdpvalSnapshot(d))return "case-judge";
   const chosen=datasetScorerChoices.get(d.id);
   if (chosen) return chosen;
   if (readGraderAttachment("dataset:"+d.id)?.ids.length) return "selected-graders";
@@ -129,6 +139,7 @@ function datasetScorerControl() {
   const d=dataset(),scenario=pack(),w=workflows.dataset;
   if(!d || !scenario || w.approved)return "";
   const method=datasetScoringMethod(d),reference=scenario.kind==="reference";
+  if(gdpvalSnapshot(d))return '<input type="hidden" name="datasetScorer" value="case-judge">'+caseJudgePicker(w);
   return (reference ? '<label class="field"><span>Scoring method</span><select name="datasetScorer">'+
       opt("case-judge","Use Opik G-Eval on case references and rubrics",method)+
       opt("selected-graders","Use saved graders",method)+opt("exact-reference","Match the reference exactly",method)+'</select></label>'+
@@ -145,6 +156,7 @@ function datasetRunPage(w:UiWorkflow) {
     link("Inspect prompts and references →","datasets/"+encodeURIComponent(d.id),"link")+'</div>'+
     '<p>'+esc(reference ? "Each candidate receives the prompt or conversation saved with each case." : "Each candidate receives the scenario instructions and the input saved with each case.")+
     (d.casesWithoutReference ? " This snapshot includes input-only cases. These need a grader with its own success criteria.</p>" : " The grader can use the held-out evidence after the candidate answers.</p>")+
+    (gdpvalSnapshot(d)?'<p class="wf-hint" data-gdpval-attribution>'+esc(d.metadata.changeNote)+'</p>':"")+
     '<details class="wf-options"><summary>Token limits</summary><div class="cols">'+
     '<label class="field"><span>Max input tokens</span><input name="inputCap" type="number" min="1" max="1000000" value="'+esc(w.inputCap)+'" placeholder="Automatic"></label>'+
     '<label class="field"><span>Max output tokens</span><input name="outputCap" type="number" min="1" max="1000000" value="'+esc(w.outputCap)+'" placeholder="Automatic"></label></div></details>'+
@@ -208,7 +220,7 @@ async function openNextDatasetVersion(id:string) {
   w.inputCap=m.tokenBudget?.inputCap?.toString() ?? "";w.outputCap=m.tokenBudget?.outputCap?.toString() ?? "";
   modelSelections.dataset={...emptySelection(),lanes:[m.candidates[0]?.id ?? null,m.candidates[1]?.id ?? null]};
   applyDatasetGrading(read);
-  const caseJudge=m.graders.find(g=>g.id.startsWith("case-judge/"));
+  const caseJudge=m.graders.find(g=>g.id.startsWith("case-judge/") || g.id.startsWith("gdpval-content-v1/"));
   if(caseJudge){datasetScorerChoices.set(d.id,"case-judge");w.caseJudgeId=caseJudge.judge?.id ?? "";}
   else if(m.datasetScorer)datasetScorerChoices.set(d.id,m.datasetScorer);
   else datasetScorerChoices.delete(d.id);

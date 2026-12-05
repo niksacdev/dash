@@ -1,6 +1,8 @@
 # 0088. Keep provider-emitted reasoning with the issuing case and turn
 
-**Status** Proposed
+**Status** Accepted
+
+Adopted in [PR #104](https://github.com/niksacdev/dash/pull/104)
 
 Extends [Pi model turns](0080-pi-agent-provider.md), [the case journey](0081-agent-trace-journey.md) and [tool request evidence](0083-tool-call-evidence.md).
 

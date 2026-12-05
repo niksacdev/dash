@@ -260,6 +260,9 @@ async function home() {
     tile("compare","compare","Quick compare","Compare model answers to one prompt")+
     tile("eval-agent","candidate","Agent EvalBench","Test agent versions and inspect their tool traces")+
     tile("new","runs","Dataset run","Evaluate candidates across a saved set of cases")+'</div></section>'+
+    '<section class="overview-gdpval" aria-labelledby="overview-gdpval"><h2 id="overview-gdpval">GDPval work samples</h2>'+
+    '<p>Run a synthetic evaluation using a task written by an industry expert. DASH uses OpenAI’s GDPval tasks for Manufacturing, Automotive and Financial Services. Its graders score the written response against selected criteria from the published rubric.</p>'+
+    '<div class="row">'+link("Try a Quick sample","compare/gdpval","link")+link("Explore GDPval datasets","new/gdpval","link")+'</div></section>'+
     bar("Recent runs",'<div class="row">'+link("Open drafts","drafts","link")+link("View history →","history","link")+'</div>')+
     '<div class="overview-runs">'+overviewRuns(state.runs.slice(0,6))+'</div></div>'+
     overviewStats(power)+'<section class="overview-workflow" aria-label="Evaluation workflow">'+
@@ -641,6 +644,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
     const responseIndex=runResponseIndex(run,record);
     const r = run.results[responseIndex];
     if (!r) throw Error("Case result unavailable.");
+    const snapshot=state.datasets.find(item=>item.id===m.datasetId);
     const row = m.datasetId
       ? (await api.dataset(m.datasetId)).rows.find(
           (x) => x.case_id === r.caseId,
@@ -659,7 +663,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
         '<details class="card" data-agent-regrade><summary>Re-grade this saved output</summary>'+caseGrading(run,r,responseIndex,row,true)+'</details>'+
         ((!["queued","running"].includes(run.status) && repeatRunButton(m))?'<div><h3>Test another agent release</h3><p>Choose a release for a new run on the same cases.</p>'+repeatRunButton(m)+'</div>':"")+'</section>'+
         '<details class="card spacer"><summary>Case record and measurements</summary>'+
-        (row?datasetCaseDetails(row,m.pack):"")+(r.error && r.output?box("Runtime error",r.error):"")+
+        (row?datasetCaseDetails(row,m.pack,snapshot):"")+(r.error && r.output?box("Runtime error",r.error):"")+
         (r.gradingError?box("Grading error",r.gradingError):"")+
         (r.score?box("Scenario score",r.score):"")+workflowCaseSummary(m,r)+responseTimings(r.telemetry)+
         box("Trace",r.trace)+box("Collected telemetry",r.telemetry)+guardrailDetails(r.guardrail)+'</details>'+
@@ -680,7 +684,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
             : r.gradingError ? "Scenario grader unavailable" : "Response",
       ) +
       '</div>'+caseRerunControl(m)+'<div class="cols spacer"><div class="panel">' +
-      (row ? datasetCaseDetails(row, m.pack) : box("Input", m.prompt)) +
+      (row ? datasetCaseDetails(row,m.pack,snapshot) : box("Input", m.prompt)) +
       '</div><div class="panel"><h3>' + (r.dispatchState ? "Partial candidate output" : "Candidate output") + '</h3><pre>' +
       esc(r.output ?? (r.dispatchState ? "No response text was observed." : r.error)) +
       "</pre>" +
@@ -1046,6 +1050,8 @@ async function render(discardEdits=false) {
         html = await home();
     }
     if (seq !== token) return;
+    const sourceMode=id==="gdpval" && (route==="compare" || route==="new")?(route==="compare"?"quick":"dataset"):null;
+    if(sourceMode)html=gdpvalPicker(workflows[sourceMode],true)+html;
     const active = document.activeElement;
     const editing = active?.closest(".wf-page") && active.id && active.matches("input,textarea") ? active.id : null;
     const selection = editing && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && active.selectionStart!==null ? [active.selectionStart,active.selectionEnd] as const : null;
@@ -1063,6 +1069,10 @@ async function render(discardEdits=false) {
       return;
     }
     paintWorkspace(screen,html,renderedLocation===place && !discardEdits);
+    if(sourceMode && replacing){
+      const choices=screen.querySelector<HTMLDetailsElement>("[data-gdpval-mode]");
+      if(choices){choices.open=true;choices.querySelector("summary")?.focus({preventScroll:true});}
+    }
     const tracePanel=screen.querySelector<HTMLElement>("[data-trace-processing]");
     if(tracePanel?.dataset.traceProcessing)void paintTraceStatus(tracePanel,tracePanel.dataset.traceProcessing);
     const connectionForm=screen.querySelector<HTMLFormElement>("#agent-endpoint-form");

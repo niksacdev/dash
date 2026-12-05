@@ -299,7 +299,7 @@ function workflowCompose(w:UiWorkflow, grader=false) {
     (!grader && quick && w.sourceRunId && w.parentId ? '<p>Editing a new prompt revision. <button type="button" class="quiet" data-wf-use="'+esc(w.parentId)+'" data-repeat-run="'+esc(w.sourceRunId)+'">Use the approved prompt and continue to setup →</button></p>':'') +
     (!grader && w.mode === "dataset" ? (w.parentId ? scenarioContract({...w,mode:"dataset"}) : pickers()) : '') +
     '<label class="field wf-primary"><span>Task objective</span><textarea id="wf-objective" required maxlength="12000" placeholder="' +
-    objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + previousReply + (grader?'':outcomeExamples(w)+automotiveExampleControl(w)+visualEditor(w)) +
+    objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + previousReply + (grader?'':outcomeExamples(w)+gdpvalPicker(w)+automotiveExampleControl(w)+visualEditor(w)) +
     (quick && grader ? '<div class="wf-actions">'+generate+'</div>' : '') +
     (sequential ? '<section class="quick-modifiers"><h3>Real-world conditions <small>Optional</small></h3>'+challengePicker(w)+'</section>' : '')+
     (!sequential ? '<section class="wf-measures" id="wf-measures" aria-label="Success measures">'+measuresSection(w)+'</section>' : '')+
@@ -521,6 +521,7 @@ function workflowReady(w:UiWorkflow) {
     const responseFormat=fields ? '<span>JSON response · '+fields+(fields===1?' field':' fields')+'</span>' : '';
     return '<section class="qc-brief" aria-label="Approved task"><div class="qc-brief-top"><span>Approved task · v'+esc(p.version)+'</span><span>'+esc(p.domain)+'</span>'+responseFormat+'</div>'+
       '<h2>'+esc(p.title || p.objective)+'</h2>'+(p.title && p.title!==p.objective ? '<p class="qc-objective">'+esc(p.objective)+'</p>' : '')+
+      (p.gdpvalSource?'<p class="wf-hint" data-gdpval-attribution>OpenAI GDPval · '+esc(p.gdpvalSource.occupation)+'<br>'+esc(p.gdpvalSource.scope)+'</p>':"")+
       '<details class="qc-brief-details"><summary>Inspect approved task</summary><div>'+reviewedPromptContent(p)+metricList(p.metrics)+
       '<small>'+esc(capLabel(p))+'</small>'+planningDetails(p)+
       '<button class="wf-new" type="button" data-wf-reset>New outcome</button></div></details>'+promptActions(p,{reviseLabel:"Revise prompt",runId:w.repeat?.sourceId ?? w.sourceRunId,lineageParentId:w.repeat?.sourceId ?? w.lineageParentId ?? w.sourceRunId})+'</section>'+setupQuick();

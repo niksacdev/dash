@@ -74,8 +74,8 @@ async function catalogPage(id?: string) {
     '</div><dl class="catalog-facts"><dt>Source</dt><dd>'+esc(meta.source || "Unspecified")+'</dd><dt>Derived from</dt><dd>'+(parent?versionLink(parent):'No parent recorded')+
     '</dd><dt>Change note</dt><dd>'+esc(meta.changeNote || "No note recorded")+'</dd></dl>'+
     '<div class="row"><strong>Family versions</strong>'+versions.map(x=>x.id===chosen.id?tag(x.version+" · "+x.split):versionLink(x)).join("")+'</div></section>'+
-    bar("Case inputs")+'<div class="stack">'+d.rows.map(r=>'<details class="card"><summary>'+esc(r.case_id)+'</summary>'+datasetCaseDetails(r,state.packs.find(p=>p.id===chosen.pack))+
-      (r.source_locator?'<small>Source · '+esc(r.source_locator)+'</small>':'')+'</details>').join("")+'</div></div>';
+    bar("Case inputs")+'<div class="stack">'+d.rows.map(r=>'<details class="card"><summary>'+esc(r.case_id)+'</summary>'+datasetCaseDetails(r,state.packs.find(p=>p.id===chosen.pack),chosen)+
+      (r.source_locator && !(isRecord(r.source_locator) && r.source_locator.kind==="gdpval-content-v1")?'<small>Source · '+esc(r.source_locator)+'</small>':'')+'</details>').join("")+'</div></div>';
 }
 
 document.addEventListener("input", e => {

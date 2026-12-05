@@ -1,3 +1,5 @@
+import {gdpvalPlannerCases,setupGdpvalSources,verifyGdpvalSnapshot,quickGdpvalRow} from "./gdpval-example.cjs";
+import {isGdpvalJudge,readGdpvalRubric} from "./gdpval-grading.cjs";
 import {agentProviders} from "./agent-providers.cjs";
 import {exampleBindings,setupExampleBindings,verifyExampleBindings} from "./automotive-example.cjs";
 import {automotivePanelTask,panelTaskIssue,d1Panel,d1ChatLoadIssue} from "./automotive-visual-contract.cjs";
@@ -23,7 +25,7 @@ import {inspectionRangeReference,hasInspectionSource,isInspectionCheck,inspectio
 import type {ApprovedPrompt} from "./outcome-contracts.cjs";
 import {starterInspectionV1} from "./domain-starters.cjs";
 import {completenessChecklist,completenessPreset,isCompleteness,checklistHelp} from "./semantic-completeness.cjs";
-import {referencePack,caseMessages as candidateMessages,graderEvidence,exactReference,caseJudgeSpec} from "./evaluation-cases.cjs";
+import {referencePack,caseMessages as candidateMessages,graderEvidence,exactReference,caseJudgeSpec,gdpvalJudgeSpec} from "./evaluation-cases.cjs";
 import {canChallengeVerdict,SavedScoreReviews,reviewRequest,reviewResults} from "./saved-score-review.cjs";
 import {checkRunJudges,judgeSetupSignature,judgeRouteKey,judgeReadinessReasons,type CheckedJudges,type JudgeWarning} from "./judge-readiness.cjs";
 import {quickVerdictIssue,scoringOptions} from "./score-readiness.cjs";
@@ -169,6 +171,7 @@ export class Bench {
     this.providerReasoning=new ProviderReasoningStore(this.db);
     this.visualEvidence=new VisualEvidenceStore(this.db);
     setupExampleBindings(this.db);
+    setupGdpvalSources(this.db);
     this.reports = new RunReports(this.db);
     this.expertLog = new ExpertLog(this.db);
     this.scoreReviews=new SavedScoreReviews(this.db);
@@ -208,13 +211,14 @@ export class Bench {
   import(packId:string, name:string, text:string, meta?:unknown) {
     return this.importRows(packId, name, this.previewImport(packId, text), meta);
   }
-  importRows(packId:string, name:string, rows:DatasetCase[], meta?:unknown) {
+  importRows(packId:string, name:string, rows:DatasetCase[], meta?:unknown, registerSource?:(datasetId:string)=>void) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const id = this.saveDataset(packId, name, rows);
       this.catalog.register(id, packId, rows[0], meta ?? {
         family: name, category: "Uncategorized", source: name
       }, meta ? "import" : "legacy");
+      registerSource?.(id);
       this.db.exec("COMMIT");
       return id;
     } catch (error) { this.db.exec("ROLLBACK"); throw error; }
@@ -236,7 +240,9 @@ export class Bench {
       if (request?.mode === "dataset") {
         const snapshot = this.dataset(stringValue(request.datasetId,"dataset ID"));
         const { id, title, description, system, outputSchema, metrics, scorer } = this.pack(snapshot.pack).pack;
+        const publishedTaskContext=gdpvalPlannerCases(this.db,snapshot).map(({taskId,occupation,sector,originalRequest,scope})=>({taskId,occupation,sector,originalRequest,scope}));
         context = {
+          ...(publishedTaskContext.length && {publishedTaskContext}),
           datasetId: snapshot.id, industry: snapshot.metadata.industry,
           version: snapshot.rows[0].dataset_version, split: snapshot.rows[0].split,
           pack: { id, title, description, system, outputSchema, metrics, scorer },
@@ -506,7 +512,7 @@ export class Bench {
   list() {
     const datasets = this.db
       .prepare(
-        "SELECT d.id,d.pack,d.name,json_array_length(d.rows) AS count, CASE WHEN d.pack='reference' THEN (SELECT COUNT(*) FROM json_each(d.rows) item WHERE json_extract(item.value,'$.reference') IS NULL AND json_extract(item.value,'$.rubric') IS NULL) ELSE 0 END AS casesWithoutReference, CASE WHEN d.pack='reference' THEN (SELECT COUNT(*) FROM json_each(d.rows) item WHERE json_extract(item.value,'$.rubric') IS NOT NULL) ELSE 0 END AS casesWithRubric,c.version,c.split,c.metadata,c.origin FROM datasets d JOIN dataset_catalog c ON c.dataset_id=d.id ORDER BY d.rowid",
+        "SELECT d.id,d.pack,d.name,json_array_length(d.rows) AS count, CASE WHEN d.pack='reference' THEN (SELECT COUNT(*) FROM json_each(d.rows) item WHERE json_extract(item.value,'$.reference') IS NULL AND json_extract(item.value,'$.rubric') IS NULL) ELSE 0 END AS casesWithoutReference, CASE WHEN d.pack='reference' THEN (SELECT COUNT(*) FROM json_each(d.rows) item WHERE json_extract(item.value,'$.rubric') IS NOT NULL) ELSE 0 END AS casesWithRubric,c.version,c.split,c.metadata,c.origin,EXISTS(SELECT 1 FROM gdpval_snapshots g WHERE g.dataset_id=d.id) AS publishedGdpval FROM datasets d JOIN dataset_catalog c ON c.dataset_id=d.id ORDER BY d.rowid",
       )
       .all();
     const runs = this.db
@@ -735,7 +741,7 @@ export class Bench {
       inspectionOnly=source.inspectionOnly;
     }
     const savedKey=repeat ? this.caseAnswerKey(repeat.manifest.id) : undefined;
-    const facts=savedKey?.facts ?? key?.facts ?? verifiedAnswer;
+    let facts=savedKey?.facts ?? key?.facts ?? verifiedAnswer;
     const inspection=savedKey?.inspection ?? key?.inspection ?? verifiedAnswer;
     const all = [...this.servers.flatMap((s) => s.models), ...this.endpoints.list(), ...this.agentEndpoints.list(), replayCandidate];
     const candidates = candidateIds.map((id) => {
@@ -800,6 +806,15 @@ export class Bench {
     const approved = repeat?.manifest.approvedPrompt ?? (approvedPromptId ? this.workflow.get(approvedPromptId) : null);
     if (approved && (approved.mode !== mode || approved.datasetId !== (datasetId || null)))
       throw Error("This prompt revision belongs to a different run type or dataset snapshot.");
+    const quickGdpval=quickGdpvalRow(this,approved);
+    if(quickGdpval && (expectedAnswer!==undefined || caseAnswerKey!==undefined || outcomeRubric || measureGraders!==undefined))
+      throw Error("This GDPval task uses its pinned published criteria. Choose the GDPval content judge or start a separate custom evaluation.");
+    if(mode==="quick" && caseJudgeId && !quickGdpval)throw Error("A published case judge requires its verified GDPval task.");
+    if(quickGdpval && !inspectionOnly){
+      const canonical=JSON.stringify(readGdpvalRubric(quickGdpval.reference));
+      if(repeat && canonical!==savedKey?.facts)throw Error("The saved GDPval rubric differs from the original Quick run.");
+      facts=canonical;
+    }
     const prompt = approved?.prompt;
     let rows:CaseRow[], pack:ScenarioPack|null=null, replay:Record<string,unknown>={}, dataset:DatasetSnapshot|null=null;
     if (mode === "dataset") {
@@ -823,6 +838,11 @@ export class Bench {
         throw Error("Enter a prompt up to 24,000 characters.");
       rows = [{ case_id: "prompt", input: { text: prompt } }];
     }
+    const gdpvalDataset=dataset ? verifyGdpvalSnapshot(this.db,dataset) : false;
+    if(gdpvalDataset)for(const row of rows)readGdpvalRubric(row.reference);
+    if((quickGdpval || gdpvalDataset) && !original && !inspectionOnly && !caseJudgeId)
+      throw Error("Choose an independent local judge for the published GDPval content criteria before running.");
+    if(quickGdpval && inspectionOnly && caseJudgeId)throw Error("Choose either GDPval content grading or answer inspection for this Quick run.");
     const savedVisual=original?.visualEvidence?.filter(item=>!caseId || item.caseId===caseId);
     const pinnedVisual=pinVisualCases(this.visualEvidence,savedVisual ?? links,rows.map(row=>row.case_id));
     if(savedVisual?.length && hash(pinnedVisual)!==hash(savedVisual))
@@ -889,7 +909,7 @@ export class Bench {
         if (rows.some(row=>!hasEvidence(row.reference) && !row.rubric)) throw Error("Some cases supply only an input. Choose a saved grader with its own success criteria.");
         if (datasetScorer !== "selected-graders") throw Error("Choose reference and rubric scoring to use a case judge.");
         const judge=this.servers.flatMap(s=>s.models).find(m=>m.id===caseJudgeId);
-        selected.push(caseJudgeSpec(judge));
+        selected.push(gdpvalDataset ? gdpvalJudgeSpec(judge) : caseJudgeSpec(judge));
       }
       const needsIndependentCriteria = rows.some(row=>!hasEvidence(row.reference) && !row.rubric);
       const eligibleBusinessGrader = [...selected,...defaults].some(g=>{
@@ -1074,6 +1094,11 @@ export class Bench {
             manifest.hostedDecisionApproved=true;
           }
         }
+        if(quickGdpval && caseJudgeId && !original){
+          const judge=gdpvalJudgeSpec(models.find(model=>model.id===caseJudgeId));
+          manifest.graders.push(judge);
+          manifest.measureGraders=approved.metricCriteria?.map(({metric,criterion})=>({metric,criterion,graderId:judge.id,graderVersion:judge.version,reason:null}));
+        }
         const checks=[...manifest.graders,...defaults];
         const inspectionChecks=checks.filter(isInspectionCheck);
         for(const g of inspectionChecks){
@@ -1084,6 +1109,8 @@ export class Bench {
         }
         const needsInspection=inspectionChecks.length>0 && !sourcedInspection;
         const references=checks.filter(g=>!isInspectionCheck(g) && graderRequiredEvidence(g).includes("reference"));
+        if(quickGdpval && references.some(g=>!isGdpvalJudge(g)))
+          throw Error("The private GDPval criteria belong to its content judge. Choose a supplemental check that uses the task and answer.");
         if(references.some(isPanelGrader) && !hasPanelReference(facts))throw Error(panelReferenceHelp);
         if(references.some(g=>!hasExpectedAnswerFor(g,quickGradingReference(g,facts ?? null))))
           throw Error("Add an expected answer or verified facts for the selected grader before GO, or choose a check that uses the task and model answer alone.");
@@ -1097,6 +1124,7 @@ export class Bench {
           this.db.prepare("INSERT INTO quick_expected_answers SELECT ?,answer FROM quick_expected_answers WHERE run=?").run(id,repeat.manifest.id);
           this.db.prepare("INSERT INTO quick_case_answer_keys SELECT ?,facts,inspection FROM quick_case_answer_keys WHERE run=?").run(id,repeat.manifest.id);
         }
+        if(quickGdpval && !inspectionOnly && !repeat && facts)this.db.prepare("INSERT INTO quick_case_answer_keys(run,facts) VALUES(?,?)").run(id,facts);
         if(key)this.db.prepare("INSERT INTO quick_case_answer_keys(run,facts,inspection) VALUES(?,?,?)").run(id,key.facts ?? null,key.inspection ?? null);
         if (verifiedAnswer) this.db.prepare("INSERT INTO quick_expected_answers(run,answer) VALUES(?,?)").run(id,verifiedAnswer);
         this.db.exec("COMMIT");

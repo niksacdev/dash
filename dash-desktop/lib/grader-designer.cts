@@ -1,3 +1,4 @@
+import {gdpvalPlannerCases} from "./gdpval-example.cjs";
 import {starterMeasure} from "./domain-starters.cjs";
 import {measureTaskIntroduction,gevalEvidenceInstruction} from "./measure-graders.cjs";
 import {isCompleteness} from "./semantic-completeness.cjs";
@@ -64,7 +65,9 @@ function bounded(value:unknown, limit:number, label:string):string {
 
 function gradingBrief(bench:DesignerBench, request:z.infer<typeof designRequest>) {
   const approved = request.promptId ? bench.workflow.get(request.promptId) : null;
-  const datasetId = approved?.datasetId || request.datasetId;
+  const binding=isRecord(approved?.gdpvalSource)?approved.gdpvalSource:null;
+  const boundId=typeof binding?.datasetId==="string"?binding.datasetId:null;
+  const datasetId = approved?.datasetId || boundId || request.datasetId;
   const dataset = datasetId ? bench.dataset(datasetId) : null;
   const pack = dataset ? bench.pack(dataset.pack).pack : null;
   const objective = bounded(approved?.objective ?? request.objective, 12000, "a task objective");
@@ -73,12 +76,14 @@ function gradingBrief(bench:DesignerBench, request:z.infer<typeof designRequest>
   const domain = approved?.domain || dataset?.metadata.industry || request.domainId || "Cross-industry";
   const industry = bounded(domain,100,"an industry");
   const target = dataset || request.target !== "agent" ? "response" : "agent";
+  const published=dataset?gdpvalPlannerCases(bench.db,dataset,typeof binding?.taskId==="string"?binding.taskId:undefined):[];
   const references = dataset?.rows.map(r=>r.reference ?? r.gold) || [];
-  const referenceFields = Object.keys(references[0] && typeof references[0]==="object" && !Array.isArray(references[0]) ? references[0] : {})
+  const referenceFields = published.length ? [] : Object.keys(references[0] && typeof references[0]==="object" && !Array.isArray(references[0]) ? references[0] : {})
     .filter(k=>references.every(item=>isRecord(item) && Object.hasOwn(item,k)));
   const referenceCount=references.filter(value=>value!=null && value!=="").length;
   const referenceCoverage=referenceCount===0?"none":referenceCount===references.length?"all":"partial";
-  return { objective, ...(approved && {approvedPrompt:approved.prompt,metricCriteria:approved.metricCriteria,metricAudit:approved.metricAudit?.filter(row=>metrics.includes(row.metric))}), metrics, industry, target, criteria:approved?.requirements || [], referenceFields,referenceCoverage,canSupplyReference:!dataset || referenceCount>0,
+  return { objective, ...(published.length && {publishedTaskRubrics:published.map(({taskId,occupation,scope,criteria})=>({taskId,occupation,scope,criteria})),
+      rubricGuidance:"Ground proposed checks in the named task and retained source points. Score only evidence observable in this response."}), ...(approved && {approvedPrompt:approved.prompt,metricCriteria:approved.metricCriteria,metricAudit:approved.metricAudit?.filter(row=>metrics.includes(row.metric))}), metrics, industry, target, criteria:approved?.requirements || [], referenceFields,referenceCoverage,canSupplyReference:!dataset || referenceCount>0,
     outputFields:Object.keys(pack?.outputSchema?.properties || {}), existingScorer:pack?.kind==="reference"?null:pack?.scorer };
 }
 

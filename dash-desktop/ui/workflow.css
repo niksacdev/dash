@@ -433,3 +433,14 @@ aside {overflow-y:auto}
 .agent-launch-actions,.agent-roster-toolbar {margin-block:1rem}
 .agent-roster-filters {margin-block:.6rem 1rem}
 .agent-roster-filters [aria-pressed=true] {box-shadow:inset 0 -3px currentColor}
+
+.gdpval-picker {min-width:0;overflow-wrap:anywhere}
+.gdpval-picker .cols {margin-bottom:.7rem}
+.gdpval-picker select {width:100%;min-width:0}
+.gdpval-provenance {display:grid;gap:.1rem}
+.gdpval-citation {margin-block:.65rem}
+.gdpval-citation p {margin:.35rem 0}
+.gdpval-request {white-space:pre-wrap;overflow-wrap:anywhere;max-height:21rem;overflow:auto;font:inherit}
+
+.overview-gdpval {margin-block:1rem;padding:1rem 1.15rem;border:1px solid var(--border);border-radius:.6rem;background:var(--panel)}
+.overview-gdpval h2,.overview-gdpval p {margin:0 0 .4rem}

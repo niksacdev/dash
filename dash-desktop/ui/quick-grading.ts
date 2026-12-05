@@ -319,11 +319,12 @@ function quickScoreReadiness(plan:UiQuickPlan) {
 function quickLaunchLabel() {
   if(workflows.quick.repeat)return "Run comparison again";
   const plan=quickGradePlan();
-  return plan?.inspectionOnly && quickCoverageIssue(plan)?"Run answer inspection":"Run evaluation";
+  return plan?.inspectionOnly && (workflows.quick.approved?.gdpvalSource || quickCoverageIssue(plan))?"Run answer inspection":"Run evaluation";
 }
-function quickGradePayload(plan?:UiQuickPlan):Pick<UiStartRun,"inspectionOnly"|"graderIds"|"measureGraders"|"outcomeRubric"|"expectedAnswer"|"caseAnswerKey"> {
+function quickGradePayload(plan?:UiQuickPlan):Pick<UiStartRun,"caseJudgeId"|"inspectionOnly"|"graderIds"|"measureGraders"|"outcomeRubric"|"expectedAnswer"|"caseAnswerKey"> {
   if (!plan?.options) return {graderIds:[]};
   const ids=new Set(plan.saved);
+  if(workflows.quick.approved?.gdpvalSource)return {graderIds:[...ids],...(plan.inspectionOnly?{inspectionOnly:true}:{caseJudgeId:datasetCaseJudge(workflows.quick)})};
   const users=quickKeyUsers(plan),facts=users.facts.length && plan.expectedAnswer.trim(),inspection=users.inspection.length && plan.inspectionDraft?.trim();
   const evidence={...(facts || inspection?{caseAnswerKey:{...(facts && {facts}),...(inspection && {inspection})}}:{}),...(plan.inspectionOnly && quickCoverageIssue(plan) && {inspectionOnly:true as const})};
   if (!plan.options.measures.length) {
@@ -391,13 +392,20 @@ function quickGradeIssue(plan?:UiQuickPlan) {
     }
   }
   if(quickGraderCount({graderIds,measureGraders,outcomeRubric})>8)return "Choose up to eight distinct graders.";
-  return plan.inspectionOnly ? "" : quickCoverageIssue(plan);
+  if(plan.inspectionOnly)return "";
+  if(workflows.quick.approved?.gdpvalSource){
+    const judge=datasetCaseJudge(workflows.quick);
+    return judge && models().some(m=>m.loaded && m.id===judge)?judgeOverlap("quick",plan.options.modelCandidateConflicts,judge):
+      "Choose an independent local judge for the GDPval text rubric or inspect the answers without a quality verdict.";
+  }
+  return quickCoverageIssue(plan);
 }
 function quickGradeSummary() {
   const plan=quickGradePlan(),issue=quickGradeIssue(plan);
   if (!plan?.options || issue) return {workload:issue,coverage:""};
   const {measureGraders=[],graderIds,outcomeRubric}=quickGradePayload(plan);
   const options=plan.options;
+  if(workflows.quick.approved?.gdpvalSource)return {workload:plan.inspectionOnly?"Answers will be available for inspection.":"The local judge scores the written response against the selected source criteria.",coverage:plan.inspectionOnly?"Answer inspection":"GDPval text rubric"};
   const selected=options.available.filter(g=>graderIds.includes(g.id));
   const available=(g:UiGrader)=>(!quickNeedsReference(g,options) || hasQuickKey(plan,g)) && (!g.requiredEvidence?.includes("trajectory") || hasAgentTraceLanes("quick"));
   const runsModel=(g:UiGrader)=>["judge","opik","decision","opik-metric"].includes(g.type);
@@ -484,6 +492,12 @@ function quickGradePicker() {
   const scope="prompt:"+workflows.quick.approved?.id;
   if(!plan || !options || plan.error)return runGraderPanel("quick",scope,plan?quickSelectedVersions(plan):selectedRunGraders("quick",scope,[]),
     plan?.error?quickGraderFailure(plan):'<p role="status">Loading grading options…</p>');
+  if(workflows.quick.approved?.gdpvalSource){
+    const controls='<h3 class="qc-line-label">GDPval text assessment</h3><label class="choice"><input type="checkbox" data-qc-inspect '+
+      (plan.inspectionOnly?'checked':'')+'>Inspect answers without a quality verdict</label>'+
+      '<div data-gdpval-judge>'+ (plan.inspectionOnly?'':caseJudgePicker(workflows.quick))+'</div><p id="qc-grade-status">'+esc(quickGradeSummary().workload)+'</p>';
+    return runGraderPanel("quick",scope,quickSelectedVersions(plan),controls,options.automatic);
+  }
   const expected=quickCaseKeyPanel(plan);
   const missing=[...plan.saved].some(id=>!options.available.some(g=>g.id===id));
   const controls='<h3 class="qc-line-label">Approved measures</h3>'+
@@ -505,6 +519,13 @@ function updateQuickGradingControls() {
   if (status) status.textContent=launchIssue || quickReadyLabel();
   if (go) {go.disabled=!!launchIssue;go.innerHTML=quickLaunchLabel()+' <b aria-hidden="true">❯</b>';}
   const plan=quickGradePlan(),attached=document.querySelector(".qc-attached");
+  const sourceJudge=document.querySelector("[data-gdpval-judge]");
+  if(sourceJudge && plan){
+    const picker=sourceJudge.querySelector("select");
+    if(plan.inspectionOnly)sourceJudge.replaceChildren();
+    else if(picker)picker.innerHTML=caseJudgeOptions(workflows.quick);
+    else sourceJudge.innerHTML=caseJudgePicker(workflows.quick);
+  }
   if (attached && plan?.options) {
     const preview=document.getElementById("qc-score-readiness");
     if(preview){const focused=preview.contains(document.activeElement);preview.innerHTML=quickScoreReadiness(plan);if(focused)preview.querySelector<HTMLInputElement>("input")?.focus({preventScroll:true});}
