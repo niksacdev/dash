@@ -3,6 +3,7 @@ import {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
 import {visualCaseLinks,pinVisualCases} from "./visual-cases.cjs";
 import {VisualEvidenceStore} from "./visual-evidence.cjs";
+import {planningAnswers} from "./simulation-scene.cjs";
 import {simulationMeasures} from "./simulation-measures.cjs";
 import type {OutcomeWorkflow} from "./outcome-workflow.cjs";
 
@@ -20,7 +21,7 @@ const form=z.strictObject({
   mode:z.enum(["quick","dataset"]),datasetId:z.string().max(256),approvedId:id.nullable(),preparedId:z.uuid().nullable(),parentId:id.nullable(),sourceRunId:id.nullable(),
   objective:text,metrics:text,domain:z.string().max(120),chosenMetrics:text.nullable(),criteria:text,inputCap:z.string().max(12),outputCap:z.string().max(12),
   difficulties:z.array(z.enum(["ambiguity","noise","false-premise"])).max(3).refine(v=>new Set(v).size===v.length).optional(),
-  clarification:z.strictObject({kind:z.literal("needs-detail"),missing:z.enum(["decision","public-record","work-context"]),question:z.string().trim().min(1).max(600)}).optional(),
+  clarification:z.strictObject({kind:z.literal("needs-detail"),missing:z.enum(["decision","public-record","work-context"]),question:z.string().trim().min(1).max(600),reply:z.string().max(12000).optional(),answers:planningAnswers.optional()}).optional(),
   quickStep:z.union([z.literal(0),z.literal(1),z.literal(2)]).optional(),sourceOffset:z.int().min(0).max(24000).optional(),reviewBindings:z.string().max(64000).optional(),
   inlineMarks:z.array(z.strictObject({kind:z.enum(["ambiguity","noise","false-premise"]),start:z.int().min(0).max(24000),end:z.int().min(0).max(24000),sourceStart:z.int().min(0).max(24000).optional()})).max(12000).optional(),
   simulationEdits:z.array(text).max(3).optional(),revisionInstruction:z.string().max(400).optional(),viewedStep:z.union([z.literal(0),z.literal(1)]).optional(),

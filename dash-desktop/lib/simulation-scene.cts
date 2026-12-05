@@ -1,12 +1,32 @@
 import {z} from "zod";
 import type {PlanningRoute} from "./planner-routing.cjs";
+import {splitQuickObjective} from "./quick-prompt-rewrite.cjs";
 import {hash} from "./content-hash.cjs";
 
 export interface PublicSimulationCase {objective:string;record:string}
 export interface Scene {subject:string;workContext:string;deliverable:string}
 const missingDetail=z.enum(["decision","work-context","public-record"]);
 type MissingDetail=z.infer<typeof missingDetail>;
-export interface SimulationClarification {kind:"needs-detail";missing:MissingDetail;question:string}
+export const planningAnswers=z.array(z.strictObject({missing:missingDetail,answer:z.string().trim().min(1).max(12000)})).max(12000)
+  .refine(rows=>rows.reduce((total,row)=>total+row.answer.length+2,0)<=12000,"Keep planning answers within the 12,000-character task limit.");
+export function applyPlanningAnswers(objective:string,answers:z.infer<typeof planningAnswers>):string{
+  if(!answers.length)return objective;
+  const original=splitQuickObjective(objective);
+  const briefs=[original.brief],records=[original.evidence].filter(Boolean);
+  for(const {missing,answer} of answers){
+    if(missing==="public-record"){
+      records.push(!records.length && !splitQuickObjective(answer).evidence?"Record: "+answer:answer);
+    }else{
+      const detail=splitQuickObjective(answer);
+      briefs.push(detail.brief);
+      if(detail.evidence)records.push(detail.evidence);
+    }
+  }
+  const clarified=[...briefs,...records].filter(Boolean).join("\n\n");
+  if(clarified.length>12000)throw Error("Keep the task objective and its answers within 12,000 characters.");
+  return clarified;
+}
+export interface SimulationClarification {kind:"needs-detail";missing:MissingDetail;question:string;appliedAnswers?:number}
 export interface ScenePlan {kind:"ready";scene:Scene}
 export function clarification(missing:MissingDetail,subject=""):SimulationClarification{
   const topic=subject?" for "+subject:"";
@@ -36,6 +56,7 @@ export function publicSceneSpans(input:PublicSimulationCase,starterSubject?:stri
   const subjects=labeled([...objective.slice(0,20),...record.slice(0,12)],"S");
   const clauses=(input.objective.match(/[^.!?\n]+[.!?]?/g) ?? []).filter(raw=>{
     const clause=raw.trim();
+    if(obviousClarification(clause))return false;
     // Do not offer descriptive history as a decision the LLM can select. Keep
     // interrogatives, stated requests and open imperative verbs across domains.
     if(/\?$|\b(?:need(?:s)? to|wants? to|would like|has to|must decide|should (?:decide|we|i)|ask(?:s|ed)? (?:us|me|whether|if)|(?:decision|recommendation|answer|guidance) (?:on|about|for))\b/i.test(clause))return true;

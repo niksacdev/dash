@@ -1092,6 +1092,14 @@ test("structured simulations send the reviewed plain task and bound public input
   assert.ok(result.draft,result.reason);
   const d=result.draft;
   assert.equal(d.input?.task,d.prompt);assert.equal(d.input?.inputs.lot,"K7");assert.ok(d.outputSchema?.required.includes("decision"));
+  const setup={...simulationRequest,structuredOutput:true,workflowVersion:2,difficulties:[]};
+  const staged=await work.generateQuickPrompt(setup);
+  const reviewed={input:{task:staged.prompt,inputs:{lot:"K7",reading:"10.04 mm"}},outputSchema:staged.outputSchema};
+  const fact="The receiving supervisor has no signed inspection waiver.";
+  const clarified=await work.generateQuickPrompt({...setup,priorDraftId:staged.draftId,reviewedContract:reviewed,planningAnswers:[{missing:"public-record",answer:fact}]});
+  assert.deepEqual(clarified.input?.inputs,reviewed.input.inputs);assert.deepEqual(clarified.outputSchema,reviewed.outputSchema);
+  assert.ok(clarified.sourceRecord?.endsWith(fact));assert.equal(clarified.objective.split(fact).length,2);
+  assert.equal(clarified.criteriaStage,"pending");assert.equal(work.preparedForSave(staged.draftId).objective,setup.objective);
   const approved=work.approve({draftId:d.draftId,prompt:d.prompt,input:d.input,outputSchema:d.outputSchema,simulationMeasures:d.simulationMeasures});
   assert.doesNotMatch(JSON.stringify(approved.input),/PRIVATE_TARGET|proposalHash|sourceQuote|Ambiguous request resolution/);
   const missingRanges=decodeApprovedPrompt({...approved,simulation:{...d.simulation,spans:[{kind:"noise",start:0,end:999999}]}});

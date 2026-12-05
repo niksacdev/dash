@@ -99,6 +99,11 @@ test("thin Quick objectives ask for one missing detail before spending any model
     assert.equal((clarification.question.match(/\?/g) ?? []).length,1);
     assert.doesNotMatch(clarification.question,/LM Studio|could not finish|failed|retry/i);
   }
+  const request={mode:"quick",workflowVersion:2,domain:"Manufacturing",objective:"Test our robot",difficulties:["false-premise"]};
+  const answers=[{missing:"decision",answer:"Decide whether the robot wrist can return to service."}];
+  const followup=await bench.generateQuickPrompt({...request,planningAnswers:answers});
+  assert.ok("missing" in followup);assert.equal(followup.missing,"public-record");assert.equal(followup.appliedAnswers,1);
+  await assert.rejects(bench.generateQuickPrompt({...request,planningAnswers:[{missing:"decision",answer:" "}]}));
   assert.equal(invoke.mock.callCount(),0);
   assert.deepEqual(bench.list().runs,[]);
 });

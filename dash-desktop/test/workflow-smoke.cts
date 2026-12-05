@@ -28,6 +28,7 @@ const profile = restartPhase?z.string().min(1).parse(process.env.DASH_DRAFT_SMOK
 app.setPath("userData", profile);
 let pausedSave:{channel:string;gate:Promise<void>;received:number}|null=null;
 let failWorkbenchSave=false,failSeriesSave=false,previousPromptReply=false;
+let rejectPlanningAnswer=false;
 let dispatchedStarts=0;
 let delayedReply:{channel:string;received:boolean;gate:Promise<void>}|null=null;
 function holdReply(channel:string){
@@ -40,10 +41,12 @@ const register=ipcMain.handle.bind(ipcMain);
 mock.method(ipcMain,"handle",(channel:string,handler:Parameters<typeof ipcMain.handle>[1])=>{
   register(channel,async(event,...args)=>{
     if(channel==="dash:start")dispatchedStarts++;
+    if(channel==="dash:generatePrompt" && rejectPlanningAnswer)throw Error("Synthetic planning request interrupted");
     if(channel==="dash:saveWorkbenchDraft" && failWorkbenchSave)throw Error("Synthetic draft save unavailable");
     if(channel==="dash:saveRunSeries" && failSeriesSave)throw Error("Synthetic series save unavailable");
     if (pausedSave?.channel===channel) {pausedSave.received++;await pausedSave.gate;}
     const response=delayedReply?.channel===channel?delayedReply:null;
+    if(channel==="dash:generatePrompt" && previousPromptReply && args[0] && typeof args[0]==="object")Reflect.deleteProperty(args[0],"planningAnswers");
     const result=await handler(event,...args);
     if(channel==="dash:generatePrompt" && previousPromptReply && result && typeof result==="object"){
       const legacy={...result};Reflect.deleteProperty(legacy,"workflowVersion");Reflect.deleteProperty(legacy,"criteriaStage");return legacy;
@@ -847,12 +850,44 @@ async function smoke() {
     assert.equal(await value("#wf-objective"),thin);
     const clarification=await text("document.getElementById('wf-clarification').textContent");
     assert.equal((clarification.match(/\?/g) ?? []).length,1);
-    assert.ok(await js("document.activeElement.id==='wf-objective' && document.activeElement.getAttribute('aria-describedby').split(/\\s+/).includes('wf-clarification')"));
+    assert.ok(await js("document.activeElement.id==='wf-clarification-reply' && document.activeElement.labels[0].innerText.includes('Your answer') && document.activeElement.getAttribute('aria-describedby').split(/\\s+/).includes('wf-clarification')"));
     assert.equal(await exists("#wf-prompt,[role=alert]"),false);assert.equal(calls.length,startThin);
-    await fill("#wf-objective",roboticsObjective);await click("#wf-design");
+    await fill("#wf-clarification-reply","  ");assert.ok(await js("document.querySelector('#wf-use-reply').disabled"));
+    await fill("#wf-clarification-reply",roboticsObjective);
+    await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
+    await wait(()=>exists("[data-open-run-draft]"),"Saved unfinished planning answer");
+    await click("[data-open-run-draft]");await wait(()=>exists("#wf-use-reply"),"Reopen the planning question and reply");
+    assert.equal(await value("#wf-clarification-reply"),roboticsObjective);assert.equal(await value("#wf-objective"),thin);
+    rejectPlanningAnswer=true;
+    try{
+      await click("#wf-use-reply");await wait(()=>exists("[role=alert]"),"A failed generation keeps the answer editable");
+      assert.equal(await value("#wf-clarification-reply"),roboticsObjective);
+    }finally{rejectPlanningAnswer=false;}
+    previousPromptReply=true;
+    try{
+      await click("#wf-use-reply");
+      await wait(()=>js("document.querySelector('[role=alert]')?.textContent.includes('reopen')"),"An older runner ignoring the reply offers a full restart");
+      assert.equal(await value("#wf-clarification-reply"),roboticsObjective);
+    }finally{previousPromptReply=false;}
+    const keyboard=win.webContents.debugger;keyboard.attach();
+    try{
+      await js("document.querySelector('#wf-clarification-reply').focus()");
+      for(const [key,code] of [["Tab",9],["Enter",13]] as const){
+        for(const type of ["keyDown","keyUp"])await keyboard.sendCommand("Input.dispatchKeyEvent",{type,key,code:key,windowsVirtualKeyCode:code,...(type==="keyDown" && key==="Enter" && {text:"\r"})});
+        if(key==="Tab")assert.ok(await js("document.activeElement.id==='wf-use-reply'"));
+      }
+    }finally{keyboard.detach();}
     await wait(()=>exists("#wf-another-variation"),"Answering the clarification generates a reviewable request");
     const firstVariant=await value("#wf-prompt");
     assert.ok(firstVariant.endsWith("\n\n"+roboticsPublicRecord));
+    const plannedCase=z.object({publicCase:z.object({objective:z.string(),record:z.string()})}).parse(modelCalls(startThin,"scene-plan")[0].brief).publicCase;
+    assert.ok(plannedCase.objective.includes("Decide whether the Nacre wrist"));
+    assert.ok(plannedCase.objective.includes(thin));assert.equal(plannedCase.record,roboticsPublicRecord);
+    assert.equal(await text("workflows.quick.draft.simulation.scene.deliverable"),roboticsObjective.split("\n")[0]);
+    await click('button[data-wf-step="0"]');
+    assert.equal(await value("#wf-objective"),thin+"\n\n"+roboticsObjective);
+    assert.equal(await exists("#wf-clarification-reply"),false);
+    await click('button[data-wf-step="1"]');
     const firstSteps=calls.slice(startThin).map(call=>call.stage);
     assert.deepEqual(firstSteps.filter(stage=>stage!=="route"),["scene-plan","implementer","implementer","noise-review"]);
     const firstId=await text("workflows.quick.draft.draftId"),again=calls.length;
@@ -864,6 +899,24 @@ async function smoke() {
     assert.equal(records().length,initialPrompts);assert.equal(roleCount(),initialRuns);
     await click('#work a[href="#home"]');await click("dialog button[value=leave]");
     await wait(()=>exists(".hero"),"Discard the unapproved variation");
+
+    await chooseNewRun("quick");
+    const previousCase="Decide whether the retired Orion pump can return to service.";
+    await fill("#wf-objective",thin);await click('[data-difficulty="false-premise"]');await click("#wf-design");
+    await fill("#wf-clarification-reply",previousCase);await click("#wf-use-reply");
+    await wait(()=>js("workflows.quick.clarification?.missing==='public-record'"),"A second question asks for the missing public fact");
+    assert.equal(await text("document.querySelector('#wf-question-panel details li').textContent"),previousCase);
+    await fill("#wf-objective",roboticsObjective);await click('[data-difficulty="false-premise"]');
+    assert.ok(await js("document.querySelector('#wf-question-panel').hidden && !document.querySelector('#wf-design').disabled"));
+    await click("[data-save-run-draft]");
+    await wait(()=>js("document.querySelector('[data-saved-time]').textContent.includes('Saved draft')"),"Save the changed task");
+    const loaded=once(win.webContents,"did-finish-load");win.webContents.reload();await loaded;
+    await wait(()=>js("document.querySelector('#wf-objective')?.value==="+q(roboticsObjective)),"Reopen the changed task without the previous case");
+    assert.equal(await exists("#wf-clarification"),false);
+    const replaced=calls.length;await click("#wf-design");await wait(()=>exists("#wf-prompt"),"Draft the new case independently");
+    assert.ok(!JSON.stringify(calls.slice(replaced)).includes(previousCase));assert.equal(await text("workflows.quick.draft.objective"),roboticsObjective);
+    await click('#work a[href="#home"]');await click("dialog button[value=leave]");
+    await wait(()=>exists(".hero"),"Leave the separate task");
 
     for(const modifiers of [[],kinds]){
       await chooseNewRun("quick");
