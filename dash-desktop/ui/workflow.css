@@ -328,7 +328,9 @@ aside {overflow-y:auto}
 
 .wf-clarification {border-inline-start:3px solid var(--accent);background:var(--surface-soft);padding:.75rem 1rem;border-radius:4px;overflow-wrap:anywhere}
 .wf-clarification strong {color:var(--accent)}
-.wf-clarification p {margin:.3rem 0 0;color:var(--ink)}
+.wf-clarification p {margin:.3rem 0 .65rem;color:var(--ink)}
+.wf-clarification .field {margin:0}
+.wf-clarification #wf-reply-hint {display:block;margin:.25rem 0 .65rem}
 
 .visual-editor,.visual-review {min-width:0;padding:1rem;border:1px solid var(--border);border-radius:.65rem;background:var(--panel);margin:.75rem 0 1rem}
 .visual-title,.visual-actions,.visual-frame-list {display:flex;gap:.65rem 1rem;align-items:center;flex-wrap:wrap}

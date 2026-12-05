@@ -5,7 +5,7 @@ import {z} from "zod";
 import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
 import {quickStarterFor} from "./domain-starters.cjs";
 import {hash} from "./content-hash.cjs";
-import {perspectiveKinds,sceneBelongsToCase,type PerspectiveKind,type Scene,type PerspectiveAssignment} from "./simulation-scene.cjs";
+import {obviousClarification,perspectiveKinds,sceneBelongsToCase,type PerspectiveKind,type Scene,type PerspectiveAssignment} from "./simulation-scene.cjs";
 import type {PlanningRoute} from "./planner-routing.cjs";
 
 export const difficulty=z.enum(["ambiguity","noise","false-premise"]);
@@ -34,6 +34,7 @@ function separateInline(brief:string,structured:boolean):{ask:string;facts:strin
     const start=brief.indexOf(raw,offset);offset=start+raw.length;
     const line=raw.trim();if(!line)continue;
     if(structured && declaredOutputKeys(line))continue;
+    if(obviousClarification(line)){asks.push(line);continue;}
     // A governing instruction is public evidence even when written as an imperative.
     const governing=/^(?:please\s+)?(?:use|apply|follow|treat|assume|enforce|observe|honou?r|keep|refer to)\b/i.test(line);
     if(!governing && plainRequest.test(line)){
@@ -48,7 +49,9 @@ function separateInline(brief:string,structured:boolean):{ask:string;facts:strin
     }
   }
   if(!asks.length)return {ask:brief,facts:brief,unseparated:true};
-  return {ask:asks.join(" "),facts:facts.join("\n\n")};
+  // An unpunctuated first request and a later decision still form separate clauses.
+  const separator=asks.slice(0,-1).some(line=>!/[.!?]$/.test(line))?"\n":" ";
+  return {ask:asks.join(separator),facts:facts.join("\n\n")};
 }
 export function simulationSource(task:string,objective:string,structured:boolean) {
   const {brief,tail}=splitReviewTask(task);

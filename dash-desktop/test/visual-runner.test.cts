@@ -72,6 +72,8 @@ test("a stored visual source permits a concrete Quick question without scene aut
   assert.equal(prompt.designer,null);assert.equal(prompt.criteriaStage,"pending");assert.deepEqual(prompt.metrics,[]);
   const vague=await bench.generateQuickPrompt({...visual,objective:"Test our robot"});
   assert.ok("missing" in vague);
+  const answered=await bench.generateQuickPrompt({...visual,objective:"Test our robot",planningAnswers:[{missing:"decision",answer:input.objective}]});
+  assert.ok("draftId" in answered);assert.equal(answered.prompt,"Test our robot\n\n"+input.objective);assert.equal(answered.criteriaStage,"pending");
   assert.equal(calls.length,0,"Pinned-domain plain generation and early clarification have no planner or scorer calls");
   for(const request of [{...input,hasVerifiedVisualEvidence:true},{...visual,difficulties:["ambiguity"]}]){
     const result=await bench.generateQuickPrompt(request);assert.ok("missing" in result);

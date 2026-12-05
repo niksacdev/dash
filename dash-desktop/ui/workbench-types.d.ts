@@ -35,8 +35,10 @@ interface UiPriorRun {id:string; candidates:{candidate:string;responses:number;e
 type UiDifficulty="ambiguity"|"noise"|"false-premise";
 interface UiInlineMark {kind:UiDifficulty;start:number;end:number;sourceStart?:number}
 type UiSimulationPerspective="previous-job"|"handoff"|"familiarity"|"competing-work"|"technical-history";
-interface UiPlanningClarification {kind:"needs-detail";missing:"decision"|"public-record"|"work-context";question:string}
-interface UiQuickEditState {clarification?:UiPlanningClarification;quickStep?:0|1|2;inlineMarks?:UiInlineMark[];sourceOffset?:number;reviewBindings?:string}
+interface UiPlanningClarification {kind:"needs-detail";missing:"decision"|"public-record"|"work-context";question:string;appliedAnswers?:number}
+interface UiPlanningAnswer {missing:UiPlanningClarification["missing"];answer:string}
+interface UiPendingQuestion extends UiPlanningClarification {reply?:string;answers?:UiPlanningAnswer[]}
+interface UiQuickEditState {clarification?:UiPendingQuestion;quickStep?:0|1|2;inlineMarks?:UiInlineMark[];sourceOffset?:number;reviewBindings?:string}
 interface UiSimulationMeasure {metric:string;criterion:string;kind:"business"|UiDifficulty;source:"operator"|"expert"|"scenario"|"guidance"}
 interface UiSimulationResult {clarification?:UiPlanningClarification;draft:UiDraft|null;reason:string;measures:UiSimulationMeasure[]}
 interface UiTaskInput {task:string;inputs:Record<string,string>}
@@ -219,7 +221,7 @@ interface DashBridge {
  list():Promise<UiState>;refresh():Promise<UiServer[]>;dataset(id:string):Promise<UiDatasetDetail>;detail(id:string):Promise<UiRunDetail>;
  runProgress(id:string,revision:number,offset:number,usageRevision?:number):Promise<UiRunProgress>;
  runLaneProgress(id:string,revision:number,cursors:UiLaneCursor[]):Promise<UiLaneProgress>;
- generatePrompt(request:UiDesignInput & {visualEvidenceId?:string}):Promise<UiDraft|UiPlanningClarification>;
+ generatePrompt(request:UiDesignInput & {visualEvidenceId?:string;planningAnswers?:UiPlanningAnswer[]}):Promise<UiDraft|UiPlanningClarification>;
  generateSuccessCriteria(request:{draftId:string;requestId?:string;measures?:{metric:string;criterion:string}[]}):Promise<UiDraft>;
  generateSimulation(request:UiDesignInput & {mode:"quick";difficulties:UiDifficulty[];priorDraftId?:string;revisionInstruction?:string;reviewedContract?:{input:Record<string,unknown>;outputSchema:Record<string,unknown>}}):Promise<UiSimulationResult>;
  simulateDraft(request:{draftId:string;requestId?:string;prompt:string;difficulties:UiDifficulty[];input?:Record<string,unknown>;outputSchema?:Record<string,unknown>}):Promise<{draft:UiDraft|null;reason:string}>;

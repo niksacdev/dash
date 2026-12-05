@@ -1,6 +1,6 @@
 import {approvedBusiness,criteriaBasis,criteriaRequest,inheritedBusiness,retainsSource,withinPublishedBasis} from "./objective-criteria.cjs";
 import {evidencedAudit,scenarioBusiness,simulationAuditSchema,scorableSuggestion,businessRows,challengeRows,combineMeasures,fallbackBusiness,reviewedPairs,simulationMeasures,validateReviewedMeasures,type SimulationMeasure,type SimulationResult} from "./simulation-measures.cjs";
-import {SceneVariations,clarification,obviousClarification,explicitVisualRequest,planPublicScene,sceneBelongsToCase,type Scene,type SimulationClarification} from "./simulation-scene.cjs";
+import {applyPlanningAnswers,planningAnswers,SceneVariations,clarification,obviousClarification,explicitVisualRequest,planPublicScene,sceneBelongsToCase,type Scene,type SimulationClarification} from "./simulation-scene.cjs";
 import {writeSimulation,conflictingFacts,difficulties,exactSimulation,requireSimulationSource,simulationSource,type SimulationProposal} from "./quick-simulation.cjs";
 import {asksForDecision,decisionField,proposeDecisionField,withDecisionEvidence} from "./quick-decision.cjs";
 import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
@@ -524,6 +524,9 @@ export class OutcomeWorkflow {
     if(previous && (previous.mode!=="quick" || previous.objective!==request.objective || previous.parentId!==(parent?.id ?? null) ||
       (!canReviseBudget && (previous.inputCap!==request.inputCap || previous.outputCap!==request.outputCap)) || !!previous.outputSchema!==structured))
       throw Error("The business objective, budget or output contract changed. Generate a new simulation from the business outcome.");
+    const answers=planningAnswers.parse(raw.planningAnswers ?? []);
+    if(answers.length && !promptOnly)throw Error("Answer a planning question in Quick compare.");
+    request.objective=applyPlanningAnswers(request.objective,answers);
     const task=promptOnly?request.objective:previous?.simulation?.baseline ?? request.objective;
     let reviewedContract:{input:QuickTaskInput;outputSchema:QuickOutputSchema}|undefined;
     if(raw.reviewedContract!==undefined){
@@ -557,7 +560,9 @@ export class OutcomeWorkflow {
       const known=[...previousBusiness,...authored].find(prior=>sameName(prior.metric,row.metric) && prior.criterion && (prior.criterion===row.criterion || (!row.criterion && !positionalConditions)));
       return known?{...known,metric:row.metric}:{...row,kind:"business",source:"operator"};
     });
-    if(thin)return {draft:null,measures:manual,reason:thin.question,clarification:thin};
+    const needsDetail=(question:SimulationClarification)=>({draft:null,measures:manual,reason:question.question,
+      clarification:{...question,...(answers.length && {appliedAnswers:answers.length})}});
+    if(thin)return needsDetail(thin);
     if(manual.length+selected.length>8)throw Error("Keep up to eight success measures including the selected challenges.");
     const controller=new AbortController();
     const requestId=request.requestId || randomUUID();
@@ -597,10 +602,15 @@ export class OutcomeWorkflow {
         context.hasVerifiedVisualEvidence && explicitVisualRequest({objective:request.objective,record:""});
       const plan=directVisual?undefined:matchedScene?{kind:"ready" as const,scene:matchedScene}:selected.length || !starter?
         await planPublicScene(route,domain,publicCase,this.sceneInstructions(),starter?.simulationSubject):undefined;
-      if(plan?.kind==="needs-detail")return {draft:null,measures:manual,reason:plan.question,clarification:plan};
+      if(plan?.kind==="needs-detail")return needsDetail(plan);
       const preparedContext={...context,planningRoute:route,groundSimulationMetrics:true,resolvedDomain:{domain,source:domainSource}};
       const prepare=async()=>{
         let base=directVisual?null:previous;
+        if(base && answers.length){
+          // Keep reviewed bindings and schema while preparing the new objective in its own draft.
+          base={...base,draftId:randomUUID(),objective:request.objective,prompt:task,simulation:undefined};
+          this.drafts.set(base.draftId,base);
+        }
         if(!base && structured){
           // The schema author can work from the public task while the auditor fills any pending conditions.
           const measures=request.measures?.criteria.some(criterion=>!criterion)?{metrics:selectedNames,criteria:[]}:request.measures;
@@ -621,7 +631,7 @@ export class OutcomeWorkflow {
         try{
           return await this.optimizeDraft({draftId:base.draftId,requestId,prompt:task,difficulties:selected,revisionInstruction:preference,
             ...(base.input && {input:{task,inputs:reviewedContract?.input.inputs ?? base.input.inputs},outputSchema:reviewedContract?.outputSchema ?? base.outputSchema})},context.onStage,true,route,plan?.scene);
-        }finally{if(!previous)this.drafts.delete(base.draftId);}
+        }finally{if(base.draftId!==previous?.draftId)this.drafts.delete(base.draftId);}
       };
       if(promptOnly){
         const generated=await prepare();

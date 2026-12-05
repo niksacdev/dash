@@ -118,10 +118,7 @@ function paintVisualEditor(w:UiWorkflow,updateRoster=false) {
   if(workflows[w.mode]!==w || trail()[0]!==modeRoute(w.mode))return;
   const editor=document.querySelector<HTMLElement>('[data-visual-editor="'+w.mode+'"]');
   if(editor)editor.innerHTML=visualEditorContents(w);
-  if(w.mode==="quick"){
-    const generate=dashElement("#wf-design-form #wf-design",HTMLButtonElement);
-    if(generate)generate.disabled=!!w.busy || !!visualEditorState(w).operation || !w.objective.trim() || awaitingObjectiveDetail(w);
-  }
+  if(w.mode==="quick")updateQuickPromptButtons(w);
   if(updateRoster){
     const picker=document.querySelector<HTMLElement>('[data-picker-mode="'+w.mode+'"]');
     if(picker)updateGrid(picker);
