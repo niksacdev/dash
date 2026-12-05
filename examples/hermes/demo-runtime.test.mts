@@ -33,5 +33,8 @@ test("a pre-agent checkout falls back to a compatible installed desktop", async 
   await assert.rejects(findDemoRuntime(source, options), /Agent EvalBench/);
   await addFiles(installed, ["dist/ui/agent-workbench.js"]);
   assert.equal(await findDemoRuntime(source, options), installed);
+  await assert.rejects(findDemoRuntime(source, { ...options, pi: true }), /Pi-enabled/);
+  await addFiles(installed, ["dist/lib/agent-providers.cjs"]);
+  assert.equal(await findDemoRuntime(source, { ...options, pi: true }), installed);
   await assert.rejects(findDemoRuntime(source, { ...options, configured: source }), /Agent EvalBench/);
 });

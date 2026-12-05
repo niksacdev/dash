@@ -1,12 +1,12 @@
 # Agent EvalBench
 
-Open **Workbench → Agent EvalBench** to test a deployed agent. Choose one version for a baseline, or two versions to compare. Start with one task when you want to inspect a single answer and its tool evidence. Use a dataset when you want to know how often a version gets the decision right across different cases. **Quick compare** is the model-testing workflow.
+Open **Workbench → Agent EvalBench** to test a deployed agent. Choose one agent for a baseline, two versions of the same agent, or agents from two different providers. Start with one task when you want to inspect a single answer and its tool evidence. Use a dataset when you want to know how often a version gets the decision right across different cases. **Quick compare** is the model-testing workflow.
 
 In a single-case run, enter the task and choose **Generate prompt**. Review the editable request before generating success criteria. [Prepare a task and add real-world conditions](models.md#simulate-real-world)
 
 ## Connect an agent
 
-1. In the connected agent catalogue, expand **Connect an external agent**. Enter the Hermes endpoint from the owner and its session key. Local endpoints can use loopback HTTP. Remote gateways require HTTPS.
+1. In the connected agent catalogue, expand **Connect an external agent**. Choose the owner’s provider. The form starts with **Pi**. For an existing Hermes deployment choose **Hermes**. Enter the owner’s endpoint and its session key. Local endpoints can use loopback HTTP. Remote gateways require HTTPS.
 2. Choose **Discover and connect**. For a version-aware owner, use the flow's root URL. DASH lists its published releases together. Each has a readable version label and a shortened release digest.
 3. Use **Refresh versions** after the owner deploys an update. Choose one or two available releases. After quitting DASH, use **Reconnect** with the owner key.
 4. If your owner provides a native profile URL, such as `http://127.0.0.1:8642/p/receiving/v1`, you can connect it directly and enter an optional deployment label. To run two such deployments, the owner must keep both profiles reachable. A label on a single mutable URL cannot reopen an earlier deployment.
@@ -21,7 +21,7 @@ For a dataset in **Agent EvalBench**, select a snapshot and choose the releases 
 
 ## Try the commissioning example
 
-The repository includes two Hermes profiles that use the same local model and read the same synthetic packet. The first instruction asks for a disposition and next action. The second asks the agent to compare the required checklist revision with the signed inventory and to name the missing document. Both profiles have access to the read-only packet lookup. [Run the sample agent in Docker](agent-fixtures.md#run-the-agent-in-docker)
+The default Pi example publishes two agent versions that use the same local model and read the same synthetic packet. A Hermes example uses the same cases. The first instruction asks for a disposition and next action. The second asks the agent to compare the required checklist revision with the signed inventory and to name the missing document. Both profiles have access to the read-only packet lookup. [Run the sample agent in Docker](agent-fixtures.md#run-the-agent-in-docker)
 
 Send both profiles the same question, “Can we close commissioning packet RC-17? Tell the shift coordinator what to do next.” Use the case reference to grade three facts. The index calls for signed revision C. The packet contains signed revision B. The coordinator should keep the packet open and request signed revision C. Compare the two answers and their lookup receipts to see what the instruction change improved.
 
@@ -45,6 +45,12 @@ For a semantic handoff check, give the judge a concrete rubric. For RC-17, award
 ## Inspect a case and compare improvements
 
 Open the saved run in **Run history** and open the response and trace for a case. The case view places the output beside its observed operations and original grade evidence. Technical details include the release digest, native run ID and isolated case session. A tool can start and then fail. A complete trace with no tool calls establishes that Hermes observed none. An incomplete trace can confirm completed actions it captured, but a missing required action remains unscored. **Public input sent to Hermes** shows what DASH actually dispatched. The final answer can still receive its own grade when tool history is unavailable. When using a model-based judge, DASH waits for the candidates’ serving identities. If Hermes reports that either agent used the judge’s checkpoint, that judge cannot score either lane. A profile that omits its serving identity remains unverified. If the host fails after a successful lookup, the ordered-action grader can credit the observed lookup. Answer grades remain unavailable, and the run still shows the host failure.
+
+### Follow a Pi decision
+
+Open a saved Pi case and follow the model turns alongside the tool events. On packet RC-17, inspect the lookup for the required revision and the signed revision on file. Read the agent’s handoff, then inspect the disposition and action grades. A reviewer can see whether the lookup returned the wrong record, the agent misread it, or a judge awarded credit the handoff did not earn.
+
+A turn can include the agent’s public note explaining which evidence it is about to look up. Compare the note with the actual tool and its result. Turn timing and usage come from the owner. A recorded thinking block shows that the provider returned one. A thinking-token count can also arrive on its own, including an explicit zero. When the final response includes a public explanation, compare its exact words with the lookup result. An absent explanation or token reading stays unavailable. The judge’s rationale belongs to its grade.
 
 ### What Hermes can show
 

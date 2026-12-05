@@ -21,7 +21,7 @@ import {verifyDiscardedSetups} from "./navigation-discard-smoke.cjs";
 import {alpamayoVqa} from "../lib/alpamayo-contract.cjs";
 import {d1Panel} from "../lib/automotive-visual-contract.cjs";
 import {attachRestartImage,verifyVisualWorkflow,visualGateway,visualModelRows,panelLfm} from "./visual-workflow-smoke.cjs";
-import {verifyHermesWorkflow} from "./hermes-workflow-smoke.cjs";
+import {verifyAgentWorkflow,verifyCrossProviderWorkflow} from "./agent-workflow-smoke.cjs";
 import {verifyLiveRace} from "./live-race-fixture.cjs";
 
 const restartPhase=process.argv.includes("--workbench-restart-write")?"write":process.argv.includes("--workbench-restart-read")?"read":null;
@@ -207,7 +207,8 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
 
 // Only this dedicated loopback listener can receive real HTTP in the smoke test.
 const localFetch=globalThis.fetch;
-let decisionOrigin="",agentOrigin="",hostedGrades=0;
+let decisionOrigin="",hostedGrades=0;
+const agentOrigins=new Set<string>();
 let visualOrigin="";
 const decisionQuestion=z.object({model:z.string(),state:z.string(),questions:z.object({criterion:z.object({type:z.literal("noul"),instructions:z.string()})})});
 function decisionAnswer(model:string,probability:number){
@@ -220,7 +221,7 @@ const streamedQuick:{armed:boolean; send?:(part:0|1|2)=>void}={armed:false};
 // streaming response parsing and all Electron IPC handlers remain in use.
 globalThis.fetch = async (url, options = {}) => {
   const target = new URL(url instanceof Request ? url.url : url);
-  if(target.origin===decisionOrigin || target.origin===agentOrigin)return localFetch(url,options);
+  if(target.origin===decisionOrigin || agentOrigins.has(target.origin))return localFetch(url,options);
   if(visualOrigin && (target.origin===alpamayoVqa.origin || target.origin===d1Panel.origin))return localFetch(visualOrigin+target.pathname,options);
   if(visualOrigin && target.port==="1234"){
     if(target.pathname==="/api/v1/models")return Response.json({models:visualModelRows});
@@ -1407,12 +1408,13 @@ async function smoke() {
     }finally{visualOrigin="";await visual.close();db.close();}
     return;
   }
-  if(process.argv.includes("--external-agents")){
+  if(process.argv.some(arg=>["--external-agents","--pi-agents","--cross-agents"].includes(arg))){
     try{
-      await verifyHermesWorkflow({route,click,fill,js,text,wait,exists,reveal,generateCriteria,completedRun,profile,holdQuickGraders:()=>holdReply("quickGraderOptions"),
-        allowOrigin:url=>{agentOrigin=url;},reload:async()=>{
+      const verify=process.argv.includes("--cross-agents")?verifyCrossProviderWorkflow:verifyAgentWorkflow;
+      await verify({route,click,fill,js,text,wait,exists,reveal,generateCriteria,completedRun,profile,holdQuickGraders:()=>holdReply("quickGraderOptions"),
+        allowOrigin:(...urls)=>{agentOrigins.clear();for(const url of urls)if(url)agentOrigins.add(url);},reload:async()=>{
           const loaded=once(win.webContents,"did-finish-load");win.webContents.reload();await loaded;
-        }});
+        }},process.argv.includes("--pi-agents")?"pi":"hermes");
     }finally{db.close();}
     return;
   }
@@ -3645,7 +3647,7 @@ app.whenReady().then(smoke).then(() => {
   else if(process.argv.includes("--workbench-drafts"))console.log("Workbench Drafts smoke passed for Quick and Dataset, including Stay, Discard, Save, reload and catalogue return.");
   else if(process.argv.includes("--requested-items"))console.log("Requested items smoke passed using local simulated native decisions, Quick compare and Dataset run.");
   else if(process.argv.includes("--visual-cases"))console.log("Visual workflow smoke passed for local image and clip ingestion, two lanes and per-case report replay.");
-  else if(process.argv.includes("--external-agents"))console.log("Hermes agent workflow passed for discovery, single and paired runs, tool grading, and reopened case history.");
+  else if(process.argv.some(arg=>["--external-agents","--pi-agents","--cross-agents"].includes(arg)))console.log("External agent workflow passed for discovery, single and paired runs, tool grading, and reopened case history.");
   else if(process.argv.includes("--regenerate-structured"))console.log("Structured review smoke passed for edited inputs, invalid bindings, approval and paired dispatch.");
   else if(process.argv.includes("--robotics-starter"))console.log("Robotics Quick sample picker smoke passed.");
   else if(process.argv.includes("--simulation-first"))console.log("Sequential Quick compare smoke passed for plain and modified prompts, independent criteria, responsive highlighting and structured dispatch.");

@@ -146,6 +146,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0078 · Agent EvalBench](0078-agent-evalbench.md) | Accepted | The maintainer requested a separate Agent EvalBench, model-only Quick compare and human review of judge and agent performance. | [Decision](0078-agent-evalbench.md) |
 | 2026-12-05 | [0079 · Draft before asking](0079-draft-before-asking.md) | Proposed | Show an editable single-case prompt on the first generation and explain any unsupported conditions in the review. | [Acceptance scenarios](../reviews/outcome-workflow.md#plan-the-workplace-situation-before-writing-a-variation) |
 | 2026-12-05 | [0079 · Draft before asking](0079-draft-before-asking.md) | Accepted | The maintainer requested removal of the follow-up input step when optimizing a prompt. | [Decision](0079-draft-before-asking.md) |
+| 2026-12-05 | [0080 · Select an external agent provider](0080-pi-agent-provider.md) | Proposed | Default new connections to a Docker-hosted Pi example and retain model-turn and tool evidence across agent providers. | [Acceptance cases](../reviews/agent-runs-feasibility.md#pi-provider-and-model-turns) |
+| 2026-12-05 | [0080 · Select an external agent provider](0080-pi-agent-provider.md) | Accepted | The maintainer chose Docker-hosted Pi as the default and requested comparisons between Pi, Hermes and future agent providers. | [Decision](0080-pi-agent-provider.md) |
 
 ## Maintaining the history
 

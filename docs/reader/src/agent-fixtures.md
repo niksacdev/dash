@@ -1,8 +1,27 @@
 # Test a commissioning agent
 
-Test whether an agent makes the right documentation decision and consults the register before answering. The Docker example runs the evidence-focused reviewer. For an instruction comparison, the repository also includes an earlier reviewer that asks for a brief disposition.
+Test whether an agent makes the right documentation decision and consults the register before answering. Pi is the default Docker example. Hermes is also available. Both evaluate the same commissioning packets with a read-only register and two versions of the reviewer.
 
 ## Run the agent in Docker
+
+Start Docker Desktop and your local model server. The Pi example uses LM Studio on port 1234 by default. Load a tool-calling model. The default is `google/gemma-4-26b-a4b-qat`. From the repository root, install the desktop dependencies and open Agent EvalBench.
+
+```sh
+npm --prefix dash-desktop ci
+npm --prefix dash-desktop run agent:pi
+```
+
+The launcher builds DASH and the Pi owner, connects over loopback, and opens an isolated **DASH Pi Agent EvalBench** workspace. The owner key goes directly into the desktop process. The catalogue reads the published versions before you decide to spend tokens. Choose **v2** for a baseline, or select **v1** and **v2** to compare their handoffs. Use the commissioning snapshot to run all three cases and attach **Correct commissioning disposition** and **Commissioning register consulted**.
+
+To start the owner alone, run `docker compose -f examples/pi/compose.yaml up --build --wait -d`. The gateway listens on `http://127.0.0.1:18654/v1`. The owner selects the inference model. Set `DASH_PI_MODEL` to its exact identifier and `DASH_PI_MODEL_URL` to the local OpenAI-compatible base URL as seen **from the container**. For LM Studio the default is `http://host.docker.internal:1234/v1`. For Docker Model Runner on Docker Desktop, enable Model Runner and point the owner at `http://model-runner.docker.internal/engines/v1` with a locally available tool-calling model. Set `DASH_PI_THINKING_LEVEL` to `provider-default` to leave reasoning controls to the inference server. For servers that support OpenAI-style reasoning effort, the owner can request `low`, `medium`, `high`, or `off`. Use `DASH_PI_MAX_OUTPUT_TOKENS` to set the allowance per model turn (128–4,096 tokens, default 3,072). Reasoning can consume the allowance before the agent calls a tool or writes a handoff. Recreate the owner after changing these settings, then refresh its versions. [Docker Model Runner endpoints](https://docs.docker.com/ai/model-runner/api-reference/) The gateway’s health check establishes that the owner is responding. A completed case confirms model inference.
+
+Rerun the launcher after quitting the demo to reconnect. To stop the owner, run `docker compose -f examples/pi/compose.yaml down`. The named volume retains the key and up to 2,048 admitted cases. A restart marks an interrupted case and preserves completed answers. The sample accepts four active cases at a time.
+
+## Compare a Pi agent with a Hermes agent
+
+From the repository root, run `npm --prefix dash-desktop run agent:compare` to start both owners and register them in the demo workspace. Close an already open Pi demo window before launching it in this mode. In **Agent EvalBench**, select a version from the Pi catalogue and a version from the Hermes catalogue. Choose the same commissioning snapshot and attach the disposition and lookup graders. For RC-17, compare the underlying retrieval and each handoff against the same expected decision. A host that omits a measurement will have an empty measurement for that case.
+
+## Run the Hermes example
 
 The sample agent looks up a robot cell’s commissioning paperwork and tells a coordinator whether the packet can close. Hermes runs the agent and its read-only tool inside Docker. The model runs in your existing LM Studio server. DASH evaluates the result through the Hermes runs API.
 
@@ -60,11 +79,13 @@ Open **Workspace → Local runtimes → Connect an external agent**, enter the p
 | RC-18 | CLOSE | The inventory contains the signed revision the index requires. |
 | RC-19 | UNKNOWN | The register has no entry. Ask the coordinator to verify the ID or register entry. |
 
-Use **JSON field matches reference** for the answer, with `disposition` as both the output and reference field. Use **Agent actions in order** with `lookup_packet` for the tool check. After the run, open each case’s response and trace. The field score tells you whether the answer matched the packet. The action score tells you whether Hermes observed the lookup. Read the handoff to see which records the agent cited.
+Use **JSON field matches reference** for the answer, with `disposition` as both the output and reference field. Use **Agent actions in order** with `lookup_packet` for the tool check. After the run, open each case’s response and trace. The field score tells you whether the answer matched the packet. The action score tells you whether the selected agent host observed the lookup. Read the handoff to see which records the agent cited.
 
 ## Build on the example
 
-The example defines the agent in code. To change how it handles a packet, edit the instructions in `packet-review-v2.md`. To change what it can retrieve, edit the tool handler registered with `ctx.register_tool` in `packet-register/__init__.py`. The launcher in `serve.ts` selects the model, enables the packet toolset, and starts the authenticated Hermes gateway. If you add a tool, update the allowed tool names and the launcher's readiness check together.
+For Pi, the owner calls the official Agent runtime, registers `lookup_packet` and selects its model in `examples/pi/agent.ts`. The sample prompts live in `examples/pi/packet-review-v1.md` and `packet-review-v2.md`. The model, settings and packaged behavior contribute to the release digest. [Pi example](https://github.com/niksacdev/dash/tree/main/examples/pi)
+
+The Hermes example defines the agent in code. To change how it handles a packet, edit the instructions in `packet-review-v2.md`. To change what it can retrieve, edit the tool handler registered with `ctx.register_tool` in `packet-register/__init__.py`. The launcher in `serve.ts` selects the model, enables the packet toolset, and starts the authenticated Hermes gateway. If you add a tool, update the allowed tool names and the launcher's readiness check together.
 
 Rebuild the container and publish the changed deployment through the owner’s version catalogue, or update the deployment label for a single native profile. Keep the cases and grader versions fixed when comparing the new handoffs to the baseline. [Versioned sample code](https://github.com/niksacdev/dash/tree/main/examples/hermes) · [Hermes plugin API](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/)
 

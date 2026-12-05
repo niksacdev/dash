@@ -3,6 +3,7 @@ import {once} from "node:events";
 import {createServer} from "node:http";
 import {DatabaseSync} from "node:sqlite";
 import {test,type TestContext} from "node:test";
+import {agentProviderAdapters} from "../lib/agent-provider-registry.cjs";
 import {AgentEndpoints} from "../lib/agent-endpoints.cjs";
 import {executeAgentCase} from "../lib/agent-case.cjs";
 import type {RunResult} from "../lib/run-types.cjs";
@@ -194,13 +195,13 @@ test("upgrading a stock root and profile removes their selectable registrations 
   const db=new DatabaseSync(":memory:");t.after(()=>db.close());
   const root="http://127.0.0.1:8123/v1",pinned="http://127.0.0.1:8123/p/"+v1.digest+"/v1";
   let versioned=false;
-  const registry=new AgentEndpoints(db,async(endpoint)=>{
+  const registry=new AgentEndpoints(db,{...agentProviderAdapters,hermes:{...agentProviderAdapters.hermes,discover:async(endpoint)=>{
     const profile={model:v1.model,keyRequired:true,toolEvents:true};
     if(!versioned)return profile;
     if(endpoint===root)return {...profile,catalog:{...catalog,versions:[v1]}};
     assert.equal(endpoint,pinned);
     return {...profile,version:{flowId:catalog.flowId,digest:v1.digest}};
-  });
+  }}});
   const stockId=await registry.connect({baseUrl:root,key,revision:"manual-release"});
   const stockPinned=await registry.connect({baseUrl:pinned,key,revision:"manually-recorded"});
   const other=await registry.connect({baseUrl:"http://127.0.0.1:8123/p/unrelated/v1",key});

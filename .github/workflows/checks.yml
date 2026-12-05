@@ -9,6 +9,19 @@ permissions:
   contents: read
 
 jobs:
+  pi-owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Typecheck, test and start the Pi owner
+        run: docker compose -f examples/pi/compose.yaml up --build --wait --wait-timeout 60 -d
+      - name: Verify owner availability
+        run: curl --fail --silent --show-error http://127.0.0.1:18654/health
+      - name: Stop the isolated owner
+        if: always()
+        run: docker compose -f examples/pi/compose.yaml down --volumes
+
   desktop:
     runs-on: macos-latest
     timeout-minutes: 15

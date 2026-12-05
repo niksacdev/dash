@@ -20,15 +20,15 @@ function seriesScoreSummary(series:UiRunSeries,selected?:string) {
   const [measure,name]=metricKeys.find(([key])=>key===selected) ?? metricKeys[0];
   const rows=(entries:UiSeriesEntry[])=>entries.map(e=>{
     const m=e.marks.find(grade=>grade.key===measure);
-    return [link(esc(e.model),"history/"+encodeURIComponent(e.runId),"link")+'<small>'+esc(displayTime(e.created))+(e.label?' · '+esc(e.label):'')+'</small>',
+    return [link(esc(qualifiedAgentName(e.model,e.provider)),"history/"+encodeURIComponent(e.runId),"link")+'<small>'+esc(displayTime(e.created))+(e.label?' · '+esc(e.label):'')+'</small>',
       esc(seriesDirection(e,series.automatic))+(e.gates?'<small>'+esc(e.gates)+' required or safety check failures</small>':''),
-      m?'<strong>'+esc(scorePercent(m.score))+'</strong>'+comparisonTrack(e.model+' · '+name,m.score,1,scorePercent(m.score),e.baseline?0:1)+
+      m?'<strong>'+esc(scorePercent(m.score))+'</strong>'+comparisonTrack(qualifiedAgentName(e.model,e.provider)+' · '+name,m.score,1,scorePercent(m.score),e.baseline?0:1)+
         '<small>'+esc(m.scored+' / '+m.total+' cases')+'</small>':'Unscored',
       m?.change===undefined?'—':esc(seriesDelta(m.change)),
       esc(e.baseline?"Reference":e.factors.join(" · ") || "Same recorded configuration")];
   });
-  const grid=(entries:UiSeriesEntry[])=>table(["Candidate","Across measures",name,"Change vs "+base.model+(series.automatic?" (v1)":""),"What changed"],rows(entries));
-  const comparisonHeading=[base,...series.entries].some(e=>e.provider==="hermes")?"Candidates on the same task":"Models on the same task";
+  const grid=(entries:UiSeriesEntry[])=>table(["Candidate","Across measures",name,"Change vs "+qualifiedAgentName(base.model,base.provider)+(series.automatic?" (v1)":""),"What changed"],rows(entries));
+  const comparisonHeading=[base,...series.entries].some(e=>isAgentProvider(e.provider))?"Candidates on the same task":"Models on the same task";
   const alternatives=series.entries.filter(e=>e.modelComparison);
   const progression=series.entries.filter(e=>e.runId!==base.runId);
   const scope=series.pages>1?' · Page '+series.page+' of '+series.pages:'';
@@ -48,7 +48,7 @@ function seriesMarks(entry:UiSeriesEntry,reference?:string) {
 function seriesEntry(entry:UiSeriesEntry,id:string,reference?:string) {
   const actions=' data-series-id="'+esc(id)+'" data-member-run="'+esc(entry.runId)+'" data-member-candidate="'+esc(entry.candidateId)+'"';
   return '<article class="panel series-entry"><div class="bar"><div><small>'+esc(displayTime(entry.created))+' · '+esc(entry.status)+'</small>'+
-    '<h3>'+esc(entry.model)+'</h3></div>'+tag(entry.baseline?(reference?"Score reference candidate":"Baseline"):entry.mode==="quick"?"Quick compare":"Dataset run")+'</div>'+
+    '<h3>'+esc(qualifiedAgentName(entry.model,entry.provider))+'</h3></div>'+tag(entry.baseline?(reference?"Score reference candidate":"Baseline"):entry.mode==="quick"?"Quick compare":"Dataset run")+'</div>'+
     '<p>'+esc([entry.label,entry.provider,entry.revision?"Recorded revision "+entry.revision:"Revision unreported"].filter(Boolean).join(" · "))+'</p>'+
     '<p>'+esc(entry.dataset)+' · '+esc(entry.prompt)+' · <code>'+esc(entry.promptHash.slice(0,10))+'</code></p>'+
     (entry.sampling?'<p><strong>Candidate inference settings</strong> · '+esc(formatSampling(entry.sampling))+'</p>':'')+'<p><strong>'+esc(entry.comparison)+'</strong></p>'+seriesMarks(entry,reference)+
@@ -75,12 +75,12 @@ function automaticSeriesPage(series:UiRunSeries) {
       esc(runVersionLabel(lineage,!!baseline?.fixture))+'</h3>'+tag(status,true)+'</div><p>'+esc(displayTime(created))+
       (parent?' · Based on '+link(esc(parentVersion?'v'+parentVersion:'run '+parent.slice(0,8)),"run/"+encodeURIComponent(parent),"link"):"")+
       ' · '+link("Open report","run/"+encodeURIComponent(runId),"link")+'</p>'+
-      (receipts.length?receipts.map(e=>seriesEntry(e,series.id,base.model)).join(""):'<p>No candidate scores recorded yet.</p>')+'</section>';
+      (receipts.length?receipts.map(e=>seriesEntry(e,series.id,qualifiedAgentName(base.model,base.provider))).join(""):'<p>No candidate scores recorded yet.</p>')+'</section>';
   }).join("");
   return link("← Run history","history/"+encodeURIComponent(base.runId)+"/"+encodeURIComponent(series.id),"link")+
     heading("Run history",series.name,(baseline?.fixture?"Fixture versions":"Run versions")+" · "+(series.versionCount ?? versions.length))+
     seriesCorrelation(series.id)+'<p>Score reference candidate · '+
-    link(esc(base.model),"run/"+encodeURIComponent(base.runId),"link")+' · Baseline v1</p>'+
+    link(esc(qualifiedAgentName(base.model,base.provider)),"run/"+encodeURIComponent(base.runId),"link")+' · Baseline v1</p>'+
     seriesScoreSummary(series)+versionRows+seriesPaging(series);
 }
 async function seriesPage(key?:string,fromRun?:string) {

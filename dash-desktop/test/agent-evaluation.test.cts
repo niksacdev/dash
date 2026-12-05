@@ -198,7 +198,8 @@ test("stopping a case waiting for human input keeps the last Hermes receipt and 
   assert.equal(row.agent?.remoteRunId,"human-input-4");assert.equal(row.agent.status,"waiting-for-input");
 });
 
-test("a serving identity reported by either candidate disqualifies that judge across lanes and saved review",async t=>{
+test("a serving identity reported by either candidate disqualifies that judge across lanes and saved review, including a model used only on an earlier Pi turn",async t=>{
+  const compared=[{...profiles[0],provider:"pi" as const,id:"pi/reader"},profiles[1]];
   const judge={id:"lmstudio/local-review",kind:"model" as const,provider:"lmstudio" as const,model:"local-review",nativeKey:"Qwen/Qwen3-8B-GGUF",loaded:true};
   const dir=mkdtempSync(join(tmpdir(),"dash-agent-judge-"));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const file=join(dir,"runs.db");let slow="",judgeCalls=0;
@@ -208,25 +209,27 @@ test("a serving identity reported by either candidate disqualifies that judge ac
   const adapters:RuntimeAdapters={discover:async()=>[inventory([judge])],invoke:async()=>{judgeCalls++;return reply('{"score":1,"reason":"Matched"}');},
     invokeAgent:async (candidate,_task,options)=>{
       if(candidate.id===slow)await otherFinished;
-      const agent:AgentRunReceipt={provider:"hermes",sessionKey:options.sessionKey,remoteRunId:"qa-"+options.sessionKey,status:"completed",traceCoverage:"complete",actions:[],
-        ...(candidate.id===profiles[0].id && {runtime:{provider:"remote",model:"mlx-community/Qwen3-8B-4bit"}})};
+      const agent:AgentRunReceipt={provider:candidate.provider,sessionKey:options.sessionKey,remoteRunId:"qa-"+options.sessionKey,status:"completed",traceCoverage:"complete",actions:[],
+        ...(candidate.id===compared[0].id && (slow===candidate.id
+          ? {runtime:{provider:"remote",model:"mlx-community/Qwen3-8B-4bit"}}
+          : {runtime:{provider:"local",model:"different-final"},turns:[{turn:1,runtime:{provider:"remote",model:"mlx-community/Qwen3-8B-4bit"}}]}))};
       options.onReceipt(agent);finishOrders.push(candidate.id);
       if(candidate.id!==slow)allowSlow();
       return {...reply("HOLD",{},"completed"),agent};
     }};
   let bench=new Bench(file,adapters,withoutPower);t.after(()=>bench.db.close());await bench.refresh();
-  t.mock.method(bench.agentEndpoints,"list",()=>profiles);
+  t.mock.method(bench.agentEndpoints,"list",()=>compared);
   const datasetId=bench.importRows("reference","Independence",[{case_id:"A",prompt:"Review",reference:"HOLD",dataset_version:"1",split:"development"}],
     {industry:"Manufacturing",family:"Commissioning",category:"Records",tags:[],source:"Synthetic",changeNote:"",parentId:null});
   const rubric=bench.graders.save({...responseRule,type:"judge",judgeId:judge.id},[judge]);
   const rule=bench.graders.save(responseRule,[]);
   const ids:string[]=[];
-  for(const candidate of profiles){
+  for(const candidate of compared){
     slow=candidate.id;otherFinished=new Promise<void>(resolve=>{allowSlow=resolve;});
-    const id=bench.start({mode:"dataset",datasetId,candidateIds:profiles.map(p=>p.id),graderIds:[rule,rubric]});
+    const id=bench.start({mode:"dataset",datasetId,candidateIds:compared.map(p=>p.id),graderIds:[rule,rubric]});
     await present(bench.active).done;ids.push(id);
   }
-  assert.deepEqual(finishOrders,[profiles[1].id,profiles[0].id,profiles[0].id,profiles[1].id]);assert.equal(judgeCalls,0);
+  assert.deepEqual(finishOrders,[compared[1].id,compared[0].id,compared[0].id,compared[1].id]);assert.equal(judgeCalls,0);
   bench.db.close();bench=new Bench(file,adapters,withoutPower);await bench.refresh();
   for(const id of ids){
     const run=bench.detail(id);assert.equal(run.status,"completed");
@@ -258,6 +261,22 @@ test("a credential withheld after confirmed host completion carries rotation gui
   assert.equal(run.results[0].output,null);assert.equal(run.results[0].score,null);assert.match(present(run.results[0].error),/Rotate the credential in Hermes/);
   assert.match(JSON.stringify(exported),/Rotate the credential in Hermes/);
   assert.ok(!JSON.stringify(run).includes(key));assert.ok(!JSON.stringify(exported).includes(key));
+});
+
+test("an alternate Pi adapter cannot checkpoint private channel text as a final answer",async t=>{
+  const pi:AgentCandidate={...profiles[0],provider:"pi",id:"pi/withheld"},secret="SYNTHETIC_PRIVATE_CHANNEL";
+  const bench=new Bench(":memory:",{discover:async()=>[],invoke:async()=>assert.fail("unexpected model"),invokeAgent:async(_c,_input,options)=>{
+    const agent:AgentRunReceipt={provider:"pi",sessionKey:options.sessionKey,remoteRunId:"withheld",status:"completed",traceCoverage:"complete",actions:[]};
+    options.onReceipt(agent);
+    return {...reply("<|channel>thought "+secret+"<channel|> HOLD",{},"completed"),agent};
+  }},withoutPower);
+  t.after(()=>bench.db.close());t.mock.method(bench.agentEndpoints,"list",()=>[pi]);
+  const datasetId=bench.importRows("reference","Private marker safeguard",[{case_id:"A",prompt:"Review the packet",reference:"HOLD",dataset_version:"1",split:"development"}]);
+  const id=bench.start({mode:"dataset",datasetId,datasetScorer:"exact-reference",candidateIds:[pi.id]});await present(bench.active).done;
+  const row=bench.detail(id).results[0];assert.equal(row.output,null);assert.equal(row.score,null);
+  assert.match(row.error ?? "",/private reasoning markers/);
+  assert.ok(!JSON.stringify(bench.db.prepare("SELECT record FROM results WHERE run=?").all(id)).includes(secret));
+  assert.ok(!JSON.stringify(bench.exportRun(id)).includes(secret));
 });
 
 test("quit aborts an in-flight deployment check and prevents reviewed or direct launches after shutdown",async t=>{

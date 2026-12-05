@@ -5,10 +5,12 @@ import type {GraderSpec,RecordedAssessment} from "./grader-types.cjs";
 type ReportedRuntime={provider:string;model:string};
 export interface JudgeComparison {candidates:readonly Candidate[];inventory:readonly ModelCandidate[];agentRuntimes?:readonly ReportedRuntime[]}
 export const agentJudgeConflict="A deployed agent in this comparison reported the same checkpoint as the judge. Choose an independent judge and regrade the saved evidence.";
-export function reportedAgentRuntimes(results:readonly {agent?:{runtime?:ReportedRuntime}}[]):ReportedRuntime[] {
+export function reportedAgentRuntimes(results:readonly {agent?:{runtime?:ReportedRuntime;turns?:readonly {runtime?:ReportedRuntime}[]}}[]):ReportedRuntime[] {
   const unique=new Map<string,ReportedRuntime>();
-  for(const row of results)if(row.agent?.runtime){
-    const runtime=row.agent.runtime;unique.set(JSON.stringify([runtime.provider,runtime.model]),runtime);
+  for(const {agent} of results){
+    for(const runtime of [agent?.runtime,...agent?.turns?.map(turn=>turn.runtime) ?? []]){
+      if(runtime)unique.set(JSON.stringify([runtime.provider,runtime.model]),runtime);
+    }
   }
   return [...unique.values()];
 }

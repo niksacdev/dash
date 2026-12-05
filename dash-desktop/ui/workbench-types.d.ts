@@ -1,4 +1,5 @@
 /** Local renderer DTOs shared by the classic scripts and the isolated preload. */
+type UiAgentProvider = "pi" | "hermes";
 type UiCandidateScope = "models"|"agents"|"legacy-mixed";
 type UiMode = "quick" | "dataset";
 type UiGradeType = "contains" | "exact" | "field" | "trajectory" | "judge" | "opik" | "decision" | "catalog" | "opik-metric";
@@ -140,8 +141,11 @@ interface UiTelemetry {
   provider_first_token_ms?:number|null; load_ms?:number|null; load_ns?:number|null; prompt_ns?:number|null; generation_ns?:number|null;
   latency_ms?:number|null;first_token_ms?:number|null;input_tokens?:number|null;cached_input_tokens?:number|null;output_tokens?:number|null;device_power?:(UiDeviceEnergy & {average_w?:number|null})|null}
 interface UiAgentReceipt { servedRevision?:string;
-  provider:"hermes";sessionKey:string;remoteRunId?:string;status:string;traceCoverage:"complete"|"partial"|"unavailable";
-  actions:{seq:number;tool:string;phase:"started"|"completed"|"failed";at?:string;callId?:string;durationMs?:number;
+  provider:UiAgentProvider;sessionKey:string;remoteRunId?:string;status:string;traceCoverage:"complete"|"partial"|"unavailable";
+  turns?:{turn:number;stopReason?:"stop"|"length"|"toolUse"|"error"|"aborted";publicNote?:{source:"assistant-commentary";text:string};thinking?:{observed?:true;tokens?:number};startedAt?:string;finishedAt?:string;durationMs?:number;runtime?:{provider:string;model:string};usage?:{inputTokens?:number;outputTokens?:number;cacheReadTokens?:number;cacheWriteTokens?:number}}[];
+  retries?:{attempt:number;phase:"started"|"completed";at?:string;success?:boolean}[];
+  publicRationale?:{source:"final-answer";field:"rationale"|"handoff";text:string};
+  actions:{seq:number;turn?:number;tool:string;phase:"started"|"completed"|"failed";at?:string;callId?:string;durationMs?:number;
     durationSource?:"native"|"event-interval";evidence?:{kind:"commissioning-packet";status:"not_found"}|
       {kind:"commissioning-packet";status:"found";packetId:string;requiredSignedRevision:string;signedRevisions:string[]}}[];
   runtime?:{provider?:string;model?:string};
@@ -192,7 +196,7 @@ interface UiPower {at:string;watts:number|null;source:string|null;
 interface UiPlannerFallback {scopeReviewer?:string;model:string;enabled:boolean;hasKey:boolean}
 interface UiCompletenessPreset {id:"dash/semantic-completeness/v1";name:string;criteria:string;category:string;industry:string}
 interface UiState {rubricCheckpointVersion?:1;runLineageVersion?:1;graderInstructionsVersion?:1;quickRepeatVersion?:1;completenessPreset?:UiCompletenessPreset;generalGraderDefaults:string[];opikLibraryTemplates:readonly UiOpikLibraryTemplate[];packs:UiPack[];datasets:UiDataset[];runs:UiRunSummary[];prompts:UiApproved[];domainRoles:UiRole[];plannerFallback:UiPlannerFallback;servers:UiServer[];
-  scenarioCacheSupport?:{baseUrl:string;models:readonly string[];guideUrl:string}; agentEndpoints?:UiModel[]; endpoints:UiModel[];graders:UiGrader[];scorecardVersion?:1;opikReady:boolean;active:string|null;device:string;fixtureId:string}
+  scenarioCacheSupport?:{baseUrl:string;models:readonly string[];guideUrl:string}; agentProviders?:UiAgentProvider[]; agentEndpoints?:UiModel[]; endpoints:UiModel[];graders:UiGrader[];scorecardVersion?:1;opikReady:boolean;active:string|null;device:string;fixtureId:string}
 interface UiLaneBudget {candidateId?:string;status:"pending"|"verified"|"blocked"|"unverified"|"not-applicable";message?:string;inputTokens?:number|null;contextTokens?:number|null;outputReserve?:number|null}
 interface UiStartRun extends UiTokenCaps {candidateScope?:UiCandidateScope;
  visualEvidence?:UiVisualRef[];
@@ -244,8 +248,8 @@ interface DashBridge {
  saveDomainRole(request:{domain:string;role:string;instructions:string;expectedVersion:number}):Promise<UiRole>;
  savePlannerFallback(request:{model:string;enabled:boolean;key:string;scopeReviewer?:string}):Promise<UiPlannerFallback>;
  guidePrompt(draft:string):Promise<UiGuideResult>;cancelGuide():Promise<void>;power(detailed?:boolean):Promise<UiPower>;
- refreshAgentVersions(endpoint:string):Promise<string|null>;
- connectAgent(request:{baseUrl:string;key:string;revision?:string}):Promise<string>;
+ refreshAgentVersions(endpoint:string|{provider:UiAgentProvider;baseUrl:string}):Promise<string|null>;
+ connectAgent(request:{provider?:UiAgentProvider;baseUrl:string;key:string;revision?:string}):Promise<string>;
  saveEndpoint(request:{section:string;model:string;baseUrl:string;key:string;cacheScenarioInstructions?:boolean}):Promise<string>;openCacheGuide():Promise<void>;
  openRepository():Promise<void>;
  designGraders(request:UiDesignGraderRequest):Promise<UiGraderDesign>;confirmGraders(request:UiPlanApproval):Promise<string[]>;

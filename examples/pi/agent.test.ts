@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { test } from "node:test";
+import { piReleases, publicAnswer, runPi, type PiObservation } from "./agent.ts";
+
+test("Pi extracts only public final text and an explicitly present final-answer field",()=>{
+  const final='{"handoff":"Request the signed checklist."}';
+  assert.deepEqual(publicAnswer("<think>private scratch</think>"+final),{output:final,public_rationale:{source:"final-answer",field:"handoff"}});
+  assert.throws(()=>publicAnswer("<think>private only"));
+  assert.throws(()=>publicAnswer("Public <thinking>private</thinking>"));
+  assert.deepEqual(publicAnswer("<|channel>thought\nfixture-only<channel|>"+final),{output:final,public_rationale:{source:"final-answer",field:"handoff"}});
+  for (const text of [
+    "<|channel>thought\nfixture-only", "prefix <|channel>thought\nfixture-only<channel|> final",
+    "<channel|>fixture-only","<channel>thought fixture-only<channel|> final",
+    "<|start|>assistant<|channel|>analysis<|message|>fixture-only<|end|><|start|>assistant<|channel|>final<|message|>public<|return|>",
+    "<|channel|>analysis<|message|>fixture-only", "An embedded <|channel|>analysis<|message|>fixture-only",
+    "<think><|channel>thought fixture-only</think> unknown boundary",
+    '{"handoff":"\\u003c\\u007cchannel\\u003ethought fixture-only"}',
+  ]) assert.throws(()=>publicAnswer(text),/public final answer/);
+  assert.deepEqual(publicAnswer("No public rationale field."),{output:"No public rationale field."});
+});
+
+test("actual Pi SDK sends the public case and one read-only tool; model turns, projection, usage and reasoning policy follow its observed wire",async()=>{
+  // Only the inference server is simulated. These requests and calls pass through the pinned SDK's agent loop.
+  const requests:Record<string,unknown>[]=[];
+  const answer='{"disposition":"HOLD","handoff":"The inventory lists B and the index requires C. Request signed C."}';
+  const modelId="local/commissioning-test";
+  let cancelStarted: (()=>void)|undefined;
+  const server=createServer(async(req,res)=>{
+    let txt="";for await(const chunk of req) txt+=chunk;
+    const body=JSON.parse(txt);requests.push(body);
+    if(txt.includes("wait for cancellation") && cancelStarted) { cancelStarted(); return; }
+    const second=body.messages.some((m:{role:string})=>m.role==="tool");
+    const frame=(choice:unknown,usage?:unknown)=>"data: "+JSON.stringify({id:"fixture",created:1720000000,object:"chat.completion.chunk",model:modelId,choices:choice,usage})+"\n\n";
+    res.writeHead(200,{"content-type":"text/event-stream"});
+    if(txt.includes("count-only-")) {
+      const n=txt.includes("count-only-zero") ? 0 : 7;
+      res.write(frame([{index:0,delta:{role:"assistant",content:"Public reply"},finish_reason:"stop"}],
+        {completion_tokens_details:{reasoning_tokens:n}}));
+      res.end("data: [DONE]\n\n");return;
+    }
+    if(txt.includes("force-out-of-tokens")) {
+      res.write(frame([{index:0,delta:{role:"assistant",reasoning_content:"fixture-private"},finish_reason:null}]));
+      res.write(frame([{index:0,delta:{},finish_reason:"length"}],{prompt_tokens:9,completion_tokens:128,total_tokens:137}));
+      res.end("data: [DONE]\n\n");return;
+    }
+    if(second) {
+      res.write(frame([{index:0,delta:{role:"assistant",content:answer},finish_reason:null}]));
+    } else {
+      res.write(frame([{index:0,delta:{role:"assistant",reasoning_content:"private-sdk-only"},finish_reason:null}]));
+      res.write(frame([{index:0,delta:{content:txt.includes("contaminated-note") ? "Public evidence plan: ```analysis fixture-only```" : "Public evidence plan: I will check the signed revision in the register."},finish_reason:null}]));
+      res.write(frame([{index:0,delta:{tool_calls:[{index:0,id:"case-read",type:"function",function:{name:"lookup_packet",arguments:'{"packet_id":"RC-17"}'}}]},finish_reason:null}]));
+    }
+    res.write(frame([{index:0,delta:{},finish_reason:second?"stop":"tool_calls"}]));
+    res.write(frame([],{prompt_tokens:40,completion_tokens:12,total_tokens:52,prompt_tokens_details:{cached_tokens:5}}));
+    res.end("data: [DONE]\n\n");
+  });
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  const addr=server.address();assert(addr && typeof addr==="object");
+  const oldModel=process.env.DASH_PI_MODEL, oldUrl=process.env.DASH_PI_MODEL_URL, oldLevel=process.env.DASH_PI_THINKING_LEVEL;
+  try {
+    process.env.DASH_PI_MODEL=modelId;process.env.DASH_PI_MODEL_URL="http://127.0.0.1:"+addr.port+"/v1";
+    process.env.DASH_PI_THINKING_LEVEL="provider-default";
+    const [v2,v1]=await piReleases();assert.notEqual(v2.digest,v1.digest);
+    const events:PiObservation[]=[];
+    const result=await runPi(v2,"Only public case RC-17",AbortSignal.timeout(10000),e=>events.push(e));
+    assert.equal(requests.length,2);
+    assert.deepEqual(result.runtime,{model:modelId,provider:"openai-compatible"});
+    assert.deepEqual(result.usage,{input_tokens:80,output_tokens:24,cache_read_tokens:10});
+    assert.equal(result.output,answer);
+    assert.equal(result.public_rationale?.field,"handoff");
+    assert.equal(requests[0].reasoning_effort,undefined);
+    const inputs=JSON.stringify(requests[0]);assert(inputs.includes("Only public case RC-17"));assert(!inputs.includes("signedRevisions"));
+    const tools=requests[0].tools;assert(Array.isArray(tools));assert.deepEqual(tools.map(t=>t.function.name),["lookup_packet"]);
+    const first=events.find(e=>e.event==="model.completed");assert(first?.event==="model.completed");
+    assert.equal(first.thinking?.observed,true);assert.equal(first.public_note?.text,"I will check the signed revision in the register.");
+    const lookup=events.find(e=>e.event==="tool.completed");assert(lookup?.event==="tool.completed");
+    assert.equal(lookup.turn,1);assert.equal(lookup.tool_call_id,"case-read");assert.deepEqual(lookup.evidence,{
+      kind:"commissioning-packet",status:"found",packetId:"RC-17",requiredSignedRevision:"C",signedRevisions:["B"]});
+    assert.equal(events.filter(e=>e.event==="model.completed").length,2);
+    assert(!JSON.stringify({events,result}).includes("private-sdk-only"));
+    assert(JSON.stringify(requests[1]).includes("required_signed_revision"));
+    process.env.DASH_PI_THINKING_LEVEL="medium";
+    const [adjusted]=await piReleases();assert.notEqual(adjusted.digest,v2.digest);
+    await assert.rejects(runPi(v2,"stale",new AbortController().signal,()=>{}),/unavailable/);
+    await runPi(adjusted,"RC-17",AbortSignal.timeout(10000),()=>{});
+    assert.equal(requests.length,4);assert.equal(requests[2].reasoning_effort,"medium");
+    const stopped=new AbortController();stopped.abort();await assert.rejects(runPi(adjusted,"RC-17",stopped.signal,()=>{}));
+    assert.equal(requests.length,4);
+    const limited:PiObservation[]=[];
+    await assert.rejects(runPi(adjusted,"force-out-of-tokens",AbortSignal.timeout(10000),e=>limited.push(e)),/did not complete/);
+    assert(limited.some(e=>e.event==="model.completed" && e.stop_reason==="length" && e.usage?.output_tokens===128));
+    assert(!limited.some(e=>e.event==="tool.started"));
+    const cancelling=new AbortController();
+    const arrived = new Promise<void>(resolve=>{cancelStarted=resolve;});
+    const cancelled=runPi(adjusted,"wait for cancellation",cancelling.signal,()=>{});
+    await arrived;cancelling.abort();
+    await assert.rejects(cancelled,{name:"AbortError"});
+    assert.equal(requests.length,6);
+    for (const [suffix,tokens] of [["zero",0],["positive",7]] as const) {
+      const counted:PiObservation[]=[];
+      const got=await runPi(adjusted,"count-only-"+suffix,AbortSignal.timeout(10000),e=>counted.push(e));
+      const row=counted.find(e=>e.event==="model.completed");
+      assert(row?.event==="model.completed");
+      assert.deepEqual(row.thinking,{tokens});assert.equal(got.usage,undefined);
+    }
+    const contaminated:PiObservation[]=[];
+    await runPi(adjusted,"contaminated-note",AbortSignal.timeout(10000),e=>contaminated.push(e));
+    assert(contaminated.some(e=>e.event==="tool.completed"));
+    assert(!JSON.stringify(contaminated).includes("fixture-only"));
+    assert(!contaminated.some(e=>e.event==="model.completed" && e.public_note));
+    process.env.DASH_PI_THINKING_LEVEL="bad";await assert.rejects(piReleases(),/DASH_PI_THINKING_LEVEL/);
+  } finally {
+    for(const [key,old] of Object.entries({DASH_PI_MODEL:oldModel,DASH_PI_MODEL_URL:oldUrl,DASH_PI_THINKING_LEVEL:oldLevel}))
+      if(old===undefined) delete process.env[key];else process.env[key]=old;
+    server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
+});

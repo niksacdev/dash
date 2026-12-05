@@ -28,32 +28,83 @@ function packetLookupEvidence(event:UiToolEvent|undefined) {
   return content?'<p class="agent-tool-evidence"><b>Packet register returned</b> '+esc(content)+'</p>':"";
 }
 
-function recordedAgentTrace(receipt:UiAgentReceipt, deployment:UiModel|undefined) {
-  const coverage={complete:"All reported tool events received",partial:"Partial tool trace",unavailable:"Tool trace unavailable"}[receipt.traceCoverage];
-  const steps=recordedOperations(receipt).map(({start,end})=>{
-    const event=end ?? start;
-    if(!event)return "";
-    const outcome=end?.phase==="failed"?"Tool failed":end?"Completed":"Started · outcome unreported";
-    const ms=end?.durationMs;
-    const measured=validTiming(ms) && ms>0;
-    const duration=measured ? timingDuration(ms)+(end?.durationSource==="event-interval"?" between events":" reported") : end?.durationSource==="event-interval" && ms===0 ? "Same recorded timestamp" : "Duration unreported";
-    return '<li class="agent-tool-operation" data-tool-outcome="'+esc(event.phase)+'"><div><strong>'+esc(event.tool)+'</strong>'+
-      '<span>'+esc(outcome)+'</span></div><small>'+esc(duration)+'</small>'+packetLookupEvidence(end)+'</li>';
+function toolOperationRow({start,end}:UiToolOperation) {
+  const event=end ?? start;
+  if(!event)return "";
+  const outcome=end?.phase==="failed"?"Tool failed":end?"Completed":"Started · outcome unreported";
+  const ms=end?.durationMs;
+  const duration=validTiming(ms) && ms>0 ? timingDuration(ms)+(end?.durationSource==="event-interval"?" between events":" reported") :
+    ms===0 && end?.durationSource==="event-interval"?"Same recorded timestamp":"Duration unreported";
+  return '<li class="agent-tool-operation" data-tool-outcome="'+esc(event.phase)+'"><div><strong>'+esc(event.tool)+'</strong>'+
+    '<span>'+esc(outcome)+'</span></div><small>'+esc(duration)+'</small>'+packetLookupEvidence(end)+'</li>';
+}
+
+function traceFact(label:string,value:string|number|undefined) {
+  return value===undefined || value===""?"":'<div><dt>'+esc(label)+'</dt><dd>'+esc(String(value))+'</dd></div>';
+}
+function turnNumber(op:UiToolOperation) {
+  // Conflicting owner labels are left unassigned, even when the tool call IDs match.
+  if(op.start?.turn!==undefined && op.end?.turn!==undefined && op.start.turn!==op.end.turn)return undefined;
+  return op.start?.turn ?? op.end?.turn;
+}
+function traceTime(stamp:string|undefined) {
+  if(!stamp)return undefined;
+  const time=Date.parse(stamp);
+  return Number.isFinite(time)?new Date(time).toISOString():undefined;
+}
+function agentTimeline(receipt:UiAgentReceipt,operations:UiToolOperation[]){
+  const turns=receipt.turns ?? [];
+  if(!turns.length)return {timeline:"",unassigned:operations};
+  const byTurn=new Map<number,UiToolOperation[]>(turns.map(turn=>[turn.turn,[]]));
+  const unassigned:UiToolOperation[]=[];
+  for(const op of operations){
+    const turn=turnNumber(op),target=turn===undefined?undefined:byTurn.get(turn);
+    (target ?? unassigned).push(op);
+  }
+  const rows=turns.map(turn=>{
+    const runtime=turn.runtime?[turn.runtime.provider,turn.runtime.model].filter(Boolean).join(" · "):"Unreported";
+    const usage=turn.usage,operations=byTurn.get(turn.turn) ?? [];
+    const note=turn.publicNote?.source==="assistant-commentary" && operations.some(op=>op.start?.callId)?turn.publicNote.text:undefined;
+    const tokens=traceFact("Total input tokens",usage?.inputTokens)+traceFact("Output tokens",usage?.outputTokens)+
+      traceFact("Cache read tokens",usage?.cacheReadTokens)+traceFact("Cache write tokens",usage?.cacheWriteTokens);
+    const times=traceFact("Started",traceTime(turn.startedAt))+traceFact("Finished",traceTime(turn.finishedAt));
+    const stop=turn.stopReason && {stop:"Finished",length:"Token limit",toolUse:"Tool requested",error:"Error",aborted:"Aborted"}[turn.stopReason];
+    return '<li data-agent-turn="'+esc(String(turn.turn))+'"><h5>Turn '+esc(String(turn.turn))+'</h5><dl class="agent-turn-metrics">'+
+      traceFact("Model",runtime)+traceFact("Duration",validTiming(turn.durationMs)?timingDuration(turn.durationMs):"Unreported")+
+      (tokens || traceFact("Token usage","Unreported"))+times+traceFact("Finish reason",stop)+
+      (turn.thinking?.observed===true?traceFact("Thinking block","Reported by the owner"):"")+traceFact("Thinking tokens",turn.thinking?.tokens)+'</dl>'+
+      (note?'<div class="agent-turn-note"><h6>Agent note before tool use</h6><p>'+esc(note)+'</p><small>Source · Public assistant message</small></div>':'')+
+      (operations.length?'<ol aria-label="Observed tool calls for turn '+esc(String(turn.turn))+'">'+operations.map(toolOperationRow).join("")+'</ol>':'')+'</li>';
   }).join("");
-  const empty=receipt.traceCoverage==="complete"?"Hermes reported no tool calls for this case.":
-    receipt.traceCoverage==="partial"?"No tool events were retained in the partial trace.":"Hermes did not supply tool events for this case.";
-  const fact=(label:string,value:string|undefined)=>value?'<div><dt>'+esc(label)+'</dt><dd>'+esc(value)+'</dd></div>':"";
+  return {timeline:'<div class="agent-turns"><h4>Model turns</h4><ol>'+rows+'</ol></div>',unassigned};
+}
+function recordedAgentTrace(receipt:UiAgentReceipt, deployment:UiModel|undefined) {
+  const provider=agentProviderName(receipt.provider);
+  const coverage={complete:"All reported tool events received",partial:"Partial tool trace",unavailable:"Tool trace unavailable"}[receipt.traceCoverage];
+  const operations=recordedOperations(receipt),{timeline,unassigned}=agentTimeline(receipt,operations);
+  const empty=receipt.traceCoverage==="complete"?provider+" reported no tool calls for this case.":
+    receipt.traceCoverage==="partial"?"No tool events were retained in the partial trace.":provider+" did not supply tool events for this case.";
+  const others=unassigned.length?(timeline?'<h4>Tool calls without a recorded turn</h4>':'')+'<ol>'+unassigned.map(toolOperationRow).join("")+'</ol>':"";
+  const retries=receipt.retries?.map(retry=>{
+    const state=retry.phase==="started"?"Started":retry.success===true?"Succeeded":retry.success===false?"Failed":"Completed · outcome unreported";
+    return '<li>Retry '+esc(String(retry.attempt))+' · '+esc(state)+(retry.at?' · '+esc(traceTime(retry.at) ?? ''):'')+'</li>';
+  }).join("");
+  const rationale=receipt.publicRationale;
   const details='<details class="agent-runtime-details"><summary>Runtime and trace identifiers</summary><dl>'+
-    fact("Recorded run status",receipt.status)+(deployment?.revision!==receipt.servedRevision?fact("Owner deployment revision",deployment?.revision ?? undefined):"")+fact("Served revision",receipt.servedRevision)+
-    fact("Hermes run",receipt.remoteRunId)+fact("Case session",receipt.sessionKey)+
-    fact("Serving model",receipt.runtime?[receipt.runtime.provider,receipt.runtime.model].filter(Boolean).join(" · "):"Unreported by Hermes")+'</dl></details>';
-  return '<section class="agent-trace" aria-label="Tool activity"><h3>Agent trace · Hermes</h3><p class="agent-coverage">'+esc(coverage)+'</p>'+
-    (steps?'<ol>'+steps+'</ol>':'<p>'+empty+'</p>')+details+'</section>';
+    traceFact("Recorded run status",receipt.status)+(deployment?.revision!==receipt.servedRevision?traceFact("Owner deployment revision",deployment?.revision ?? undefined):"")+traceFact("Served revision",receipt.servedRevision)+
+    traceFact(provider+" run",receipt.remoteRunId)+traceFact("Case session",receipt.sessionKey)+
+    traceFact("Serving model",receipt.runtime?[receipt.runtime.provider,receipt.runtime.model].filter(Boolean).join(" · "):"Unreported by "+provider)+'</dl></details>';
+  return '<section class="agent-trace" aria-label="Tool activity"><h3>Agent trace · '+esc(provider)+'</h3><p class="agent-coverage">'+esc(coverage)+'</p>'+
+    timeline+others+(!operations.length?'<p>'+esc(empty)+'</p>':'')+
+    (!timeline?'<p class="agent-coverage">No per-turn model measurements were recorded.</p>':'')+
+    (retries?'<div class="agent-retries"><h4>Reported retries</h4><ul>'+retries+'</ul></div>':'')+
+    (rationale?.source==="final-answer" && (rationale.field==="rationale" || rationale.field==="handoff")?'<div class="agent-rationale"><h4>'+(rationale.field==="rationale"?"Agent’s public rationale":"Agent’s public handoff")+'</h4><p>'+esc(rationale.text)+'</p><small>Source · Final answer, <code>'+esc(rationale.field)+'</code> field</small></div>':'')+details+'</section>';
 }
 
 function agentPublicRequest(result:UiResult|undefined, detail:boolean){
   const messages=result?.dispatchedMessages;
-  const status=result?.agent?.remoteRunId?"Request accepted by Hermes":messages?.length || result?.dispatchState?"Acceptance unconfirmed":"No dispatch recorded";
+  const provider=agentProviderName(result?.agent?.provider);
+  const status=result?.agent?.remoteRunId?"Request accepted by "+provider:messages?.length || result?.dispatchState?"Acceptance unconfirmed":"No dispatch recorded";
   const content=(messages ?? []).map(message=>{
     let wire:unknown;
     try{wire=JSON.parse(message.content);}catch{/* Public tasks are usually plain text. */}
@@ -65,7 +116,7 @@ function agentPublicRequest(result:UiResult|undefined, detail:boolean){
     return '<pre tabindex="0">'+esc(message.content)+'</pre>';
   }).join("");
   const body='<p class="agent-admission">'+esc(status)+'</p>'+content;
-  const label=result?.agent?.remoteRunId?"Public input sent to Hermes":"Public request";
+  const label=result?.agent?.remoteRunId?"Public input sent to "+provider:"Public request";
   return detail?'<section class="agent-case-input"><h3>'+label+'</h3>'+body+'</section>':
     '<details class="agent-case-input"><summary>'+label+'</summary>'+body+'</details>';
 }

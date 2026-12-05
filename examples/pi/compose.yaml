@@ -1,0 +1,32 @@
+name: dash-pi-agent
+services:
+  owner:
+    build:
+      context: ..
+      dockerfile: pi/Dockerfile
+      args:
+        NPM_REGISTRY: ${DASH_PI_NPM_REGISTRY:-https://registry.npmjs.org}
+    init: true
+    restart: unless-stopped
+    environment:
+      DASH_PI_MODEL: ${DASH_PI_MODEL:-google/gemma-4-26b-a4b-qat}
+      DASH_PI_MAX_OUTPUT_TOKENS: ${DASH_PI_MAX_OUTPUT_TOKENS:-3072}
+      DASH_PI_THINKING_LEVEL: ${DASH_PI_THINKING_LEVEL:-provider-default}
+      DASH_PI_MODEL_URL: ${DASH_PI_MODEL_URL:-http://host.docker.internal:1234/v1}
+    ports:
+      - "127.0.0.1:18654:8642"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
+    volumes:
+      - records:/var/lib/packet-agent
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:8642/health',{signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 8
+    stop_grace_period: 15s
+volumes:
+  records:
