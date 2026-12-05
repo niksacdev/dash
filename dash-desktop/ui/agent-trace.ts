@@ -22,10 +22,10 @@ function recordedOperations(receipt:UiAgentReceipt):UiToolOperation[] {
 function packetLookupEvidence(event:UiToolEvent|undefined) {
   const evidence=event?.evidence;
   if(event?.tool!=="lookup_packet" || event.phase!=="completed" || evidence?.kind!=="commissioning-packet")return "";
-  const content=evidence.status==="not_found" ? "No matching packet." :
-    evidence.status==="found" ? "Packet "+evidence.packetId+" · Required signed revision "+evidence.requiredSignedRevision+
-      " · Signed revisions on file: "+(evidence.signedRevisions.length?evidence.signedRevisions.join(", "):"none") : "";
-  return content?'<p class="agent-tool-evidence"><b>Packet register returned</b> '+esc(content)+'</p>':"";
+  const content=evidence.status==="found"?'<dl class="agent-turn-metrics">'+traceFact("Packet",evidence.packetId)+
+    traceFact("Required signed revision",evidence.requiredSignedRevision)+traceFact("Signed revisions on file",evidence.signedRevisions.join(", ") || "None")+'</dl>':
+    '<p>No matching packet.</p>';
+  return '<div class="agent-tool-evidence"><h5>Packet register returned</h5>'+content+'</div>';
 }
 
 function toolOperationRow({start,end}:UiToolOperation) {
@@ -35,8 +35,7 @@ function toolOperationRow({start,end}:UiToolOperation) {
   const ms=end?.durationMs;
   const duration=validTiming(ms) && ms>0 ? timingDuration(ms)+(end?.durationSource==="event-interval"?" between events":" reported") :
     ms===0 && end?.durationSource==="event-interval"?"Same recorded timestamp":"Duration unreported";
-  return '<li class="agent-tool-operation" data-tool-outcome="'+esc(event.phase)+'"><div><strong>'+esc(event.tool)+'</strong>'+
-    '<span>'+esc(outcome)+'</span></div><small>'+esc(duration)+'</small>'+packetLookupEvidence(end)+'</li>';
+  return '<div class="agent-tool-operation" data-tool-outcome="'+esc(event.phase)+'"><div><strong>'+esc(outcome)+'</strong></div><small>'+esc(duration)+'</small>'+packetLookupEvidence(end)+'</div>';
 }
 
 function traceFact(label:string,value:string|number|undefined) {
@@ -52,59 +51,14 @@ function traceTime(stamp:string|undefined) {
   const time=Date.parse(stamp);
   return Number.isFinite(time)?new Date(time).toISOString():undefined;
 }
-function agentTimeline(receipt:UiAgentReceipt,operations:UiToolOperation[]){
-  const turns=receipt.turns ?? [];
-  if(!turns.length)return {timeline:"",unassigned:operations};
-  const byTurn=new Map<number,UiToolOperation[]>(turns.map(turn=>[turn.turn,[]]));
-  const unassigned:UiToolOperation[]=[];
-  for(const op of operations){
-    const turn=turnNumber(op),target=turn===undefined?undefined:byTurn.get(turn);
-    (target ?? unassigned).push(op);
-  }
-  const rows=turns.map(turn=>{
-    const runtime=turn.runtime?[turn.runtime.provider,turn.runtime.model].filter(Boolean).join(" · "):"Unreported";
-    const usage=turn.usage,operations=byTurn.get(turn.turn) ?? [];
-    const note=turn.publicNote?.source==="assistant-commentary" && operations.some(op=>op.start?.callId)?turn.publicNote.text:undefined;
-    const tokens=traceFact("Total input tokens",usage?.inputTokens)+traceFact("Output tokens",usage?.outputTokens)+
-      traceFact("Cache read tokens",usage?.cacheReadTokens)+traceFact("Cache write tokens",usage?.cacheWriteTokens);
-    const times=traceFact("Started",traceTime(turn.startedAt))+traceFact("Finished",traceTime(turn.finishedAt));
-    const stop=turn.stopReason && {stop:"Finished",length:"Token limit",toolUse:"Tool requested",error:"Error",aborted:"Aborted"}[turn.stopReason];
-    return '<li data-agent-turn="'+esc(String(turn.turn))+'"><h5>Turn '+esc(String(turn.turn))+'</h5><dl class="agent-turn-metrics">'+
-      traceFact("Model",runtime)+traceFact("Duration",validTiming(turn.durationMs)?timingDuration(turn.durationMs):"Unreported")+
-      (tokens || traceFact("Token usage","Unreported"))+times+traceFact("Finish reason",stop)+
-      (turn.thinking?.observed===true?traceFact("Thinking block","Reported by the owner"):"")+traceFact("Thinking tokens",turn.thinking?.tokens)+'</dl>'+
-      (note?'<div class="agent-turn-note"><h6>Agent note before tool use</h6><p>'+esc(note)+'</p><small>Source · Public assistant message</small></div>':'')+
-      (operations.length?'<ol aria-label="Observed tool calls for turn '+esc(String(turn.turn))+'">'+operations.map(toolOperationRow).join("")+'</ol>':'')+'</li>';
-  }).join("");
-  return {timeline:'<div class="agent-turns"><h4>Model turns</h4><ol>'+rows+'</ol></div>',unassigned};
-}
-function recordedAgentTrace(receipt:UiAgentReceipt, deployment:UiModel|undefined) {
-  const provider=agentProviderName(receipt.provider);
-  const coverage={complete:"All reported tool events received",partial:"Partial tool trace",unavailable:"Tool trace unavailable"}[receipt.traceCoverage];
-  const operations=recordedOperations(receipt),{timeline,unassigned}=agentTimeline(receipt,operations);
-  const empty=receipt.traceCoverage==="complete"?provider+" reported no tool calls for this case.":
-    receipt.traceCoverage==="partial"?"No tool events were retained in the partial trace.":provider+" did not supply tool events for this case.";
-  const others=unassigned.length?(timeline?'<h4>Tool calls without a recorded turn</h4>':'')+'<ol>'+unassigned.map(toolOperationRow).join("")+'</ol>':"";
-  const retries=receipt.retries?.map(retry=>{
-    const state=retry.phase==="started"?"Started":retry.success===true?"Succeeded":retry.success===false?"Failed":"Completed · outcome unreported";
-    return '<li>Retry '+esc(String(retry.attempt))+' · '+esc(state)+(retry.at?' · '+esc(traceTime(retry.at) ?? ''):'')+'</li>';
-  }).join("");
-  const rationale=receipt.publicRationale;
-  const details='<details class="agent-runtime-details"><summary>Runtime and trace identifiers</summary><dl>'+
-    traceFact("Recorded run status",receipt.status)+(deployment?.revision!==receipt.servedRevision?traceFact("Owner deployment revision",deployment?.revision ?? undefined):"")+traceFact("Served revision",receipt.servedRevision)+
-    traceFact(provider+" run",receipt.remoteRunId)+traceFact("Case session",receipt.sessionKey)+
-    traceFact("Serving model",receipt.runtime?[receipt.runtime.provider,receipt.runtime.model].filter(Boolean).join(" · "):"Unreported by "+provider)+'</dl></details>';
-  return '<section class="agent-trace" aria-label="Tool activity"><h3>Agent trace · '+esc(provider)+'</h3><p class="agent-coverage">'+esc(coverage)+'</p>'+
-    timeline+others+(!operations.length?'<p>'+esc(empty)+'</p>':'')+
-    (!timeline?'<p class="agent-coverage">No per-turn model measurements were recorded.</p>':'')+
-    (retries?'<div class="agent-retries"><h4>Reported retries</h4><ul>'+retries+'</ul></div>':'')+
-    (rationale?.source==="final-answer" && (rationale.field==="rationale" || rationale.field==="handoff")?'<div class="agent-rationale"><h4>'+(rationale.field==="rationale"?"Agent’s public rationale":"Agent’s public handoff")+'</h4><p>'+esc(rationale.text)+'</p><small>Source · Final answer, <code>'+esc(rationale.field)+'</code> field</small></div>':'')+details+'</section>';
+function agentAdmissionLabel(result:UiResult|undefined,provider:string){
+  if(result?.agent?.remoteRunId)return "Request accepted by "+provider;
+  return result?.dispatchedMessages?.length || result?.dispatchState?"Acceptance unconfirmed":"No dispatch recorded";
 }
 
-function agentPublicRequest(result:UiResult|undefined, detail:boolean){
+function agentPublicRequest(result:UiResult|undefined, provider:string){
   const messages=result?.dispatchedMessages;
-  const provider=agentProviderName(result?.agent?.provider);
-  const status=result?.agent?.remoteRunId?"Request accepted by "+provider:messages?.length || result?.dispatchState?"Acceptance unconfirmed":"No dispatch recorded";
+  const status=agentAdmissionLabel(result,provider);
   const content=(messages ?? []).map(message=>{
     let wire:unknown;
     try{wire=JSON.parse(message.content);}catch{/* Public tasks are usually plain text. */}
@@ -117,8 +71,7 @@ function agentPublicRequest(result:UiResult|undefined, detail:boolean){
   }).join("");
   const body='<p class="agent-admission">'+esc(status)+'</p>'+content;
   const label=result?.agent?.remoteRunId?"Public input sent to "+provider:"Public request";
-  return detail?'<section class="agent-case-input"><h3>'+label+'</h3>'+body+'</section>':
-    '<details class="agent-case-input"><summary>'+label+'</summary>'+body+'</details>';
+  return '<section class="agent-case-input"><h4>'+esc(label)+'</h4>'+body+'</section>';
 }
 
 function agentCheckedField(pin:UiGrader|undefined) {

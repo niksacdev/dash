@@ -223,25 +223,32 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
   }).join("");
   const traced=expertTraceId(result);
   const below=rows.some(({metric,values})=>values?.some(v=>v.candidateId===c.id && v.pass===false && typeof v.score==="number" && v.score<metric.threshold));
-  const actions=!detail && ((responseIndex>=0?link(run.manifest.candidates.some(m=>m.id===c.id && isAgentLane(m))?"Open agent output and tool trace":"Open response and trace","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex,"link"):"")+
+  const actions=!detail && ((responseIndex>=0?link(run.manifest.candidates.some(m=>m.id===c.id && isAgentLane(m))?"Open agent journey":"Open response and trace","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex,"link"):"")+
     (traced && result?.output?.trim() && !result.error && !result.dispatchState && !run.manifest.fixture && below?
       link("Review in Expert Log",expertListPath({status:"pending",trace:traced,page:0}),"link"):""));
-  return '<article class="er-response-card'+(detail?' agent-case-card':'')+'">'+racerHeader(run,c,candidates,caseId,result)+
-    (detail?'<div class="agent-case-columns"><div class="agent-observations">':'')+
-    (agent?agentPublicRequest(result,detail):"")+
-    '<section class="er-answer-section"><h4>'+(agent?"Agent response":"Model response")+'</h4>'+
+  const links=actions?'<div class="er-response-actions">'+actions+'</div>':'';
+  const answer='<section class="er-answer-section"><h4>'+(agent?"Agent response":"Model response")+'</h4>'+
     (partial?'<p><strong>'+esc(observed || "Final response unconfirmed")+'</strong> · Only the observed output is available.</p>':'')+
     (!partial && !result?.error ? candidateDecision(run.manifest.approvedPrompt?.schemaReview?.decisionField,result?.output) : "")+
     (result?.output?agent?savedAgentAnswer(result.output,outputLabel):'<pre tabindex="0" aria-label="'+outputLabel+'">'+esc(result.output)+'</pre>':'<p>No final answer was saved.</p>')+
     (result?.error?'<p>'+esc(result.error)+'</p>':'')+
-    (!agent && !run.manifest.fixture ? responseTimings(result?.telemetry) : "")+
-    (actions?'<div class="er-response-actions">'+actions+'</div>':'')+'</section>'+
-    (agent?agentTracePanel(result?.agent,deployment):"")+
-    (detail?'</div><div class="agent-case-grades">':'')+
+    (!agent && !run.manifest.fixture ? responseTimings(result?.telemetry) : "")+(!agent?links:"")+
+    '</section>';
+  const grading=
     (agent?agentFormatCheck(run.manifest.approvedPrompt,result):'')+
     '<section class="er-grades-section"><h4>Original grader results</h4>'+
     (checks?'<ul class="er-result-list">'+checks+'</ul>':report?'<p>No business grader was pinned.</p>':'<p>Scores are unavailable for this saved response.</p>')+'</section>'+
-    (later?'<section class="er-grades-section"><h4>Saved-answer review</h4><ul class="er-result-list">'+later+'</ul></section>' :'')+(detail?'</div></div>':'')+'</article>';
+    (later?'<section class="er-grades-section"><h4>Saved-answer review</h4><ul class="er-result-list">'+later+'</ul></section>' :'');
+  const header=racerHeader(run,c,candidates,caseId,result);
+  if(agent){
+    const grades=rows.map(row=>row.values?.find(value=>value.candidateId===c.id));
+    const passed=grades.filter(grade=>grade?.pass===true).length,scored=grades.filter(grade=>grade?.pass!=null).length;
+    const gradeSummary=scored?passed+" of "+scored+" passed"+(scored<grades.length?" · "+(grades.length-scored)+" unscored":""):grades.length?"Unscored":"No business score";
+    const scope=(detail?"case":"lane")+"-"+candidates.findIndex(lane=>lane.id===c.id);
+    return '<article class="er-response-card'+(detail?' agent-case-card':'')+'">'+header+
+      agentJourney(scope,result,deployment,answer,grading,gradeSummary,detail,run.manifest.approvedPrompt?.schemaReview?.decisionField)+links+'</article>';
+  }
+  return '<article class="er-response-card">'+header+answer+grading+'</article>';
 }
 function responseComparison(run:UiRunDetail) {
   const report=run.report,ids=run.manifest.caseIds;
