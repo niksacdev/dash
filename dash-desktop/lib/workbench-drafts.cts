@@ -23,7 +23,7 @@ const form=z.strictObject({
   mode:z.enum(["quick","dataset"]),datasetId:z.string().max(256),approvedId:id.nullable(),preparedId:z.uuid().nullable(),parentId:id.nullable(),sourceRunId:id.nullable(),
   // Legacy drafts stored submitted public answers separately. Recover them even if
   // the resulting editor text must be shortened before its next inference call.
-  objective:z.string().max(40000),metrics:text,domain:z.string().max(120),chosenMetrics:text.nullable(),criteria:text,inputCap:z.string().max(12),outputCap:z.string().max(12),
+  objective:z.string().max(40000),metrics:text,domain:z.string().max(120),expertOccupation:z.string().max(180).optional(),chosenMetrics:text.nullable(),criteria:text,inputCap:z.string().max(12),outputCap:z.string().max(12),
   difficulties:z.array(z.enum(["ambiguity","noise","false-premise"])).max(3).refine(v=>new Set(v).size===v.length).optional(),
   clarification:z.strictObject({kind:z.literal("needs-detail"),missing:z.enum(["decision","public-record","work-context"]),question:z.string().trim().min(1).max(600),reply:z.string().max(12000).optional(),answers:planningAnswers.optional()}).optional(),
   quickStep:z.union([z.literal(0),z.literal(1),z.literal(2)]).optional(),sourceOffset:z.int().min(0).max(24000).optional(),reviewBindings:z.string().max(64000).optional(),

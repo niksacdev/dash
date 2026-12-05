@@ -11,7 +11,11 @@ import {decodeQuickOutputSchema, decodeQuickTaskInput, schemaFromFields, inputsF
 import {randomUUID} from "node:crypto";
 import type {DatabaseSync} from "node:sqlite";
 import {hash} from "./packs.cjs";
-import {RoleStore,transaction,type DomainRole} from "./domain-profiles.cjs";
+import {OccupationalProfiles} from "./occupational-profiles.cjs";
+import {ExpertKnowledge} from "./expert-knowledge.cjs";
+import {listOccupationalExperts,selectOccupationalExpert,occupationalExpertInstructions,type OccupationalExpertRoute} from "./occupational-experts.cjs";
+import {consultDomainExpert,type ExpertLookupReceipt,type ExpertSearch} from "./expert-lookup.cjs";
+import {expertInstructionsFor,RoleStore,transaction,type DomainRole} from "./domain-profiles.cjs";
 import {bundledAgents,agentPin,isRecord,isDomain,type Domain,type AgentRegistry} from "../agents/registry.cjs";
 import {isExternalOutcomeMetric,externalOutcomeAudit,instructionEcho,knownScorer,proposals,pairSelection,revisedDomainSelection,metricsAuditSchema,validateMetricAudit,type MetricAudit} from "./metric-audit.cjs";
 import {candidateGuidance,inspectionCheck} from "./prompt-fidelity.cjs";
@@ -50,6 +54,12 @@ function datasetContext(request:DesignRequest, context:DesignContext) {
     description:pack.description, scorer:pack.scorer, system:pack.system, outputSchema:pack.outputSchema, metrics:pack.metrics,
     industry:context.industry ?? null, version:context.version ?? null, split:context.split ?? null,
   };
+}
+function occupationDomain(occupation:string|undefined, registry:AgentRegistry):Domain|undefined {
+  if(!occupation)return;
+  const selected=listOccupationalExperts(registry).find(agent=>agent.occupation===occupation);
+  if(!selected)throw Error("Choose an occupational expert from the current catalogue.");
+  return selected.domain;
 }
 function titleFor(raw:unknown, objective:string) {
   if (typeof raw === "string" && raw.trim() && raw.length <= 180 && !repetitive(raw)) return raw.trim();
@@ -106,7 +116,11 @@ function evaluationMeasures(result:Record<string,unknown>, objective:string, req
   return { title:titleFor(result?.title, objective), metrics, requirements:criteria, ...(omissions.length && {criteriaReview:{omitted:original.length-(supplementSource ? 0 : criteria.length),reasons:[...new Set(omissions)],supplementSource}}) };
 }
 interface Findings {title:string;metrics:string[];requirements:string[];criteriaReview?:{omitted:number;reasons:string[];supplementSource?:string}}
-interface CachedSuggestion {scope:string;domain:Domain;domainSource:PlanningDomainSource;expert:DomainRole;designer:PlannerIdentity;findings:Findings;metricAudit:MetricAudit[];auditDesigner:PlannerIdentity;planningAttempts:PlanningAttempt[]}
+function planningActor(pin:{id:string;version:number;hash:string;occupation?:string}):UiPlatformActor {
+  return {id:pin.id,version:String(pin.version),hash:pin.hash,...(pin.occupation && {occupation:pin.occupation})};
+}
+
+interface CachedSuggestion {occupationalExpert?:OccupationalExpertRoute;expertLookup?:ExpertLookupReceipt;scope:string;domain:Domain;domainSource:PlanningDomainSource;expert:DomainRole;designer:PlannerIdentity;findings:Findings;metricAudit:MetricAudit[];auditDesigner:PlannerIdentity;planningAttempts:PlanningAttempt[]}
 function decodeSaved(spec:unknown):ApprovedPrompt {
   if (typeof spec!=="string") throw Error("Invalid saved prompt.");
   return decodeApprovedPrompt(JSON.parse(spec));
@@ -117,9 +131,13 @@ export class OutcomeWorkflow {
   private readonly suggestions = new Map<string,CachedSuggestion>();
   private readonly controllers = new Map<AbortController,string>();
   private readonly roleStore:RoleStore;
+  readonly knowledge:ExpertKnowledge;
+  readonly occupationalProfiles:OccupationalProfiles;
   constructor(private readonly db:DatabaseSync,private readonly adapters:PlannerAdapters,private readonly planning:PlannerOptions={},
-              private readonly registry:AgentRegistry=bundledAgents) {
+              private readonly registry:AgentRegistry=bundledAgents,readonly expertSearch?:ExpertSearch) {
     this.roleStore=new RoleStore(db,registry);
+    this.occupationalProfiles=new OccupationalProfiles(db,registry,this.roleStore.roles());
+    this.knowledge=new ExpertKnowledge(db,this.roleStore,this.occupationalProfiles);
     db.exec("CREATE TABLE IF NOT EXISTS outcome_prompts(id TEXT PRIMARY KEY, family TEXT NOT NULL, version INTEGER NOT NULL, draft TEXT UNIQUE NOT NULL, approval_hash TEXT NOT NULL, spec TEXT NOT NULL, UNIQUE(family, version))");
   }
   preparedForSave(id:string):PromptDraft {
@@ -155,7 +173,7 @@ export class OutcomeWorkflow {
     this.controllers.set(controller,requestId);
     try {
       return await draftCaseAnswer(approved,this.adapters,this.registry.get("case-answer-drafter"),
-        AbortSignal.any([controller.signal,AbortSignal.timeout(65000)]));
+        AbortSignal.any([controller.signal,AbortSignal.timeout(65000)]),this.planning.platformTraces,requestId);
     } finally {this.controllers.delete(controller);}
   }
   cancel(requestId?:string) {
@@ -176,14 +194,16 @@ export class OutcomeWorkflow {
     const selectedDomain = optional(request.domain, "Planning domain", 100);
     const manual = selectedDomain && selectedDomain.toLowerCase() !== "auto" ? selectedDomain : null;
     if (manual && !isDomain(manual)) throw Error("Choose Financial Services, Manufacturing or General.");
+    const requestedDomain=occupationDomain(request.expertOccupation,this.registry);
     const pinned = isDomain(dataset?.industry) ? dataset.industry : null;
+    if(requestedDomain && (pinned ?? manual) && requestedDomain!==(pinned ?? manual))throw Error("Choose an occupational expert in the selected industry.");
     if (pinned && manual && manual !== pinned) throw Error("Use the domain assigned to this dataset snapshot.");
     const starter=request.mode==="quick" ? quickStarterFor(objective) : undefined;
     const parent = request.parentId ? this.get(request.parentId) : null;
     if (parent && (parent.mode !== request.mode || parent.datasetId !== (dataset?.datasetId ?? null)))
       throw Error("Revise this prompt with its original run type and dataset snapshot.");
     const structuredOutput = request.structuredOutput ?? !!parent?.outputSchema;
-    const scope = hash([request.mode, objective, requestedMetrics, manual, starter?.packId, dataset?.datasetId, dataset?.industry, dataset?.contractHash, dataset?.scorer, context.coverage, parent?.id, context.priorRun?.id]);
+    const scope = hash([request.mode, objective, requestedMetrics, manual, starter?.packId, dataset?.datasetId, dataset?.industry, dataset?.contractHash, dataset?.scorer, context.coverage, parent?.id, context.priorRun?.id,request.expertOccupation,context.publishedTaskContext?.map(t=>[t.taskId,t.occupation])]);
     const prior = request.suggestionId ? this.suggestions.get(request.suggestionId) : undefined;
     if (request.suggestionId && prior?.scope !== scope)
       throw Error("The objective or scenario changed, or the suggestions expired. Choose Suggest Metrics again.");
@@ -228,8 +248,8 @@ export class OutcomeWorkflow {
       const ask = route.ask.bind(route);
       const promptAsset=(id:string)=>this.registry.get(id);
 
-      let domain:Domain|null=context.resolvedDomain?.domain || prior?.domain || pinned || (isDomain(manual)?manual:null) || starter?.domain || null;
-      const domainSource:PlanningDomainSource = context.resolvedDomain?.source || prior?.domainSource || (pinned ? "dataset" : manual ? "user" : starter ? "starter" : "inferred");
+      let domain:Domain|null=context.resolvedDomain?.domain || prior?.domain || pinned || (isDomain(manual)?manual:null) || requestedDomain || starter?.domain || null;
+      const domainSource:PlanningDomainSource = context.resolvedDomain?.source || prior?.domainSource || (pinned ? "dataset" : manual || requestedDomain ? "user" : starter ? "starter" : "inferred");
       if (!domain) {
         domain = await ask("Domain routing",
           promptAsset("workflow-router").instructions,
@@ -269,11 +289,31 @@ export class OutcomeWorkflow {
       const implementer = agents.find(c => c.role === "implementer");
       if (!expert || !implementer) throw Error("Missing configured domain role.");
       const grounding = (role:DomainRole) => role.instructions + "\nReference material behind this profile: " + JSON.stringify(role.sources);
-      const findings:Findings = prior?.findings ?? (generate ? {title:titleFor(null,objective.split("\n")[0]),metrics:[],requirements:[]} : await ask(domain + " expert", grounding(expert) +
-        "\n" + promptAsset("workflow-expert").instructions +
-        (purpose === "suggest" ? "\nReturn only the metrics and requirements arrays." : "\nGive the brief a short title."),
-        { ...brief, objective:metricSource.brief, ...measureContext, assignment:promptAsset("workflow-expert-assignment").instructions.replace("{{objective}}",()=>metricSource.brief) },
-        purpose === "suggest" ? measureSchema : expertSchema, 550, result => evaluationMeasures(result, objective, requestedMetrics, domain, dataset, [expert.instructions,promptAsset("workflow-expert").instructions,promptAsset("workflow-expert-assignment").instructions]), undefined, {advisoryMetrics:true}));
+      const verifiedOccupations=new Set(context.publishedTaskContext?.map(task=>task.occupation));
+      const verifiedOccupation=verifiedOccupations.size===1 ? [...verifiedOccupations][0] : undefined;
+      const occupationalExpert=prior?.occupationalExpert ?? selectOccupationalExpert({
+        domain,objective,verifiedOccupation,requestedOccupation:request.expertOccupation,role:expert},this.registry,this.occupationalProfiles);
+      const actor=occupationalExpert ? planningActor(occupationalExpert)
+        : {id:expert.bundle?.id ?? domain+" expert",version:String(expert.version),hash:expert.hash};
+      const occupationalInstructions=occupationalExpert ? occupationalExpertInstructions(occupationalExpert,this.registry,this.occupationalProfiles) : "";
+      const expertInstructions=[expertInstructionsFor(expert,occupationalExpert?.occupation,occupationalExpert?.knowledge?.appliedLessonIds),occupationalInstructions,
+        promptAsset("workflow-expert").instructions].filter(Boolean).join("\n\n");
+      const tool=promptAsset("expert-gdpval-search");
+      const consulted=prior ? {findings:prior.findings,receipt:prior.expertLookup} : generate
+        ? {findings:{title:titleFor(null,objective.split("\n")[0]),metrics:[],requirements:[]}}
+        : await consultDomainExpert({route,stage:domain+" expert",domain,signal:controller.signal,activeObjective:objective,actor,modelId:occupationalExpert?.modelId,
+          search:occupationalExpert?.allowGdpvalSearch===false?undefined:this.expertSearch,
+          excludeTaskIds:context.publishedTaskContext?.map(task=>task.taskId) ?? [],toolInstructions:tool.instructions,
+          instructions:expertInstructions+"\nReference material behind this profile: "+JSON.stringify(expert.sources)+
+            (purpose==="suggest"?"\nReturn metrics and requirements.":"\nGive the brief a short title."),
+          payload:{...brief,objective:metricSource.brief,...measureContext,...(occupationalExpert && {occupation:occupationalExpert.occupation}),
+            assignment:promptAsset("workflow-expert-assignment").instructions.replace("{{objective}}",()=>metricSource.brief)},
+          schema:purpose==="suggest"?measureSchema:expertSchema,
+          validate:result=>evaluationMeasures(result,objective,requestedMetrics,domain,dataset,[expertInstructions,
+            promptAsset("workflow-expert-assignment").instructions])});
+      const findings:Findings=consulted.findings;
+      const expertLookup=consulted.receipt;
+      const {instructions:unusedInstructions,knowledge:unusedKnowledge,...expertRole}=expert;
       const expertDesigner = prior?.designer ?? route.designer;
       if (!expertDesigner && !generate) throw Error("Missing expert planning identity.");
       const auditor=promptAsset("workflow-metric-auditor");
@@ -309,9 +349,9 @@ export class OutcomeWorkflow {
       if (purpose === "suggest") {
         if (!auditDesigner || !expertDesigner) throw Error("Missing planning identity for the metric suggestion.");
         const id = randomUUID();
-        this.suggestions.set(id, { scope, domain, domainSource, expert, designer:expertDesigner, findings, metricAudit, auditDesigner, planningAttempts:route.attempts });
+        this.suggestions.set(id, { scope, domain, domainSource, expert, occupationalExpert, expertLookup, designer:expertDesigner, findings, metricAudit, auditDesigner, planningAttempts:route.attempts });
         if (this.suggestions.size > 64) this.suggestions.delete(this.suggestions.keys().next().value ?? '');
-        return structuredClone({ id, domain, domainSource, expertVersion:expert.version, model:expertDesigner.model, designer:expertDesigner, planningAttempts:route.attempts,
+        return structuredClone({ id, domain, domainSource,expertRole,occupationalExpert,expertLookup, expertVersion:expert.version, model:expertDesigner.model, designer:expertDesigner, planningAttempts:route.attempts,
           metrics, criteria:requirements, metricAudit, ...(context.coverage && {auditCoverage:{...context.coverage}}), auditDesigner, auditAgent:agentPin(auditor), criteriaReview:findings.criteriaReview });
       }
       // Audit targets can be numbers, dates, category names or arbitrary expected text.
@@ -321,7 +361,7 @@ export class OutcomeWorkflow {
       const quick=request.mode==="quick";
       const author=promptAsset(quick ? "quick-prompt-optimizer" : "workflow-implementer");
       const assignment=promptAsset(quick ? "quick-prompt-assignment" : "workflow-implementer-assignment");
-      const authorSources=[implementer.instructions,author.instructions,assignment.instructions];
+      const authorSources=[implementer.instructions,author.instructions,assignment.instructions,...(occupationalInstructions?[occupationalInstructions]:[])];
       const source=quick ? splitQuickObjective(objective) : {brief:objective,evidence:""};
       const implementerTask={
         objective:source.brief,
@@ -338,7 +378,8 @@ export class OutcomeWorkflow {
         ...(structuredOutput && {formatInstructions:promptAsset("workflow-structured-output").instructions,
           ...(sameDomainParent?.outputSchema && {previousOutputSchema:sameDomainParent.outputSchema})}),
       };
-      const guidance = await ask(domain + " implementer", (quick ? implementer.instructions : grounding(implementer)) +
+      const writing={actor:occupationalExpert?actor:planningActor(author),modelId:occupationalExpert?.modelId};
+      const guidance = await ask(domain + " implementer", (quick ? implementer.instructions : grounding(implementer)) + (occupationalInstructions?"\n"+occupationalInstructions:"") +
         "\n" + author.instructions,
         implementerTask,
         structuredOutput ? objectSchema({...implementerSchema.properties,fields:declaredKeys ? declaredPlannerFields(declaredKeys) :
@@ -389,7 +430,7 @@ export class OutcomeWorkflow {
           const reason=safeReason ? rawReason : reviewed.supplementSource ? "DASH retained the supported inspection instruction after checking the generated guidance against the task."
             : "The implementer added these case-level instructions to the operator’s objective.";
           return {outputSchema,inputs,schemaReview,...reviewed,reason};
-        });
+        },undefined,writing);
       // One focused rewrite is sufficient. A second rejected proposal stays editable as the original.
       const revision=quick && source.evidence && !guidance.text
         ? promptAsset("quick-prompt-revision") : null;
@@ -399,7 +440,7 @@ export class OutcomeWorkflow {
         {domain,objective:source.brief,availableRecords:implementerTask.availableRecords,
           assignment:revisionAssignment.instructions,requestedOutputKeys:guidance.outputSchema?.required ?? declaredKeys ?? undefined},
         implementerSchema,550,result=>quickPromptRewrite(objective,required(result.prompt,"Revised prompt",1500),
-          [...authorSources,revision.instructions,revisionAssignment.instructions],domain,result.reason,("obsoleteFields" in guidance ? guidance.obsoleteFields : undefined))) : guidance;
+          [...authorSources,revision.instructions,revisionAssignment.instructions],domain,result.reason,("obsoleteFields" in guidance ? guidance.obsoleteFields : undefined)),undefined,{modelId:writing.modelId,actor:planningActor(revision)}) : guidance;
       const prompt=quick ? authored.text || objective : [objective,guidance.text].filter(Boolean).join("\n\n");
       let outputSchema=guidance.outputSchema;
       let schemaReview=guidance.schemaReview;
@@ -419,6 +460,7 @@ export class OutcomeWorkflow {
       const boundInputs=Object.fromEntries(Object.entries(guidance.inputs ?? {}).filter(([,value])=>prompt.includes(value)));
       const draft:PromptDraft = {
         draftId:randomUUID(), mode:request.mode, objective, requestedMetrics, metrics, inputCap, outputCap,
+        ...(request.expertOccupation && {expertOccupation:request.expertOccupation}),...(occupationalExpert && {occupationalExpert}),...(expertLookup && {expertLookup}),
         ...(outputSchema && {outputSchema,schemaReview,input:{task:prompt,inputs:boundInputs}}),
         ...(generate && {metricCriteria:scoring.filter(row=>row.criterion).map(({metric,criterion})=>({metric,criterion}))}),
         metricAudit,...(context.coverage && {auditCoverage:{...context.coverage}}),...(auditDesigner && {auditAgent:agentPin(auditor),auditDesigner}),promptRationale:{original:objective,addition:quick ? "" : guidance.text,reason:authored.reason,...(quick && {kind:authored.text ? "rewritten" as const : "retained" as const})},
@@ -428,7 +470,7 @@ export class OutcomeWorkflow {
         sourceRunId:context.priorRun?.id ?? null, priorRun:brief.priorRun ?? null,
         suggestions:prior ? { domain, expertVersion:expert.version, designer:prior.designer, metrics:findings.metrics, criteria:findings.requirements } : null,
         agents:[...(generate && !prior ? [] : [expert]),implementer].map(({domain,role,version,hash,sources,origin,bundle}) => ({domain,role,version,hash,sources,origin,bundle})),
-        workflowAgents:[...(domainSource==="inferred"?["workflow-router"]:[]),...(generate && !prior ? [] : ["workflow-expert","workflow-expert-assignment"]),...(auditDesigner?["workflow-metric-auditor"]:[]),author.id,assignment.id,...(revision && revisionAssignment?[revision.id,revisionAssignment.id]:[]),...(structuredOutput?["workflow-structured-output"]:[])].map(id=>agentPin(promptAsset(id))),
+        workflowAgents:[...(domainSource==="inferred"?["workflow-router"]:[]),...(generate && !prior ? [] : ["workflow-expert","workflow-expert-assignment",...(this.expertSearch?["expert-gdpval-search"]:[])]),...(auditDesigner?["workflow-metric-auditor"]:[]),author.id,assignment.id,...(revision && revisionAssignment?[revision.id,revisionAssignment.id]:[]),...(structuredOutput?["workflow-structured-output"]:[])].map(id=>agentPin(promptAsset(id))),
         designer:route.designer, expertDesigner, planningAttempts:[...(prior?.planningAttempts ?? []), ...route.attempts],
         createdAt:new Date().toISOString(),
       };
@@ -476,11 +518,10 @@ export class OutcomeWorkflow {
     };
     try{
       const domain=draft.domain,domainSource=draft.domainSource ?? "user";
-      const role=this.roles().find(row=>row.domain===domain && row.role==="expert");
       const route=await PlanningRoute.start(this.adapters,this.planning,controller.signal,onStage,requestId);
       let suggestion:MetricSuggestion|undefined;
       try{
-        suggestion=await this.design({mode:"quick",objective,domain,requestId,
+        suggestion=await this.design({mode:"quick",objective,domain,requestId,expertOccupation:request.expertOccupation ?? draft.expertOccupation,
           ...(auditTargets.length && (openReview?{metrics:known.map(row=>row.metric).join("\n")}:{measures:{metrics:auditTargets.map(row=>row.metric),criteria:[]}}))},
           {planningRoute:route,resolvedDomain:{domain,source:domainSource},groundSimulationMetrics:true,originalBusinessCriteria:true,operatorBusinessCriteria:known.filter(row=>row.criterion).map(({metric,criterion})=>({metric,criterion}))},"suggest");
       }catch{controller.signal.throwIfAborted();}
@@ -501,10 +542,10 @@ export class OutcomeWorkflow {
       const notice=[!suggestion?"The industry expert or metric auditor could not finish. Check the planning activity before retrying.":"",recovery?"Checks labeled Scenario guide use the domain pack’s reviewed pass conditions.":"",
         needsInput?"Add a measurable pass condition or retry the industry expert. The available case record did not support every requested check.":""].filter(Boolean).join(" ");
       const agents=draft.agents?.filter(row=>row.role!=="expert") ?? [];
-      if(role && suggestion)agents.push({domain:role.domain,role:role.role,version:role.version,hash:role.hash,sources:role.sources,origin:role.origin,bundle:role.bundle});
+      if(suggestion?.expertRole)agents.push(suggestion.expertRole);
       const pins=new Map((draft.workflowAgents ?? []).map(agent=>[agent.id,agent]));
-      if(suggestion)for(const id of ["workflow-expert","workflow-expert-assignment","workflow-metric-auditor"])pins.set(id,agentPin(this.registry.get(id)));
-      const result:PromptDraft={...draft,draftId:randomUUID(),criteriaStage:"review",criteriaNotice:notice,successCriteria:success,
+      if(suggestion)for(const id of ["workflow-expert","workflow-expert-assignment","workflow-metric-auditor",...(this.expertSearch?["expert-gdpval-search"]:[])])pins.set(id,agentPin(this.registry.get(id)));
+      const result:PromptDraft={...draft,draftId:randomUUID(),expertLookup:suggestion?.expertLookup,occupationalExpert:suggestion?.occupationalExpert ?? draft.occupationalExpert,criteriaStage:"review",criteriaNotice:notice,successCriteria:success,
         criteriaBasisHash:criteriaBasis(objective,domain,draft.sourceRecord),metrics:success.map(r=>r.metric),requirements:success.map(r=>r.criterion).filter(Boolean),
         metricCriteria:success.map(({metric,criterion})=>({metric,criterion})),metricAudit:success.flatMap(row=>{
           if(row.source!=="expert" && row.source!=="scenario")return [];
@@ -603,8 +644,10 @@ export class OutcomeWorkflow {
       const manualDomain=request.domain && request.domain.toLowerCase()!=="auto"?request.domain:null;
       if(manualDomain && !isDomain(manualDomain))throw Error("Choose Financial Services, Manufacturing or General.");
       if(previous && manualDomain && previous.domain!==manualDomain)throw Error("The planning domain changed. Generate a new request from the business outcome.");
-      let domain=previous?.domain ?? (isDomain(manualDomain)?manualDomain:starter?.domain) ?? (originalOnly?"General":undefined);
-      const domainSource=previous?.domainSource ?? (manualDomain?"user":starter?"starter":originalOnly?"default":"inferred");
+      const requestedDomain=occupationDomain(request.expertOccupation,this.registry);
+      if(requestedDomain && manualDomain && requestedDomain!==manualDomain)throw Error("Choose an occupational expert in the selected industry.");
+      let domain=previous?.domain ?? (isDomain(manualDomain)?manualDomain:requestedDomain ?? starter?.domain) ?? (originalOnly?"General":undefined);
+      const domainSource=previous?.domainSource ?? (manualDomain || requestedDomain?"user":starter?"starter":originalOnly?"default":"inferred");
       if(!domain)try{
         if(!route)throw Error("Choose a domain for this objective.");
         domain=await route.ask("Domain routing",this.registry.get("workflow-router").instructions,
@@ -619,6 +662,8 @@ export class OutcomeWorkflow {
       }
       const editor=this.registry.get("quick-real-world-simulator");
       const implementer=this.roles().find(r=>r.role==="implementer" && r.domain===domain);
+      const occupationalExpert=selectOccupationalExpert({domain,objective:request.objective,requestedOccupation:request.expertOccupation,
+        role:this.roles().find(r=>r.role==="expert" && r.domain===domain)},this.registry,this.occupationalProfiles);
       const prior=previous?.simulation;
       const matchedScene=prior?.scene && !(statedTask && prior.scene.inferred) && sceneBelongsToCase(prior.scene,publicCase,starter?.simulationSubject) &&
         prior.sceneBasisHash===hash([domain,publicCase,editor.hash,implementer?.hash,prior.scene])?prior.scene:undefined;
@@ -646,6 +691,8 @@ export class OutcomeWorkflow {
       const preparedContext={...context,planningRoute:route,groundSimulationMetrics:true,resolvedDomain:{domain,source:domainSource}};
       const prepare=async()=>{
         let base=directVisual?null:previous;
+        if(base && (base.expertOccupation!==request.expertOccupation || base.occupationalExpert?.hash!==occupationalExpert?.hash ||
+            base.occupationalExpert?.knowledge?.revision!==occupationalExpert?.knowledge?.revision))base=null;
         if(base && answers.length){
           // Keep reviewed bindings and schema while preparing the new objective in its own draft.
           base={...base,draftId:randomUUID(),objective:request.objective,prompt:task,simulation:undefined};
@@ -657,7 +704,7 @@ export class OutcomeWorkflow {
           base=await this.design({...request,requestId,measures},preparedContext,"generate");
         }
         if(!base){
-          base={draftId:randomUUID(),parentId:parent?.id ?? null,mode:"quick",domain,domainSource,title:titleFor(null,source.brief || source.source),
+          base={draftId:randomUUID(),parentId:parent?.id ?? null,mode:"quick",domain,domainSource,expertOccupation:request.expertOccupation,occupationalExpert,title:titleFor(null,source.brief || source.source),
             objective:request.objective,prompt:task,metrics:[],requirements:[],requestedMetrics:request.metrics ?? "",
             agents:!directVisual && !originalOnly && implementer?[{domain,role:implementer.role,hash:implementer.hash,version:implementer.version,sources:implementer.sources,origin:implementer.origin,bundle:implementer.bundle}]:[],
             sourceRunId:context.priorRun?.id ?? null,datasetId:null,packId:null,contractHash:null,inputCap:request.inputCap ?? null,outputCap:request.outputCap ?? null,designer:null};
@@ -719,7 +766,6 @@ export class OutcomeWorkflow {
         if(this.drafts.size>64)this.drafts.delete(this.drafts.keys().next().value ?? "");
         return {draft:structuredClone(result),reason:generated.reason,measures:[]};
       }
-      const role=this.roles().find(r=>r.role==="expert" && r.domain===domain);
       const missing=manual.filter(row=>!row.criterion);
       const needSuggestions=missing.length>0 || (!manual.length && !authored.length);
       // Bind the auditor to the exact operator labels. It can propose the missing conditions only.
@@ -746,8 +792,8 @@ export class OutcomeWorkflow {
       for(const id of supportingAssets)pins.set(id,agentPin(this.registry.get(id)));
       const result:PromptDraft={...draft,workflowAgents:[...pins.values()],simulationMeasures:measures,metrics:measures.map(m=>m.metric),requirements:measures.map(m=>m.criterion).filter(Boolean),
         metricCriteria:measures.map(({metric,criterion})=>({metric,criterion})),metricAudit:audit ?? [],
-        planningAttempts:[...attempts.values()],...(suggestion && {auditDesigner:suggestion.auditDesigner,auditAgent:suggestion.auditAgent,
-          agents:[...(draft.agents ?? []).filter(r=>r.role!=="expert"),...(role?[{domain:role.domain,role:role.role,version:suggestion.expertVersion,hash:role.hash,sources:role.sources,origin:role.origin,bundle:role.bundle}]:[])]})};
+        planningAttempts:[...attempts.values()],...(suggestion && {occupationalExpert:suggestion.occupationalExpert,expertLookup:suggestion.expertLookup,auditDesigner:suggestion.auditDesigner,auditAgent:suggestion.auditAgent,
+          agents:[...(draft.agents ?? []).filter(r=>r.role!=="expert"),...(suggestion.expertRole?[suggestion.expertRole]:[])]})};
       this.drafts.set(result.draftId,result);
       const reason=unfinished.length?"Add a pass condition for "+unfinished.map(row=>"“"+row.metric+"”").join(", ")+". The available case evidence did not establish one.":!business.length?"Add a measurable business success condition before choosing evaluators.":needSuggestions && !expertRows.length && !manual.length
         ?"The expert did not return a usable business measure. Review the suggested fallback condition.":proposal.value.reason;
@@ -786,8 +832,8 @@ export class OutcomeWorkflow {
       const editor=this.registry.get(selected ? "quick-real-world-simulator" : "quick-draft-editor");
       const implementer=selected ? this.roles().find(role=>role.domain===previous.domain && role.role==="implementer") : undefined;
       if(selected && !implementer)throw Error("The domain implementer for this simulation is unavailable.");
-      const route=sharedRoute?.fork() ?? await PlanningRoute.start(this.adapters,this.planning,controller.signal,
-        event=>onStage?.({mode:"quick",...event}),requestId);
+      const route=(sharedRoute?.fork() ?? await PlanningRoute.start(this.adapters,this.planning,controller.signal,
+        event=>onStage?.({mode:"quick",...event}),requestId));
       const publicCase=simulation?{objective:simulation.brief,record:simulation.source}:undefined;
       let scene=plannedScene;
       if(!sharedRoute && selected?.length && publicCase){
@@ -795,19 +841,21 @@ export class OutcomeWorkflow {
         if(plan.kind==="needs-detail")return {draft:null,reason:plan.question,clarification:plan};
         scene=plan.scene;
       }
+      const speciality=previous.occupationalExpert ? occupationalExpertInstructions(previous.occupationalExpert,this.registry,this.occupationalProfiles) : "";
+      const writer={actor:planningActor(previous.occupationalExpert ?? editor),modelId:previous.occupationalExpert?.modelId};
       const old=previous.simulation;
       const span=old?.spans?.find(value=>value.kind==="noise");
       const priorNoise=old?.perspective && span && exactSimulation(old,previous.prompt)?{perspective:old.perspective,observed:old.observedPerspective,aside:previous.prompt.slice(span.start,span.end)}:undefined;
       const variation=publicCase && selected?.includes("noise")?this.sceneVariations.assign(publicCase,priorNoise):undefined;
       const proposal:SimulationProposal=selected && simulation && implementer ? await writeSimulation(route,previous.domain,previous.objective,
         simulation.brief,simulation.source,selected,facts,
-        [implementer.origin==="local" ? implementer.instructions : implementer.instructions.split("\n\nSimulate Real World\n").at(-1) || implementer.instructions,editor.instructions],
-        [editor.instructions,implementer.instructions],optional(raw.revisionInstruction,"Wording preference",600),scene,variation,allowPartial,statedTask) :
-        await route.ask("Optimize reviewed prompt",editor.instructions,
+        [[implementer.origin==="local" ? implementer.instructions : implementer.instructions.split("\n\nSimulate Real World\n").at(-1) || implementer.instructions,speciality].filter(Boolean).join("\n"),editor.instructions],
+        [editor.instructions,implementer.instructions,...(speciality?[speciality]:[])],optional(raw.revisionInstruction,"Wording preference",600),scene,variation,allowPartial,statedTask,{writer,scope:planningActor(editor)}) :
+        await route.ask("Optimize reviewed prompt",[editor.instructions,speciality].filter(Boolean).join("\n"),
         {domain:previous.domain,currentInstruction:brief,requiredResponseFields:schema?.required,
           assignment:"Revise the wording of the requested deliverable within the approved response fields. For a decision, ask for the recommendation and its basis. For extraction, ask for the requested facts."},
         implementerSchema,650,result=>quickPromptRewrite(brief,required(result.prompt,"Proposed instruction",1500),
-          [editor.instructions],previous.domain,result.reason,[],preserved));
+          [editor.instructions,...(speciality?[speciality]:[])],previous.domain,result.reason,[],preserved),undefined,writer);
       if(!proposal.text)return {draft:null,reason:proposal.reason};
       if (schema && asksForDecision(proposal.text) && !decisionField(schema) && !previous.schemaReview?.declaredKeys)
         return {draft:null,reason:"The proposed wording asks for a decision. Add a required text field named decision to the response schema, or keep the current draft."};

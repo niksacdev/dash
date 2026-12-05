@@ -228,6 +228,8 @@ export type PlanningProgress =
   | {phase:"processing-prompt";percent:number;inputTokens?:number;cachedInputTokens?:number|null}
   | {phase:"generating";approximateOutputTokens:number|null};
 export interface InvokeOptions {
+  /** Dedicated local platform trace attachment, independent of candidate case reasoning. */
+  onPlatformReasoning?:ProviderReasoningSink;
   onProviderReasoning?:ProviderReasoningSink;
   /** Verified, local frame bytes for the final candidate turn only. */
   visualFrames?:readonly VisualWireFrame[];

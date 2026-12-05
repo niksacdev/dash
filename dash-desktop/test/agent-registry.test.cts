@@ -7,6 +7,8 @@ import * as path from "node:path";
 import * as os from "node:os";
 
 import {z} from "zod";
+import {OccupationalProfiles} from "../lib/occupational-profiles.cjs";
+import {RoleStore,transaction,expertInstructionsFor,occupationalKnowledgePin} from "../lib/domain-profiles.cjs";
 import {PlannerSettings} from "../lib/planner-settings.cjs";
 import type {PlannerAdapters} from "../lib/planner-routing.cjs";
 
@@ -96,6 +98,85 @@ test("updating bundled experts appends untouched defaults and preserves local ro
   fs.appendFileSync(path.join(assets,old.path),"Unversioned revision.\n");
   assert.throws(work,/Increment the bundled version/);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM outcome_agent_roles WHERE domain=? AND role=?").get(old.domain,old.role)?.count,2);
+});
+
+test("reviewed occupational knowledge retains its own identity across other occupations and bundled expert updates",t=>{
+  const {db,manifest,assets,manifestFile}=setup(t);
+  const roles=()=>new RoleStore(db,readAgentRegistry(assets));
+  const store=roles();
+  const expert=()=>store.roles().find(role=>role.domain==="Manufacturing" && role.role==="expert")!;
+  const engineer={id:"e".repeat(64),occupation:"Industrial Engineers",principle:"Locate the bottleneck before choosing corrective action.",
+    appliesWhen:"A manufacturing backlog needs investigation.",evidence:"Inspect queue length and available cycle times."};
+  const buyer={id:"b".repeat(64),occupation:"Buyers and Purchasing Agents",principle:"Confirm quoted currency before comparing suppliers.",
+    appliesWhen:"Supplier quotations use different currencies.",evidence:"Inspect the currency and rate date on both quotations."};
+  const scoped=transaction(db,()=>store.adoptKnowledge("Manufacturing",expert().version,engineer));
+  const engineerPin=occupationalKnowledgePin(scoped,engineer.occupation);
+  assert.throws(()=>transaction(db,()=>{store.adoptKnowledge("Manufacturing",scoped.version,buyer);throw Error("Injected receipt failure");}),/Injected/);
+  assert.equal(expert().version,scoped.version);
+  const both=transaction(db,()=>store.adoptKnowledge("Manufacturing",scoped.version,buyer));
+  assert.deepEqual(occupationalKnowledgePin(both,engineer.occupation),engineerPin);
+  assert.notEqual(occupationalKnowledgePin(both,buyer.occupation).revision,occupationalKnowledgePin(scoped,buyer.occupation).revision);
+  assert.equal(expertInstructionsFor(both),both.instructions);
+  assert.ok(!expertInstructionsFor(both,engineer.occupation).includes(buyer.principle));
+  const profile=manifest.agents.find(a=>a.id==="manufacturing-expert");assert.ok(profile);
+  profile.version++;fs.appendFileSync(path.join(assets,profile.path),"\nRevised base expertise for the upgrade test.\n");
+  fs.writeFileSync(manifestFile,JSON.stringify(manifest));
+  const updated=roles().roles().find(role=>role.domain==="Manufacturing" && role.role==="expert")!;
+  assert.ok(updated.instructions.includes("Revised base expertise"));assert.equal(updated.version,both.version+1);
+  assert.deepEqual(occupationalKnowledgePin(updated,engineer.occupation),engineerPin);
+  assert.ok(expertInstructionsFor(updated,engineer.occupation).includes(engineer.principle));
+});
+
+test("specialist edits, local model and retrieval policy version independently and verified history survives source upgrades",t=>{
+  const {db,assets,manifest,manifestFile}=setup(t);
+  const open=()=>new OccupationalProfiles(db,readAgentRegistry(assets));
+  const store=open(),buyer=store.get("manufacturing-purchasing-expert"),engineer=store.get("industrial-engineering-expert");
+  assert.equal(buyer.origin,"bundle");assert.equal(buyer.hash,buyer.bundle.hash);
+  assert.equal(store.pinned(buyer).instructions,buyer.instructions);
+  const model={id:"lmstudio/local-test",model:"local-test",kind:"model" as const,provider:"lmstudio" as const,loaded:true};
+  const edits={id:buyer.id,expectedVersion:buyer.version,instructions:"Check the applicable supplier contract before comparing quotes.",
+    allowGdpvalSearch:false,modelId:model.id};
+  assert.throws(()=>store.save(edits,[]),/known local/);
+  const updated=store.save(edits,[model]);
+  assert.equal(updated.version,buyer.version+1);assert.equal(updated.modelId,model.id);assert.equal(updated.allowGdpvalSearch,false);
+  assert.notEqual(updated.hash,buyer.hash);assert.deepEqual(store.get(engineer.id),engineer);
+  assert.throws(()=>store.save({...edits,instructions:"Stale edit"},[model]),/changed/);
+  assert.equal(store.save({...edits,expectedVersion:updated.version},[]).version,updated.version);
+  assert.deepEqual(store.history(buyer.id).map(row=>row.version),[updated.version,buyer.version]);
+  for(const id of [engineer.id,buyer.id]){
+    const release=manifest.agents.find(a=>a.id===id);assert.ok(release);release.version++;
+    fs.appendFileSync(path.join(assets,release.path),"\nSynthetic updated specialist default.\n");
+  }
+  fs.writeFileSync(manifestFile,JSON.stringify(manifest));
+  const reopened=open();
+  assert.deepEqual(reopened.get(buyer.id),updated);assert.deepEqual(reopened.pinned(buyer),buyer);
+  assert.ok(reopened.get(engineer.id).instructions.includes("updated specialist default"));
+  assert.deepEqual(reopened.pinned(engineer),engineer);
+  assert.throws(()=>reopened.pinned({...updated,hash:engineer.hash}),/does not match/);
+  db.prepare("UPDATE occupational_profiles SET spec=json_set(spec,'$.modelId',NULL) WHERE id=? AND version=?").run(buyer.id,updated.version);
+  assert.throws(()=>reopened.get(buyer.id),/could not be verified/);
+});
+
+test("reviewing a lesson against a stale specialist rolls back the domain write and retains its local configuration",t=>{
+  const {db,assets}=setup(t);
+  const registry=readAgentRegistry(assets),domainRoles=new RoleStore(db,registry),profiles=new OccupationalProfiles(db,registry);
+  const base=domainRoles.roles().find(role=>role.domain==="Manufacturing" && role.role==="expert");assert.ok(base);
+  const buyer=profiles.get("manufacturing-purchasing-expert"),engineer=profiles.get("industrial-engineering-expert");
+  const custom=profiles.save({id:buyer.id,expectedVersion:buyer.version,instructions:"Read the award's signed amendment before comparing supplier module quotes.",modelId:null,allowGdpvalSearch:false},[]);
+  const lesson={id:"c".repeat(64),occupation:buyer.occupation,principle:"Trace a pricing change to the affected modules.",
+    appliesWhen:"After a supplier award changes the contracted design.",evidence:"Inspect the amended quotation and the module breakdown."};
+  const approve=(expected:number)=>transaction(db,()=>{
+    const role=domainRoles.adoptKnowledge(base.domain,base.version,lesson);
+    return profiles.adopt(role,buyer.occupation,expected);
+  });
+  assert.throws(()=>approve(buyer.version),/occupational expert changed/);
+  assert.deepEqual(domainRoles.roles().find(role=>role.domain===base.domain && role.role===base.role),base);
+  assert.deepEqual(profiles.get(buyer.id),custom);
+  const updated=approve(custom.version);
+  assert.deepEqual(updated.knowledge?.lessonIds,[lesson.id]);
+  assert.equal(updated.instructions,custom.instructions);assert.equal(updated.allowGdpvalSearch,false);
+  assert.deepEqual(profiles.history(buyer.id).map(p=>p.version),[updated.version,custom.version,buyer.version]);
+  assert.deepEqual(profiles.get(engineer.id),engineer);
 });
 
 test("the manifest rejects duplicate or external prompt files before a role can be dispatched", t=>{

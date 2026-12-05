@@ -1,5 +1,6 @@
 import {z} from "zod";
 import type {DatabaseSync} from "node:sqlite";
+import {selectOccupationalExpert} from "./occupational-experts.cjs";
 import type {Bench} from "./bench.cjs";
 import type {ApprovedPrompt} from "./outcome-contracts.cjs";
 import {hash} from "./content-hash.cjs";
@@ -21,7 +22,7 @@ const approvedSource=z.strictObject({
 const locator=z.object({
   kind:z.literal("gdpval-content-v1"),taskId:z.uuid(),collectionId:id,revision:id,sourceUrl:z.string(),sha256:z.string().regex(/^[a-f0-9]{64}$/),
   occupation:z.string(),sector:z.string(),title:z.string(),scope:z.string(),referenceFiles:z.array(z.string()),
-  originalLength:z.int().positive(),
+  originalLength:z.int().positive(),deliverableFiles:z.array(z.string()).optional(),
 });
 type SourceReader=typeof loadGdpvalTask;
 type Collection=(typeof gdpvalCollections)[number];
@@ -99,6 +100,21 @@ export function quickGdpvalRow(bench:Bench,approved:ApprovedPrompt|null):CaseRow
   return row;
 }
 
+/** Reopen the verified input side of the published task. This path never creates a new run. */
+export function savedGdpvalTask(bench:Bench,datasetId:string,taskId:string):GdpvalTask {
+  const snapshot=bench.dataset(datasetId);
+  if(!verifyGdpvalSnapshot(bench.db,snapshot))throw Error("Choose a task from a verified GDPval snapshot.");
+  const {source,row}=getTask(taskId,snapshot.rows);
+  const rubric=readGdpvalRubric(row.reference);
+  const collection=gdpvalCollections.find(c=>c.id===source.collectionId);
+  if(!collection || rubric.taskId!==source.taskId || rubric.revision!==source.revision || source.referenceFiles.length)
+    throw Error("The saved GDPval task and its scoring evidence disagree.");
+  return {taskId,collectionId:collection.id,title:source.title,sector:source.sector,occupation:source.occupation,
+    prompt:row.prompt!.slice(0,source.originalLength),referenceFiles:source.referenceFiles,deliverableFiles:source.deliverableFiles ?? [],
+    rubric:rubric.items.map(({id,criterion,points})=>({id,criterion,weight:points})),originalRubricCount:rubric.totalItems,
+    revision:source.revision,sha256:source.sha256,sourceUrl:source.sourceUrl};
+}
+
 function reviewRow(row:DatasetCase):UiGdpvalTask {
   const {source}=getTask(row.case_id,[row]);
   const ref=readGdpvalRubric(row.reference);
@@ -139,8 +155,10 @@ export async function loadGdpvalExample(bench:Bench,raw:unknown,cache:string,rea
   const title="GDPval · "+source.title;
   const rubric=readGdpvalRubric(row.reference);
   const metricCriteria=[{metric:"Published content criteria",criterion:"Earn at least 80% of the selected "+rubric.items.length+" published criteria’s positive points in the written response. The complete task has "+rubric.totalItems+" rubric items."}];
-  const draftId="gdpval-"+hash([datasetId,source.taskId,metricCriteria]);
-  bench.workflow.restorePrepared({mode:"quick",draftId,parentId:null,title,domain:collection.industry,domainSource:"starter",gdpvalSource,
+  const occupationalExpert=selectOccupationalExpert({domain:collection.industry,objective:prompt,verifiedOccupation:source.occupation,
+    role:bench.workflow.roles().find(role=>role.domain===collection.industry && role.role==="expert")},undefined,bench.workflow.occupationalProfiles);
+  const draftId="gdpval-"+hash([datasetId,source.taskId,metricCriteria,occupationalExpert]);
+  bench.workflow.restorePrepared({mode:"quick",draftId,occupationalExpert,parentId:null,title,domain:collection.industry,domainSource:"starter",gdpvalSource,
     objective:prompt.slice(0,source.originalLength),prompt,metrics:metricCriteria.map(m=>m.metric),requirements:metricCriteria.map(m=>m.criterion),metricCriteria},draftId,"quick","");
   const approved=bench.workflow.approve({draftId,prompt,metricCriteria});
   return {mode:"quick",datasetId,graderIds,approved};

@@ -2,6 +2,31 @@
   "schemaVersion": 1,
   "agents": [
     {
+      "id": "industrial-engineering-expert",
+      "version": 1,
+      "path": "prompts/industrial-engineering-expert-v1.md"
+    },
+    {
+      "id": "manufacturing-purchasing-expert",
+      "version": 1,
+      "path": "prompts/manufacturing-purchasing-expert-v1.md"
+    },
+    {
+      "id": "investment-analysis-expert",
+      "version": 1,
+      "path": "prompts/investment-analysis-expert-v1.md"
+    },
+    {
+      "id": "accounting-audit-expert",
+      "version": 1,
+      "path": "prompts/accounting-audit-expert-v1.md"
+    },
+    {
+      "id": "expert-gdpval-search",
+      "version": 1,
+      "path": "prompts/expert-gdpval-search-v1.md"
+    },
+    {
       "id": "expert-log-review",
       "version": 2,
       "path": "prompts/expert-log-review-v2.md"
@@ -190,6 +215,11 @@
       "id": "quick-real-world-simulator",
       "version": 6,
       "path": "prompts/quick-real-world-simulator-v6.md"
+    },
+    {
+      "id": "gdpval-knowledge-extractor",
+      "version": 1,
+      "path": "prompts/gdpval-knowledge-extractor-v1.md"
     },
     {
       "id": "trace-grounding-reviewer",

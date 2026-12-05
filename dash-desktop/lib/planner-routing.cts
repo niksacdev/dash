@@ -1,14 +1,17 @@
 import type {startPower,PowerSummary} from "./power.cjs";
-import {randomUUID} from "node:crypto";
+import {createHash,randomUUID} from "node:crypto";
 import {hostedPlanningUsage,localPlanningUsage} from "./planning-usage.cjs";
 import {isRecord} from "../agents/registry.cjs";
 import {cachedInputTokenCount,ProviderFailure,ProviderPreflightError,ProviderRejectedError} from "./runtime-types.cjs";
 import type {RuntimeAdapters, RuntimeInventory, LocalCandidate, ChatTurn, OutputSchema, PlanningProgress} from "./runtime-types.cjs";
 import {readProviderJson} from "./provider-response.cjs";
 import type {FallbackConfig} from "./planner-settings.cjs";
+import {occupationalOutput,type PlatformTraces} from "./platform-traces.cjs";
+import type {ExpertLookupReceipt} from "./expert-lookup.cjs";
+import type {GdpvalKnowledgeHit} from "./gdpval-knowledge-search.cjs";
 export type PlannerAdapters = Pick<RuntimeAdapters,"discover"|"invoke">;
 interface PinnedReviewer {id:string;model?:LocalCandidate}
-export interface PlannerOptions {scopeReviewer?:()=>string|undefined;powerSampler?:typeof startPower;fetch?:typeof fetch;openaiFallback?:()=>FallbackConfig|null|Promise<FallbackConfig|null>}
+export interface PlannerOptions {platformTraces?:PlatformTraces;scopeReviewer?:()=>string|undefined;powerSampler?:typeof startPower;fetch?:typeof fetch;openaiFallback?:()=>FallbackConfig|null|Promise<FallbackConfig|null>}
 export interface PlannerIdentity { provider:string; model:string; revision:string|null }
 export interface PlanningAttempt extends PlannerIdentity {energy?:Pick<PowerSummary,"scope"|"source"|"sampled_seconds"|"estimated_energy_j">;stage:string;requestId:string;queryId:string;attempt:number;status:"succeeded"|"failed"|"running"|"canceled";usage?:PlanningUsage;startedAt?:number;elapsedMs?:number;discoveryMs?:number;firstTokenMs?:number;tokensPerSecond?:number;progress?:PlanningProgress;fallbackReason?:string;reason?:string}
 type Progress = (event:PlanningAttempt)=>void;
@@ -102,10 +105,15 @@ export class PlanningRoute {
   readonly attempts:PlanningAttempt[] = [];
   designer:PlannerIdentity|null = null;
   constructor(private readonly adapters:PlannerAdapters, private readonly local:LocalCandidate|undefined,
-    private readonly options:PlannerOptions, private readonly signal:AbortSignal, private readonly progress:Progress, private readonly requestId:string, private readonly discoveryUnavailable=false, private readonly discoveryMs?:number,private readonly reviewer?:PinnedReviewer) {}
+    private readonly options:PlannerOptions, private readonly signal:AbortSignal, private readonly progress:Progress, private readonly requestId:string, private readonly discoveryUnavailable=false, private readonly discoveryMs?:number,private readonly reviewer?:PinnedReviewer,private readonly readyLocals:readonly LocalCandidate[]=[],private readonly specialistModel?:string,private readonly defaultActor?:UiPlatformActor) {}
   /** Share the selected runtime and cancellation boundary, keeping concurrent stages' receipts separate. */
   fork():PlanningRoute {
-    return new PlanningRoute(this.adapters,this.local,this.options,this.signal,this.progress,this.requestId,this.discoveryUnavailable,undefined,this.reviewer);
+    return new PlanningRoute(this.adapters,this.local,this.options,this.signal,this.progress,this.requestId,this.discoveryUnavailable,undefined,this.reviewer,this.readyLocals,this.specialistModel,this.defaultActor);
+  }
+  forOccupationalModel(modelId:string|null|undefined,actor?:UiPlatformActor):PlanningRoute {
+    if(!modelId && !actor)return this;
+    return new PlanningRoute(this.adapters,this.local,this.options,this.signal,this.progress,this.requestId,
+      this.discoveryUnavailable,undefined,this.reviewer,this.readyLocals,modelId ?? undefined,actor);
   }
   checkScopeReviewer(){
     if(this.reviewer && !this.reviewer.model)
@@ -125,15 +133,33 @@ export class PlanningRoute {
     } catch { inventory=[]; discoveryUnavailable=true; }
     signal.throwIfAborted();
     const id=options.scopeReviewer?.();
-    const reviewer=id?{id,model:inventory.filter(server=>server.online).flatMap(server=>server.models)
-      .find(candidate=>candidate.id===id && candidate.loaded===true && (candidate.provider==="lmstudio" || candidate.provider==="ollama"))}:undefined;
-    return new PlanningRoute(adapters, selectLocalPlanner(inventory), options, signal, progress, requestId, discoveryUnavailable, Math.round(performance.now()-start),reviewer);
+    const readyLocals=inventory.filter(server=>server.online).flatMap(server=>server.models)
+      .filter(candidate=>candidate.loaded===true && (candidate.provider==="lmstudio" || candidate.provider==="ollama"));
+    const reviewer=id?{id,model:readyLocals.find(candidate=>candidate.id===id)}:undefined;
+    return new PlanningRoute(adapters, selectLocalPlanner(inventory), options, signal, progress, requestId, discoveryUnavailable, Math.round(performance.now()-start),reviewer,readyLocals);
+  }
+  recordLookup(receipt:ExpertLookupReceipt,actor?:UiPlatformActor,hits?:readonly GdpvalKnowledgeHit[],time?:{startedAt:number;elapsedMs:number},localQuery?:string){
+    this.options.platformTraces?.lookup(this.requestId,receipt,actor??this.defaultActor,time,hits,localQuery);
+  }
+  lookupCanceled(actor?:UiPlatformActor,startedAt?:number){
+    this.options.platformTraces?.lookupCanceled(this.requestId,actor??this.defaultActor,startedAt);
   }
   async ask<T>(stage:string, instructions:string, payload:unknown, schema:OutputSchema, maxTokens:number, validate:Validator<T>,
-    hosted?:{payload:unknown;schema:OutputSchema;validate:Validator<T>}, output?:{advisoryMetrics?:true;scopeReview?:true}):Promise<T> {
+    hosted?:{payload:unknown;schema:OutputSchema;validate:Validator<T>}, output?:{advisoryMetrics?:true;scopeReview?:true;modelId?:string|null;actor?:UiPlatformActor}):Promise<T> {
+    const traces=this.options.platformTraces;
+    const operationId=traces?randomUUID():undefined;
+    const actor=output?.actor??(output?.scopeReview?undefined:this.defaultActor)??(traces?{id:stage,version:"instruction digest",hash:createHash("sha256").update(instructions).digest("hex")}:undefined);
+    const unavailable=(model?:string)=>{
+      if(!traces)return;
+      const id=randomUUID();
+      traces.begin({requestId:this.requestId,id,operationId,startedAt:Date.now(),stage,actor,model,inputSummary:"Provider discovery and selection"});
+      traces.finish(this.requestId,id,{status:"failed",elapsedMs:0,outputSummary:"No available model for this stage; no inference dispatched"});
+    };
     const pinned=output?.scopeReview && this.reviewer;
-    if(pinned)this.checkScopeReviewer();
-    const local=pinned?pinned.model:this.local;
+    if(pinned && !pinned.model){unavailable(pinned.id);this.checkScopeReviewer();}
+    const modelId=pinned?undefined:output?.modelId ?? this.specialistModel;
+    const local=pinned?pinned.model:modelId?this.readyLocals.find(model=>model.id===modelId):this.local;
+    if(modelId && !local){unavailable(modelId);throw Error("The occupational expert’s selected local model "+modelId+" is unavailable. Load it in Local runtimes or save a version with another model in Domain agents.");}
     const before = this.attempts.length;
     let invalidLocalReply=false, unconfirmedLocalDispatch=false, onlyInvalidReplies=true;
     const tryModel = async (candidate:LocalCandidate|{provider:'openai';model:string;revision:null}, apiKey:string|null, fallbackReason:string|null):Promise<T|null> => {
@@ -147,6 +173,8 @@ export class PlanningRoute {
         const timing:Pick<PlanningAttempt,"firstTokenMs"|"tokensPerSecond">={};
         let lastProgress=-Infinity, lastPhase:PlanningProgress["phase"]|undefined, settled=false;
         const current = {stage,startedAt:Date.now(),...(this.attempts.length===0 && {discoveryMs:this.discoveryMs}),requestId:this.requestId,queryId:randomUUID(),...identity(provider,model,revision),attempt,...(fallbackReason && {fallbackReason})};
+        traces?.begin({requestId:this.requestId,id:current.queryId,operationId,startedAt:current.startedAt,stage,provider,model,revision,actor,
+          inputSummary:"Structured input · "+Buffer.byteLength(serialized)+" bytes"});
         this.notify({ ...current, status:"running" });
         const timeout = AbortSignal.timeout(60000);
         const signal = AbortSignal.any([this.signal, timeout]);
@@ -165,6 +193,9 @@ export class PlanningRoute {
             response = await directOpenAI(this.options.fetch || fetch, model, apiKey || "", messages, maxTokens, signal);
           } else {
             const result = await this.adapters.invoke(candidate, messages, {planning:true, structured:schema, maxTokens, signal,
+              ...(traces && candidate.provider==="lmstudio" && {onPlatformReasoning:(turn:number,text:string,truncated?:boolean)=>{
+                if(!settled && !signal.aborted)traces.reasoning(this.requestId,current.queryId,turn,text,truncated);
+              }}),
               onPlanningProgress:progress=>{
                 if (settled || signal.aborted) return;
                 const previousInput=observedInput;
@@ -229,6 +260,14 @@ export class PlanningRoute {
             } catch { /* A failed sensor cannot retry a model call or override its result. */ }
           }
           if (receipt) {
+            if(traces && receipt.status!=="running"){
+              const status=receipt.status;
+              const outputSummary=status==="succeeded"?"Validated structured response":status==="canceled"?"Operator canceled preparation":
+                response?"Provider replied; this attempt did not pass validation":"No validated provider response";
+              traces.finish(this.requestId,current.queryId,{status,elapsedMs:receipt.elapsedMs??0,revision:receipt.revision,
+                inputTokens:receipt.usage?.inputTokens,outputTokens:receipt.usage?.outputTokens,outputSummary,
+                ...(status==="succeeded" && {publicOutput:occupationalOutput(response?.output,stage,input.schema,input.payload)})});
+            }
             this.attempts.push(receipt);
             this.notify(receipt);
           }
@@ -241,15 +280,16 @@ export class PlanningRoute {
       if (result !== null) return result;
     }
     this.signal.throwIfAborted();
-    const fallback = pinned || unconfirmedLocalDispatch ? null : await this.options.openaiFallback?.();
+    const fallback = pinned || modelId || unconfirmedLocalDispatch ? null : await this.options.openaiFallback?.();
     if (typeof fallback?.apiKey === "string" && fallback.apiKey.trim() && typeof fallback.model === "string" && fallback.model.trim()) {
       const reason = this.local ? this.attempts.at(-1)?.reason || "Local planning was unavailable" : "No loaded LFM3 chat model";
       const result = await tryModel({provider:"openai",model:fallback.model.trim(),revision:null}, fallback.apiKey, reason);
       if (result !== null) return result;
     }
     const failures = this.attempts.slice(before).filter(a => a.status === "failed");
+    if(!failures.length)unavailable();
     const summary = [...new Set(failures.map(a => a.model + " — " + a.reason))].join(". ");
-    const recovery = pinned?
+    const recovery = modelId?"Check the occupational expert’s selected model in Local runtimes before retrying.":pinned?
       "Check the selected local Noise reviewer in Local runtimes or choose another in Domain agents."+
       (unconfirmedLocalDispatch?" Completion was unconfirmed. Check the server activity before starting another request.":""):
       failures.some(a => a.provider === "openai")

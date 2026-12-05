@@ -240,10 +240,10 @@ function suggestionEdited(w:UiWorkflow) {
   return !!w.suggestion && (!sameMeasureText(w.chosenMetrics ?? "",w.suggestion.metrics) || !sameMeasureText(w.criteria,w.suggestion.criteria));
 }
 function planningDetails(p:UiPrompt, promptEdited=false, metricsEdited=false) {
-  if (!p.agents?.length) return "";
+  if (!p.agents?.length) return expertLookupEvidence(p);
   const receipt=p.authorReceipt;
   const original=receipt?'<details class="wf-options"><summary>Original '+(receipt.simulation.questionSource==="composed"?"draft":"model wording")+' before your edits</summary><div class="wf-options-body"><p>'+esc(receipt.simulation.difficulties.map(kind=>difficultyNames[kind]).join(" · "))+'</p><pre>'+esc(receipt.prompt)+'</pre></div></details>':"";
-  return original+simulationPlanSummary(p.simulation ?? receipt?.simulation)+(p.simulation?.difficulties.length ? '<p><strong>Real-world simulation</strong> · '+esc(p.simulation.difficulties.map(id=>challengeChoices.find(c=>c.id===id)?.label).join(" · "))+'</p>' : "")+metricExplanation(p,metricsEdited) + promptExplanation(p,promptEdited) + '<details class="wf-options"><summary>How the agents prepared this prompt</summary><div class="wf-options-body"><p>' + esc(planningDomainLabel(p.domain,p.domainSource)) + '</p>' +
+  return original+simulationPlanSummary(p.simulation ?? receipt?.simulation)+(p.simulation?.difficulties.length ? '<p><strong>Real-world simulation</strong> · '+esc(p.simulation.difficulties.map(id=>challengeChoices.find(c=>c.id===id)?.label).join(" · "))+'</p>' : "")+metricExplanation(p,metricsEdited) + promptExplanation(p,promptEdited) + '<details class="wf-options"><summary>How the agents prepared this prompt</summary><div class="wf-options-body"><p>' + esc(planningDomainLabel(p.domain,p.domainSource)) + '</p>' + expertLookupEvidence(p) +
     '<p>'+esc(p.agents.map(a=>(a.role==="expert"?"Industry expert":"Industry implementer")+" v"+a.version).join(" → "))+
     (p.designer?.model?' · '+esc(p.designer.model):'')+'</p><h3>Success criteria</h3>'+metricList(p.requirements)+plannerAttempts(p)+refinementSummary(p.priorRun,p.sourceRunId)+'</div></details>';
 }
@@ -305,7 +305,7 @@ function workflowCompose(w:UiWorkflow, grader=false) {
     (!sequential ? '<section class="wf-measures" id="wf-measures" aria-label="Success measures">'+measuresSection(w)+'</section>' : '')+
     '<details class="wf-options"><summary>'+(sequential?'Advanced options':'Domain and token budgets')+'</summary><div class="wf-options-body">'+
     (sequential ? '<label class="wf-json-toggle"><input type="checkbox" id="wf-structured" '+(w.structuredOutput?'checked':'')+'><span>Structured output (JSON)<small>Review the input fields and required response format before either model runs.</small></span></label>' : '') +
-    domainControl(w) + '<div class="cols"><label class="field"><span>Input token limit</span><input type="number" min="1" max="1000000" step="1" id="wf-input-cap" value="' +
+    domainControl(w) + '<div data-wf-occupation>'+expertOccupationControl(w)+'</div>' + '<div class="cols"><label class="field"><span>Input token limit</span><input type="number" min="1" max="1000000" step="1" id="wf-input-cap" value="' +
     esc(w.inputCap) + '" placeholder="Runtime default"></label><label class="field"><span>Output token limit</span><input type="number" min="1" max="1000000" step="1" id="wf-output-cap" value="' +
     esc(w.outputCap) + '" placeholder="Runtime default"></label></div><p class="muted">A hard input limit requires exact token counting for the selected runtime. DASH stops before inference if it cannot verify every case against the limit.</p></div></details>' +
     '<div class="wf-actions"><span class="wf-hint">' + (w.sourceRunId?'Revising from run '+esc(w.sourceRunId.slice(0,8))+'. Changing domain starts fresh preparation.':w.parentId?'Revising a saved prompt version.':'The domain agents draft a prompt for your review.') +
@@ -545,9 +545,9 @@ function promptCatalogPage() {
 function domainRolesPage() {
   const roles = state.domainRoles || [];
   const domains = [...new Set(roles.map(r=>r.domain))];
-  return '<section class="wf-page">' + heading("Workspace", "Domain agents", "As the local workspace administrator, edit the instructions used to plan future runs.") +
-    plannerSettingsPanel() + (domains.length ? domains.map(domain => '<section class="wf-domain-section"><h2>' + esc(domain) + '</h2><div class="wf-role-grid">' +
-      roles.filter(r=>r.domain===domain).map(roleEditor).join("") + '</div></section>').join("") :
+  return '<section class="wf-page">' + heading("Workspace", "Domain agents", "Manage the specialists and industry agents DASH uses to plan and evaluate work.") +
+    occupationalDirectory() + plannerSettingsPanel() + (domains.length ? domains.map(domain => '<section class="wf-domain-section"><h2>' + esc(domain) + '</h2><div class="wf-role-grid">' +
+      roles.filter(r=>r.domain===domain).map(roleEditor).join("") + '</div>'+knowledgeEntry(domain)+'</section>').join("") :
       '<p class="wf-error">No domain agent profiles were returned by the workspace.</p>') + '</section>';
 }
 function roleEditor(r:UiRole) {
@@ -645,7 +645,7 @@ function workflowRecord(id:string) {
 }
 function useWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:string|null, source?:UiRunDetail) {
   const w = plannerState(p.mode);
-  Object.assign(w, {structuredOutput:!!p.outputSchema,objective:p.objective,metrics:p.requestedMetrics || "",domain:p.domainSource==="user" ? p.domain : "",inputCap:p.inputCap?.toString()??"",outputCap:p.outputCap?.toString()??"",datasetId:p.datasetId||"",parentId:p.id,sourceRunId});
+  Object.assign(w, {structuredOutput:!!p.outputSchema,objective:p.objective,metrics:p.requestedMetrics || "",domain:p.domainSource==="user" ? p.domain : "",expertOccupation:p.expertOccupation,inputCap:p.inputCap?.toString()??"",outputCap:p.outputCap?.toString()??"",datasetId:p.datasetId||"",parentId:p.id,sourceRunId});
   if (p.mode === "dataset") {
     const d = state.datasets.find(d=>d.id===p.datasetId);
     if (!d) { message("The dataset snapshot for this version is unavailable."); return; }
@@ -753,7 +753,7 @@ function workflowDesignInput(w:UiWorkflow) {
     ...(w.mode==="quick" && w.structuredOutput!==undefined && {structuredOutput:w.structuredOutput}),
     ...(w.chosenMetrics !== null && {measures:{metrics:metricLines(w.chosenMetrics),criteria:metricLines(w.criteria)}}),
     ...(w.suggestion && {suggestionId:w.suggestion.id}),
-    ...(w.domain && {domain:w.domain}), ...(w.inputCap && {inputCap:Number(w.inputCap)}),
+    ...(w.domain && {domain:w.domain}), ...(w.expertOccupation && {expertOccupation:w.expertOccupation}), ...(w.inputCap && {inputCap:Number(w.inputCap)}),
     ...(w.outputCap && {outputCap:Number(w.outputCap)}), ...(w.mode==="dataset" && {datasetId:w.datasetId}),
     ...(w.parentId && {parentId:w.parentId}), ...(w.sourceRunId && {sourceRunId:w.sourceRunId})
   };
@@ -869,10 +869,17 @@ document.addEventListener("change",e=>{
   if(w?.mode==="quick" && !w.busy && e.target instanceof HTMLInputElement && e.target.id==="wf-structured")
     w.structuredOutput=e.target.checked;
   if (w && !w.busy && e.target.name==="wf-domain" && w.domain !== e.target.value) {
-    w.domain=e.target.value;
+    w.domain=e.target.value;delete w.expertOccupation;
     invalidateSuggestions(w);
+    const occupation=e.target.form?.querySelector("[data-wf-occupation]");
+    if(occupation)occupation.innerHTML=expertOccupationControl(w);
   }
-  if (w?.mode==="dataset" && ["pack","ds"].includes(e.target.id)) { w.domain=""; w.error=""; invalidateSuggestions(w); }
+  if(w && !w.busy && e.target.name==="expertOccupation"){
+    w.expertOccupation=e.target.value || undefined;
+    invalidateSuggestions(w);
+    return;
+  }
+  if (w?.mode==="dataset" && ["pack","ds"].includes(e.target.id)) { w.domain="";delete w.expertOccupation;w.error="";invalidateSuggestions(w); }
 });
 document.addEventListener("submit", async e=>{
   if (!(e.target instanceof HTMLFormElement)) return;
@@ -1018,7 +1025,7 @@ async function submitWorkflowPreparation(form:HTMLFormElement,intent:string) {
       const prior=w.draft;
       const reuseContract=prior?.workflowVersion===2 && sameQuickContractBasis(w,prior);
       if(sequential && prior?.workflowVersion===2){
-        const newBasis=w.objective.trim()!==prior.objective.trim() || w.domain!==(prior.domainSource==="user"?prior.domain:"");
+        const newBasis=w.objective.trim()!==prior.objective.trim() || w.expertOccupation!==prior.expertOccupation || w.domain!==(prior.domainSource==="user"?prior.domain:"");
         const losses=[
           w.reviewPrompt!==prior.prompt && "your edits to the generated prompt wording",
           !reuseContract && editedQuickContract(w,prior) && "your edited JSON bindings and response schema",

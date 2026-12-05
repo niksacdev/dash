@@ -8,6 +8,7 @@ const business=(rows:SimulationMeasure[])=>rows.every(row=>row.kind==="business"
 export const approvedBusiness=simulationMeasures.refine(business,"Success criteria must assess the original business objective.");
 const proposedBusiness=proposedSimulationMeasures.refine(business);
 export const criteriaRequest=z.strictObject({
+  expertOccupation:z.string().trim().min(1).max(180).optional(),
   draftId:z.string().trim().min(1).max(128),requestId:z.string().trim().min(1).max(64).optional(),
   measures:z.array(reviewedPairs.element.extend({criterion:z.string().trim().max(2000)})).max(8)
     .refine(rows=>new Set(rows.map(row=>row.metric.normalize("NFKC").replace(/\s+/g," ").toLowerCase())).size===rows.length,"Give each business measure a distinct name.").optional(),

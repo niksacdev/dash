@@ -93,6 +93,21 @@ test("budgeted LM Studio attaches only its selected instance's final SDK reasoni
   assert.deepEqual(captures,[text]);
 });
 
+test("native planning only attaches an independently identified SDK reasoning channel for its own model",async t=>{
+  const emitted="Planner source fixture.",seen:string[]=[];
+  let identity=candidate.model;
+  const {model}=sdkFixture(t,candidate.model,{template:JSON.stringify,count:()=>12,context:128,respond:()=>({
+    stats:{promptTokensCount:12,predictedTokensCount:3,stopReason:"eosFound"},modelInfo:{identifier:identity},roundIndex:0,
+    nonReasoningContent:'{"ok":true}',reasoningContent:emitted
+  })});
+  const adapters=createTokenBudget(async()=>[model]);
+  const predict=()=>adapters.invokePlanner(candidate,messages,{signal,maxTokens:10,structured:{type:"object"},onProviderReasoning:(_turn,text)=>{seen.push(text);}});
+  const result=await predict();
+  assert.deepEqual(seen,[emitted]);assert.doesNotMatch(JSON.stringify(result),/Planner source fixture/);
+  identity="another-model";await predict();
+  assert.deepEqual(seen,[emitted]);
+});
+
 test("uses the loaded tokenizer on complete rendered case and instructions, and blocks over the cap before inference", async t => {
   const f = fixture(t);
   await assert.rejects(f.checkInputBudget({ candidate, messages, cap: 40 }), /needs 41 input tokens.*cap is 40/);

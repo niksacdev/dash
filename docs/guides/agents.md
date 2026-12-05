@@ -20,6 +20,12 @@ The shared [grading evidence guide](../../dash-desktop/agents/prompts/grading-ev
 2. Build and test in `dash-desktop` using the commands in the [setup guide](../../README.md). The deployment includes the manifest and its Markdown next to the compiled registry. Review the change and its synthetic test through a pull request.
 3. Restart DASH with the new build. Agent definitions are loaded once per process. A new prompt approval records the effective domain role revisions, instruction hashes, and workflow agent pins. A pin records the manifest ID, version, path and SHA-256 of the normalized instructions and definition metadata. Use the matching Git revision to inspect that bundle.
 
+## Occupational specialists
+
+Use **Workspace → Domain agents** to find a specialist by occupation, inspect its instructions and save a local version. Planning can select the occupation from the business task. A specialist can request a GDPval lookup for additional context. DASH searches its development index locally and retrieves the matching public source by row. The lookup is enabled by default and can be disabled for an individual specialist. At review time, inspect the cited criteria and edit or dismiss any proposed practice before adopting it. Verify the changed specialist on an unfamiliar case.
+
+Use **Developer → Platform agent traces** to inspect the selected specialist, model turns and source lookups. Developer and saved customer runs share the journey controls. Each view reads its evidence from its own local records. [Occupational expert instructions](../reader/src/models.md#build-an-occupational-expert-from-gdpval) · [Trace guide](../reader/src/results.md)
+
 ## Optional hosted planning
 
 A fresh workspace uses local planning even when an OpenAI key is available. Under **Domain agents → Prompt creation**, choose a model, enable direct OpenAI fallback and save the settings to authorize metered requests. This preference survives restarts. A key entered in the panel lives in memory for the current session. The app can also use an environment key or a configured OpenAI endpoint’s session key.

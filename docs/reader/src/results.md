@@ -192,3 +192,7 @@ In Quick compare or Dataset run, use **Search models** to find a candidate. Quic
 Focus, hover over or tap the help control for a sampling setting or the weighted rubric. For example, **Top-k** limits how many next-token options the runtime considers at each step. The output token budget limits the length of the whole answer. Press **Escape** to close the tip and continue where you were.
 
 For a scene comparison, see [Attach and grade visual evidence](visual-evaluation.md).
+
+## Inspect a DASH platform agent
+
+Open **Developer → Platform agent traces** after planning a task. Select an execution and follow the specialist's model calls and GDPval lookups in order. Inspect the occupational version, evidence consulted, result, timing and available token usage. A model's own reasoning is available for inspection when its provider returns a separate reasoning channel. A missing channel leaves the reasoning unavailable. Use the trace to locate an instruction or evidence problem, then create an expert version and compare it on new tasks. Use **Previous step** and **Next step** or the arrow keys to move through the journey. These controls also work in a saved customer agent evaluation under **Run history**. Open the tool exchange to inspect the requested search terms and the public evidence returned. The portable source receipt contains the lookup status and verified citations. Search arguments and model excerpts are available in the local inspector. An excerpt can reflect details from the task.

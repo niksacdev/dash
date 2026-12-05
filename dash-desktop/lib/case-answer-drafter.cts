@@ -12,7 +12,7 @@ const reply=z.strictObject({
 const schema=z.toJSONSchema(reply);
 const insufficient="The original task has no separate case evidence to check. Enter the verified answer from your source record, or add the record to the task and approve a new version.";
 
-export async function draftCaseAnswer(approved:ApprovedPrompt,adapters:PlannerAdapters,agent:AgentDefinition,signal:AbortSignal):Promise<UiAnswerKeyProposal> {
+export async function draftCaseAnswer(approved:ApprovedPrompt,adapters:PlannerAdapters,agent:AgentDefinition,signal:AbortSignal,traces?:import("./platform-traces.cjs").PlatformTraces,requestId:string=randomUUID()):Promise<UiAnswerKeyProposal> {
   if(approved.mode!=="quick")throw Error("Use the reference on each dataset row for a dataset evaluation.");
   const original=simulationSource(approved.objective,approved.objective,!!approved.outputSchema);
   const publicRecord=original.verifiedSource ?? original.source;
@@ -20,7 +20,7 @@ export async function draftCaseAnswer(approved:ApprovedPrompt,adapters:PlannerAd
   const model=selectLocalPlanner(await adapters.discover().catch(()=>[]));
   signal.throwIfAborted();
   if(!model)throw Error("Load a local LFM3 chat model in Local runtimes to draft a sample, or enter the verified answer yourself.");
-  const route=new PlanningRoute(adapters,model,{},signal,()=>{},randomUUID());
+  const route=new PlanningRoute(adapters,model,{platformTraces:traces},signal,()=>{},requestId).forOccupationalModel(undefined,{id:agent.id,version:String(agent.version),hash:agent.hash});
   try {
     const result=await route.ask("Sample answer",agent.instructions,{
       originalTask:original.brief,publicRecord,approvedMeasures:approved.metricCriteria ?? [],

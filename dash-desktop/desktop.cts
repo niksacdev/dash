@@ -1,3 +1,5 @@
+import {gdpvalRevision,gdpvalSourceUrl,gdpvalRowUrl,gdpvalTaskPins} from "./lib/gdpval-source.cjs";
+import {gdpvalKnowledgePins} from "./lib/gdpval-knowledge-catalog.cjs";
 import {gdpvalCatalog,previewGdpvalTask,loadGdpvalExample} from "./lib/gdpval-example.cjs";
 import {ExpertRetests} from "./lib/expert-retests.cjs";
 import {connectLocalPiSample} from "./lib/local-agent-sample.cjs";
@@ -135,6 +137,11 @@ function initialize(prepared?:Bench):void {
     return image.toJPEG(90);
   };
   const gdpvalCache=path.join(app.getPath("userData"),"gdpval-source");
+  bind("occupationalProfileHistory",id=>bench.workflow.occupationalProfiles.history(id));
+  bind("saveOccupationalProfile",request=>bench.saveOccupationalProfile(request));
+  bind("expertKnowledge",domain=>bench.workflow.knowledge.list(domain));
+  bind("extractExpertKnowledge",request=>bench.extractExpertKnowledge(request,gdpvalCache));
+  bind("reviewExpertKnowledge",request=>bench.reviewExpertKnowledge(request));
   bind("gdpvalCatalog",()=>gdpvalCatalog());
   bind("previewGdpvalTask",request=>previewGdpvalTask(bench,request,gdpvalCache));
   bind("loadGdpvalExample",request=>loadGdpvalExample(bench,request,gdpvalCache));
@@ -145,6 +152,10 @@ function initialize(prepared?:Bench):void {
   bind("reviseVisualEvidence",(id,frames)=>visualReview(bench.visualEvidence.revise(id,frames)));
   bind("dataset",raw=>bench.dataset(identifier(raw)));
   bind("detail",raw=>operatorRunDetail(bench.detail(identifier(raw))));
+  bind("listPlatformTraces",()=>bench.platformTraces.list());
+  bind("getPlatformTrace",request=>bench.platformTraces.detail(identifier(request)));
+  bind("readPlatformReasoning",(request,step)=>bench.platformTraces.readReasoning(identifier(request),z.uuid().parse(step)));
+  bind("readPlatformExchange",(request,step)=>bench.platformTraces.readExchange(identifier(request),z.uuid().parse(step)));
   bind("readProviderReasoning",(run,trace,turn)=>{
     const runId=identifier(run),traceId=identifier(trace),index=z.number().int().min(1).max(1024).parse(turn);
     try{return bench.providerReasoning.read(runId,traceId,index);}
@@ -190,6 +201,13 @@ function initialize(prepared?:Bench):void {
   bind("connectAgent", value=>bench.agentEndpoints.connect(value));
   bind("refreshAgentVersions", value=>bench.agentEndpoints.refresh(value));
   bind("saveEndpoint",value=>bench.endpoints.save(value));
+  bind("openGdpvalSource",async (revision,row)=>{
+    if(revision!==gdpvalRevision)throw Error("Choose a supported published GDPval revision.");
+    if(row!==undefined && (typeof row!=="number" || !Number.isSafeInteger(row) || !(gdpvalKnowledgePins.some(pin=>pin.row===row) || gdpvalTaskPins.some(pin=>pin.rowIndex===row))))
+      throw Error("Choose a verified row in the published GDPval catalogue.");
+    try {await shell.openExternal(row===undefined ? gdpvalSourceUrl : gdpvalRowUrl(row));}
+    catch {throw Error("DASH could not open the published GDPval source. Check your default browser.");}
+  });
   bind("openRepository",async()=>{
     try { await shell.openExternal("https://github.com/niksacdev/dash"); }
     catch { throw Error("DASH could not open GitHub in your default browser. Visit https://github.com/niksacdev/dash."); }

@@ -1,5 +1,5 @@
 import {z} from "opik";
-import {decisionConfig,evaluateDecision,observationSchema,type DecisionConfig} from "./decision-model.cjs";
+import {decisionConfig,evaluateDecision,observationSchema,type DecisionConfig,type DecisionTraceContext} from "./decision-model.cjs";
 import {isRecord,ProviderFailure,type ChatTurn} from "./runtime-types.cjs";
 import type {GraderEvidence} from "./grader-types.cjs";
 
@@ -129,7 +129,7 @@ export function coverageValue(receipt:CompletenessReceipt,config:DecisionConfig,
   if(results.length!==receipt.items.length)return null;
   return results.includes(false) ? 0 : results.includes(null) ? null : 1;
 }
-export async function assessCompleteness(config:DecisionConfig,passAt:number,e:GraderEvidence,signal:AbortSignal) {
+export async function assessCompleteness(config:DecisionConfig,passAt:number,e:GraderEvidence,signal:AbortSignal,trace?:DecisionTraceContext) {
   const checklist=e.completenessChecklist===undefined ? completenessChecklist({input:e.input}) : e.completenessChecklist;
   if(!checklist || !checklistSchema.safeParse(checklist).success)return {value:null,pass:null,reason:checklistHelp};
   if(!e.output.trim())return {value:null,pass:null,reason:"The candidate answer is empty. Deliverable coverage is unscored."};
@@ -140,7 +140,7 @@ export async function assessCompleteness(config:DecisionConfig,passAt:number,e:G
   for(const requirement of checklist.items){
     if(!failure){
       try {
-        const result=await evaluateDecision(config,passAt,{kind:"requested-item",item:requirement},taskAndAnswer,deadline);
+        const result=await evaluateDecision(config,passAt,{kind:"requested-item",item:requirement},taskAndAnswer,deadline,"case",trace);
         items.push({requirement,pass:result.pass,value:result.pass===null ? null : result.pass ? 1 : 0,reason:result.reason,decision:result.decision});
         continue;
       } catch(error) {

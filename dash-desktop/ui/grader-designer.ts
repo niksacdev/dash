@@ -63,6 +63,8 @@ function designCheckFields(g:UiEditableGrader,i:number,methods:UiDesignMethod[],
   const editableIndustry=!g.source && scope==="custom" && !gradeDesignerDraft(scope,true).planner?.approved;
   const field=(key:string,label:string,body:string)=>formField(label,body.replace("GD_FIELD",'data-gd-field="'+key+'"'));
   const rubric=field("criteria",binary?"One yes/no question · yes means pass":judge?"Evaluation criteria and scoring anchors":"Scoring rule",'<textarea class="gd-rubric" GD_FIELD maxlength="6000">'+esc(g.criteria)+'</textarea>');
+  const lens=g.occupationalLens;
+  const occupation=judge && lens && !reuse && g.industry===lens.expert.domain ? '<label class="gd-inclusion"><input type="checkbox" data-gd-field="useOccupationalJudge" '+(g.useOccupationalJudge?'checked':'')+'><span>Judge with '+esc(lens.expert.occupation)+' v'+esc(lens.expert.version)+'</span></label><details><summary>Specialist instructions</summary><p>'+esc(lens.instructions)+'</p></details>' : '';
   const basis=source ? '<p><strong>'+esc(source.scope+' grader · '+source.name+' v'+source.version)+'</strong></p>'+(source.taskIntroduction?'<p>Judge task introduction · '+esc(source.taskIntroduction)+'</p>':'')+'<p class="gd-source-rule">'+esc(source.criteria)+'</p>'+checkpointList(source.checkpoints)+'<small>'+esc(source.threshold==null?'':'Saved pass threshold · '+source.threshold+' / 1')+'</small>'+
     (source.model && !source.hosted?'<p>Saved scoring model · '+esc(source.model)+'</p>':'')+
     (source.hosted ? '<p>Uses OpenRouter · '+esc(source.model)+'. Running this grader requires confirmation before case evidence is sent.</p>' : '') : '';
@@ -73,7 +75,7 @@ function designCheckFields(g:UiEditableGrader,i:number,methods:UiDesignMethod[],
     '<label class="gd-inclusion"><input type="checkbox" data-gd-field="included" '+(g.included?"checked":"")+'><span>'+esc(name)+'</span></label>';
   return '<article class="gd-check" data-gd-check="'+i+'">'+heading+'<fieldset class="gd-check-body" '+(g.included?'':'disabled')+'>'+
     basis+(source ? field("action","After approval",'<select GD_FIELD>'+(canReuse?opt("reuse","Use this exact version",g.action):"")+opt("derive","Create a customer rubric from this version",g.action)+'</select>') : '<p>New customer grader</p>')+
-    (reuse ? '' : (judge?judgeIntroductionControl('data-gd-field="taskIntroduction"',g.taskIntroduction):'')+rubric+'<div class="cols">'+field("name","Grader name",'<input GD_FIELD maxlength="100" value="'+esc(g.name)+'">')+
+    (reuse ? '' : occupation+(judge?judgeIntroductionControl('data-gd-field="taskIntroduction"',g.taskIntroduction):'')+rubric+'<div class="cols">'+field("name","Grader name",'<input GD_FIELD maxlength="100" value="'+esc(g.name)+'">')+
     field("category","Category",'<input GD_FIELD maxlength="100" value="'+esc(g.category)+'">')+'</div><div class="cols">'+
     field("industry","Applies to industry",'<select GD_FIELD '+(editableIndustry?'':'disabled')+'>'+[...new Set([g.industry,"Cross-industry","Financial Services","Manufacturing","General"])].map(v=>opt(v,v,g.industry)).join("")+'</select>')+
     field("type","Scoring method",'<select GD_FIELD>'+designMethods(g,methods).map(v=>opt(v,graderTypes[v],g.type)).join("")+'</select>')+'</div>'+
@@ -103,11 +105,11 @@ function gradeDesignerPreparation(scope:string,d:UiGraderDraft,workspace:boolean
 }
 function graderPlanExplanation(d:UiGraderDraft) {
   const gaps=d.gaps ?? [];
-  const designedBy=d.designer?.model ? '<small class="gd-model">Grader designer · '+esc([d.designer.provider,d.designer.model].filter(Boolean).join(" · "))+'</small>' : "";
+  const designedBy=d.designer?.model ? '<small class="gd-model">Grader designer · '+esc([d.designer.provider,d.designer.model,d.occupationalLens && d.occupationalLens.expert.occupation+" v"+d.occupationalLens.expert.version].filter(Boolean).join(" · "))+'</small>' : "";
   const reasons=d.checks.map(g=>'<li><strong>'+esc(g.name)+'</strong><p>'+esc(g.reason)+'</p></li>');
   const coverage=(d.covered ?? []).map(({measure,grader,reason})=>'<li><strong>'+esc(measure)+'</strong><p>'+esc(grader.name)+' v'+esc(grader.version)+' · '+esc(reason)+'</p></li>');
   const skipped=gaps.map(g=>'<li><strong>'+esc(g.measure)+'</strong><p>'+esc(g.reason)+'</p></li>');
-  return designedBy+'<details class="gd-explanation"><summary>Reasoning summary</summary>'+
+  return designedBy+(d.expertLookup?expertLookupEvidence({expertLookup:d.expertLookup}):'')+'<details class="gd-explanation"><summary>Reasoning summary</summary>'+
     (reasons.length?'<h4>Why these checks were proposed</h4><ul>'+reasons.join("")+'</ul>':'')+
     (coverage.length?'<h4>Measures scored automatically</h4><ul>'+coverage.join("")+'</ul>':'')+
     (skipped.length?'<h4>Measures without a score</h4><ul>'+skipped.join("")+'</ul>':'')+
@@ -250,7 +252,7 @@ function reviewChoices(draft:UiGraderDraft):UiReviewChoice[] {
     if(judge && !gradeDesignerLocalJudges().some(m=>m.id===g.judgeId))throw Error("Choose a connected local judge for "+name+".");
     const points=checkpointLines(g.checkpointText ?? "");
     if(judge && points.length){const issue=checkpointIssue(points);if(issue)throw Error(name+" · "+issue);}
-    result.push({index,action:g.action,definition:{...base,...(judge && {...((points.length || g.source?.checkpoints?.length) && {checkpoints:points}),judgeId:g.judgeId,evidenceView:g.evidenceView ?? "case",...(g.taskIntroduction?.trim() && {taskIntroduction:g.taskIntroduction.trim()})})}});
+    result.push({index,action:g.action,definition:{...base,...(judge && {...(g.occupationalLens && {useOccupationalJudge:!!g.useOccupationalJudge && g.industry===g.occupationalLens.expert.domain}),...((points.length || g.source?.checkpoints?.length) && {checkpoints:points}),judgeId:g.judgeId,evidenceView:g.evidenceView ?? "case",...(g.taskIntroduction?.trim() && {taskIntroduction:g.taskIntroduction.trim()})})}});
   });
   if (!result.length)throw Error("Select at least one proposed check.");
   return result;
@@ -297,7 +299,8 @@ function updateDesignerField(t:EventTarget|null) {
   if (!item || !key) return;
   const g=draft.checks[Number(item.dataset.gdCheck)];
   if (!g) return;
-  if (key==="included" && t instanceof HTMLInputElement) g.included=t.checked;
+  if (key==="useOccupationalJudge" && t instanceof HTMLInputElement) g.useOccupationalJudge=t.checked;
+  else if (key==="included" && t instanceof HTMLInputElement) g.included=t.checked;
   else if(key==="action" && g.source && (t.value==="reuse" || t.value==="derive") && g.action!==t.value){
     if(t.value==="reuse" && g.requiredEvidence?.some(kind=>!g.source?.requiredEvidence?.includes(kind)))return;
     g.action=t.value;
@@ -381,9 +384,11 @@ async function proposeGraderChecks(scope:string,d:UiGraderDraft) {
     if (result.planningAttempts) d.activity.calls=result.planningAttempts;
   } finally { graderPlanningRequests.delete(requestId); }
   const judges=gradeDesignerLocalJudges();
-  const preferred=judges.find(m=>m.loaded);
+  const pinnedModel=result.occupationalLens?.expert.modelId;
+  const preferred=pinnedModel ? judges.find(model=>model.id===pinnedModel) : judges.find(model=>model.loaded);
   d.editableMethods=result.editableMethods;
-  d.checks=result.checks.map(g=>({...g,checkpointText:g.checkpoints?.join("\n"),included:!g.source?.hosted,derivationStarted:g.action==="derive",judgeId:preferred?.id || ""}));
+  d.occupationalLens=result.occupationalLens;d.expertLookup=result.expertLookup;
+  d.checks=result.checks.map(g=>({...g,...(result.occupationalLens && {occupationalLens:result.occupationalLens,useOccupationalJudge:true}),checkpointText:g.checkpoints?.join("\n"),included:!g.source?.hosted,derivationStarted:g.action==="derive",judgeId:preferred?.id || ""}));
   d.covered=result.covered;d.gaps=result.gaps;d.draftId=result.draftId;d.automatic=result.automatic;d.summary=result.summary;d.designer=result.designer;d.hasPlan=true;
 }
 

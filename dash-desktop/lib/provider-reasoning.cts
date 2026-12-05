@@ -4,6 +4,15 @@ import type {RunResult} from "./run-types.cjs";
 
 export interface SavedProviderReasoning {text:string;truncated:boolean}
 
+export function boundedReasoningPassage(text:string,truncated=false):SavedProviderReasoning|null {
+  if(typeof text!=="string" || !text.trim() || unsafeReasoningText(text))return null;
+  let end=Math.min(text.length,8192);
+  if(end<text.length && /[\uD800-\uDBFF]/u.test(text[end-1]))end--;
+  const passage=text.slice(0,end);
+  if(/[\uD800-\uDFFF\u0000]/u.test(passage))return null;
+  return {text:passage,truncated:truncated || end<text.length};
+}
+
 /** Only the local trace inspector reads this table. Public results, sync and grading use separate projections. */
 export class ProviderReasoningStore {
   constructor(private readonly db:DatabaseSync) {
@@ -14,17 +23,13 @@ export class ProviderReasoningStore {
     )`);
   }
   save(trace:RunResult["trace"],turn:number,text:string,truncated=false):void {
-    if(unsafeReasoningText(text) || !Number.isInteger(turn) || turn<1 || turn>1024 || typeof text!=="string" || !text.trim())return;
-    const max=8192;
-    let end=Math.min(text.length,max);
-    if(end<text.length && /[\uD800-\uDBFF]/u.test(text[end-1]))end--;
-    const passage=text.slice(0,end);
-    if(/[\uD800-\uDFFF\u0000]/u.test(passage))return;
+    const saved=boundedReasoningPassage(text,truncated);
+    if(!saved || !Number.isInteger(turn) || turn<1 || turn>1024)return;
     // One immutable receipt per turn. Guard the association even if a case is ever replaced.
     this.db.prepare(`INSERT OR IGNORE INTO provider_reasoning(run,trace,candidate,case_id,turn,passage,truncated)
       SELECT run,?,candidate,case_id,?,?,? FROM results
       WHERE run=? AND candidate=? AND case_id=? AND json_extract(record,'$.trace.id')=?`)
-      .run(trace.id,turn,passage,Number(truncated || end<text.length),trace.runId,trace.candidateId,trace.caseId,trace.id);
+      .run(trace.id,turn,saved.text,Number(saved.truncated),trace.runId,trace.candidateId,trace.caseId,trace.id);
   }
   read(run:string,trace:string,turn:number):SavedProviderReasoning|null {
     const row=this.db.prepare(`SELECT p.passage,p.truncated FROM provider_reasoning p

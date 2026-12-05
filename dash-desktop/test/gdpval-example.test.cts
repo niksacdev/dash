@@ -65,6 +65,19 @@ test("GDPval setup persists one verified snapshot and identical shared source fo
   const saved=await loadGdpvalExample(bench,quickRequest,dir,offline);
   assert.equal(dataset.datasetId,quick.datasetId);assert.ok(saved.mode==="quick");assert.equal(saved.approved.id,quick.approved.id);
   assert.equal((await previewGdpvalTask(bench,{collectionId:source.collectionId,taskId:source.taskId},dir,offline)).prompt,info.prompt);
+  // A new launch adopts the active specialist while the old approval remains reproducible.
+  const first=present(quick.approved.occupationalExpert);
+  const profiles=bench.workflow.occupationalProfiles;
+  const current=profiles.get(first.id);
+  const revised=profiles.save({id:current.id,expectedVersion:current.version,instructions:current.instructions,modelId:null,allowGdpvalSearch:false},[]);
+  const changed=await loadGdpvalExample(bench,quickRequest,dir,offline);
+  assert.ok(changed.mode==="quick");
+  assert.notEqual(changed.approved.id,quick.approved.id);
+  assert.equal(changed.approved.occupationalExpert?.version,revised.version);
+  assert.equal(changed.approved.occupationalExpert?.allowGdpvalSearch,false);
+  assert.equal(bench.workflow.get(quick.approved.id)?.occupationalExpert?.version,first.version);
+  const repeat=await loadGdpvalExample(bench,quickRequest,dir,offline);
+  assert.ok(repeat.mode==="quick");assert.equal(repeat.approved.id,changed.approved.id);
   assert.equal(reads,2);
 });
 

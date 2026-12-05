@@ -7,7 +7,7 @@ function quickReached(w:UiWorkflow):0|1|2|3 {
   return w.approved?3:w.draft?.criteriaStage==="review"?2:w.draft?1:0;
 }
 function sameQuickContractBasis(w:UiWorkflow,draft:UiDraft) {
-  return w.objective.trim()===draft.objective.trim() && !!w.structuredOutput===!!draft.outputSchema && w.domain===(draft.domainSource==="user"?draft.domain:"");
+  return w.objective.trim()===draft.objective.trim() && w.expertOccupation===draft.expertOccupation && !!w.structuredOutput===!!draft.outputSchema && w.domain===(draft.domainSource==="user"?draft.domain:"");
 }
 function sameQuickObjectiveSettings(w:UiWorkflow,draft:UiDraft) {
   return sameQuickContractBasis(w,draft) && (w.inputCap?Number(w.inputCap):null)===(draft.inputCap ?? null) && (w.outputCap?Number(w.outputCap):null)===(draft.outputCap ?? null);
@@ -149,7 +149,7 @@ function quickPromptStage(w:UiWorkflow) {
 function quickBusinessRows(w:UiWorkflow) {return w.reviewPairs ?? w.draft?.successCriteria ?? [];}
 function carriedBusinessEdits(w:UiWorkflow,next:UiDraft) {
   const previous=w.draft;
-  if(previous?.workflowVersion!==2 || previous.objective!==next.objective || previous.domain!==next.domain || previous.sourceRecord!==next.sourceRecord)return undefined;
+  if(previous?.workflowVersion!==2 || previous.objective!==next.objective || previous.domain!==next.domain || previous.expertOccupation!==next.expertOccupation || previous.sourceRecord!==next.sourceRecord)return undefined;
   const edited=quickBusinessRows(w).filter(row=>row.kind==="business" && row.source==="operator");
   return edited.length?edited.map(row=>({...row})):undefined;
 }
@@ -191,7 +191,8 @@ function quickCriteriaStage(w:UiWorkflow) {
 }
 function quickStagedReview(w:UiWorkflow,criteria:boolean) {
   const activity=planningActivity(w);
-  const editor='<form id="wf-approval-form" class="wf-panel"><fieldset class="wf-fields"'+(w.busy?' disabled':'')+'>'+(criteria?quickCriteriaStage(w):quickPromptStage(w))+'</fieldset></form>';
+  const provenance=w.draft?expertLookupEvidence(w.draft):"";
+  const editor='<form id="wf-approval-form" class="wf-panel"><fieldset class="wf-fields"'+(w.busy?' disabled':'')+'>'+(criteria?quickCriteriaStage(w):quickPromptStage(w))+provenance+'</fieldset></form>';
   return w.busy?activity+editor:editor+(activity?'<details class="wf-options"><summary>AI planning activity</summary>'+activity+'</details>':'');
 }
 function quickStructuredApproval(w:UiWorkflow):Partial<UiApproval> {

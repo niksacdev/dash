@@ -52,8 +52,7 @@ const rowSchema=z.object({
 const rubricSchema=z.array(z.object({
   rubric_item_id:z.string().uuid(),score:z.number().int(),criterion:z.string().min(1),author_type:z.string()
 })).min(1).max(300);
-const rowEnvelope=z.object({rows:z.tuple([z.object({row_idx:z.number().int(),row:rowSchema,truncated_cells:z.array(z.string())})])});
-type SourceRow=z.infer<typeof rowSchema>;
+const rowEnvelope=z.object({rows:z.tuple([z.object({row_idx:z.number().int(),row:z.unknown(),truncated_cells:z.array(z.string())})])});
 export interface GdpvalTask {
   taskId:string;collectionId:GdpvalCollectionId;title:string;sector:string;occupation:string;prompt:string;
   referenceFiles:string[];deliverableFiles:string[];rubric:{id:string;criterion:string;weight:number}[];
@@ -86,12 +85,19 @@ export function verifyGdpvalRow(pin:GdpvalTaskPin,input:unknown):GdpvalTask {
     revision:gdpvalRevision,sha256:digest,sourceUrl:gdpvalSourceUrl};
 }
 
-async function download(pin:GdpvalTaskPin,fetchRows:typeof fetch):Promise<SourceRow>{
+export function gdpvalRowUrl(rowIndex:number):string {
   const url=new URL("https://datasets-server.huggingface.co/rows");
   url.search=new URLSearchParams({dataset:"openai/gdpval",config:"default",split:"train",
-    revision:gdpvalRevision,offset:String(pin.rowIndex),length:"1"}).toString();
+    revision:gdpvalRevision,offset:String(rowIndex),length:"1"}).toString();
+  return url.href;
+}
+
+export async function readGdpvalRow(rowIndex:number,fetchRows:typeof fetch,signal?:AbortSignal){
+  const url=new URL(gdpvalRowUrl(rowIndex));
+  const timeout=AbortSignal.timeout(15000);
+  const canceled=signal?AbortSignal.any([signal,timeout]):timeout;
   let response:Response;
-  try{response=await fetchRows(url,{signal:AbortSignal.timeout(15000),credentials:"omit",redirect:"error"});}
+  try{response=await fetchRows(url,{signal:canceled,credentials:"omit",redirect:"error"});}
   catch{throw Error("DASH could not reach the public GDPval dataset. Check your connection and retry the import.");}
   const reader=response.body?.getReader();
   try{
@@ -112,12 +118,12 @@ async function download(pin:GdpvalTaskPin,fetchRows:typeof fetch):Promise<Source
     const envelope=rowEnvelope.safeParse(input);
     if(!envelope.success)throw Error(integrityMessage);
     const [entry]=envelope.data.rows;
-    if(entry.row_idx!==pin.rowIndex||entry.truncated_cells.length)throw Error(integrityMessage);
-    return entry.row;
+    if(entry.row_idx!==rowIndex)throw Error(integrityMessage);
+    return entry;
   }finally{await reader?.cancel().catch(()=>{});reader?.releaseLock();}
 }
 
-async function fromCache(path:string,pin:GdpvalTaskPin):Promise<GdpvalTask|undefined>{
+export async function readGdpvalCache<T>(path:string,decode:(value:unknown)=>T):Promise<T|undefined>{
   const cacheError="DASH could not read the GDPval cache. Check the workspace folder permissions and retry.";
   const missingOrLink=(error:unknown)=>{
     if(error instanceof Error&&"code" in error&&(error.code==="ENOENT"||error.code==="ELOOP"))return undefined;
@@ -140,7 +146,7 @@ async function fromCache(path:string,pin:GdpvalTaskPin):Promise<GdpvalTask|undef
       length+=bytesRead;
     }
     if(length>limit)return;
-    try{return verifyGdpvalRow(pin,JSON.parse(buffer.toString("utf8",0,length)));}
+    try{return decode(JSON.parse(buffer.toString("utf8",0,length)));}
     catch{return undefined;}
   }finally{await file.close();}
 }
@@ -150,17 +156,23 @@ export async function loadGdpvalTask(taskId:string,cacheDirectory:string,options
   if(!pin)throw Error("Choose a task from the GDPval catalogue.");
   const directory=join(cacheDirectory,"gdpval",gdpvalRevision);
   const target=join(directory,pin.taskId+".json");
-  const cached=await fromCache(target,pin);
+  const cached=await readGdpvalCache(target,row=>verifyGdpvalRow(pin,row));
   if(cached)return cached;
-  const row=await download(pin,options.fetch??fetch);
-  const task=verifyGdpvalRow(pin,row);
+  const entry=await readGdpvalRow(pin.rowIndex,options.fetch??fetch);
+  const parsed=rowSchema.safeParse(entry.row);
+  if(entry.truncated_cells.length||!parsed.success)throw Error(integrityMessage);
+  const task=verifyGdpvalRow(pin,parsed.data);
+  await writeGdpvalCache(directory,target,parsed.data);
+  return task;
+}
+
+export async function writeGdpvalCache(directory:string,target:string,projection:unknown):Promise<void>{
   const temporary=target+"."+randomUUID()+".tmp";
   try{
     await mkdir(directory,{recursive:true,mode:0o700});
-    await writeFile(temporary,JSON.stringify(row),{flag:"wx",mode:0o600});
+    await writeFile(temporary,JSON.stringify(projection),{flag:"wx",mode:0o600});
     await rename(temporary,target);
   }catch{
     throw Error("DASH verified the GDPval task but could not save it. Check available disk space and workspace folder permissions, then retry.");
   }finally{await unlink(temporary).catch(()=>{});}
-  return task;
 }

@@ -8,12 +8,14 @@ import {isRecord,isDomain,decodeAgentPin,type AgentPin,type Domain} from "../age
 import {decodeRoleSnapshot,type RoleSnapshot} from "./domain-profiles.cjs";
 import type {PlanningAttempt,PlannerIdentity} from "./planner-routing.cjs";
 import {persistedAudit,rationaleSchema,type MetricAudit,type PromptRationale} from "./metric-audit.cjs";
+import {expertLookupReceipt,type ExpertLookupReceipt} from "./expert-lookup.cjs";
+import {occupationalExpertRoute,type OccupationalExpertRoute} from "./occupational-experts.cjs";
 const planningDomainSource=z.enum(["dataset","user","starter","inferred","default"]);
 export type PlanningDomainSource = z.infer<typeof planningDomainSource>;
 export type PlanningPurpose = "draft" | "generate" | "suggest";
 export type RunMode = "quick"|"dataset";
 export interface DesignRequest {
-  mode:RunMode; structuredOutput?:boolean; requestId?:string; objective:string; metrics?:string; domain?:string; inputCap?:number|null; outputCap?:number|null;
+  expertOccupation?:string; mode:RunMode; structuredOutput?:boolean; requestId?:string; objective:string; metrics?:string; domain?:string; inputCap?:number|null; outputCap?:number|null;
   datasetId?:string|null; parentId?:string|null; suggestionId?:string|null; sourceRunId?:string|null;
   measures?:{metrics:string[];criteria:string[]}|null;
 }
@@ -61,12 +63,15 @@ export function decodeRequest(raw:unknown,purpose:"planning"|"simulate"="plannin
   const measures=raw.measures;
   if (measures!=null && !isRecord(measures)) throw Error("Invalid selected measures.");
   return {mode:raw.mode,structuredOutput:raw.structuredOutput,requestId:optional(raw.requestId,"Planning request ID",64),objective:required(raw.objective,"Business outcome",12000),metrics:optional(raw.metrics,"Business metrics",2000),
-    domain:optional(raw.domain,"Planning domain",100),inputCap:cap(raw.inputCap,"Input budget"),outputCap:cap(raw.outputCap,"Output budget"),
+    domain:optional(raw.domain,"Planning domain",100),...(raw.expertOccupation!==undefined && raw.expertOccupation!=="" && {expertOccupation:required(raw.expertOccupation,"Occupational expert",180)}),inputCap:cap(raw.inputCap,"Input budget"),outputCap:cap(raw.outputCap,"Output budget"),
     datasetId:optional(raw.datasetId,"Dataset snapshot",256)||null,parentId:optional(raw.parentId,"Parent prompt",256)||null,
     sourceRunId:optional(raw.sourceRunId,"Source run",256)||null,suggestionId:optional(raw.suggestionId,"Suggestion ID",256)||null,
     measures:measures==null?null:{metrics:lines(measures.metrics,"Selected metrics",2000,0),criteria:purpose==="simulate"?draftConditions.parse(measures.criteria):lines(measures.criteria,"Success criteria",2000,0)}};
 }
 interface PromptCore extends ObjectiveWorkflow {
+  expertOccupation?:string;
+  occupationalExpert?:OccupationalExpertRoute;
+  expertLookup?:ExpertLookupReceipt;
   simulation?:PromptSimulation;
   omittedDifficulties?:z.infer<typeof omittedChallenges>;
   authorReceipt?:{prompt:string;simulation:PromptSimulation};
@@ -87,6 +92,7 @@ interface PromptCore extends ObjectiveWorkflow {
 export interface PromptDraft extends PromptCore {draftId:string;parentId:string|null;[key:string]:unknown}
 export interface ApprovedPrompt extends PromptCore {id:string;familyId:string;version:number;[key:string]:unknown}
 export interface MetricSuggestion {
+  expertRole?:RoleSnapshot; occupationalExpert?:OccupationalExpertRoute; expertLookup?:ExpertLookupReceipt;
   auditCoverage?:EvidenceCoverage; metricAudit?:MetricAudit[]; auditAgent?:AgentPin; auditDesigner?:PlannerIdentity;
   id:string; domain:Domain;domainSource?:PlanningDomainSource;expertVersion:number;model:string;designer:PlannerIdentity;planningAttempts:PlanningAttempt[];metrics:string[];criteria:string[];criteriaReview?:{omitted:number;reasons:string[];supplementSource?:string};
 }
@@ -127,7 +133,7 @@ export function decodeApprovedPrompt(raw:unknown,state:"approved"|"draft"="appro
   const agents=raw.agents, workflowAgents=raw.workflowAgents;
   if (agents!=null && !Array.isArray(agents)) throw Error("Invalid saved domain agent revisions.");
   if (workflowAgents!=null && !Array.isArray(workflowAgents)) throw Error("Invalid saved workflow agent revisions.");
-  const {omittedDifficulties,workflowVersion,criteriaStage,sourceRecord,criteriaBasisHash,successCriteria,criteriaNotice,authorReceipt,simulation,simulationMeasures:preparedMeasures,domainSource,metricAudit,promptRationale,auditAgent,auditDesigner,auditCoverage,metricCriteria,outputSchema,input,schemaReview,...record}=raw;
+  const {expertOccupation,occupationalExpert,expertLookup,omittedDifficulties,workflowVersion,criteriaStage,sourceRecord,criteriaBasisHash,successCriteria,criteriaNotice,authorReceipt,simulation,simulationMeasures:preparedMeasures,domainSource,metricAudit,promptRationale,auditAgent,auditDesigner,auditCoverage,metricCriteria,outputSchema,input,schemaReview,...record}=raw;
   if ((outputSchema===undefined)!==(input===undefined)) throw Error("The saved structured prompt is missing its JSON input or output schema.");
   if (outputSchema!==undefined && raw.mode!=="quick") throw Error("A dataset prompt cannot override its scenario output contract.");
   const coverage=z.object({cases:z.int().nonnegative(),referenceCases:z.int().nonnegative(),rubricCases:z.int().nonnegative()}).refine(c=>c.referenceCases<=c.cases && c.rubricCases<=c.cases);
@@ -146,7 +152,9 @@ export function decodeApprovedPrompt(raw:unknown,state:"approved"|"draft"="appro
   const omitted=omittedDifficulties===undefined?undefined:omittedChallenges.parse(omittedDifficulties);
   if(omitted?.length && (sequence.workflowVersion!==2 || (isRecord(simulation) && Array.isArray(simulation.difficulties) &&
       omitted.some(row=>(simulation.difficulties as unknown[]).includes(row.kind)))))throw Error("The saved prompt has conflicting simulation conditions.");
-  return {...record,...sequence,...(omitted?.length && {omittedDifficulties:omitted}),...(authored && {authorReceipt:authored}),...(preparedMeasures!==undefined && {simulationMeasures:(state==="draft"?proposedSimulationMeasures:simulationMeasures).parse(preparedMeasures)}),...(simulation!==undefined && {simulation:readSimulation(simulation,raw.prompt,raw.objective,outputSchema!==undefined)}),...(attribution.success && {domainSource:attribution.data}),...(schemaReview!==undefined && {schemaReview:schemaReviewRecord.parse(schemaReview)}),...(outputSchema!==undefined && {outputSchema:decodeQuickOutputSchema(outputSchema),input:decodeQuickTaskInput(input,raw.prompt,sequence.workflowVersion===2?[raw.objective,sequence.sourceRecord ?? ""]:undefined)}),...(metricCriteria!==undefined && {metricCriteria:z.array(z.object({metric:z.string().max(2000),criterion:z.string().max(2000)})).max(8).parse(metricCriteria)}),...(auditCoverage!==undefined && {auditCoverage:coverage.parse(auditCoverage)}),...(metricAudit!==undefined && {metricAudit:persistedAudit.parse(metricAudit)}),
+  return {...record,...sequence,...(expertOccupation!==undefined && {expertOccupation:required(expertOccupation,"Occupational expert",180)}),
+    ...(occupationalExpert!==undefined && {occupationalExpert:occupationalExpertRoute.parse(occupationalExpert)}),
+    ...(expertLookup!==undefined && {expertLookup:expertLookupReceipt.parse(expertLookup)}),...(omitted?.length && {omittedDifficulties:omitted}),...(authored && {authorReceipt:authored}),...(preparedMeasures!==undefined && {simulationMeasures:(state==="draft"?proposedSimulationMeasures:simulationMeasures).parse(preparedMeasures)}),...(simulation!==undefined && {simulation:readSimulation(simulation,raw.prompt,raw.objective,outputSchema!==undefined)}),...(attribution.success && {domainSource:attribution.data}),...(schemaReview!==undefined && {schemaReview:schemaReviewRecord.parse(schemaReview)}),...(outputSchema!==undefined && {outputSchema:decodeQuickOutputSchema(outputSchema),input:decodeQuickTaskInput(input,raw.prompt,sequence.workflowVersion===2?[raw.objective,sequence.sourceRecord ?? ""]:undefined)}),...(metricCriteria!==undefined && {metricCriteria:z.array(z.object({metric:z.string().max(2000),criterion:z.string().max(2000)})).max(8).parse(metricCriteria)}),...(auditCoverage!==undefined && {auditCoverage:coverage.parse(auditCoverage)}),...(metricAudit!==undefined && {metricAudit:persistedAudit.parse(metricAudit)}),
     ...(promptRationale!==undefined && {promptRationale:rationaleSchema.parse(promptRationale)}),
     ...(auditAgent!==undefined && {auditAgent:decodeAgentPin(auditAgent)}),...(auditDesigner!==undefined && {auditDesigner:identity.parse(auditDesigner)}),planningAttempts:savedPlanningCalls(raw.planningAttempts),...(Array.isArray(agents) && {agents:agents.map(decodeRoleSnapshot)}),
     ...(Array.isArray(workflowAgents) && {workflowAgents:workflowAgents.map(decodeAgentPin)}),id:raw.id,familyId:raw.familyId,version:raw.version,mode:raw.mode,domain:raw.domain,prompt:raw.prompt,objective:raw.objective,

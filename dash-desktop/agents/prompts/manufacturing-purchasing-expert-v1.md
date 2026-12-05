@@ -1,0 +1,2 @@
+Occupational perspective: Buyers and Purchasing Agents.
+Identify the purchasing decision, required approvals and the supplier or part evidence behind it. Compare offers on a common basis. Check how cost, availability and documented qualification requirements affect the handoff. Apply these questions only where the task and supplied evidence support them. Treat missing measurements and unstated policy as unknown.

@@ -367,19 +367,19 @@ export async function invoke(candidate:ModelCandidate, messages:ChatTurn[], opti
   return result;
 }
 
-async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { signal, visualFrames, structured, strictSchema, onText, onCandidateUsage, onProviderReasoning, apiKey, sharedScenarioSystem, inputBudget, planning, onPlanningProgress, judging, sampling, maxTokens = settings.maxTokens }: InvokeOptions): Promise<InferenceResult> {
+async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { signal, visualFrames, structured, strictSchema, onText, onCandidateUsage, onProviderReasoning, onPlatformReasoning, apiKey, sharedScenarioSystem, inputBudget, planning, onPlanningProgress, judging, sampling, maxTokens = settings.maxTokens }: InvokeOptions): Promise<InferenceResult> {
   if(candidate.provider==="d1-omni")throw new ProviderPreflightError("D1 requires its native visual decision operation.");
   if(candidate.provider==="alpamayo")throw new ProviderPreflightError("Alpamayo requires the visual scene Q&A connection.");
-  const capture=candidate.provider==="lmstudio" && !judging && !planning ? onProviderReasoning : undefined;
+  const capture=candidate.provider==="lmstudio" && !judging && !planning ? onPlatformReasoning??onProviderReasoning : undefined;
   const explicitCache = candidate.provider === "compatible" && candidate.cacheScenarioInstructions === true;
   if (explicitCache && !supportsScenarioCache(candidate.endpoint, candidate.model))
     throw new ProviderPreflightError("Shared-instruction caching requires a supported Anthropic Claude model on the OpenRouter API.");
   if (inputBudget != null)
     return invokeBudgeted(candidate, messages, { inputBudget, maxTokens, signal, structured, onText, onCandidateUsage, sampling, onProviderReasoning:capture });
   if (judging && candidate.provider === "lmstudio")
-    return invokeJudge(candidate, messages, { maxTokens, signal, structured });
+    return invokeJudge(candidate, messages, { maxTokens, signal, structured, onProviderReasoning:onPlatformReasoning });
   if (planning && candidate.provider === "lmstudio")
-    return invokePlanner(candidate, messages, { maxTokens, signal, structured, onPlanningProgress });
+    return invokePlanner(candidate, messages, { maxTokens, signal, structured, onPlanningProgress, onProviderReasoning:onPlatformReasoning });
   if (visualFrames===undefined && structured && !strictSchema && candidate.provider === "lmstudio" && candidate.nativeChat && messages.length === 2 && messages[0].role === "system" && messages[1].role === "user")
     return nativeDataset(candidate, messages, signal, maxTokens, sampling, capture);
   const native = candidate.provider === "ollama";
