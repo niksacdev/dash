@@ -1,3 +1,4 @@
+import {connectLocalPiSample} from "./lib/local-agent-sample.cjs";
 import {candidateScope} from "./lib/candidate-scope.cjs";
 import {judgeReadinessReasons} from "./lib/judge-readiness.cjs";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, shell } from "electron";
@@ -171,6 +172,7 @@ function initialize(prepared?:Bench):void {
   bind("cancelDesign",value=>bench.workflow.cancel(z.string().min(1).max(64).optional().parse(value)),0);
   bind("saveDomainRole",value=>bench.workflow.saveRole(value));
   bind("savePlannerFallback",value=>bench.plannerSettings.save(value));
+  bind("connectLocalPiSample",()=>connectLocalPiSample(bench.agentEndpoints));
   bind("connectAgent", value=>bench.agentEndpoints.connect(value));
   bind("refreshAgentVersions", value=>bench.agentEndpoints.refresh(value));
   bind("saveEndpoint",value=>bench.endpoints.save(value));
@@ -192,6 +194,7 @@ function initialize(prepared?:Bench):void {
   bind("datasetGraderOptions", (id,prompt)=>bench.datasetGraderOptions(identifier(id),prompt===undefined ? undefined : identifier(prompt)));
   bind("graderRuns", id=>bench.graderRuns(identifier(id)));
   bind("setGeneralGraderDefault",(id,enabled)=>bench.setGeneralGraderDefault(identifier(id),z.boolean().parse(enabled)));
+  bind("draftCaseAnswer",(id,requestId)=>bench.draftCaseAnswer(identifier(id),z.uuid().parse(requestId)));
   bind("quickGraderOptions",(value,scope)=>bench.quickGraderOptions(identifier(value),candidateScope.optional().parse(scope)));
   bind("quickRepeatReadiness",id=>bench.quickRepeatReadiness(identifier(id)));
   bind("previewQuickBudget",(value,candidates)=>bench.previewQuickBudget(identifier(value),z.array(modelId).max(2).parse(candidates)));

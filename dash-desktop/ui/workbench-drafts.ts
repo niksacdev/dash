@@ -48,7 +48,7 @@ function markDraftInput(e:Event){
   const mounted=mode && mountedDrafts.get(mode);
   if(mounted){
     mounted.edited=true;
-    if(mode==="quick" && (e.type==="input" || e.type==="change") && e.target.matches("#qc-grading textarea, #qc-grading [data-key-part]")){mounted.privateEdited=true;mounted.privateVersion++;}
+    if(mode==="quick" && (e.type==="input" || e.type==="change") && e.target.matches("#qc-grading textarea:not(#qc-sample-answer), #qc-grading [data-key-part]")){mounted.privateEdited=true;mounted.privateVersion++;}
   }
 }
 for(const event of ["input","change","click"])document.addEventListener(event,markDraftInput,true);

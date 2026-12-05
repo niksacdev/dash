@@ -151,6 +151,9 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0081 · Agent trace journey](0081-agent-trace-journey.md) | Proposed | Extend 0078 and 0080 with a shared step inspector for saved agent executions and their grader receipts. | [Acceptance cases](../reviews/agent-runs-feasibility.md#read-one-case-as-a-journey) |
 | 2026-12-05 | [0081 · Agent trace journey](0081-agent-trace-journey.md) | Accepted | The maintainer requested an execution journey. Preserve the ordering supported by each provider and show the independent grader results. | [Decision](0081-agent-trace-journey.md) |
 
+| 2026-12-05 | [0082 · Agent evaluation preparation](0082-agent-evaluation-preparation.md) | Proposed | Connect the bundled Pi owner from EvalBench, explain published agent versions and place case preparation controls beside the evidence they use. | [Operator scenarios](../reviews/agent-runs-feasibility.md#choose-an-agent-for-a-business-case) |
+| 2026-12-05 | [0082 · Agent evaluation preparation](0082-agent-evaluation-preparation.md) | Accepted | The maintainer chose one-click local connection, readable release cards and an editable SME answer proposal. | [Decision](0082-agent-evaluation-preparation.md) |
+
 ## Maintaining the history
 
 Use the next unused four-digit identifier. Start a new ADR as **Proposed**. Include context, alternatives, the decision, consequences, evidence and its relationship to earlier records. Add a table row in the same PR and link the review. When an identified maintainer accepts or rejects the proposal, append the corresponding event and update the ADR’s status. The merged PR can serve as acceptance evidence when it adopts the decision on the default branch. Check the actual merge destination.

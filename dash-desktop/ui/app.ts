@@ -1057,6 +1057,8 @@ async function render(discardEdits=false) {
       return;
     }
     paintWorkspace(screen,html,renderedLocation===place && !discardEdits);
+    const connectionForm=screen.querySelector<HTMLFormElement>("#agent-endpoint-form");
+    if(connectionForm)syncLocalPiAction(connectionForm);
     if(route==="agents" || route==="eval-agent")syncAgentCatalog();
     if(route==="history" && replacing)revealHistorySelection(screen,Boolean(selectedFromList));
     if(route==="expert-log" && replacing)screen.querySelector<HTMLElement>("[data-expert-title]")?.focus();
@@ -1288,6 +1290,7 @@ document.addEventListener("click", async (e) => {
   }
 });
 function finishWorkspaceNavigation() {
+  clearSampleAnswerReview();
   for(const w of Object.values(workflows))cancelVisualPreparation(w);
   visit++;
   clearBudgetPreviews();

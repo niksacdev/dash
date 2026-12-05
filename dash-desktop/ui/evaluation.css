@@ -249,3 +249,12 @@ main:has(.er-report,#grade-case) {max-width:none}
 @media (pointer:coarse),(max-width:680px) {
   .setup-help-heading button.setup-help-trigger {min-width:44px;min-height:44px}
 }
+
+.sample-answer-heading {display:flex;align-items:center;justify-content:space-between;gap:.5rem 1rem;flex-wrap:wrap}
+.sample-answer-heading h3 {margin:0}
+.sample-answer-heading button,.sample-answer-actions button {min-height:44px}
+.sample-answer-heading button[aria-disabled=true] {opacity:.65;cursor:wait}
+.sample-answer-review {display:grid;gap:.5rem;padding:1rem;margin-block:.5rem;border:1px solid var(--border);border-inline-start:.2rem solid var(--accent-strong);border-radius:.5rem}
+.sample-answer-review small {margin:0}
+.sample-answer-actions {display:flex;gap:.5rem;flex-wrap:wrap}
+[data-sample-answer-status]:not(:empty) {margin-block:.5rem;color:var(--accent-strong)}

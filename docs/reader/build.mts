@@ -15,7 +15,7 @@ const chapters = Array.from(summary.matchAll(/\]\(([\w-]+\.md)\)/g), match => ma
 const quickSetup = "quick-evaluation-setup.png";
 const sceneAssets = ["cases.jsonl", "view-1.png", "view-2.png", "view-3.png", "setup.png"]
   .map(name => "scene-review/" + name);
-const assets = [sample, "commissioning-packets.jsonl", quickSetup, "agent-trace-journey.png", ...sceneAssets];
+const assets = [sample, "commissioning-packets.jsonl", quickSetup, "agent-trace-journey.png", "available-agents.png", ...sceneAssets];
 const inputs = new Set(["SUMMARY.md", ...assets, ...chapters]);
 if (!chapters.includes("index.md")) throw Error("The reader needs a landing page.");
 function checkInputs(subdir: string) {

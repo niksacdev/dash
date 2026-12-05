@@ -6,6 +6,12 @@ In a single-case run, enter the task and choose **Generate prompt**. Review the 
 
 ## Connect an agent
 
+For the bundled Docker example, choose **Connect local Pi sample**. DASH checks the running container and uses the access key Pi created when it started. Once connected, **Agents available** shows the business purpose, provider, local or remote endpoint and the available versions. Read each version’s description to choose one for a baseline or two for comparison. If you reopen DASH, choose **Reconnect local Pi sample** to authorize the new session. [Start the sample owner](agent-fixtures.md#run-the-agent-in-docker)
+
+![Agents available showing the Pi commissioning reviewer, its local endpoint, and two published versions](available-agents.png)
+
+For an agent your team hosts, use its endpoint and the key supplied by the person who deployed it.
+
 1. In the connected agent catalogue, expand **Connect an external agent**. Choose the owner’s provider. The form starts with **Pi**. For an existing Hermes deployment choose **Hermes**. Enter the owner’s endpoint and its session key. Local endpoints can use loopback HTTP. Remote gateways require HTTPS.
 2. Choose **Discover and connect**. For a version-aware owner, use the flow's root URL. DASH lists its published releases together. Each has a readable version label and a shortened release digest.
 3. Use **Refresh versions** after the owner deploys an update. Choose one or two available releases. After quitting DASH, use **Reconnect** with the owner key.

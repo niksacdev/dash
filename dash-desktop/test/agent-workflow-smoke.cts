@@ -8,6 +8,7 @@ import {mock} from "node:test";
 import {app,dialog} from "electron";
 import {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
+import localSample = require("../lib/local-agent-sample.cjs");
 import type {RunManifest} from "../lib/run-types.cjs";
 import {verifyDelayedGraderScope,verifyLegacyGrading} from "./agent-workbench-recovery-smoke.cjs";
 import {verifyAgentCaseReview} from "./agent-case-review-smoke.cjs";
@@ -166,15 +167,27 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     assert.deepEqual(older,{default:"hermes",blocked:true,hint:true},"Last-shipped runner keeps Hermes operational without offering an unsupported Pi call");
     const admitted=await js("(()=>{const providers=state.agentProviders;try{state.agentProviders=['hermes'];const view=document.createElement('template');view.innerHTML=agentConnections(false);return Array.from(view.content.querySelectorAll('select option'),el=>el.value);}finally{state.agentProviders=providers;}})()");
     assert.deepEqual(admitted,["hermes"],"The connection form offers only providers registered with this runner");
+    assert.equal(await js("(()=>{const present=state.localPiSampleConnection;try{delete state.localPiSampleConnection;const v=document.createElement('div');v.innerHTML=agentConnections(false);return !!v.querySelector('[data-connect-local-pi]');}finally{state.localPiSampleConnection=present;}})()"),false,
+      "A previous runner keeps manual discovery without offering a dead local-connect action");
     await connect();
     const flowId=(label:string)=>text("state.agentEndpoints.find(a=>a.flow?.label==="+q(label)+").id");
     const current=await flowId("v2"),archive=await flowId("v1");
-    assert.equal(await js("document.querySelectorAll('.agent-family').length"),1);
+    assert.equal(await text("document.querySelector('#agent-available-heading').textContent"),"Agents available");
+    assert.equal(await text("document.querySelector('.agent-family h3').textContent"),"Receiving packet reviewer");
+    assert.equal(await text("document.querySelector('.agent-provider-tag').textContent"),providerName);
+    assert.match(await text("document.querySelector('.agent-purpose').textContent"),/Review the signed packet register/);
+    const hosting=await text("document.querySelector('.agent-hosting dd').textContent");
+    assert.ok(hosting.includes("Local endpoint") && hosting.includes(gateway.origin),hosting);
+    assert.match(await text("document.querySelector('[data-agent-available-count]').textContent"),/1 agent.*2 versions/);
+    assert.equal(await js("document.querySelectorAll('.agent-version-current').length"),1);
     await click(catalogue(current));await click('[data-agent-launch="quick"]');
     assert.equal(gateway.requests.length,0);
     await fill("#wf-objective","Write an incoming inspection handoff for the receiving lead.");
+    const imageUpload="[data-visual-files],[data-visual-editor],[data-visual-setup]";
+    assert.equal(await exists(imageUpload),false,"A single-case agent task offers no empty image upload");
     await click("#wf-design");await fill("#wf-prompt",singleTask);await ui.generateCriteria();await click("#wf-approve");
     await wait(()=>exists("#setup"),"Approved Quick opens the shared roster");
+    assert.equal(await exists(imageUpload),false,"Single-case agent setup only offers evidence its endpoints can receive");
     assert.deepEqual(await js("modelSelections.quick.lanes"),[current,null]);
     await click('a[href^="#agents/agent-quick/"].link');
     await wait(()=>exists('[data-agent-attach="quick"]'),"Contextual agent catalogue opens for this approved Quick case");
@@ -273,6 +286,7 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     }finally{pick.mock.restore();}
     await route("agents");await click(catalogue(archive));await click(catalogue(current));await click('[data-agent-launch="dataset"]');await fill("#pack","reference");await fill("#ds",datasetId);
     await fill("[name=datasetScorer]","selected-graders");
+    assert.equal(await exists(imageUpload),false,"Dataset agent setup offers no empty image upload");
     assert.deepEqual(await js("modelSelections.dataset.lanes"),[archive,current]);
     await click('a[href^="#agents/agent-dataset/"].link');
     await ui.reload();await click('[data-agent-attach="dataset"]');
@@ -377,6 +391,52 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
 }
 
 
+/** Exercise the real renderer, IPC and discovery while substituting the local-owner credential acquisition. */
+async function verifyLocalSampleConnection(ui:WindowChecks,gatewayOrigin:string) {
+  const {route,click,fill,wait,exists,js,text}=ui;
+  const button="[data-connect-local-pi]",form="#agent-endpoint-form",base="http://127.0.0.1:18654",endpoint=base+"/v1";
+  const key="pi-only-fixture",read=globalThis.fetch;
+  let attempts=0,release=()=>{};
+  const held=new Promise<void>(done=>{release=done;});
+  const connect=localSample.connectLocalPiSample;
+  const lookup=mock.method(localSample,"connectLocalPiSample",(endpoints:Parameters<typeof connect>[0])=>
+    connect(endpoints,async()=>{
+      attempts++;
+      if(attempts===1){await held;throw Error("Start the local Pi sample in Docker and try again.");}
+      return key;
+    }));
+  // Keep the published address in the registration while limiting all HTTP to the synthetic owner.
+  globalThis.fetch=(url,options)=>{
+    const target=new URL(url instanceof Request?url.url:url);
+    return read(target.origin===base?gatewayOrigin+target.pathname:url,options);
+  };
+  try {
+    await route("agents");await ui.reveal(form);
+    await wait(()=>exists(button),"Catalogue offers one-click local connection");
+    await fill(form+" [name=baseUrl]","https://agent.example.test/v1");
+    assert.equal(await js("!!document.querySelector('[data-connect-local-pi]:not([hidden])')?.getClientRects().length"),false,
+      "A custom endpoint cannot receive the sample credential");
+    assert.ok(await exists(form+" [name=key]"));
+    await js("document.querySelector('[data-connect-local-pi]')?.click()");
+    assert.equal(attempts,0,"A stale click for a custom address performs no local credential lookup");
+    await fill(form+" [name=baseUrl]",endpoint);
+    await route("eval-agent");await ui.reveal(form);
+    await click(button);await wait(()=>attempts===1,"Local sample button invokes the main process");
+    await js("document.querySelector('[data-connect-local-pi]').click()");
+    assert.equal(attempts,1,"Ignore repeat clicks during discovery");
+    release();
+    await wait(()=>js("document.querySelector('[data-action-error]')?.textContent.includes('Docker')"),"The operator sees a recoverable connection error");
+    await click(button);
+    await wait(()=>js("document.activeElement?.matches('[data-agent-version]') && state.agentEndpoints.some(a=>a.id===document.activeElement.dataset.agentVersion && a.flow?.endpoint==="+JSON.stringify(endpoint)+")"),
+      "Successful retry focuses a release from the local sample");
+    assert.equal(attempts,2);
+    assert.equal(await js("Array.from(document.querySelectorAll('[name=key]')).some(input=>input.value.length>0)"),false);
+    assert.ok(!(await text("document.body.textContent")).includes(key),"The owner key never appears in the rendered connection");
+    await route("agents");
+    await wait(()=>js("state.agentEndpoints.filter(a=>a.flow?.endpoint==="+JSON.stringify(endpoint)+").length===2"),"Standalone catalogue retains the same two verified releases");
+  }finally{release();globalThis.fetch=read;lookup.mock.restore();}
+}
+
 /** Same profile, version label and digest on two independent owners. Only their provider and endpoint distinguish these agents. */
 export async function verifyCrossProviderWorkflow(ui:WindowChecks) {
   const {route,reveal,fill,click,wait,exists,js,text}=ui;
@@ -395,7 +455,8 @@ export async function verifyCrossProviderWorkflow(ui:WindowChecks) {
       }
       const ids=await js("['pi','hermes'].map(p=>state.agentEndpoints.find(a=>a.provider===p && a.flow?.label==='v2').id)");
       const [piId,hermesId]=z.tuple([z.string().startsWith("pi/"),z.string().startsWith("hermes/")]).parse(ids);
-      assert.deepEqual(await js("Array.from(document.querySelectorAll('.agent-family h3'),n=>n.textContent).sort()"),["Hermes · Receiving packet reviewer","Pi · Receiving packet reviewer"]);
+      assert.deepEqual(await js("Array.from(document.querySelectorAll('.agent-family'),el=>[el.querySelector('.agent-provider-tag').textContent,el.querySelector('h3').textContent]).sort()"),
+        [["Hermes","Receiving packet reviewer"],["Pi","Receiving packet reviewer"]]);
       const rule=(name:string,type:string,criteria:string)=>text("window.dash.saveGrader("+JSON.stringify({
         name,intent:"create",type,criteria,threshold:1,category:"Packet checks",industry:"Manufacturing"})+")");
       const content=await rule("Common packet decision","contains","HOLD"),trace=await rule("Shared lookup","trajectory","lookup_packet");
@@ -448,6 +509,7 @@ export async function verifyCrossProviderWorkflow(ui:WindowChecks) {
       await chooseBoth("dataset");await fill("#pack","reference");await fill("#ds",snapshot);await fill("[name=datasetScorer]","selected-graders");
       await attachGrader(ui,content);await click("[data-picker-submit=dataset]");await checkRun(await ui.completedRun(2),"RC-18");
       assert.ok([...pi.requests,...hermes.requests].every(row=>!row.input.includes(heldOut)));
+      await verifyLocalSampleConnection(ui,pi.origin);
       assert.deepEqual([pi.requests.length,hermes.requests.length],[2,2]);assert.deepEqual([...pi.errors,...hermes.errors],[]);
     }finally{await hermes.close();}
   }finally{ui.allowOrigin();await pi.close();}
