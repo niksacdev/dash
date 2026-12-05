@@ -87,9 +87,9 @@ function owner():BrowserWindow {
   return win;
 }
 
-function initialize():void {
+function initialize(prepared?:Bench):void {
   if (cancelPlanning) return;
-  const bench = new Bench(path.join(app.getPath("userData"), "dash.sqlite"));
+  const bench = prepared ?? new Bench(path.join(app.getPath("userData"), "dash.sqlite"));
   // Give an admitted host run time to receive its stop request and save its receipt.
   let draining=false;
   let drained=false;
@@ -328,9 +328,10 @@ function initialize():void {
 }
 
 export function currentWindow():BrowserWindow|null {return win;}
-export async function openWindow():Promise<BrowserWindow> {
+export function openWindow():Promise<BrowserWindow> { return openWorkspaceWindow(); }
+export async function openWorkspaceWindow(prepared?:Bench):Promise<BrowserWindow> {
   if (win && !win.isDestroyed()) return win;
-  initialize();
+  initialize(prepared);
   const window=new BrowserWindow({
     title:"DASH",width:1310,height:910,minWidth:760,minHeight:590,backgroundColor:"#edf3f6",show:false,
     webPreferences:{preload:path.join(__dirname,"preload.cjs"),sandbox:true,contextIsolation:true,nodeIntegration:false,webviewTag:false},

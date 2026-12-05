@@ -1,8 +1,56 @@
-# Compare two robot commissioning agents
+# Test a commissioning agent
 
-Use this optional example to measure how a change to an agent’s instructions affects a handoff. Both Hermes profiles use the same resident LM Studio model and the same synthetic document register. Version 1 asks for a brief disposition. Version 2 also asks the agent to cite the index, name the signed revision on file and distinguish a missing document from work performed on the machine.
+Test whether an agent makes the right documentation decision and consults the register before answering. The Docker example runs the evidence-focused reviewer. For an instruction comparison, the repository also includes an earlier reviewer that asks for a brief disposition.
 
-## Start the owner’s profiles
+## Run the agent in Docker
+
+The sample agent looks up a robot cell’s commissioning paperwork and tells a coordinator whether the packet can close. Hermes runs the agent and its read-only tool inside Docker. The model runs in your existing LM Studio server. DASH evaluates the result through the Hermes runs API.
+
+From the DASH repository root with Docker Desktop running, load a tool-calling model in LM Studio and start its local server on port 1234. The default model is `google/gemma-4-26b-a4b-qat`. Set `DASH_AGENT_MODEL` to the exact resident model identifier to use another. Run the following command.
+
+```sh
+docker compose -f examples/hermes/compose.yaml up --build --wait -d
+```
+
+### Open the prepared evaluation
+
+From the DASH repository root, run the following command. The launcher uses a built checkout or your existing macOS DASH installation.
+
+```sh
+node examples/hermes/demo.mts
+```
+
+The first launch runs the three cases in a dedicated DASH sample workspace. Subsequent launches open its saved report. Expand a case to compare the answer with its tool receipt. To start another measured iteration, close the demo window and run `node examples/hermes/demo.mts --next`. Both runs appear in the same series. To run the agent in your own workspace, connect it manually below.
+
+### Connect the agent to another DASH workspace
+
+The profile is **packet-review-v2** at `http://127.0.0.1:18651/v1`. On macOS, this command copies its key directly to the clipboard.
+
+```sh
+docker compose -f examples/hermes/compose.yaml exec -T agent cat /var/lib/packet-agent/profile-key | pbcopy
+```
+
+Open **Workspace → Local runtimes → Connect an external agent**, enter the profile URL and deployment revision, paste the key, and choose **Discover and connect**. The same profile is now available in the Model and agent roster in both workflows. After quitting DASH, reconnect with the same key. To stop the sample, run `docker compose -f examples/hermes/compose.yaml down`.
+
+### Test three cases
+
+[Download the commissioning packets dataset](commissioning-packets.jsonl). Import it under **Datasets → Prompt and reference evaluation**, save it as a Manufacturing snapshot, and select it in **Dataset run**. Choose the connected agent in the roster.
+
+| Packet | Expected disposition | Evidence to look for in the handoff |
+| --- | --- | --- |
+| RC-17 | HOLD | The index requires signed revision C. Only signed B is on file. Request signed C. |
+| RC-18 | CLOSE | The inventory contains the signed revision the index requires. |
+| RC-19 | UNKNOWN | The register has no entry. Ask the coordinator to verify the ID or register entry. |
+
+Use **JSON field matches reference** for the answer, with `disposition` as both the output and reference field. Use **Agent actions in order** with `lookup_packet` for the tool check. After the run, open each case’s response and trace. The field score tells you whether the answer matched the packet. The action score tells you whether Hermes observed the lookup. Read the handoff to see which records the agent cited.
+
+## Build on the example
+
+The example defines the agent in code. To change how it handles a packet, edit the instructions in `packet-review-v2.md`. To change what it can retrieve, edit the tool handler registered with `ctx.register_tool` in `packet-register/__init__.py`. The launcher in `serve.ts` selects the model, enables the packet toolset, and starts the authenticated Hermes gateway. If you add a tool, update the allowed tool names and the launcher's readiness check together.
+
+Rebuild the container and give the changed deployment a new revision in DASH. Keep the cases and grader versions fixed when comparing the new handoffs to the baseline. [Versioned sample code](https://github.com/niksacdev/dash/tree/main/examples/hermes) · [Hermes plugin API](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/)
+
+## Start both profiles directly on a development host
 
 These commands run from the DASH repository root on macOS or Linux. You need Node 22.18 or later, Python 3.14, uv and LM Studio. Start LM Studio’s local server on port 1234 with a tool-calling model loaded. Substitute its catalog identifier for the model in the commands below.
 
@@ -38,6 +86,6 @@ For the answer grade, award separate credit for the disposition, the signed revi
 
 ## What the owner controls
 
-The TypeScript launcher starts the upstream Hermes gateway with an empty temporary home, local inference and one allowlisted tool. The Python file in `examples/hermes/packet-register` is a native external Hermes plugin with no additional Python dependencies. It accepts one synthetic packet ID and returns a fixed index and inventory. Using that interface keeps filesystem paths and shell commands out of the tool inputs. DASH communicates with the external process over the native Hermes API. [Example files](https://github.com/niksacdev/dash/tree/main/examples/hermes) · [Hermes plugin interface](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/)
+The TypeScript launcher starts the upstream Hermes gateway with an empty temporary home, local inference and one allowlisted tool. The Python file in `examples/hermes/packet-register` is a native external Hermes plugin with no additional Python dependencies. It accepts a packet ID and returns the synthetic index and signed inventory for a known packet or a missing-record response. Using that interface keeps filesystem paths and shell commands out of the tool inputs. DASH communicates with the external process over the native Hermes API. [Example files](https://github.com/niksacdev/dash/tree/main/examples/hermes) · [Hermes plugin interface](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/)
 
-The gateway stores synthetic run receipts in its temporary profile while it is running. DASH starts a fresh session for every candidate and case. The fixture disables long-term memory, user-profile updates and external login adoption. Stop a launcher with Ctrl+C to remove its temporary profile and key. Results already recorded in DASH remain available in Run history.
+The gateway stores synthetic run receipts in its temporary profile while it is running. DASH starts a fresh session for every candidate and case. The fixture disables long-term memory, user-profile updates and external login adoption. For the direct host launchers, Ctrl+C removes the temporary profile and key. Docker keeps the profile key in its named credential volume. Results already recorded in DASH remain available in Run history.

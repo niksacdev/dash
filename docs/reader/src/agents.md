@@ -19,7 +19,7 @@ In **Dataset run**, select a snapshot and choose the profiles in the same roster
 
 ## Try the commissioning example
 
-The repository includes two Hermes profiles that use the same local model and read the same synthetic packet. The first instruction asks for a disposition and next action. The second asks the agent to compare the required checklist revision with the signed inventory and to name the missing document. Both profiles have access to the read-only packet lookup. [Start the two sample agents](agent-fixtures.md)
+The repository includes two Hermes profiles that use the same local model and read the same synthetic packet. The first instruction asks for a disposition and next action. The second asks the agent to compare the required checklist revision with the signed inventory and to name the missing document. Both profiles have access to the read-only packet lookup. [Run the sample agent in Docker](agent-fixtures.md#run-the-agent-in-docker)
 
 Send both profiles the same question, “Can we close commissioning packet RC-17? Tell the shift coordinator what to do next.” Use the case reference to grade three facts. The index calls for signed revision C. The packet contains signed revision B. The coordinator should keep the packet open and request signed revision C. Compare the two answers and their lookup receipts to see what the instruction change improved.
 

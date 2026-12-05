@@ -1,0 +1,10 @@
+{
+  "extends": "../../dash-desktop/tsconfig.main.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "rootDir": "../..",
+    "typeRoots": ["../../dash-desktop/node_modules/@types"]
+  },
+  "include": ["demo.mts", "serve.ts", "../../dash-desktop/ui/**/*.d.ts"]
+}
