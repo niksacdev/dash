@@ -200,6 +200,7 @@ async function openNextDatasetVersion(id:string) {
   } else workflows.dataset=plannerState("dataset");
   const w=workflows.dataset;
   packId=d.pack;datasetId=d.id;w.datasetId=d.id;w.lineageParentId=id;w.sampling=samplingFromRun(m.parameters);
+  w.visualEvidence=visualBindings(m.visualEvidence);
   readDatasetSetup=true;missingDatasetSetup=false;
   w.inputCap=m.tokenBudget?.inputCap?.toString() ?? "";w.outputCap=m.tokenBudget?.outputCap?.toString() ?? "";
   modelSelections.dataset={...emptySelection(),lanes:[m.candidates[0]?.id ?? null,m.candidates[1]?.id ?? null]};
@@ -234,7 +235,7 @@ document.addEventListener("input",e=>{
   if (!textInput(e.target)) return;
 
   if (e.target.form?.id==="dataset-run-form" && (e.target.name==="inputCap" || e.target.name==="outputCap"))
-    {workflows.dataset[e.target.name]=e.target.value;rememberDatasetSetup();}
+    {workflows.dataset[e.target.name]=e.target.value;rememberDatasetSetup();updateDatasetLaunchControls();}
 });
 document.addEventListener("change",e=>{
   if (!textInput(e.target)) return;
@@ -275,7 +276,7 @@ document.addEventListener("submit",async e=>{
     const consent=graderConsentById(config.graderIds,"this dataset run of "+d.count+" cases across "+ids.length+" candidates");
     if(!consent)return;
     const ownsSetup=launchOwnsSetup();
-    const run=await api.start({...config,...consent,...samplingLaunch("dataset"),...launchWeights("dataset"),...versionLaunch(workflow)});
+    const run=await api.start({...config,...visualLaunchFields(workflow),...consent,...samplingLaunch("dataset"),...launchWeights("dataset"),...versionLaunch(workflow)});
     workflow.error="";await finishRunLaunch(workflow,run,ownsSetup);
   } catch (err) {
     const msg=errorText(err);

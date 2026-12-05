@@ -11,7 +11,7 @@ npm --prefix dash-desktop run docs:check
 node --experimental-strip-types docs/reader/build.mts
 ```
 
-Open `dist/reader/index.html` for a quick read or serve the directory under `/dash/` on a local HTTP server to check navigation, deep links, search and downloads. Test a narrow viewport and keyboard navigation after changing layout. The build uses the Markdown chapters, their listed example, the project notices and the bundled circuit artwork. It checks generated chapter links, fragments and assets. Keep private run data outside the source directory.
+Open `dist/reader/index.html` for a quick read or serve the directory under `/dash/` on a local HTTP server to check navigation, deep links, search and downloads. Test a narrow viewport and keyboard navigation after changing layout. The build uses the Markdown chapters, their explicitly listed sample datasets and images, the project notices and the bundled circuit artwork. It checks generated chapter links, fragments and assets. Keep private run data outside the source directory.
 
 ## Publish a change
 

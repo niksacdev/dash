@@ -190,7 +190,7 @@ function invalidateSuggestions(w:UiWorkflow) {
 }
 const clarificationInputs=new WeakMap<UiWorkflow,string>();
 function currentClarificationInput(w:UiWorkflow) {
-  return JSON.stringify([w.objective.trim(),w.domain,selectedChallenges(w)]);
+  return JSON.stringify([w.objective.trim(),w.domain,selectedChallenges(w),w.visualEvidence?.[0]?.evidenceId]);
 }
 function awaitingObjectiveDetail(w:UiWorkflow) {
   return !!w.clarification && clarificationInputs.get(w)===currentClarificationInput(w);
@@ -216,7 +216,7 @@ function workflowCompose(w:UiWorkflow, grader=false) {
     (!grader && quick && w.sourceRunId && w.parentId ? '<p>Editing a new prompt revision. <button type="button" class="quiet" data-wf-use="'+esc(w.parentId)+'" data-repeat-run="'+esc(w.sourceRunId)+'">Use the approved prompt and continue to setup →</button></p>':'') +
     (!grader && w.mode === "dataset" ? (w.parentId ? scenarioContract({...w,mode:"dataset"}) : pickers()) : '') +
     question+'<label class="field wf-primary"><span>Task objective</span><textarea id="wf-objective"'+(clarification?' aria-describedby="wf-clarification"':'')+' required maxlength="12000" placeholder="' +
-    objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + (grader?'':outcomeExamples(w)) +
+    objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + (grader?'':outcomeExamples(w)+visualEditor(w)) +
     (quick && grader ? '<div class="wf-actions">'+generate+'</div>' : '') +
     (sequential ? '<section class="quick-modifiers"><h3>Real-world conditions <small>Optional</small></h3>'+challengePicker(w)+'</section>' : '')+
     (!sequential ? '<section class="wf-measures" id="wf-measures" aria-label="Success measures">'+measuresSection(w)+'</section>' : '')+
@@ -525,6 +525,7 @@ async function loadRepeatSetup(w:UiWorkflow) {
       if(source.manifest.mode!=="quick" || source.manifest.approvedPrompt?.id!==w.approved?.id)
         throw Error("The saved run and approved prompt do not match. Open the original report and choose Start next iteration.");
       repeat.pins=repeatPins(source);
+      w.visualEvidence=visualBindings(source.manifest.visualEvidence);
     }
     const readiness=await api.quickRepeatReadiness(repeat.sourceId);
     if(repeatReads.get(repeat)===read){repeat.readiness=readiness;delete repeat.readError;}
@@ -586,6 +587,7 @@ async function openWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:stri
   const iterationId=repeatId ?? lineageParentId ?? sourceRunId;
   const continuing=!!iterationId && (prior.repeat?.sourceId ?? prior.lineageParentId ?? prior.sourceRunId)===iterationId && currentDraftMode()===p.mode;
   let previousSampling=continuing?prior.sampling:undefined;
+  let previousVisual=continuing?visualBindings(prior.visualEvidence):undefined;
   let iterationLanes=continuing?[...modelSelections[p.mode].lanes]:undefined;
   if(repeatId){
     try {
@@ -599,12 +601,14 @@ async function openWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:stri
     try {
       const record=current?.manifest.id===iterationId ? current : await api.detail(iterationId);
       previousSampling=samplingFromRun(record.manifest.parameters);
+      previousVisual=visualBindings(record.manifest.visualEvidence);
       iterationLanes=[record.manifest.candidates[0]?.id ?? null,record.manifest.candidates[1]?.id ?? null];
     } catch(error){if(stillHere())message(errorText(error));return;}
     if(!stillHere() || (!active && workflows[p.mode]!==prior))return;
   }
   if (!useWorkflowPrompt(p,revise,sourceRunId,source)) return;
   if(previousSampling && (!source || continuing))workflows[p.mode].sampling={...previousSampling};
+  if(previousVisual || source)workflows[p.mode].visualEvidence=previousVisual ?? visualBindings(source?.manifest.visualEvidence);
   workflows[p.mode].lineageParentId=lineageParentId ?? repeatId ?? sourceRunId ?? undefined;
   if(iterationLanes && !source){
     modelSelections[p.mode].lanes=iterationLanes;
@@ -933,7 +937,10 @@ document.addEventListener("submit", async e=>{
         if(losses.length && (!await confirmNavigationLoss(losses.join(" and "),"Generate a new prompt") || !stillCurrent()))return;
       }
       const contract=reuseContract && prior.outputSchema?quickStructuredApproval(w):{};
+      const visualEvidenceId=sequential?w.visualEvidence?.find(ref=>ref.caseId==="prompt")?.evidenceId:undefined;
+      if(sequential && visualEditorState(w).operation)throw Error("Wait for the attachment before generating the prompt.");
       const reply=sequential ? await api.generatePrompt({...request,workflowVersion:2,difficulties:selectedChallenges(w),
+        ...(visualEvidenceId && {visualEvidenceId}),
         ...(reuseContract && {priorDraftId:prior.draftId}),
         ...(reuseContract && prior.criteriaStage==="review" && {reviewedSuccessCriteria:quickBusinessRows(w).map(({metric,criterion})=>({metric,criterion}))}),...(contract.input && contract.outputSchema && {reviewedContract:{input:contract.input,outputSchema:contract.outputSchema}})}) : await api.designPrompt(request);
       if(!stillCurrent())return;

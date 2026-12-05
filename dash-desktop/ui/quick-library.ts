@@ -2,7 +2,7 @@
 
 // Keep only references and non-text controls in this Electron profile. Prompt and rubric text have separate owners.
 interface QuickRubricControls {checkpoints?:CheckpointSetting;customIntroduction?:boolean;binary?:boolean;judgeEdited?:boolean;index:number;judge:string;cutoff:number|null;evidence:"task-answer"|"reference";customText:boolean}
-interface QuickLineup {sampling?:UiSamplingForm;inspectionOnly?:boolean;promptId:string;lanes:(string|null)[];rubrics:QuickRubricControls[]}
+interface QuickLineup {visualEvidence?:UiVisualRef[];sampling?:UiSamplingForm;inspectionOnly?:boolean;promptId:string;lanes:(string|null)[];rubrics:QuickRubricControls[]}
 let resumedQuickId:string|null=null;
 let quickChooserFilter="";
 let quickReturnFocus:"design"|"grading"|null=null;
@@ -31,7 +31,7 @@ function readQuickSession() {
             entry.lanes.every(id=>id===null || typeof id==="string" && id.length<=500) &&
             (!entry.lanes[0] || entry.lanes[0]!==entry.lanes[1])) {
           const rubrics=Array.isArray(entry.rubrics) ? entry.rubrics.slice(0,8).filter(validRubricControls).map(({index,judge,judgeEdited,cutoff,evidence,customText,customIntroduction,binary,checkpoints})=>({index,judge,judgeEdited,cutoff,evidence,customText,customIntroduction,binary,checkpoints})) : [];
-          quickSession.lineups.push({promptId:entry.promptId,sampling:savedSamplingForm(entry.sampling),lanes:[entry.lanes[0],entry.lanes[1]],rubrics,inspectionOnly:entry.inspectionOnly===true});
+          quickSession.lineups.push({promptId:entry.promptId,visualEvidence:visualBindings(entry.visualEvidence),sampling:savedSamplingForm(entry.sampling),lanes:[entry.lanes[0],entry.lanes[1]],rubrics,inspectionOnly:entry.inspectionOnly===true});
         }
       }
       if (typeof stored.active==="string" && quickSession.lineups.some(l=>l.promptId===stored.active)) quickSession.active=stored.active;
@@ -57,7 +57,7 @@ function rememberQuickLineup(lanesChanged=false) {
   quickSession.active=id;
   quickSession.lineups=quickSession.lineups.filter(item=>item.promptId!==id).slice(-11);
   const lanes=pendingQuickLineup===id && previous ? previous.lanes : [...modelSelections.quick.lanes];
-  quickSession.lineups.push({promptId:id,sampling:workflows.quick.sampling,lanes,rubrics,inspectionOnly:plan?.inspectionOnly ?? previous?.inspectionOnly ?? false});
+  quickSession.lineups.push({promptId:id,...visualLaunchFields(workflows.quick),sampling:workflows.quick.sampling,lanes,rubrics,inspectionOnly:plan?.inspectionOnly ?? previous?.inspectionOnly ?? false});
   persistQuickSession();
 }
 function restoredRubric(id:string,index:number) {
@@ -89,10 +89,14 @@ function restoreActiveQuick() {
   const w=workflows.quick;
   if (w.approved || w.draft || w.busy || w.objective || !quickSession.active) return;
   const prompt=state.prompts.find(p=>p.id===quickSession.active && p.mode==="quick");
-  if (prompt) {useWorkflowPrompt(prompt,false,null);resumedQuickId=prompt.id;}
+  if (prompt) {
+    const visual=visualBindings(quickSession.lineups.find(item=>item.promptId===prompt.id)?.visualEvidence);
+    useWorkflowPrompt(prompt,false,null);workflows.quick.visualEvidence=visual;resumedQuickId=prompt.id;rememberQuickLineup();
+  }
   else leaveQuickSetup();
 }
 interface DatasetSetupDraft {
+  visualEvidence?:UiVisualRef[];
   sampling?:UiSamplingForm;
   snapshot:string;variant:string|null;lineageParentId?:string;launchRequestId?:string;lanes:(string|null)[];scorer:string|null;judge:string;inputCap:string;outputCap:string;
 }
@@ -108,7 +112,7 @@ function rememberDatasetSetup() {
   const d=dataset(),w=workflows.dataset;
   if(!d || missingDatasetSetup || (w.variant && !w.approved))return;
   currentDatasetScope=activeDatasetGraderScope();
-  const record:DatasetSetupDraft={snapshot:d.id,sampling:w.sampling,variant:w.approved?.id ?? null,lineageParentId:w.lineageParentId,launchRequestId:w.launchRequestId,lanes:[...modelSelections.dataset.lanes],
+  const record:DatasetSetupDraft={snapshot:d.id,...visualLaunchFields(w),sampling:w.sampling,variant:w.approved?.id ?? null,lineageParentId:w.lineageParentId,launchRequestId:w.launchRequestId,lanes:[...modelSelections.dataset.lanes],
     scorer:datasetScorerChoices.get(d.id) ?? null,judge:w.caseJudgeId || "",inputCap:w.inputCap,outputCap:w.outputCap};
   try {localStorage.setItem(datasetSetupKey,JSON.stringify(record));} catch { /* The active form remains usable. */ }
 }
@@ -128,6 +132,7 @@ function recoverDatasetSetup() {
     if(prompt)useWorkflowPrompt(prompt,false,null);
     packId=d.pack;datasetId=d.id;workflows.dataset.datasetId=d.id;
     workflows.dataset.sampling=savedSamplingForm(value.sampling);
+    workflows.dataset.visualEvidence=visualBindings(value.visualEvidence);
     for(const key of ["lineageParentId","launchRequestId"] as const){
       const id=value[key];if(typeof id==="string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))workflows.dataset[key]=id;
     }

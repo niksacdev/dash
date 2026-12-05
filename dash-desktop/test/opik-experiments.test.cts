@@ -331,7 +331,7 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
       const chunks: Buffer[]=[];
       for await(const chunk of req){assert.ok(Buffer.isBuffer(chunk));chunks.push(chunk);}
       const payload:unknown=chunks.length?JSON.parse(Buffer.concat(chunks).toString()):{};
-      assert.doesNotMatch(JSON.stringify(payload),/dash-synthetic-private|localhost:8181|Private grading instructions|PRIVATE_CUSTOMER_CATALOG/);
+      assert.doesNotMatch(JSON.stringify(payload),/dash-synthetic-private|localhost:8181|Private grading instructions|PRIVATE_CUSTOMER_CATALOG|PRIVATE_CAMERA_TAG|data:image/);
       assert.ok(req.url && req.method);
       const url=new URL(req.url,"http://localhost"), [group,sub,leaf]=url.pathname.replace("/api/v1/private/","").split("/");
       requests.push([req.method,url.pathname]);res.setHeader("Content-Type","application/json");
@@ -783,4 +783,24 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   assert.match(String(fileTrace.metadata.agent_runtime_model),/^local-file-/);
   assert.equal(fileTrace.metadata.agent_runtime_provider,"lmstudio");
   assert.doesNotMatch(JSON.stringify([experiment,fileTrace,[...spans.values()].filter(span=>span.trace_id===fileTrace.id)]),/synthetic-owner/);
+  // Changing only the pictures creates a version in the same native dataset family.
+  const visualRun=(id:string, evidenceId:string):TestRun=>({
+    ...second,manifest:{...second.manifest,id,visualEvidence:[{caseId:"lot",evidenceId,kind:"images",
+      frames:[{sha256:"a".repeat(64),width:360,height:220,camera:"PRIVATE_CAMERA_TAG"}]}]},
+  });
+  const firstVisual=visualRun("photo-baseline","a".repeat(64));
+  const photoReceipt=await new OpikExperiments(bench(db,firstVisual),{env}).sync(firstVisual.manifest.id);
+  const visualInput={storage:"local-only",evidence_id:"a".repeat(64),kind:"images",frame_count:1};
+  assert.equal(photoReceipt.datasetId,receipt.datasetId);
+  assert.notEqual(photoReceipt.versionId,receipt.versionId);
+  assert.deepEqual(lastTrace().input.visual_evidence,visualInput);
+  assert.deepEqual([...rowsFor(photoReceipt.datasetId).values()].find(row=>row.data.case_id==="lot")?.data.input,{case_input:null,visual_evidence:visualInput});
+  assert.match(lastTrace().metadata.input_provenance,/retained in DASH/);
+  const anotherPhoto=visualRun("photo-changed","b".repeat(64));
+  const changedReceipt=await new OpikExperiments(bench(db,anotherPhoto),{env}).sync(anotherPhoto.manifest.id);
+  assert.notEqual(changedReceipt.versionId,photoReceipt.versionId);
+  const repeatPhoto=visualRun("photo-repeat","a".repeat(64));
+  const repeated=await new OpikExperiments(bench(db,repeatPhoto),{env}).sync(repeatPhoto.manifest.id);
+  assert.equal(repeated.versionId,photoReceipt.versionId);
+
 });

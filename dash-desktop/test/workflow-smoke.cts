@@ -18,6 +18,8 @@ import {Bench} from "../lib/bench.cjs";
 import {domainStarters} from "../lib/domain-starters.cjs";
 import {inspectionRuleId,inspectionRangeId} from "../lib/inspection-decision.cjs";
 import {verifyDiscardedSetups} from "./navigation-discard-smoke.cjs";
+import {alpamayoVqa} from "../lib/alpamayo-contract.cjs";
+import {attachRestartImage,verifyVisualWorkflow,visualGateway,visualModelRows} from "./visual-workflow-smoke.cjs";
 import {verifyHermesWorkflow} from "./hermes-workflow-smoke.cjs";
 import {verifyLiveRace} from "./live-race-fixture.cjs";
 
@@ -186,6 +188,7 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
 // Only this dedicated loopback listener can receive real HTTP in the smoke test.
 const localFetch=globalThis.fetch;
 let decisionOrigin="",agentOrigin="",hostedGrades=0;
+let visualOrigin="";
 const decisionQuestion=z.object({model:z.string(),state:z.string(),questions:z.object({criterion:z.object({type:z.literal("noul"),instructions:z.string()})})});
 function decisionAnswer(model:string,probability:number){
   return {model,answers:{criterion:{type:"noul",noul:probability}},usage:{input_tokens:12,output_tokens:0}};
@@ -198,6 +201,15 @@ const streamedQuick:{armed:boolean; send?:(part:0|1|2)=>void}={armed:false};
 globalThis.fetch = async (url, options = {}) => {
   const target = new URL(url instanceof Request ? url.url : url);
   if(target.origin===decisionOrigin || target.origin===agentOrigin)return localFetch(url,options);
+  if(visualOrigin && target.origin===alpamayoVqa.origin)return localFetch(visualOrigin+target.pathname,options);
+  if(visualOrigin && target.port==="1234"){
+    if(target.pathname==="/api/v1/models")return Response.json({models:visualModelRows});
+    if(target.pathname==="/v1/models")return Response.json({data:visualModelRows.map(row=>({id:row.key}))});
+    if(target.pathname==="/v1/chat/completions" && typeof options.body==="string"){
+      const body=z.object({model:z.string()}).parse(JSON.parse(options.body));
+      if(body.model.startsWith("qa-scene-") || body.model==="qa-ledger-2b")return localFetch(visualOrigin+target.pathname,options);
+    }
+  }
   if(target.href==="https://openrouter.ai/api/alpha/decisions"){
     assert.equal(new Headers(options.headers).get("authorization"),"Bearer synthetic-workflow-smoke-key");
     assert.ok(typeof options.body==="string");
@@ -278,6 +290,8 @@ mock.method(power, "readPower", readPower);
 mock.method(power, "startPower", startPower);
 
 async function smoke() {
+  const visual=process.argv.includes("--visual-cases") ? await visualGateway() : null;
+  if(visual)visualOrigin=visual.origin;
   const win = await (await import("../desktop.cjs")).openWindow();
   const db = new DatabaseSync(path.join(profile, "dash.sqlite"), { readOnly: true });
   const q = JSON.stringify;
@@ -1179,7 +1193,8 @@ async function smoke() {
     try{
       const reviewed="Write the receiving decision and cite the measurement for lot R.";
       if(restartPhase==="write"){
-        await route("compare");await fill("#wf-objective","Review the receiving decision for lot R.");await click("#wf-design");
+        await route("compare");await fill("#wf-objective","Review the receiving decision for lot R.");
+        await attachRestartImage(js,"#203040");await wait(()=>exists("[data-visual-remove]"),"Named Quick draft includes a pinned image");await click("#wf-design");
         await fill("#wf-prompt",reviewed);await generateCriteria();await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
         await wait(()=>exists("[data-open-run-draft]"),"Prepared Quick prompt saved");
         const previous=Bench.prototype.datasetGraderOptions;
@@ -1202,8 +1217,28 @@ async function smoke() {
         await fill("[data-sampling=topP]","0.78");
         await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
         await wait(()=>js("document.querySelectorAll('[data-open-run-draft]').length===2"),"Second run setup saved before process exit");
+        // Save the old desktop's ephemeral receipts, then exit with the Quick grader catalogue open.
+        const quickId=z.string().parse(db.prepare("SELECT id FROM workbench_drafts WHERE mode='quick'").get()?.id);
+        await click('[data-open-run-draft="'+quickId+'"]');await click("#wf-approve");await wait(()=>exists("#quick-models"),"Approved quick setup");
+        const persisted=await text("document.querySelector('[data-visual-review]').dataset.visualReview");
+        await attachRestartImage(js,"#506070");
+        await wait(()=>js("document.querySelector('[data-visual-review]').dataset.visualReview!=="+q(persisted)),"Replacement is only in transient setup");
+        const temp=await text("document.querySelector('[data-visual-review]').dataset.visualReview");
+        await js(`(async()=>{const older=JSON.parse(localStorage.getItem(datasetSetupKey));const detail=await api.dataset(older.snapshot);
+          older.visualEvidence=[{caseId:detail.rows[0].case_id,evidenceId:${q(temp)}}];localStorage.setItem(datasetSetupKey,JSON.stringify(older));return true;})()`);
+        await click("[data-run-choose-graders]");await wait(()=>exists(".qc-return a"),"Quit from the grader catalogue with the unsaved attachment");
+        await win.webContents.session.flushStorageData();
       }else{
         const before=calls.length;
+        const snapshot=await text("JSON.parse(localStorage.getItem(datasetSetupKey)).snapshot");
+        const promptId=await text("JSON.parse(localStorage.getItem(quickSessionKey)).active");
+        for(const [mode,id] of [["dataset",snapshot],["quick",promptId]]){
+          await route("graders/"+mode+"/"+id);await click(".qc-return a");
+          await wait(()=>exists("[data-visual-missing]"),"Missing "+mode+" catalogue attachment explained after restart");
+          assert.match(await text("document.querySelector('[data-visual-missing]').innerText"),/Retry the read, replace the evidence, or remove it/);
+          assert.equal(await js("document.querySelector('[data-picker-submit]').disabled"),true);
+          await click("[data-visual-read-retry]");await wait(()=>exists("[data-visual-missing]"),"Missing attachment stays blocked until repaired");
+        }
         await route("drafts");await wait(()=>js("document.querySelectorAll('[data-open-run-draft]').length===2"),"Two drafts reopened after application restart");
         for(const mode of ["dataset","quick"]){
           const id=z.string().parse(db.prepare("SELECT id FROM workbench_drafts WHERE mode=?").get(mode)?.id);
@@ -1216,12 +1251,21 @@ async function smoke() {
           }else{
             await wait(()=>exists("#wf-approve"),"Criteria review restored in new process");
             assert.equal(await text("workflows.quick.reviewPrompt"),reviewed);
+            assert.equal(await js("window.dash.readVisualEvidence(workflows.quick.visualEvidence[0].evidenceId).then(d=>d.frames.length)"),1,"Named draft holds its original image through startup collection");
             await click("#wf-approve");await wait(()=>exists("#quick-models"),"Approve restored prompt without another design call");
             assert.equal(calls.length,before,"Resuming and approving does not regenerate the task");
           }
         }
       }
     }finally{db.close();}
+    return;
+  }
+  if(visual){
+    try{
+      await verifyVisualWorkflow({route,click,fill,js,text,wait,exists,generateCriteria,completedRun,profile,
+        resize:width=>{win.setMinimumSize(320,480);win.setContentSize(width,850);},
+        reload:async()=>{const loaded=once(win.webContents,"did-finish-load");win.webContents.reload();await loaded;}},visual);
+    }finally{visualOrigin="";await visual.close();db.close();}
     return;
   }
   if(process.argv.includes("--external-agents")){
@@ -3461,6 +3505,7 @@ app.whenReady().then(smoke).then(() => {
   if(restartPhase)console.log("Workbench Drafts process restart phase passed:",restartPhase);
   else if(process.argv.includes("--workbench-drafts"))console.log("Workbench Drafts smoke passed for Quick and Dataset, including Stay, Discard, Save, reload and catalogue return.");
   else if(process.argv.includes("--requested-items"))console.log("Requested items smoke passed using local simulated native decisions, Quick compare and Dataset run.");
+  else if(process.argv.includes("--visual-cases"))console.log("Visual workflow smoke passed for local image and clip ingestion, two lanes and per-case report replay.");
   else if(process.argv.includes("--external-agents"))console.log("Hermes agent workflow passed for discovery, single and paired runs, tool grading, and reopened case history.");
   else if(process.argv.includes("--regenerate-structured"))console.log("Structured review smoke passed for edited inputs, invalid bindings, approval and paired dispatch.");
   else if(process.argv.includes("--robotics-starter"))console.log("Robotics Quick sample picker smoke passed.");

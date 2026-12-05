@@ -26,7 +26,7 @@ function sourceOffset(w:UiWorkflow) {
 }
 function sourceChanged(w:UiWorkflow) {
   const source=quickSource(w);
-  return !!source && !w.reviewPrompt.endsWith("\n\n"+source);
+  return !!source && w.reviewPrompt!==w.draft?.objective && !w.reviewPrompt.endsWith("\n\n"+source);
 }
 // Beforeinput supplies the actual caret/replacement on repeated text. Undo, IME and
 // non-keyboard edits still reconcile against the actual full textarea value after input.

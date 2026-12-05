@@ -1,6 +1,6 @@
 import {approvedBusiness,criteriaBasis,criteriaRequest,inheritedBusiness,retainsSource,withinPublishedBasis} from "./objective-criteria.cjs";
 import {evidencedAudit,scenarioBusiness,simulationAuditSchema,scorableSuggestion,businessRows,challengeRows,combineMeasures,fallbackBusiness,reviewedPairs,simulationMeasures,validateReviewedMeasures,type SimulationMeasure,type SimulationResult} from "./simulation-measures.cjs";
-import {SceneVariations,clarification,obviousClarification,planPublicScene,sceneBelongsToCase,type Scene,type SimulationClarification} from "./simulation-scene.cjs";
+import {SceneVariations,clarification,obviousClarification,explicitVisualRequest,planPublicScene,sceneBelongsToCase,type Scene,type SimulationClarification} from "./simulation-scene.cjs";
 import {writeSimulation,conflictingFacts,difficulties,exactSimulation,requireSimulationSource,simulationSource,type SimulationProposal} from "./quick-simulation.cjs";
 import {asksForDecision,decisionField,proposeDecisionField,withDecisionEvidence} from "./quick-decision.cjs";
 import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
@@ -593,12 +593,14 @@ export class OutcomeWorkflow {
       const prior=previous?.simulation;
       const matchedScene=prior?.scene && sceneBelongsToCase(prior.scene,publicCase,starter?.simulationSubject) &&
         prior.sceneBasisHash===hash([domain,publicCase,editor.hash,implementer?.hash,prior.scene])?prior.scene:undefined;
-      const plan=matchedScene?{kind:"ready" as const,scene:matchedScene}:selected.length || !starter?
+      const directVisual=promptOnly && !structured && !selected.length && !preference &&
+        context.hasVerifiedVisualEvidence && explicitVisualRequest({objective:request.objective,record:""});
+      const plan=directVisual?undefined:matchedScene?{kind:"ready" as const,scene:matchedScene}:selected.length || !starter?
         await planPublicScene(route,domain,publicCase,this.sceneInstructions(),starter?.simulationSubject):undefined;
       if(plan?.kind==="needs-detail")return {draft:null,measures:manual,reason:plan.question,clarification:plan};
       const preparedContext={...context,planningRoute:route,groundSimulationMetrics:true,resolvedDomain:{domain,source:domainSource}};
       const prepare=async()=>{
-        let base=previous;
+        let base=directVisual?null:previous;
         if(!base && structured){
           // The schema author can work from the public task while the auditor fills any pending conditions.
           const measures=request.measures?.criteria.some(criterion=>!criterion)?{metrics:selectedNames,criteria:[]}:request.measures;
@@ -607,8 +609,12 @@ export class OutcomeWorkflow {
         if(!base){
           base={draftId:randomUUID(),parentId:parent?.id ?? null,mode:"quick",domain,domainSource,title:titleFor(null,source.brief),
             objective:request.objective,prompt:task,metrics:[],requirements:[],requestedMetrics:request.metrics ?? "",
-            agents:implementer?[{domain,role:implementer.role,hash:implementer.hash,version:implementer.version,sources:implementer.sources,origin:implementer.origin,bundle:implementer.bundle}]:[],
+            agents:!directVisual && implementer?[{domain,role:implementer.role,hash:implementer.hash,version:implementer.version,sources:implementer.sources,origin:implementer.origin,bundle:implementer.bundle}]:[],
             sourceRunId:context.priorRun?.id ?? null,datasetId:null,packId:null,contractHash:null,inputCap:request.inputCap ?? null,outputCap:request.outputCap ?? null,designer:null};
+          if(directVisual){
+            const reason="Your request supplies the question. The selected candidates will receive it with the attached frames.";
+            return {draft:{...base,promptRationale:{kind:"retained" as const,original:task,addition:"",reason},createdAt:new Date().toISOString()},reason};
+          }
           this.drafts.set(base.draftId,base);
         }
         controller.signal.throwIfAborted();
@@ -623,7 +629,7 @@ export class OutcomeWorkflow {
         if(!generated.draft)return {...generated,measures:[]};
         const {successCriteria,criteriaBasisHash,criteriaNotice,simulationMeasures,metricAudit,auditAgent,auditDesigner,...base}=generated.draft;
         const sourceRecord=simulationSource(request.objective,request.objective,structured).source;
-        if(!retainsSource(base.prompt,sourceRecord))throw Error("The generated prompt did not preserve the original public record. Generate again.");
+        if(!retainsSource(base.prompt,sourceRecord,request.objective))throw Error("The generated prompt did not preserve the original public record. Generate again.");
         const result:PromptDraft={...base,inputCap:request.inputCap ?? null,outputCap:request.outputCap ?? null,workflowVersion:2,criteriaStage:"pending",sourceRecord,successCriteria:[],metrics:[],requirements:[],metricCriteria:[],
           planningAttempts:[...attempts.values()],agents:(base.agents ?? []).filter(role=>role.role!=="expert"),
           workflowAgents:(base.workflowAgents ?? []).filter(pin=>!["workflow-expert","workflow-expert-assignment","workflow-metric-auditor"].includes(pin.id))};
@@ -642,6 +648,7 @@ export class OutcomeWorkflow {
           }
         }
         this.drafts.set(result.draftId,result);
+        if(this.drafts.size>64)this.drafts.delete(this.drafts.keys().next().value ?? "");
         return {draft:structuredClone(result),reason:generated.reason,measures:[]};
       }
       const role=this.roles().find(r=>r.role==="expert" && r.domain===domain);
@@ -806,7 +813,7 @@ export class OutcomeWorkflow {
       if(draft.workflowVersion===2){
         if(draft.criteriaStage!=="review" || draft.sourceRecord===undefined || draft.criteriaBasisHash!==criteriaBasis(draft.objective,draft.domain,draft.sourceRecord))
           throw Error("Generate success criteria from the business objective before choosing evaluators.");
-        if(!retainsSource(approvedText,draft.sourceRecord))throw Error("Keep the original public case record intact when editing the request.");
+        if(!retainsSource(approvedText,draft.sourceRecord,draft.objective))throw Error("Keep the original public case record intact when editing the request.");
         if(taggedChecks)throw Error("Choose business success criteria for this Quick prompt.");
         const original=draft.successCriteria ?? [];
         finalBusiness=(businessChecks ?? original).map(row=>{

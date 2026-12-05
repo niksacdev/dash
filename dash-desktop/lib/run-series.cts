@@ -40,7 +40,11 @@ function capture(run:RunDetail,candidateId:string,versionLabel:string,quickEvide
     row.values.filter(v=>v.candidateId===candidateId && v.decision?.actualModel).map(v=>v.decision?.actualModel)))].sort()]);
   const candidateResults=new Map(run.results.filter(row=>row.candidateId===candidateId).map(row=>[row.caseId,row]));
   const cases=m.caseIds.map(key=>candidateResults.get(key));
-  const inputs=cases.length && cases.every(r=>r?.dispatchedMessages?.length) ? hash(cases.map(r=>hash(r?.dispatchedMessages))) : null;
+  const visualInputs=new Map(m.visualEvidence?.map(row=>[row.caseId,row.evidenceId]));
+  const inputs=cases.length && cases.every(r=>r?.dispatchedMessages?.length) ? hash(cases.map(row=>{
+    const evidenceId=row && visualInputs.get(row.caseId);
+    return hash(evidenceId ? [row?.dispatchedMessages,evidenceId] : row?.dispatchedMessages);
+  })) : null;
   const sampling=c.kind==="agent"?{}:savedSampling(m.parameters);
   const filters=Object.keys(sampling).some(k=>k==="topP" || k==="topK") ? [sampling.topP ?? null,sampling.topK ?? null] : [];
   const settings=cases.length && cases.every(r=>r?.guardrail?.outputReserve!=null) ? hash([m.parameters.temperature,m.approvedPrompt?.outputSchema ?? m.pack?.outputSchema,

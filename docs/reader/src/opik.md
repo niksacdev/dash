@@ -30,3 +30,5 @@ Before reusing a judgment-heavy rubric, try a known pass, a decisive failure and
 Grading runs in the workbench using the selected inference destination. You can grade locally with self-hosted Opik stopped. Synchronization later publishes recorded experiments, traces and scores to the configured Opik service. A planning suggestion is a draft rubric. To use it for scoring, save its version and select it for the run. [Choose graders](graders.md) · [Opik TypeScript metrics](https://www.comet.com/docs/opik/reference/typescript-sdk/evaluation/metrics)
 
 When you synchronize a run, an inference span with a cache receipt includes `cache_read_input_tokens` alongside the full prompt and completion counts. Its total remains prompt plus completion. Older runs and providers without a measured breakdown omit the cache count.
+
+For a scene comparison, see [Attach and grade visual evidence](visual-evaluation.md).

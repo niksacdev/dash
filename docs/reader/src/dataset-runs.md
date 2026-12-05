@@ -25,3 +25,5 @@ Choose **Start next iteration** from the saved run to reopen its setup. When you
 DASH checks the selected cases before sending any candidate request. It then starts one worker per selected model, up to two in a run. Each worker follows the snapshot’s case order and finishes grading its answer before it takes its next case. For example, LFM3 can start its second inspection while Gemma is still waiting for its first answer. A shared runtime controls when each request gets compute time.
 
 Stopping a run asks both workers to stop. If DASH loses a connection or closes during generation, open the case trace to see which answers were saved and where the outcome is uncertain. Inspect the runtime before choosing **Rerun case**. A rerun creates a linked run using the original pins. [Read scores and timings](results.md)
+
+For a scene comparison, see [Attach and grade visual evidence](visual-evaluation.md).

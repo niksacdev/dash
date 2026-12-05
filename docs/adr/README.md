@@ -130,6 +130,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-04 | [0066 · Workflow noise](0066-workflow-noise.md) | Superseded | New simulations use the authored passages defined in ADR 0070. | [Replacement](0070-authored-simulation.md) |
 | 2026-12-04 | [0071 · External agent inference](0071-external-agent-inference.md) | Proposed | Connect owner-deployed Hermes profiles to the common candidate runner and preserve separate answer and tool evidence. | [Release scenarios](../reviews/agent-runs-feasibility.md#first-provider-implementation) |
 | 2026-12-04 | [0071 · External agent inference](0071-external-agent-inference.md) | Accepted | The maintainer requested direct inference against externally managed agent endpoints, with local Hermes as an eligible first harness and case-level results and traces. | [Native two-profile verification](../reviews/agent-runs-feasibility.md#native-verification-on-december-4-2026) |
+| 2026-12-04 | [0072 · Visual case evidence](0072-visual-case-evidence.md) | Proposed | Bind the same ordered visual evidence to each candidate in a case. | [Scenario and acceptance](../reviews/visual-case-evidence.md) |
+| 2026-12-04 | [0072 · Visual case evidence](0072-visual-case-evidence.md) | Accepted | The maintainer approved implementing and testing the shared visual comparison. | [Native comparison](../reviews/visual-case-evidence.md#native-controls-on-apple-silicon) |
 
 ## Maintaining the history
 

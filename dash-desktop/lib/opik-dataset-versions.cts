@@ -1,14 +1,20 @@
 import {isDeepStrictEqual} from "node:util";
+import type {PinnedVisualCase} from "./visual-cases.cjs";
 import type {CaseRow} from "./run-types.cjs";
 import {statusCode,type CaseItem,type DatasetVersion,type NativeOpik} from "./opik-types.cjs";
 
 
-export function caseData(row:CaseRow) {
+// The digest covers the ordered pixels, cameras and times. Source labels stay on the device.
+export function visualReceipt(attachment:PinnedVisualCase) {
+  return {storage:"local-only", evidence_id:attachment.evidenceId, kind:attachment.kind, frame_count:attachment.frames.length};
+}
+
+export function caseData(row:CaseRow, visual?:ReturnType<typeof visualReceipt>) {
   // Opik edits merge top-level data columns. A fixed set of columns also clears
   // removed reference fields when a newer DASH snapshot changes its schema.
   return {
     case_id:row.case_id, prompt:row.prompt ?? null, messages:row.messages ?? null,
-    input:row.input ?? null, expected_output:row.reference ?? row.gold ?? null,
+    input:visual ? {case_input:row.input ?? null,visual_evidence:visual} : row.input ?? null, expected_output:row.reference ?? row.gold ?? null,
     rubric:row.rubric ?? null, sme_rationale:row.sme_rationale ?? null, case:row,
   };
 }

@@ -47,6 +47,15 @@ export function publicSceneSpans(input:PublicSimulationCase,starterSubject?:stri
   if(known && !subjects.some(span=>span.text===known))subjects.unshift({id:"S0",text:known});
   return {subjects,deliverables:labeled(decisions,"D"),targetId:known?subjects.find(span=>span.text===known)?.id:undefined};
 }
+// An unmodified visual task already has a public source. A question or concrete
+// instruction can go to a candidate without inventing a surrounding workplace.
+export function explicitVisualRequest(input:PublicSimulationCase):boolean {
+  const {subjects,deliverables}=publicSceneSpans(input);
+  if(!subjects.length)return false;
+  return deliverables.some(({text})=>
+    /^(?:who|what|which|where|when|why|how|is|are|was|were|does|do|did|has|have|can|could|would|should|will)\b.+\?$/i.test(text) ||
+    /^(?:please\s+)?(?:describe|identify|classify|count|locate|name|find|list|read|transcribe|compare|summari[sz]e|review|report|extract|tell me|determine|decide|state|mark|label)\s+\S/i.test(text));
+}
 export function sceneBelongsToCase(scene:Scene,input:PublicSimulationCase,starterSubject?:string):boolean{
   const {subjects,deliverables,targetId}=publicSceneSpans(input,starterSubject);
   return subjects.some(span=>span.text===scene.subject && (!targetId || span.id===targetId)) &&

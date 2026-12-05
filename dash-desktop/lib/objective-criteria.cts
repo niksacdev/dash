@@ -24,8 +24,10 @@ export interface ObjectiveWorkflow {
 export function criteriaBasis(objective:string,domain:string,sourceRecord:string):string {
   return hash({objective,domain,sourceRecord});
 }
-export function retainsSource(prompt:string,source:string):boolean {
-  return !source || prompt.endsWith("\n\n"+source);
+export function retainsSource(prompt:string,source:string,originalObjective:string):boolean {
+  // An unchanged objective already contains every original fact in its original
+  // position. Edited requests use the canonical, independently verified suffix.
+  return !source || prompt===originalObjective || prompt.endsWith("\n\n"+source);
 }
 // Model rewordings of a published scenario check cannot introduce new operands or override a known evidence gap.
 // A conservative rejection keeps the versioned pass condition available for review.
@@ -50,7 +52,7 @@ export function withinPublishedBasis(criterion:string,objective:string,standards
   return mentioned.size>=Math.min(2,required.size);
 }
 export function inheritedBusiness(parent:ApprovedPrompt,objective:string,domain:string,source:string):SimulationMeasure[] {
-  if(parent.mode!=="quick" || parent.objective!==objective || parent.domain!==domain || !retainsSource(parent.prompt,source))return [];
+  if(parent.mode!=="quick" || parent.objective!==objective || parent.domain!==domain || !retainsSource(parent.prompt,source,objective))return [];
   if(parent.workflowVersion===2 && parent.sourceRecord!==source)return [];
   // Legacy simulation rows can identify both author and purpose. Plain untagged historical metrics cannot.
   return (parent.successCriteria ?? parent.simulationMeasures ?? []).filter(row=>row.kind==="business" && row.source==="operator" && row.criterion);
@@ -59,7 +61,7 @@ export function readObjectiveWorkflow(raw:Record<string,unknown>,state:"draft"|"
   if(raw.workflowVersion===undefined)return {};
   const result=z.object({workflowVersion:z.literal(2),criteriaStage:z.enum(["pending","review"]),sourceRecord:z.string().max(24000),
     criteriaBasisHash:z.string().optional(),successCriteria:state==="draft"?proposedBusiness:approvedBusiness,criteriaNotice:z.string().max(2000).optional()}).parse(raw);
-  if(raw.mode!=="quick" || result.sourceRecord!==simulationSource(objective,objective,structured).source || !retainsSource(prompt,result.sourceRecord))
+  if(raw.mode!=="quick" || result.sourceRecord!==simulationSource(objective,objective,structured).source || !retainsSource(prompt,result.sourceRecord,objective))
     throw Error("The saved prompt does not contain its original public case record.");
   const pairs=result.successCriteria.map(({metric,criterion})=>({metric,criterion}));
   const recorded=z.array(z.object({metric:z.string(),criterion:z.string()})).max(8).parse(raw.metricCriteria);

@@ -1,6 +1,8 @@
 import {randomUUID} from "node:crypto";
 import {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
+import {visualCaseLinks,pinVisualCases} from "./visual-cases.cjs";
+import {VisualEvidenceStore} from "./visual-evidence.cjs";
 import {simulationMeasures} from "./simulation-measures.cjs";
 import type {OutcomeWorkflow} from "./outcome-workflow.cjs";
 
@@ -11,6 +13,7 @@ const editor=z.strictObject({binary:z.boolean().optional(),judgeEdited:z.boolean
 const points=z.strictObject({key:id,weight:z.int().min(0).max(100),mandatory:z.boolean()});
 const samplingText=z.string().max(32).regex(/^[0-9.\-]*$/).optional();
 const form=z.strictObject({
+  visualEvidence:visualCaseLinks.optional(),
   lineageParentId:id.optional(),launchRequestId:z.uuid().optional(),
   sampling:z.strictObject({temperature:samplingText,topP:samplingText,topK:samplingText}).optional(),
   repeat:z.strictObject({sourceId:z.uuid(),requestId:z.uuid()}).optional(),
@@ -49,6 +52,10 @@ export class WorkbenchDrafts {
     if((current?.revision ?? 0)!==revision)throw Error("A newer saved copy exists. Stay here to keep your edits, or reopen the saved draft.");
     const snapshot=body.datasetId?this.db.prepare("SELECT name,json_extract(rows,'$[0].dataset_version') AS version FROM datasets WHERE id=?").get(body.datasetId):null;
     if(body.datasetId && typeof snapshot?.name!=="string")throw Error("The selected dataset snapshot is unavailable. Choose it again before saving.");
+    if(body.visualEvidence?.length){
+      const caseIds=body.mode==="quick"?["prompt"]:this.db.prepare("SELECT json_extract(value, '$.case_id') AS caseId FROM datasets,json_each(datasets.rows) WHERE datasets.id=?").all(body.datasetId).map(row=>String(row.caseId));
+      pinVisualCases(new VisualEvidenceStore(this.db),body.visualEvidence,caseIds);
+    }
     const approved=body.approvedId?this.workflow.get(body.approvedId):null;
     if(body.repeat && (body.mode!=="quick" || !approved || !this.db.prepare(
       "SELECT 1 FROM runs WHERE id=? AND json_extract(manifest,'$.mode')='quick' AND json_extract(manifest,'$.approvedPromptId')=?"
