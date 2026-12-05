@@ -137,6 +137,7 @@ interface UiScore {pass:boolean;ready?:boolean;falseAccept?:boolean;review?:bool
 interface UiDeviceEnergy {scope?:string;source?:string|null;sampled_seconds?:number;estimated_energy_j?:number|null}
 type UiStartEvidence = "inventory-loaded"|"inventory-unloaded"|"loaded-instance"|"runtime-load";
 interface UiTelemetry {
+  reasoning_content_present?:boolean;reasoning_tokens?:number|null;
   input_count_difference_within_budget?:true;
   start_evidence?:UiStartEvidence; guardrail_ms?:number; residency_check_ms?:number; template_check_ms?:number;
   provider_first_token_ms?:number|null; load_ms?:number|null; load_ns?:number|null; prompt_ns?:number|null; generation_ns?:number|null;
@@ -226,6 +227,7 @@ interface UiPlanningEvent extends UiPlanningAttempt {
   mode:UiMode|"grader"; requestId:string; queryId:string; provider:string; attempt:number;
 }
 interface DashBridge {
+ readProviderReasoning(runId:string,traceId:string,turn:number):Promise<{text:string;truncated:boolean}|null>;
  expertRetest(request:ExpertRetestRef):Promise<ExpertRetestView>;
  expertReceipt(ref:ExpertSourceRef):Promise<ExpertCardView>;
  saveExpertFeedback(input:ExpertSmeInput):Promise<ExpertCardView>;

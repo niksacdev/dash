@@ -153,7 +153,10 @@ export function bindPublicRationale(receipt:AgentRunReceipt,output:string|null):
   if(note && (receipt.provider!=="pi" || receipt.status!=="completed" || publicAnswerField(output,note.field)!==note.text))
     delete receipt.publicRationale;
 }
+/** A separate local trace channel. Candidate answers and shared telemetry never carry these bytes. */
+export type ProviderReasoningSink = (turn:number,text:string,truncated?:boolean)=>void;
 export interface AgentInvokeOptions {
+  onProviderReasoning?:ProviderReasoningSink;
   signal:AbortSignal;
   apiKey?:string;
   sessionKey:string;
@@ -225,6 +228,7 @@ export type PlanningProgress =
   | {phase:"processing-prompt";percent:number;inputTokens?:number;cachedInputTokens?:number|null}
   | {phase:"generating";approximateOutputTokens:number|null};
 export interface InvokeOptions {
+  onProviderReasoning?:ProviderReasoningSink;
   /** Verified, local frame bytes for the final candidate turn only. */
   visualFrames?:readonly VisualWireFrame[];
   sampling?: CandidateSampling;

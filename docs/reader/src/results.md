@@ -64,6 +64,8 @@ In **Evaluation in progress**, each selected model has a labeled lane. **Waiting
 
 On a Dataset run, the marker shows how many case results have been recorded for that candidate, including errors. Quick compare shows a brief movement when output arrives. An open request has no percentage. **Answers received** counts successful responses. **Grader assessments recorded** includes unscored checks. All labels and measurements are available with reduced motion.
 
+For a direct LM Studio candidate, choose **Open response and trace** in the case report and expand **Provider reasoning**. Read the text alongside the recorded response and grader decision. Availability depends on the serving model and the fields its runtime returned. Each local passage holds up to 8,192 UTF-16 code units. Reopening the case reads the saved passage offline. [LM Studio response fields](https://lmstudio.ai/docs/developer/rest/chat)
+
 A live candidate can show **Input tokens** with the label **checked** when its local tokenizer measured the formatted prompt before dispatch. Quick compare and the active Dataset case show counts as the runtime reports them. The input total usually stays fixed for one request. A native LM Studio run can show a growing **≈** output count from its prediction fragments, including tokens spent on reasoning. Only the answer text is displayed. First visible output records the delay before answer text arrived. An endpoint that only supplies final usage leaves the running token count pending. Completed results use the provider’s final receipt. In **Run history → Resource usage**, each token column shows its per-model average and the number of measured responses. An unreported count stays out of its average.
 
 ### Inspect a case’s token counts

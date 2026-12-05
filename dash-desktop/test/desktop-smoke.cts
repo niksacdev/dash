@@ -1,3 +1,4 @@
+import {checkProviderReasoning} from "./provider-reasoning-smoke.cjs";
 import {checkOverviewTour} from "./overview-tour-smoke.cjs";
 import {checkRerunSharing} from "./rerun-sharing-smoke.cjs";
 import * as providers from "../lib/providers.cjs";
@@ -688,6 +689,7 @@ app
     await checkOverview(window, js, wait);
     await checkExpertLog(path.join(temporary,"dash.sqlite"),js,wait,()=>checkResponseSections(window,js));
     await checkRerunSharing(bench,js,wait);
+    await checkProviderReasoning(path.join(temporary,"dash.sqlite"),bench,js,wait);
     console.log("Light/dark Overview previews: "+temporary);
     console.log(
       "Desktop smoke passed: home, new dataset run, failed EPS case, rerun and history. Screenshot: " +

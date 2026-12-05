@@ -1,3 +1,4 @@
+import {lmStudioReasoning} from "./lmstudio-reasoning.cjs";
 import {supportedSampling,type CandidateSampling} from "./candidate-sampling.cjs";
 import {loadSdkModel,type LoadedHandle} from "./lmstudio-load.cjs";
 import { checkInputBudget, invokeBudgeted, invokeJudge, invokePlanner } from "./token-budget.cjs";
@@ -217,7 +218,7 @@ function httpSampling(sampling?:CandidateSampling) {
     ...(sampling?.topP!==undefined && {top_p:sampling.topP}),...(sampling?.topK!==undefined && {top_k:sampling.topK})};
 }
 
-async function nativeDataset(candidate: ModelCandidate, messages: ChatTurn[], signal: AbortSignal, maxTokens: number, sampling?:CandidateSampling): Promise<InferenceResult> {
+async function nativeDataset(candidate: ModelCandidate, messages: ChatTurn[], signal: AbortSignal, maxTokens: number, sampling?:CandidateSampling, onReasoning?:InvokeOptions["onProviderReasoning"]): Promise<InferenceResult> {
   if (messages.length !== 2 || messages[0].role !== "system" || messages[1].role !== "user") throw new ProviderPreflightError("LM Studio native chat requires a system turn followed by a user turn.");
   const start = performance.now();
   const options = {
@@ -238,7 +239,13 @@ async function nativeDataset(candidate: ModelCandidate, messages: ChatTurn[], si
     signal: deadline,
   });
   const payload = await readProviderJson(response, 4_000_000,deadline);
-  const output = entries(payload.output).map(item => item.type === "message" ? string(item.content) ?? "" : "").join("");
+  const items=entries(payload.output);
+  const output = items.map(item => item.type === "message" ? string(item.content) ?? "" : "").join("");
+  if(onReasoning && payload.model_instance_id===candidate.model && !items.some(item=>item.type==="tool_call" || item.type==="invalid_tool_call")){
+    const reasoning=lmStudioReasoning(onReasoning);
+    for(const item of items)if(item.type==="reasoning")reasoning?.append(item.content,true);
+    reasoning?.publish();
+  }
   const stats = isRecord(payload.stats) ? payload.stats : {};
   const ttft = finite(stats.time_to_first_token_seconds);
   const loadSeconds = finite(stats.model_load_time_seconds);
@@ -360,20 +367,21 @@ export async function invoke(candidate:ModelCandidate, messages:ChatTurn[], opti
   return result;
 }
 
-async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { signal, visualFrames, structured, strictSchema, onText, onCandidateUsage, apiKey, sharedScenarioSystem, inputBudget, planning, onPlanningProgress, judging, sampling, maxTokens = settings.maxTokens }: InvokeOptions): Promise<InferenceResult> {
+async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { signal, visualFrames, structured, strictSchema, onText, onCandidateUsage, onProviderReasoning, apiKey, sharedScenarioSystem, inputBudget, planning, onPlanningProgress, judging, sampling, maxTokens = settings.maxTokens }: InvokeOptions): Promise<InferenceResult> {
   if(candidate.provider==="d1-omni")throw new ProviderPreflightError("D1 requires its native visual decision operation.");
   if(candidate.provider==="alpamayo")throw new ProviderPreflightError("Alpamayo requires the visual scene Q&A connection.");
+  const capture=candidate.provider==="lmstudio" && !judging && !planning ? onProviderReasoning : undefined;
   const explicitCache = candidate.provider === "compatible" && candidate.cacheScenarioInstructions === true;
   if (explicitCache && !supportsScenarioCache(candidate.endpoint, candidate.model))
     throw new ProviderPreflightError("Shared-instruction caching requires a supported Anthropic Claude model on the OpenRouter API.");
   if (inputBudget != null)
-    return invokeBudgeted(candidate, messages, { inputBudget, maxTokens, signal, structured, onText, onCandidateUsage, sampling });
+    return invokeBudgeted(candidate, messages, { inputBudget, maxTokens, signal, structured, onText, onCandidateUsage, sampling, onProviderReasoning:capture });
   if (judging && candidate.provider === "lmstudio")
     return invokeJudge(candidate, messages, { maxTokens, signal, structured });
   if (planning && candidate.provider === "lmstudio")
     return invokePlanner(candidate, messages, { maxTokens, signal, structured, onPlanningProgress });
   if (visualFrames===undefined && structured && !strictSchema && candidate.provider === "lmstudio" && candidate.nativeChat && messages.length === 2 && messages[0].role === "system" && messages[1].role === "user")
-    return nativeDataset(candidate, messages, signal, maxTokens, sampling);
+    return nativeDataset(candidate, messages, signal, maxTokens, sampling, capture);
   const native = candidate.provider === "ollama";
   const system = messages[0];
   const markSystem = explicitCache && sharedScenarioSystem?.trim() && system?.role === "system" &&
@@ -430,6 +438,8 @@ async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { 
     bytes = 0;
   let timing: Pick<InferenceTelemetry, "load_ns" | "prompt_ns" | "generation_ns" | "model_instance_id"> = {},
     finishReason: string | null = null, reportedFinishReason: string | null = null;
+  const reasoning=lmStudioReasoning(capture);
+  let matchedModel=false,ambiguousReasoning=false;
   function line(raw: string): void {
     let text = raw.trim();
     if (!text) return;
@@ -466,6 +476,14 @@ async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { 
       };
     }
     const choice = !native && Array.isArray(d.choices) && isRecord(d.choices[0]) ? d.choices[0] : null;
+    if(reasoning){
+      if(d.model!==undefined){
+        if(d.model===candidate.model)matchedModel=true;
+        else ambiguousReasoning=true;
+      }
+      if(Array.isArray(d.choices) && (d.choices.length>1 || (choice?.index!==undefined && choice.index!==0)))ambiguousReasoning=true;
+      if(!ambiguousReasoning && choice && isRecord(choice.delta))reasoning.append(choice.delta.reasoning_content);
+    }
     if (choice && typeof choice.finish_reason === "string") finishReason = choice.finish_reason;
     if (!native && isRecord(d.usage)) {
       const statedInput = reportedTokenCount(d.usage.prompt_tokens);
@@ -521,6 +539,7 @@ async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { 
   if (!ended)
     throw Error("Provider disconnected before completing the response");
   if(visualFrames && timing.model_instance_id!==candidate.model)throw new ProviderFailure(visualIdentityMissing);
+  if(matchedModel && !ambiguousReasoning)reasoning?.publish();
   return {
     output,
     finishReason,

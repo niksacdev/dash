@@ -16,7 +16,7 @@ FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4b
 WORKDIR /opt/packet-agent
 COPY --from=build /opt/packet-agent/node_modules ./node_modules
 COPY --from=build /opt/packet-agent/register.json ./
-COPY pi/package*.json pi/agent.ts pi/public-text.ts pi/owner.ts pi/owner-store.ts pi/owner-projection.ts pi/packet-review-*.md pi/Dockerfile ./
+COPY pi/package*.json pi/agent.ts pi/public-text.ts pi/owner.ts pi/owner-store.ts pi/owner-projection.ts pi/owner-reasoning.ts pi/packet-review-*.md pi/Dockerfile ./
 RUN install -d -m 0700 -o node -g node /var/lib/packet-agent
 USER node
 EXPOSE 8642

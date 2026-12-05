@@ -252,7 +252,7 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
       detail?'<button type="button" class="link" data-open-agent-regrade>Re-grade saved output</button>':
         link("Re-grade saved output","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex+"/regrade","link")):"";
     return '<article class="er-response-card'+(detail?' agent-case-card':'')+'">'+header+
-      agentJourney(scope,result,deployment,answer,grading,gradeSummary,detail,run.manifest.approvedPrompt?.schemaReview?.decisionField)+coverage+links+'</article>';
+      agentJourney(scope,result,deployment,answer,grading,gradeSummary,detail,run.manifest.approvedPrompt?.schemaReview?.decisionField,run.manifest.id)+coverage+links+'</article>';
   }
   return '<article class="er-response-card">'+header+answer+grading+'</article>';
 }

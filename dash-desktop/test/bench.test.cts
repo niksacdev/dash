@@ -7,6 +7,7 @@ import * as os from "node:os";
 import { Bench, replayCandidate } from "../lib/bench.cjs";
 import { loadPacks, parseDataset, grade } from "../lib/packs.cjs";
 import { invoke } from "../lib/providers.cjs";
+import {diagnostics} from "../lib/diagnostics.cjs";
 import { performance as runPerformance } from "../lib/performance.cjs";
 import { objectValue, jsonText, isRecord, type RunResult, type StartRun } from "../lib/run-types.cjs";
 import { ProviderRejectedError, type ChatTurn, type LocalCandidate } from "../lib/runtime-types.cjs";
@@ -498,4 +499,43 @@ test("Dataset sampling applies to both model lanes and every snapshot row; a sin
   assert.deepEqual(replayed.manifest.parameters,run.manifest.parameters);
   assert.equal(sent.length,2);
   for(const row of sent)assert.deepEqual(row.sampling,sampling);
+});
+
+test("saved model reasoning stays private and bound to each dispatched case through offline reopen",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"dash-model-trace-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"profile.sqlite");
+  const model:LocalCandidate={kind:"model",provider:"lmstudio",id:"lmstudio/inspector",model:"inspector",loaded:true};
+  const cases=["current drawing","superseded drawing","missing inventory","signed inventory","ambiguous handoff"];
+  const sentinel="private synthetic trace";
+  let calls=0;
+  let b=new Bench(file,{discover:async()=>[inventory([model])],invoke:async(_c,messages,opts)=>{
+    calls++;
+    const prompt=messages.at(-1)?.content;
+    assert.ok(prompt && cases.includes(prompt));
+    if(prompt!==cases[2])opts.onProviderReasoning?.(1,sentinel+"\n"+prompt+(prompt===cases[3]?"x".repeat(8200):""));
+    return reply("blue",{},"stop");
+  }},withoutPower);
+  t.after(()=>b.db.close());
+  await b.refresh();
+  const rows=cases.map((prompt,i)=>JSON.stringify({case_id:"case-"+i,dataset_version:"1",split:"development",prompt,reference:"blue"}));
+  const datasetId=b.import("reference","Private trace scope",rows.join("\n"));
+  const run=b.start({mode:"dataset",datasetId,candidateIds:[model.id],datasetScorer:"exact-reference"});
+  await completion(b);
+  const detail=b.detail(run);
+  assert.equal(calls,cases.length);
+  assert.equal(detail.results.length,cases.length);
+  for(const surface of [detail,b.exportRun(run),diagnostics(detail)])assert.ok(!JSON.stringify(surface).includes(sentinel));
+  b.db.close();
+  b=new Bench(file,{discover:async()=>[],invoke:()=>assert.fail("reading a trace dispatched inference")},withoutPower);
+  for(const r of b.detail(run).results){
+    const i=Number(r.caseId.slice(5));
+    const saved=b.providerReasoning.read(run,r.trace.id,1);
+    if(i===2)assert.equal(saved,null);
+    else if(i===3){assert.equal(saved?.truncated,true);assert.equal(saved?.text.length,8192);}
+    else assert.deepEqual(saved,{text:sentinel+"\n"+cases[i],truncated:false});
+    assert.equal(r.output,"blue");
+    assert.equal(b.providerReasoning.read(run,r.trace.id,2),null);
+    assert.equal(b.providerReasoning.read("other-run",r.trace.id,1),null);
+  }
 });

@@ -186,9 +186,10 @@ function toolModelHandoff(op:UiToolOperation,receipt:UiAgentReceipt) {
 }
 
 function agentJourney(scope:string,result:UiResult|undefined,deployment:UiModel|undefined,answer:string,grading:string,gradeSummary:string,
-    detail:boolean,decisionField?:string|null){
+    detail:boolean,decisionField?:string|null,runId?:string){
   const receipt=result?.agent,provider=agentProviderName(receipt?.provider ?? deployment?.provider);
-  const coverage=journeyCoverage(receipt,provider);
+  const coverage=journeyCoverage(receipt,provider)+(detail && receipt?.provider==="pi" && !receipt.turns?.length?
+    " This trace has no identified model turn for a private reasoning read.":"");
   const activity=receipt?agentActivitySteps(receipt,provider):{steps:[],unplaced:[]};
   const steps:JourneyStep[]=[{kind:"request",title:"Public request",summary:agentAdmissionLabel(result,provider),source:"DASH",content:agentPublicRequest(result,provider)},...activity.steps];
   if(!activity.steps.length && !activity.unplaced.length){
@@ -240,9 +241,17 @@ function agentJourney(scope:string,result:UiResult|undefined,deployment:UiModel|
   };
   const panels=steps.map((step,index)=>{
     const key=scope+"-"+index;
+    let reasoning="";
+    if(detail && runId && receipt?.provider==="pi" && step.kind==="model" && step.turn!==undefined){
+      const matches=receipt.turns?.filter(t=>t.turn===step.turn);
+      if(matches?.length===1){
+        const thinking=matches[0].thinking;
+        reasoning=providerReasoningDisclosure(runId,expertTraceId(result),step.turn,"Pi",!!thinking?.observed || (thinking?.tokens ?? 0)>0);
+      }else reasoning='<p class="muted">The saved trace does not uniquely identify this model turn.</p>';
+    }
     return '<section role="tabpanel" tabindex="0" aria-labelledby="step-'+key+'" id="inspect-'+key+'" data-step-panel="'+step.kind+'"'+
       (step.turn!==undefined?' data-agent-turn="'+step.turn+'"':'')+(index===active?'':' hidden')+'><div class="journey-inspector-head"><small>'+esc(step.source)+'</small><h4>'+
-      esc(step.title)+'</h4></div>'+step.content+toolLinks(step)+'</section>';
+      esc(step.title)+'</h4></div>'+step.content+reasoning+toolLinks(step)+'</section>';
   }).join("");
   return '<section class="agent-trace" aria-label="Agent journey"><div class="journey-heading"><h3>Agent journey</h3><span>'+esc(provider)+'</span></div>'+
     '<p class="agent-coverage">'+esc(coverage)+'</p><div class="journey-grid"><div role="tablist" aria-orientation="vertical" aria-label="'+esc(provider)+
@@ -257,7 +266,16 @@ function selectJourneyTab(tab:HTMLButtonElement){
     item.tabIndex=selected?0:-1;
     item.setAttribute("aria-selected",String(selected));
     const panel=document.getElementById(item.getAttribute("aria-controls") ?? "");
-    if(panel && viewer.contains(panel))panel.hidden=!selected;
+    if(panel && viewer.contains(panel)){
+      panel.hidden=!selected;
+      if(!selected){
+        const privateReader=panel.querySelector<HTMLDetailsElement>(".provider-reasoning[open]");
+        if(privateReader){
+          privateReader.open=false;
+          privateReader.querySelector("[data-reasoning-body]")?.replaceChildren();
+        }
+      }
+    }
   }
 }
 document.addEventListener("click",event=>{

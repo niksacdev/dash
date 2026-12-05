@@ -163,6 +163,7 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0087 · Overview welcome tour](0087-overview-welcome-tour.md) | Proposed | Move the inline carousel into a centered, replayable introduction. | [Operator workflow](../reader/src/index.md#open-the-overview-tour) |
 | 2026-12-05 | [0087 · Overview welcome tour](0087-overview-welcome-tour.md) | Accepted | Nik requested first-visit display, Overview-only replay, concept animations and project credits. | [Tour implementation](../../dash-desktop/ui/capabilities.ts) |
 | 2026-12-05 | [0015 · Industry carousel](0015-industry-carousel.md) | Superseded | The maintainer replaced the inline photographic carousel with a welcome tour. | [0087](0087-overview-welcome-tour.md) |
+| 2026-12-05 | [0088 · Local provider reasoning](0088-local-provider-reasoning.md) | Proposed | Read the serving model’s emitted text alongside the observed tool request, returned evidence and final decision in the local case inspector. | [Acceptance scenarios](../reviews/agent-runs-feasibility.md#inspect-provider-emitted-reasoning) |
 
 ## Maintaining the history
 

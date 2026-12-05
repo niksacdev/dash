@@ -2,6 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { Projection } from "./owner-projection.ts";
 
+import {boundedReasoning,maxReasoningTurns,type OwnerReasoning} from "./owner-reasoning.ts";
+
+const reasoningTtlMs=24*60*60*1000;
 export type Status="running"|"completed"|"failed"|"cancelled"|"interrupted";
 type Wire=Record<string,unknown>;
 export class RequestFailure extends Error {
@@ -12,7 +15,10 @@ export class RequestFailure extends Error {
 export class RunStore {
   private readonly lock:DatabaseSync;
   private readonly db:DatabaseSync;
-  constructor(file:string){
+  private cleanup?:NodeJS.Timeout;
+  private readonly now:()=>number;
+  constructor(file:string,now=Date.now){
+    this.now=now;
     this.lock=new DatabaseSync(file===":memory:"?file:file+".lock");
     try{
       // A second owner must not mark the first owner's in-flight cases interrupted.
@@ -29,8 +35,16 @@ export class RunStore {
         if(typeof row.id==="string")this.finish(row.id,"interrupted");
       }
     }catch(error){this.close();throw error;}
+    try{
+      this.db.exec(`CREATE TABLE IF NOT EXISTS reasonings(run TEXT NOT NULL,turn INTEGER NOT NULL,body TEXT NOT NULL,truncated INTEGER NOT NULL,
+        expires INTEGER NOT NULL,PRIMARY KEY(run,turn));
+        CREATE INDEX IF NOT EXISTS reasonings_expiry ON reasonings(expires);`);
+      const prune=this.db.prepare("DELETE FROM reasonings WHERE expires<=?");
+      prune.run(this.now());
+      this.cleanup=setInterval(()=>{try{prune.run(this.now());}catch{/* Expired rows are also excluded at read time. */}},60*60*1000).unref();
+    }catch{/* The optional cache must never block admission, recovery or public results. */}
   }
-  close(){try{this.db.close();}finally{this.lock.close();}}
+  close(){clearInterval(this.cleanup);try{this.db.close();}finally{this.lock.close();}}
   private transaction<T>(action:()=>T):T{
     this.db.exec("BEGIN IMMEDIATE");
     try{const result=action();this.db.exec("COMMIT");return result;}
@@ -85,6 +99,29 @@ export class RunStore {
     if(!row || typeof row.session!=="string" || typeof row.status!=="string")throw new RequestFailure(404,"No such run for this release.");
     const answer:Wire=typeof row.answer==="string"?JSON.parse(row.answer):{};
     return {...answer,provider:"pi",run_id:id,session_id:row.session,status:row.status};
+  }
+  recordReasoning(id:string,turn:number,parts:readonly string[],ownerKey:string){
+    const row=boundedReasoning(turn,parts,ownerKey);
+    if(!row)return;
+    // Each saved observation requires the public SDK end event for the same still-active run.
+    this.db.prepare(`INSERT OR IGNORE INTO reasonings(run,turn,body,truncated,expires)
+      SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM runs WHERE id=? AND status='running') AND
+      EXISTS(SELECT 1 FROM events WHERE run=? AND json_extract(body,'$.event')='model.completed' AND json_extract(body,'$.turn')=?) AND
+      (SELECT count(*) FROM reasonings WHERE run=?)<?`).run(id,turn,row.text,Number(row.truncated),this.now()+reasoningTtlMs,id,id,turn,id,maxReasoningTurns);
+  }
+  reasoning(digest:string,id:string,ownerKey:string){
+    // Use the manifest identity even for a retired release. Public status never selects cache rows.
+    const run=this.db.prepare("SELECT session FROM runs WHERE digest=? AND id=?").get(digest,id);
+    if(typeof run?.session!=="string")throw new RequestFailure(404,"No such run for this release.");
+    const turns:OwnerReasoning[]=[];
+    const rows=this.db.prepare(`SELECT turn,body,truncated FROM reasonings WHERE run=? AND expires>?
+      AND typeof(body)='text' AND length(CAST(body AS BLOB))<=32768 ORDER BY turn LIMIT ?`).iterate(id,this.now(),maxReasoningTurns);
+    for(const row of rows){
+      if(typeof row.turn!=="number" || typeof row.body!=="string" || (row.truncated!==0 && row.truncated!==1))continue;
+      const checked=boundedReasoning(row.turn,[row.body],ownerKey);
+      if(checked && !checked.truncated)turns.push({...checked,truncated:row.truncated===1});
+    }
+    return {schema:1,provider:"pi",run_id:id,session_id:run.session,revision:digest,turns};
   }
   events(id:string,cursor:number){
     return this.db.prepare("SELECT seq,body FROM events WHERE run=? AND seq>? ORDER BY seq LIMIT 32").all(id,cursor)
