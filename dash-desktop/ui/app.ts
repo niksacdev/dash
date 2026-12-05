@@ -988,7 +988,7 @@ async function render(discardEdits=false) {
         html = providersPage();
         break;
       case "expert-log":
-        html=await expertLogPage(id,segment);
+        html=await expertLogPage();
         break;
       case "series":
         html=await seriesPage(id,segment);
@@ -1021,6 +1021,7 @@ async function render(discardEdits=false) {
     }
     paintWorkspace(screen,html,renderedLocation===place && !discardEdits);
     if(route==="history" && replacing)revealHistorySelection(screen,Boolean(selectedFromList));
+    if(route==="expert-log" && replacing)screen.querySelector<HTMLElement>("[data-expert-title]")?.focus();
     renderedLocation=place;
     if(route==="compare" || route==="new")establishDraft(route==="new"?"dataset":"quick");
     if(route==="graders")applyCatalogFilter();

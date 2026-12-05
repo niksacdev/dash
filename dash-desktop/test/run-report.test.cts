@@ -446,6 +446,15 @@ test("a two-model run compares actual persisted judge and deterministic assessme
   assert.deepEqual(flags.entries.map(e=>e.grader).sort(),[ruleId,judgeId].sort());
   assert.equal(new Set(flags.entries.map(e=>e.focus)).size,2);
   assert.equal(flags.entries[0].trace,detail.results.find(c=>c.candidateId==="b")?.trace.id);
+  const trace=flags.entries[0].trace;
+  const judged=bench.expertReceipt({run:runId,trace,grader:judgeId});
+  const rule=bench.expertReceipt({run:runId,trace,grader:ruleId});
+  assert.equal(judged.score,.2);
+  assert.ok(judged.targets.some(target=>target.target==="judge" && target.identity.includes("qa-judge")));
+  assert.ok(rule.targets.some(target=>target.target==="grader"));
+  assert.ok(!rule.targets.some(target=>target.target==="judge"));
+  assert.ok(judged.evidence.some(item=>item.value.includes("PRIVATE_RUBRIC_MARKER")));
+  assert.doesNotMatch(JSON.stringify(flags.entries),/PRIVATE_RUBRIC_MARKER/);
   assert.equal(detail.report.assistance.analyzer.status, "verified");
   assert.equal(detail.report.assistance.reporter.status, "verified");
   assert.equal(detail.report.assistance.citations[0].metricId, judgeId);

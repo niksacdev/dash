@@ -20,8 +20,8 @@ test("a scored case produces a durable reviewed observation, filters independent
       consultations++; assert.equal(model.id,"lfm3-fake");
       assert.match(turns[0].content,/manufacturing workflow/);
       assert.doesNotMatch(JSON.stringify(turns),/SECRET_|secret-case/);
-      assert.match(turns[1].content,/scored 0 against a pass threshold/);
-      return reply(JSON.stringify({findings:[{id:0,option:0,variation:"source",comparison:"reference",citations:["grade","response"],investigation:"Test whether changing a verified source value changes the matching answer."}]}));
+      assert.deepEqual(JSON.parse(turns[1].content).cases[0].grade,{score:0,threshold:1});
+      return reply(JSON.stringify({findings:[{id:0,target:"model",citations:["grade","response"],investigation:"Test whether changing a verified source value changes the matching answer."}]}));
     },
   },withoutPower);
   await bench.refresh();
@@ -35,7 +35,8 @@ test("a scored case produces a durable reviewed observation, filters independent
   assert.equal(row.trace,original.results.find(r=>r.candidateId==="lfm3-fake")?.trace.id);
   assert.equal(row.revision,"lfm3-fake-v2");assert.equal(row.graderVersion,original.report?.metrics[0].version);
   assert.deepEqual(row.citations,["grade","response"]);assert.match(row.focus,/Exact reference match.*changing a verified/);
-  assert.equal(consultations,1);assert.match(row.source,/Manufacturing expert/);assert.ok(row.expertRevision);
+  assert.equal(consultations,1);assert.match(row.source,/Manufacturing expert.*model-authored investigation/);assert.ok(row.expertRevision);
+  assert.equal(row.improvement?.target,"model");assert.match(row.improvement.retest,/changing a verified source value/);
   assert.doesNotMatch(JSON.stringify(row),/SECRET_/);
   assert.equal(bench.expertLog.approvedText({}),"");
   const changes={id:row.id,category:"Source grounding",decision:"approved",focus:"Test the revised calibration independently."};
@@ -68,26 +69,51 @@ test("a scored case produces a durable reviewed observation, filters independent
   assert.equal(forged[0].entry.source,"Trace and scoring rule");
   for(const unsafe of [
     {citations:["grade","disposition"],investigation:"Test whether the rule changes with another measurement."},
-    {citations:["grade"],variation:"basis",investigation:"Compare prior years using the same inspection."},
+    {citations:["grade"],target:"judge",investigation:"Compare prior years using the same inspection."},
   ]){
-    await consultExpert(forged,bench.workflow.roles(),[inventory(models)],{...bench.adapters,expertLogStage:async()=>reply(JSON.stringify({findings:[{id:0,option:0,variation:"source",comparison:"reference",...unsafe}]}))},new AbortController().signal);
+    await consultExpert(forged,bench.workflow.roles(),[inventory(models)],{...bench.adapters,expertLogStage:async()=>reply(JSON.stringify({findings:[{id:0,target:"model",...unsafe}]}))},new AbortController().signal);
     assert.equal(forged[0].entry.source,"Trace and scoring rule");
   }
   const paired=[...flaggedCases(original),...flaggedCases(original)];
-  const second=paired[1].entry;second.metric="Evidence citation";
+  const second=paired[1].entry;second.metric="Evidence citation";second.score=0.5;
   second.evidence[0].fact="Evidence citation scored 0.5 against a pass threshold of 1.";
   const investigations=["Compare the cited source before and after changing one field in the case.","Check whether the reviewer agrees with a score of 0.5 when the answer cites a secondary source."];
   await consultExpert(paired,bench.workflow.roles(),[inventory(models)],{...bench.adapters,expertLogStage:async()=>reply(JSON.stringify({
-    findings:investigations.map((investigation,id)=>({id,option:0,variation:id?"authority":"source",comparison:id?"citation":"reference",citations:["grade","response"],investigation})),
+    findings:investigations.map((investigation,id)=>({id,target:"model",citations:["grade","response"],investigation})),
   }))},new AbortController().signal);
   assert.equal(paired[0].entry.category,second.category);
   for(const [id,flag] of paired.entries()){
     assert.match(flag.entry.source,/Manufacturing expert/);assert.ok(flag.entry.focus.endsWith(investigations[id]));
   }
   const unsupported=flaggedCases(original);
-  await consultExpert(unsupported,bench.workflow.roles(),[inventory(models)],{...bench.adapters,expertLogStage:async()=>reply(JSON.stringify({findings:[{id:0,option:0,
-    variation:"source",comparison:"reference",citations:["grade"],investigation:"Compare human and grader judgments at a score of 17."}]}))},new AbortController().signal);
-  assert.match(unsupported[0].entry.focus,/Vary one verified source value/);assert.doesNotMatch(unsupported[0].entry.focus,/17/);
+  await consultExpert(unsupported,bench.workflow.roles(),[inventory(models)],{...bench.adapters,expertLogStage:async()=>reply(JSON.stringify({findings:[{id:0,target:"model",citations:["grade"],investigation:"Compare human and grader judgments at a score of 17."}]}))},new AbortController().signal);
+  assert.match(unsupported[0].entry.focus,/same prompt, evidence and pinned/);assert.doesNotMatch(unsupported[0].entry.focus,/17/);
+  assert.match(unsupported[0].entry.source,/model-selected target, receipt-based retest/);
+  const targetFlags=[...flaggedCases(original),...flaggedCases(original),...flaggedCases(original)];
+  const withDispatch=targetFlags[0],withoutDispatch=targetFlags[1],ruleFlag=targetFlags[2];
+  withoutDispatch.hasDispatchInput=false;
+  withDispatch.entry.metric="SECRET_RUBRIC_LABEL";
+  withDispatch.entry.evidence[0].fact="SECRET_RUBRIC_LABEL and private imported text";
+  const promptAdvice={id:0,target:"prompt",
+    citations:["grade","response"],investigation:"Compare decisions after clarifying which record governs the answer."};
+  const ruleAdvice={id:2,target:"grader",
+    citations:["grade"],investigation:"Compare two rubric versions on the same independently labeled answers."};
+  await consultExpert(targetFlags,bench.workflow.roles(),[inventory(models)],{...bench.adapters,expertLogStage:async(_model,turns)=>{
+    assert.doesNotMatch(turns[1].content,/SECRET|secret-case|lfm3-fake|private imported/);
+    assert.match(turns[1].content,/"targets":\["model","prompt","grader"\]/);
+    assert.match(turns[1].content,/"targets":\["model","grader"\]/);
+    return reply(JSON.stringify({findings:[promptAdvice,{...promptAdvice,id:1},ruleAdvice]}));
+  }},new AbortController().signal);
+  assert.equal(withDispatch.entry.improvement?.target,"prompt");
+  assert.equal(withDispatch.entry.improvement.identity,withDispatch.targets.find(t=>t.target==="prompt")?.identity);
+  assert.equal(withoutDispatch.entry.source,"Trace and scoring rule");
+  assert.equal(ruleFlag.entry.improvement?.target,"grader");assert.ok(ruleFlag.entry.improvement.retest.endsWith(ruleAdvice.investigation));
+  const asksForPrivateGrade=flaggedCases(original);
+  await consultExpert(asksForPrivateGrade,bench.workflow.roles(),[inventory(models)],{...bench.adapters,expertLogStage:async()=>reply(JSON.stringify({
+    findings:[{id:0,target:"model",citations:["grade"],investigation:"Test whether the model correctly identifies that the grader scored 0 against a pass threshold of 1."}],
+  }))},new AbortController().signal);
+  assert.match(asksForPrivateGrade[0].entry.source,/receipt-based retest/);
+  assert.doesNotMatch(asksForPrivateGrade[0].entry.focus,/correctly identifies/);
   const historical=new DatabaseSync(":memory:");
   try{
     historical.exec("CREATE TABLE runs(id TEXT PRIMARY KEY, created TEXT, status TEXT); CREATE TABLE expert_log_runs(run TEXT PRIMARY KEY,state TEXT NOT NULL)");

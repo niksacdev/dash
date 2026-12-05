@@ -3,8 +3,8 @@
   "agents": [
     {
       "id": "expert-log-review",
-      "version": 1,
-      "path": "prompts/expert-log-review-v1.md"
+      "version": 2,
+      "path": "prompts/expert-log-review-v2.md"
     },
     {
       "id": "financial-services-expert",

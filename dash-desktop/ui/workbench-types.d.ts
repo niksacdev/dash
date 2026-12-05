@@ -208,6 +208,8 @@ interface UiPlanningEvent extends UiPlanningAttempt {
   mode:UiMode|"grader"; requestId:string; queryId:string; provider:string; attempt:number;
 }
 interface DashBridge {
+ expertReceipt(ref:ExpertReceiptRef):Promise<ExpertReceiptView>;
+ saveExpertFeedback(input:ExpertSmeInput):Promise<ExpertReceiptView>;
  expertLog(filter:ExpertLogFilter):Promise<ExpertLogPage>;
  reviewExpertObservation(request:ExpertLogDecision):Promise<void>;
  copyExpertObservations(filter:{category?:ExpertCategory;trace?:string}):Promise<void>;

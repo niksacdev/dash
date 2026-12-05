@@ -160,7 +160,7 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
       ...(typeof brief.formatInstructions==="string" && {fields:Array.isArray(brief.requestedOutputKeys) ? {decision:{type:"string",nullable:false}} : [{name:"decision",type:"string",nullable:false}],
         inputs:[{name:"lot",value:"K7"}],fieldNotes:[]}) };
   }
-  if (stage === "expert-log") return {findings:[{id:0,option:0,variation:"source",comparison:"reference",citations:["grade","response"],investigation:"Compare independently labeled answers across a pair of otherwise identical cases."}]};
+  if (stage === "expert-log") return {findings:[{id:0,target:"model",citations:["grade","response"],investigation:"Compare independently labeled answers across a pair of otherwise identical cases."}]};
   if (stage === "analyzer") {
     const brief = z.object({evidence:z.array(z.object({id:z.string()})).min(1)}).parse(raw);
     return {evidence:[brief.evidence[0].id]};

@@ -132,6 +132,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-04 | [0071 · External agent inference](0071-external-agent-inference.md) | Accepted | The maintainer requested direct inference against externally managed agent endpoints, with local Hermes as an eligible first harness and case-level results and traces. | [Native two-profile verification](../reviews/agent-runs-feasibility.md#native-verification-on-december-4-2026) |
 | 2026-12-04 | [0072 · Visual case evidence](0072-visual-case-evidence.md) | Proposed | Bind the same ordered visual evidence to each candidate in a case. | [Scenario and acceptance](../reviews/visual-case-evidence.md) |
 | 2026-12-04 | [0072 · Visual case evidence](0072-visual-case-evidence.md) | Accepted | The maintainer approved implementing and testing the shared visual comparison. | [Native comparison](../reviews/visual-case-evidence.md#native-controls-on-apple-silicon) |
+| 2026-12-04 | [0073 · Expert Log improvement targets](0073-expert-log-improvement-targets.md) | Proposed | Identify the component to improve and review the evidence behind a score. | [Scenario and critique](../reviews/expert-log.md#follow-an-observation-to-the-change-to-test) |
+| 2026-12-04 | [0073 · Expert Log improvement targets](0073-expert-log-improvement-targets.md) | Accepted | The maintainer requested component-specific feedback, SME review of judge scores, and domain-grouped cards. | [Decision](0073-expert-log-improvement-targets.md) |
 
 ## Maintaining the history
 

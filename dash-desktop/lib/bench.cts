@@ -1461,6 +1461,19 @@ export class Bench {
     if(issue)throw Error(issue);
     return {inventory,candidates,agentRuntimes};
   }
+  private expertCase(run:RunData,caseId:string,graderId:string):CaseRow|undefined {
+    const m=run.manifest;
+    if(m.datasetId)return this.dataset(m.datasetId).rows.find(row=>row.case_id===caseId);
+    const grader=m.graders.find(value=>value.id===graderId);
+    const answer=this.quickExpectedAnswer(m.id,grader);
+    return {case_id:caseId,...(answer!==null && {reference:grader?quickGradingReference(grader,answer):answer})};
+  }
+  expertReceipt(request:unknown) {
+    return this.expertLog.receipt(request,id=>this.detail(id),(run,id,grader)=>this.expertCase(run,id,grader));
+  }
+  saveExpertFeedback(request:unknown) {
+    return this.expertLog.saveFeedback(request,id=>this.detail(id),(run,id,grader)=>this.expertCase(run,id,grader));
+  }
   async reviewSavedCase(raw:unknown) {
     const request=reviewRequest.parse(raw);
     if(this.active)throw Error("Wait for the active evaluation to finish before reviewing saved answers.");
