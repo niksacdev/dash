@@ -10,6 +10,7 @@ import {once} from "node:events";
 import {app,dialog,ipcMain} from "electron";
 import {z} from "zod";
 import {acceptedNoiseReview,earningsAside,inspectionRecollection,earningsRecollection,fixtureScene,inspectionBackground,roboticsBackground,roboticsPublicRecord,roboticsObjective} from "./noise-fixture.cjs";
+import {loadAgent} from "../agents/registry.cjs";
 import {opikJudgeRequest} from "./opik-judge-fixture.cjs";
 import {decodeApprovedPrompt} from "../lib/outcome-contracts.cjs";
 import {decodeManifest} from "../lib/run-decode.cjs";
@@ -42,7 +43,10 @@ function holdReply(channel:string){
 const register=ipcMain.handle.bind(ipcMain);
 mock.method(ipcMain,"handle",(channel:string,handler:Parameters<typeof ipcMain.handle>[1])=>{
   register(channel,async(event,...args)=>{
-    if(channel==="dash:start")dispatchedStarts++;
+    if(channel==="dash:start"){
+      if(dispatchedStarts===0)assert.equal(backgroundReviewCalls.length,0,"Preparing the first evaluation must make zero trace reviewer calls");
+      dispatchedStarts++;
+    }
     if(channel==="dash:generatePrompt"){
       promptGenerationInputs.push(args[0]);
       if(oldPlanningQuestion)return {kind:"needs-detail",missing:"decision",question:"What decision should the person make?"};
@@ -84,6 +88,9 @@ let holdDiscovery:(()=>Promise<void>)|undefined;
 let holdRouting: (()=>Promise<void>) | undefined;
 interface TransportCall {stage:Stage; body:z.infer<typeof request>; brief:unknown}
 const calls:TransportCall[] = [];
+const backgroundReviewCalls:TransportCall[]=[];
+const reviewerInstructions=new Set(["trace-grounding-reviewer","trace-performance-reviewer"].flatMap(id=>
+  loadAgent(id).instructions.split(/\n## (?:Draft a finding|Check a scope limit)\n/)));
 const datasetBrief = z.looseObject({dataset:z.looseObject({outputSchema:z.unknown()})});
 const priorRunBrief = z.looseObject({priorRun:z.looseObject({id:z.string(),candidates:z.array(z.looseObject({scored:z.number()}))})});
 const stageStatus = z.object({status:z.string()});
@@ -104,6 +111,7 @@ const guidance = "Cite the inspection record and identify the next review step."
 const roleEdit = "Trace the inspection record to the incoming lot.";
 
 function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
+  if(stage==="trace-review" && z.object({turns:z.array(z.unknown())}).safeParse(raw).success)return {variable:"measure_first_token"};
   if(stage==="trace-review")return {claim_check:"The answer makes no unsupported claim against the supplied records.",claimScope:"record_limited",classification:"supported"};
   if(stage==="sample-answer"){
     const {publicRecord}=z.object({publicRecord:z.string()}).parse(raw);
@@ -267,10 +275,12 @@ globalThis.fetch = async (url, options = {}) => {
   const schema = body.format ?? body.response_format?.json_schema?.schema;
   const props = schema?.properties ?? {};
   const evaluation = opikJudgeRequest(body.messages);
-  const stage = evaluation?.stage ?? (props.claim_check || props.variable || (props.observed && props.comparison) ? "trace-review" : props.quotes && props.status ? "sample-answer" : props.workContext ? "scene-plan" : props.scope ? "noise-review" : props.M1 ? "grader-plan" : props.answer_relevance_score ? "native-relevance" : props.findings ? "expert-log" : props.highlights ? "reporter" : props.evidence?.type === "array" ? "analyzer" :
+  const stage = evaluation?.stage ?? (body.messages[0].role==="system" && reviewerInstructions.has(body.messages[0].content) ? "trace-review" : props.quotes && props.status ? "sample-answer" : props.workContext ? "scene-plan" : props.scope ? "noise-review" : props.M1 ? "grader-plan" : props.answer_relevance_score ? "native-relevance" : props.findings ? "expert-log" : props.highlights ? "reporter" : props.evidence?.type === "array" ? "analyzer" :
     props.audit ? "audit" : props.check ? "route" : props.requirements ? "expert" : (props.prompt || props.colleagueQuestion || props.aside || props.recollection || props.questionStyle) ? "implementer" : "candidate");
   const brief:unknown = evaluation ? evaluation.evidence : stage === "candidate" || stage === "native-relevance" ? null : JSON.parse(body.messages[body.messages.length - 1].content);
-  calls.push({ stage, body, brief });
+  // An earlier run can produce reviewer traffic while the operator edits its next
+  // iteration. Keep all transport calls while attributing them to their origin.
+  (stage==="trace-review"?backgroundReviewCalls:calls).push({stage,body,brief});
   if(rejectPromptGeneration)return new Response(null,{status:503,statusText:"Synthetic local model unavailable"});
   if (stage==="route" && holdRouting) await holdRouting();
   if (stage==="grader-plan" && graderDesignGate) await graderDesignGate;
@@ -1682,6 +1692,7 @@ async function smoke() {
   await click('dialog button[value="leave"]');
   await wait(()=>js("document.querySelector('#wf-objective').value==="+q(inspectionObjective)),"Replace the edited objective with one sample");
   assert.equal(calls.length,sampleCalls,"Choosing examples is a local edit");
+  assert.equal(backgroundReviewCalls.length,0,"Preparing the first run must not invoke a trace reviewer");
   await fill("#wf-objective", quickGoal);
   await fill("#wf-output-cap", "180");
   assert.equal(await exists("#wf-suggest"),false,"The business objective is prepared before scoring criteria");
@@ -2250,7 +2261,7 @@ async function smoke() {
   assert.equal(native.promptSource, "dataset");
   assert.equal(records().length, 2, "A direct dataset run needs no new prompt catalogue revision");
   const nativeCalls = calls.slice(directStart);
-  assert.deepEqual(nativeCalls.filter(c=>c.stage!=="expert-log" && c.stage!=="trace-review").map(c=>c.stage), [...native.candidates.flatMap(()=>native.caseIds.map(()=>"candidate")), "analyzer", "reporter"],
+  assert.deepEqual(nativeCalls.filter(c=>c.stage!=="expert-log").map(c=>c.stage), [...native.candidates.flatMap(()=>native.caseIds.map(()=>"candidate")), "analyzer", "reporter"],
     "A native dataset sends its cases directly before both agents review the scores");
   for (const {body} of nativeCalls.filter(c=>c.stage==="candidate")) {
     assert.ok(body.format ?? body.response_format?.json_schema?.schema);
