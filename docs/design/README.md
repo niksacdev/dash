@@ -6,7 +6,7 @@ ImageGen received the following prompt.
 
 > Wide 3:1 motorsport editorial photograph for a compact banner. A sweeping racetrack turn at blue hour, viewed from above. Scarlet taillight ribbons trace the apex past ivory-and-red kerbing on the right. Leave the left half in quiet deep burgundy shadow for white type. Real asphalt, restrained film grain, no lettering or logos.
 
-The [DASH mark](../../dash-desktop/ui/assets/dash-mark.svg) is shared by the sidebar and Overview. The Dock uses its [1024 px PNG](../../dash-desktop/ui/assets/dash-icon.png). To regenerate that raster on macOS, run `sips -s format png dash-desktop/ui/assets/dash-mark.svg --out dash-desktop/ui/assets/dash-icon.png` from the repository root. The Mac bundle builds its icon set from the PNG.
+The [DASH mark](../../dash-desktop/ui/assets/dash-mark.svg) identifies the workbench in the sidebar. The Dock uses its [1024 px PNG](../../dash-desktop/ui/assets/dash-icon.png). To regenerate that raster on macOS, run `sips -s format png dash-desktop/ui/assets/dash-mark.svg --out dash-desktop/ui/assets/dash-icon.png` from the repository root. The Mac bundle builds its icon set from the PNG.
 
 Use racing yellow (`#ffcf00`) with charcoal lettering for workflow actions such as **New run**. Model cards, lane controls and planning choices use neutral surfaces. A checkmark and accent outline identify a selected model. At two selections, the remaining cards keep their runtime labels and lose their add symbol. Light/Dark uses a bordered selection on the shell surface. The carousel groups its ivory arrows, slide count and playback control on graphite. Both controls have a separate keyboard focus indicator. Style the device power readout with its neighboring telemetry values.
 
@@ -15,6 +15,10 @@ The [light](overview-light.png) and [dark](overview-dark.png) screenshots show t
 The [grader library screenshot](grader-library.png) shows the shipped Financial Services checks, their version-specific run links, and the start of the Manufacturing section in a fresh local profile.
 
 The [original prototype](DASH_Design_Prototype.html), [approved preview](DASH_Design_Preview.png), and [in-progress animation](DASH_Run_Animation.gif) document the first design. The [logo concept sheet](archive/Eval_Bench_Logo_Concepts.png) is archived exploration.
+
+## Workbench hierarchy
+
+Use the native system sans for headings, controls and reading, with monospace for code, revision IDs and precise telemetry. Place evaluation choices and recent work above the Overview tour. Scope shell navigation and header rules to the workbench frame so they cannot reposition report headers or Expert Log controls. The same named navigation tree opens from **Menu** on narrow windows. [Workbench layout decision](../adr/0086-workbench-reading-order.md)
 
 ## Action buttons
 

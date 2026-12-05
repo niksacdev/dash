@@ -4,16 +4,8 @@ body:has(.overview) #screen {
   padding: 0;
   margin: 0;
 }
-body:has(.overview) .desk > header {
-  height: 48px;
-  padding: 0 18px;
-}
-body:has(.overview) .desk > header .button {
-  min-height: 30px;
-  padding: 4px 10px;
-}
 .overview {
-  --inset: clamp(18px, 2.1vw, 32px);
+  --inset: var(--gutter);
   container-type: inline-size;
 }
 .hero {
@@ -21,36 +13,18 @@ body:has(.overview) .desk > header .button {
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
   position: relative;
   isolation: isolate;
-  color: #f7fafe;
-  /* One exposure for the whole banner. Slides change artwork on top of it. */
-  background: linear-gradient(108deg, #131820 8%, #1b1b24 48%, #311822 79%, #481621);
+  background:var(--panel);
+  border-block:1px solid var(--border);
 }
 .hero-copy {
   min-width: 0;
   align-self: center;
   padding: 22px 12px 22px var(--inset);
 }
-.dash-wordmark { display: flex; align-items: center; gap: 11px; }
-.dash-emblem { width: 47px; height: 47px; flex: none; }
-.hero h1 {
-  margin: 0;
-  font: italic 900 clamp(46px, 4.5cqw, 65px)/.9 "Helvetica Neue", Arial, sans-serif;
-  letter-spacing: -.065em;
-}
-.hero-name {
-  max-width: 32ch;
-  margin: 12px 0 0;
-  font-size: clamp(23px, 2.55cqw, 36px);
-  font-weight: 660;
-  line-height: 1.08;
-  letter-spacing: -.035em;
-  text-wrap: balance;
-}
-.hero-name span { white-space: nowrap; }
-.hero-purpose { margin: 9px 0 0; color: #d6dce3; font-size: 14px; font-weight: 560; }
-
+.hero-name {margin:0 0 16px;font-size:var(--section-title);color:var(--section-heading);font-weight:650}
 .capability-reel {
   --cut: clamp(32px, 4.5cqw, 76px);
+  background:#221e25;
   --track-paper: #faf6f3;
   --track-secondary: #e3cfd1;
   isolation: isolate;
@@ -237,7 +211,7 @@ body:has(.overview) .desk > header .button {
 }
 .outcome-track { margin: 0 0 17px; }
 .outcome-track ol {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));row-gap:10px;
   list-style: none; padding: 0; margin: 0;
 }
 .outcome-track li { position: relative; min-width: 0; }
@@ -306,10 +280,13 @@ body:has(.overview) .desk > header .button {
 #device-details dd { margin: 0; overflow-wrap: anywhere; }
 #device-details small { display: block; border-top: 1px solid var(--border); padding-top: 7px; }
 .timing-strip strong { font-weight: 650; color: var(--ink); }
-.overview-work { padding: 18px var(--inset) 42px; }
+.overview-work { padding: 24px var(--inset) 28px; }
+.overview-work h1 { margin:0 0 4px; font-size:var(--page-title); }
+.overview-description {margin:0 0 20px;color:var(--muted);line-height:1.45}
+.overview-work section h2 {margin:0 0 10px;font-size:var(--section-title)}
 .tiles {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   border: 1px solid var(--border);
   background: var(--panel);
   border-radius: 10px;
@@ -343,7 +320,7 @@ body:has(.overview) .desk > header .button {
 }
 .overview-run:last-child { border: 0; }
 a.overview-run:hover { background: var(--selected); }
-.overview-run-head, .overview-run time, .overview-run small { font: 11px/1.4 var(--mono); color: var(--muted); }
+.overview-run-head, .overview-run time, .overview-run small { font: 12px/1.4 var(--sans); color: var(--muted); }
 .overview-run-head { padding-block: 7px; background: var(--surface-soft); font-size: 10px; text-transform: uppercase; letter-spacing: .09em; }
 .overview-run strong { display: block; font-size: 14px; }
 .overview-run small { display: block; margin-top: 3px; font-size: 10px; }
@@ -379,14 +356,11 @@ a.overview-run:hover { background: var(--selected); }
   .overview-run time { grid-column: 2; grid-row: 2; font-size: 10px; }
   .overview-run .tag { grid-column: 2; grid-row: 1; justify-self: end; }
 }
-@container (max-width: 440px) {
+@container (max-width: 740px) {
   .overview-work { padding-top: 12px; }
   .tiles { grid-template-columns: 1fr; }
   .tile { min-height: 56px; padding: 9px 12px; }
   .tile + .tile { border-left: 0; border-top: 1px solid var(--border); }
   .timing-strip { padding-inline: 12px; }
   .timing-strip > a, .timing-strip .device-stat { font-size: 10px; padding-inline: 9px; }
-}
-@media (min-width: 681px) and (max-width: 950px) {
-  body:has(.overview) nav a { gap: 8px; padding: 10px 8px; font-size: 13px; }
 }

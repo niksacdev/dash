@@ -43,8 +43,15 @@ function expertCategoryOptions(selected?:ExpertCategory) {
 function expertNavigation(scope:ExpertScope,detail=false):string {
   return '<div class="expert-tools"><nav aria-label="Review status">'+(Object.entries(expertStatuses)).map(([status,label])=>
     '<a href="#'+expertListPath({...scope,status:status==="approved" || status==="dismissed"?status:"pending",page:0})+'" '+
-    (!detail && scope.status===status?'aria-current="page"':'')+'>'+label+'</a>').join("")+'</nav>'+
+    (scope.status===status?'aria-current="page"':'')+'>'+label+'</a>').join("")+'</nav>'+
     (!detail?'<label>Category<select data-expert-category>'+opt("","All categories",scope.category||"")+expertCategoryOptions(scope.category)+'</select></label>':'')+'</div>';
+}
+function shortExpertIdentity(identity:string) {
+  return identity.replace(/\b[0-9a-f]{64}\b/gi,revision=>revision.slice(0,8));
+}
+function expertFindingTitle(entry:ExpertObservation|undefined, fallback:string) {
+  const turns=entry?.traceReview?.measuredTurns;
+  return turns?'Turn '+turns.slow+' was slower than turn '+turns.fast:fallback;
 }
 function expertGroupList(entries:ExpertObservation[],scope:ExpertScope):string {
   const domains=new Map<string,ExpertObservation[]>();
@@ -56,11 +63,10 @@ function expertGroupList(entries:ExpertObservation[],scope:ExpertScope):string {
     items.map(e=>{
       const action=e.improvement;
       const observation=action?.observation ?? e.evidence.find(item=>item.id==="grade")?.fact ?? e.observation;
-      return '<li><a class="expert-row" href="#'+expertObservationPath(e,scope)+'"><span class="expert-row-head"><strong>'+esc(e.metric)+'</strong>'+
+      return '<li><a class="expert-row" href="#'+expertObservationPath(e,scope)+'"><span class="expert-row-head"><strong>'+esc(expertFindingTitle(e,e.metric))+'</strong>'+
         '<span>'+esc(e.scenario)+' · '+esc(e.caseId)+'</span></span><span class="expert-row-copy">'+esc(observation)+'</span>'+
-        '<span class="expert-row-meta">'+esc(action?expertTargets[action.target]+" · "+action.identity:e.model)+' · '+esc(e.review?.category ?? e.category)+
+        '<span class="expert-row-meta">'+esc(shortExpertIdentity(action?expertTargets[action.target]+" · "+action.identity:e.model))+' · '+esc(e.review?.category ?? e.category)+
         (e.feedbackCount?' · '+esc(e.feedbackCount)+' SME '+(e.feedbackCount===1?'note':'notes'):'')+'</span>'+
-        (action?'<span class="expert-row-test"><b>Suggested change</b> '+esc(action.change)+'</span>':'')+
         '<span class="expert-row-test"><b>'+(e.review?'Reviewed follow-up':'Next test')+'</b> '+esc(e.review?.focus ?? action?.retest ?? e.focus)+'</span></a></li>';
     }).join("")+'</ul></section>').join("");
 }
@@ -93,9 +99,9 @@ function expertList(page:ExpertLogPage,scope:ExpertScope):string {
   const warning=page.unreadable?'<p role="status">'+esc(page.unreadable)+' saved run(s) could not be indexed. Inspect their records in Run history.</p><button class="quiet" type="button" data-expert-retry>Retry unavailable runs</button>':"";
   const unfilter=scope.trace?link("Show all traces",expertListPath({...scope,trace:undefined,page:0}),"link"):"";
   return '<section class="expert-log">'+heading("Workbench","Expert Log","Review case findings by business domain and record what to test next.")+
-    expertNavigation(scope)+expertTraceCoverage(page.traceReviews)+(unfilter || runLinks || copy || more?'<div class="row">'+runLinks+unfilter+copy+more+'</div>':'')+warning+
+    expertNavigation(scope)+(unfilter || runLinks || copy || more?'<div class="row">'+runLinks+unfilter+copy+more+'</div>':'')+warning+
     (page.entries.length?expertGroupList(page.entries,scope):'<div class="panel"><p>'+esc(scope.status==="pending"?"No observations awaiting review for this selection.":"No "+scope.status+" observations for this selection.")+'</p></div>')+
-    expertListPager(page,scope)+'</section>';
+    expertListPager(page,scope)+expertTraceCoverage(page.traceReviews)+'</section>';
 }
 function expertReviewerLabel(role:string):string {
   return role==="trace-grounding-reviewer"?"Grounding reviewer":role==="trace-performance-reviewer"?"Performance and grading reviewer":role;
@@ -104,7 +110,7 @@ function expertProvenance(e:ExpertObservation):string {
   const provenance=e.traceReview;
   const reviewer=provenance?'<p><b>Reviewer</b> '+esc([expertReviewerLabel(provenance.reviewer)+" v"+provenance.version,provenance.provider,provenance.model,provenance.revision].filter(Boolean).join(" · "))+'</p>':"";
   const pin=e.grader?'<p>'+esc(e.metric)+' · '+esc(e.graderVersion?"v"+e.graderVersion:"version unreported")+' · '+esc(e.grader)+'</p>':"";
-  return '<details class="expert-source"><summary>Observation source</summary>'+reviewer+pin+'<p>'+esc(e.source)+'</p>'+(e.expertRevision?'<p>'+esc(e.expertRevision)+'</p>':'')+
+  return '<details class="expert-source"><summary>Observation source</summary>'+reviewer+pin+(e.improvement?'<p><b>Target</b> '+esc(e.improvement.identity)+'</p>':'')+'<p>'+esc(e.source)+'</p>'+(e.expertRevision?'<p>'+esc(e.expertRevision)+'</p>':'')+
     '<ul>'+e.evidence.map(item=>'<li>'+esc(item.fact)+' <small>'+esc(item.source)+(e.citations.includes(item.id)?' · cited':'')+'</small></li>').join("")+'</ul>'+
     (e.revision?'<p>Candidate revision · '+esc(e.revision)+'</p>':'')+'<p><b>Original proposed follow-up</b> '+esc(e.focus)+'</p></details>';
 }
@@ -114,11 +120,11 @@ function expertDecision(e:ExpertObservation):string {
   return '<form class="expert-section" id="expert-review-'+esc(e.id)+'" data-expert-review="'+esc(e.id)+'"><h3>Review the proposed follow-up</h3>'+
     '<label>Improvement category<select name="category">'+expertCategoryOptions(e.category)+'</select></label>'+
     '<label>Follow-up to share<textarea name="focus" maxlength="1200" required rows="2">'+esc(e.focus)+'</textarea></label>'+
-    '<div class="row"><button type="submit" value="approved">Approve for follow-up</button><button class="quiet" type="submit" value="dismissed">Dismiss</button></div><p role="alert" data-expert-error></p></form>';
+    '<div class="row"><button class="primary-action" type="submit" value="approved">Approve for follow-up</button><button class="quiet" type="submit" value="dismissed">Dismiss</button></div><p role="alert" data-expert-error></p></form>';
 }
 function expertGuidance(target:ExpertImprovement):string {
   return '<dl class="expert-guidance"><div><dt>Observation</dt><dd>'+esc(target.observation)+'</dd></div>'+
-    '<div><dt>What to improve</dt><dd>'+esc(target.change)+'</dd></div><div><dt>Next test</dt><dd>'+esc(target.retest)+'</dd></div></dl>';
+    '<div><dt>Proposed change</dt><dd>'+esc(target.change)+'</dd></div><div><dt>Next test</dt><dd>'+esc(target.retest)+'</dd></div></dl>';
 }
 function expertNotes(receipt:ExpertCardView):string {
   if(!receipt.feedback.length)return "";
@@ -195,17 +201,16 @@ function expertCard(ref:ExpertSourceRef,receipt:ExpertCardView|undefined,entry:E
   const top=selected && saved && entry?.expertRevision && selected.identity===saved.identity
     ? {...selected,retest:saved.retest} : selected ?? receipt?.targets[0] ?? saved;
   const trace=link("Open case trace","run/"+encodeURIComponent(ref.run)+"/trace-"+encodeURIComponent(ref.trace),"link");
-  const summary=top?'<div class="expert-summary"><strong>'+esc(expertTargets[top.target])+' · '+esc(top.identity)+'</strong>'+expertGuidance(top)+'</div>':
+  const summary=top?'<div class="expert-summary"><strong>'+esc(expertTargets[top.target])+' · '+esc(shortExpertIdentity(top.identity))+'</strong>'+expertGuidance(top)+'</div>':
     entry?'<p>'+esc(entry.observation)+'</p><p><b>Proposed test</b> '+esc(entry.focus)+'</p>':"";
   return '<article class="panel expert-card"><header><div>'+[entry?.industry,entry?.review?.category ?? entry?.category].filter(Boolean).map(x=>tag(x)).join(" ")+'</div>'+
-    '<h2 tabindex="-1" data-expert-title>'+esc(metric)+'</h2><p>'+esc([entry?.scenario,receipt?.caseId ?? entry?.caseId,entry?.model].filter(Boolean).join(" · "))+'</p>'+
+    '<h2 tabindex="-1" data-expert-title>'+esc(expertFindingTitle(entry,metric))+'</h2><p>'+esc(shortExpertIdentity([entry?.scenario,receipt?.caseId ?? entry?.caseId,top?undefined:entry?.model].filter(Boolean).join(" · ")))+'</p>'+
     (typeof score==="number" && "grader" in ref?'<p><b>Original score '+esc(score)+'</b> · Pass threshold '+esc(threshold)+' · '+esc(ref.grader)+
       (receipt?.graderVersion ?? entry?.graderVersion?' · v'+esc(receipt?.graderVersion ?? entry?.graderVersion):'')+'</p>':'')+'</header>'+
-    (entry?.traceReview?'<p class="expert-review-by">Reviewed by '+esc([expertReviewerLabel(entry.traceReview.reviewer)+" v"+entry.traceReview.version,entry.traceReview.model].filter(Boolean).join(" · "))+' · '+esc(entry.source)+'</p>':'')+
     summary+'<div class="expert-trace">' +trace+'</div>'+issue+(receipt?expertEvidence(receipt):'')+(entry?expertProvenance(entry):'')+
-    '<div data-expert-notes>'+(receipt?expertNotes(receipt):'')+'</div>'+
+    '<div data-expert-decision>'+(entry?expertDecision(entry):'')+'</div><div data-expert-notes>'+(receipt?expertNotes(receipt):'')+'</div>'+
     (receipt && typeof api.saveExpertFeedback==="function"?expertFeedbackForm(receipt,ref,top):'')+
-    '<div data-expert-decision>'+(entry?expertDecision(entry):'')+'</div></article>';
+    '</article>';
 }
 function expertRoute() {
   const [,section,...args]=trail();
@@ -325,6 +330,7 @@ async function expertSaveDecision(form:HTMLFormElement,button:HTMLButtonElement)
   const category=expertCategories.find(item=>item===value);
   const focus=requireElement("textarea[name=focus]",HTMLTextAreaElement,form).value.trim();
   if(!category || !focus){expertError(form,"Enter a follow-up to share.");return;}
+  const ownedFocus=form.contains(document.activeElement);
   const unlock=lockNavigationWrite(form);
   try{
     await api.reviewExpertObservation({id,decision:button.value,category,focus});
@@ -333,7 +339,10 @@ async function expertSaveDecision(form:HTMLFormElement,button:HTMLButtonElement)
       const label=button.value==="approved"?"Approved":"Dismissed";
       const ref=expertRoute().ref;
       const verify=button.value==="approved" && ref && "findingId" in ref?link("Verify improvement",expertDetailPath(ref),"link"):"";
-      form.outerHTML='<section class="expert-section" role="status"><h3>'+label+' follow-up</h3><p>'+esc(focus)+'</p>'+verify+'</section>';
+      const restoreFocus=ownedFocus && (document.activeElement===document.body || form.contains(document.activeElement));
+      const owner=form.parentElement;
+      form.outerHTML='<section class="expert-section" role="status"><h3 tabindex="-1">' +label+' follow-up</h3><p>'+esc(focus)+'</p>'+verify+'</section>';
+      if(restoreFocus)(owner?.querySelector<HTMLElement>('a') ?? owner?.querySelector<HTMLElement>('h3'))?.focus();
       const nav=document.querySelector<HTMLElement>("[data-expert-position]"),scope=expertRoute().scope;
       message(label+" observation.");
       if(nav && scope){

@@ -19,8 +19,10 @@
 .wf-page #qc-grade-status {font:12px/1.6 var(--mono);color:var(--muted)}
 .wf-page .wf-compare-options {align-items:center}
 .qc-cap-warning {color:var(--warning-ink)!important}
-.er-report {border-top:3px solid var(--accent);overflow-wrap:anywhere}
-.er-report[data-verdict=winner] {border-top-color:var(--success-ink)}
+.er-verdict {margin:1rem 0;padding:.65rem 1rem;border-inline-start:3px solid var(--accent);background:var(--selected);overflow-wrap:anywhere}
+.er-verdict .er-intro p {margin:.2rem 0}
+.er-report {overflow-wrap:anywhere}
+.er-verdict[data-verdict=winner] {border-color:var(--success-ink)}
 .er-kicker {display:block;color:var(--accent);text-transform:uppercase;letter-spacing:.12em;font:10px/1.6 var(--mono)}
 .er-intro h2 {margin:6px 0;font-size:clamp(23px,2.4vw,36px);letter-spacing:-.04em}
 .er-intro p,.er-policy p {margin:4px 0 10px}
@@ -56,14 +58,7 @@
 .qc-launch-row .go-button {min-width:96px}
 #qc-grade-status {margin:8px 0 0}
 @media(max-width:720px) {
- body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) aside {width:52px;padding:0 3px;overflow-y:auto}
- body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) aside .brand {margin:12px auto 18px;justify-content:center;font-size:0;gap:0}
- body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) aside .brand img {width:28px;height:28px}
- body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) aside :is(.railgroup,.railfoot) {display:none}
- body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) nav a {font-size:0;padding:9px 0;justify-content:center;gap:0;min-height:44px}
- body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) .desk {margin-left:52px}
  body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) #screen {padding:12px}
- body:has(.er-report,.er-guard,#grade-case,#grade-sample-panel) .desk>header {padding:0 12px;height:48px}
 }
 .qc-lane-budget {margin-top:4px;color:var(--accent);font:11px/1.5 var(--mono);overflow-wrap:anywhere}
 .qc-lane-budget[data-budget-status=pending],.qc-lane-budget[data-budget-status=unverified] {color:var(--muted)}
@@ -113,6 +108,16 @@ main:has(.er-responses) {max-width:none}
 .er-response-heading form {margin-inline-start:auto}
 .er-response-heading input {width:5rem}
 .er-case-id {color:var(--muted);font: .8rem/1.4 var(--mono)}
+.er-responses {container-type:inline-size}
+.er-case-comparison {display:none}
+@container(max-width:46rem) {
+  .er-case-comparison {display:grid;gap:.55rem;margin:.6rem 0 1rem}
+  .er-case-comparison>div {padding:.45rem .65rem;border-inline-start:3px solid var(--brand);background:var(--surface-soft)}
+  .er-case-comparison>div:nth-child(2) {border-color:var(--series-b)}
+  .er-case-comparison dt {font-weight:650;overflow-wrap:anywhere}
+  .er-case-comparison dd {margin:.15rem 0 0;color:var(--muted);font-size:.9rem}
+}
+.er-answer-section pre.response-prose {font-family:var(--sans);font-size:.95rem;line-height:1.55}
 .er-response-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:1rem}
 .er-response-card {min-width:0}
 .er-response-card pre {max-height:22rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}

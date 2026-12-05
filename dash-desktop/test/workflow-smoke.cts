@@ -596,8 +596,18 @@ async function smoke() {
   }
   async function checkWorkbenchDrafts(){
     await route("compare");await fill("#wf-objective","Grade the receiving inspection handoff.");
+    const [width,height]=win.getContentSize();
+    win.setMinimumSize(320,480);win.setContentSize(390,800);
+    await wait(()=>js("matchMedia('(max-width:720px)').matches"),"Compact workspace");
+    await click("#nav-toggle");
+    await wait(()=>js("document.querySelector('#workspace-sidebar').matches(':popover-open')"),"Named navigation opens");
+    await js("document.querySelector('#work a[href=\"#drafts\"]').focus()");
     await click('#work a[href="#drafts"]');
-    await click('dialog button[value=stay]');assert.equal(await text("document.querySelector('#wf-objective').value"),"Grade the receiving inspection handoff.");
+    await click('dialog button[value=stay]');
+    assert.equal(await text("document.querySelector('#wf-objective').value"),"Grade the receiving inspection handoff.");
+    assert.ok(await js("['wf-objective','nav-toggle'].includes(document.activeElement.id) && document.activeElement.checkVisibility()"),"Stay restores the draft field or the visible navigation trigger");
+    win.setContentSize(width,height);
+    await wait(()=>js("!document.querySelector('#workspace-sidebar').hasAttribute('popover')"),"Restore desktop navigation");
     await click('#work a[href="#drafts"]');
     failWorkbenchSave=true;
     await click('dialog button[value=save]');await wait(()=>js("document.querySelector('dialog [role=alert]')?.textContent.includes('Synthetic draft save')"),"A failed save keeps the original form");
@@ -1617,6 +1627,7 @@ async function smoke() {
       // Start and end on the approved industry slide. Inspect the actual visible art at each step.
       for (const visual of ["industries", "objective", "race", "grading", "report", "hardware", "hosting"]) {
         assert.equal(await js("document.querySelector('.capability-reel').dataset.visual"), visual);
+        assert.equal(await js("getComputedStyle(document.querySelector('.capability-reel')).backgroundColor"),"rgb(34, 30, 37)","Slide "+visual+" has a dark surface behind light captions in "+theme);
         const background = await text("getComputedStyle(document.querySelector('.capability-reel'), '::before').backgroundImage");
         assert.equal(background.includes("scarlet-circuit.jpg"), visual === "race");
         if (visual === "objective") {

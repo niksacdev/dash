@@ -1,5 +1,34 @@
 "use strict";
 
+// The same navigation tree is a native dismissible menu when space is limited.
+function bindWorkspaceNavigation() {
+  const sidebar=document.getElementById("workspace-sidebar"), trigger=document.getElementById("nav-toggle");
+  if (!sidebar || !trigger) return;
+  const compact=matchMedia("(max-width:720px)");
+  const resize=()=>{
+    if (compact.matches) {
+      if(!sidebar.hasAttribute("popover"))sidebar.setAttribute("popover","auto");
+    }
+    else {
+      if (sidebar.matches(":popover-open")) sidebar.hidePopover();
+      sidebar.removeAttribute("popover");
+      trigger.setAttribute("aria-expanded","false");
+    }
+  };
+  compact.addEventListener("change",resize);
+  trigger.addEventListener("click",resize);
+  resize();
+  sidebar.addEventListener("toggle",()=>{
+    const open=sidebar.matches(":popover-open");
+    trigger.setAttribute("aria-expanded",String(open));
+    if(open)(sidebar.querySelector<HTMLAnchorElement>('a[aria-current="page"]') ?? sidebar.querySelector<HTMLAnchorElement>('.brand'))?.focus();
+  });
+  sidebar.addEventListener("click",event=>{
+    if(event.target instanceof Element && event.target.closest("a") && sidebar.matches(":popover-open")) sidebar.hidePopover();
+  });
+}
+bindWorkspaceNavigation();
+
 // Only mark edits that live in the current DOM. Workflow and retry drafts have their own owners.
 const volatileForms:Record<string,string>={
   "requested-items-setup":"unsaved local judge settings","grade-create":"manual grader edits","grade-sample":"the unsaved test input",
@@ -103,7 +132,11 @@ function confirmNavigationLoss(loss:string,action:string,draftMode?:UiMode|null)
     function finish(leave:boolean) {
       if(discardDecision!==dialog)return;
       discardDecision=null;navigationDecisionResult=null;dialog.close();dialog.remove();
-      if (!leave && focus instanceof HTMLElement && focus.isConnected)focus.focus({preventScroll:true});
+      if (!leave && focus instanceof HTMLElement && focus.isConnected) {
+        const target=focus.closest("#workspace-sidebar[popover]") && !focus.checkVisibility()
+          ? document.getElementById("nav-toggle") : focus;
+        target?.focus({preventScroll:true});
+      }
       resolve(leave);
     }
     let pending=false;

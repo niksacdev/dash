@@ -189,8 +189,10 @@ export async function checkExpertLog(file:string,js:(code:string)=>Promise<unkno
   await field("[name=reviewer]","Receiving lead");await field("[name=reason]","This procedure accepts a hold without naming the release authority.");
   await click("[data-expert-feedback] button[type=submit]");
   await wait("document.querySelector('[data-expert-notes]')?.textContent.includes('Receiving lead')");
+  await js("document.querySelector('[data-expert-review] button[value=dismissed]').focus()");
   await click('[data-expert-review] button[value=dismissed]');
   await wait("document.querySelector('[data-expert-decision]')?.textContent.includes('Dismissed follow-up')");
+  assert.equal(await js("document.activeElement===document.querySelector('[data-expert-decision] h3')"),true,"Keyboard focus follows the saved dismissed decision");
   await visit("expert-log/run/"+run+"/dismissed");
   await wait("!!document.querySelector('.expert-row')");
   assert.ok(await js("document.querySelector('.expert-row').textContent.includes('Grounding review')"));
@@ -215,8 +217,10 @@ export async function checkExpertLog(file:string,js:(code:string)=>Promise<unkno
   }finally{measured.db.close();}
   await visit("expert-log/run/"+baseline+"/pending");
   await wait("!!document.querySelector("+JSON.stringify(findingLink)+")");await click(findingLink);await wait(cardReady);
+  await js("document.querySelector('[data-expert-review] button[value=approved]').focus()");
   await click('[data-expert-review] button[value=approved]');
   await wait("document.querySelector('[data-expert-decision] a')?.textContent==='Verify improvement'");
+  assert.equal(await js("document.activeElement===document.querySelector('[data-expert-decision] a')"),true,"Keyboard focus follows the saved approved decision");
   await click('[data-expert-decision] a');
   await wait("document.querySelector('[data-expert-retest] [name=follow]')?.options.length===2");
   await js("document.querySelector('[data-expert-retest] [name=follow]').selectedIndex=1");

@@ -6,7 +6,9 @@ DASH helps you test whether a model makes the right business decision. A Financi
 
 The header shows the app version and, in Git builds, the short commit ID beside **Light** and **Dark**. Include both when reporting a problem.
 
-Use the banner arrows on **Overview** to walk through the seven slides in order.
+On **Overview**, select **Quick compare**, **Agent EvalBench** or **Dataset run**. Open **Drafts** to resume preparation, or select a recent run for its results. On a narrow screen, **Menu** opens the named navigation links. Press Escape to close it.
+
+Below recent runs and workspace measurements, use the banner arrows to walk through the seven slides in order.
 
 1. **Run domain-specific use cases** opens the tour. Financial Services and Manufacturing have runnable scenarios. Automotive is planned.
 2. **Task Objective, Success Metrics (AI Optimized)** uses a Manufacturing example. The goal is to flag bearings outside tolerance. The AI suggests measuring the share of defective parts caught and the share of good parts incorrectly flagged. You can edit both metrics.

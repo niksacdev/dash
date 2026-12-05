@@ -255,17 +255,15 @@ function bindDeviceDetails() {
 }
 async function home() {
   const power = typeof api.power === "function" ? await api.power().catch(() => null) : null;
-  return '<div class="overview"><div class="hero"><div class="hero-copy">' +
-    '<div class="dash-wordmark">' + '<img class="dash-emblem" src="assets/dash-mark.svg" alt="">' + '<h1>DASH</h1></div>' +
-    '<p class="hero-name">Domain Assessment <span>&amp; Scoring Harness</span></p>' +
-    '<p class="hero-purpose">Turn a business outcome into a scored model run.</p></div>' + bannerCapabilities() + '</div>' +
-    overviewStats(power) +
-    '<div class="overview-work">' + outcomeTrack() + '<div class="tiles">' +
-    tile("compare", "compare", "Quick compare", "Approve a prompt and compare two models") +
-    tile("eval-agent","candidate","Agent EvalBench","Test deployed agent versions and inspect their tool traces") +
-    tile("new", "runs", "Dataset run", "Score a versioned set of cases") + '</div>' +
-    bar("Recent runs", link("View history →", "history", "link")) +
-    '<div class="overview-runs">' + overviewRuns(state.runs.slice(0, 6)) + '</div></div></div>';
+  return '<div class="overview"><div class="overview-work"><h1>Overview</h1><p class="overview-description">Domain Assessment &amp; Scoring Harness · Turn a business outcome into a scored model run.</p><section aria-labelledby="start-evaluation">'+
+    '<h2 id="start-evaluation">Start an evaluation</h2><div class="tiles">'+
+    tile("compare","compare","Quick compare","Compare model answers to one prompt")+
+    tile("eval-agent","candidate","Agent EvalBench","Test agent versions and inspect their tool traces")+
+    tile("new","runs","Dataset run","Evaluate candidates across a saved set of cases")+'</div></section>'+
+    bar("Recent runs",'<div class="row">'+link("Open drafts","drafts","link")+link("View history →","history","link")+'</div>')+
+    '<div class="overview-runs">'+overviewRuns(state.runs.slice(0,6))+'</div></div>'+
+    overviewStats(power)+'<section class="hero" aria-label="Evaluation workflow"><div class="hero-copy">'+
+    '<h2 class="hero-name">Evaluation workflow</h2>'+outcomeTrack()+'</div>'+bannerCapabilities()+'</section></div>';
 }
 function developerMetric(value:unknown, unit = "") {
   return typeof value === "number" && Number.isFinite(value)
@@ -731,8 +729,8 @@ async function runPage(id:string, record:string|undefined, seq:number) {
   }
   if (m.guardrailFailure) out += guardrailDetails(m.guardrailFailure);
   if (!live) {
-    out += scenarioResults(run) + responseComparison(run) + bar("Performance") + sharedPowerMeasurement(m,false) +
-      performanceCharts(await runPerformance(id, run)) + runTraceStatus(run) + evaluationReport(run) + structuredOutputSummary(run);
+    out += evaluationVerdict(run) + scenarioResults(run) + responseComparison(run) + bar("Performance") + sharedPowerMeasurement(m,false) +
+      performanceCharts(await runPerformance(id, run)) + evaluationReport(run) + structuredOutputSummary(run) + runTraceStatus(run);
   }
   out += workflowRunSummary(m, run.status);
   if(!m.fixture && m.parameters){
@@ -912,6 +910,13 @@ function pollRunProgress(seq:number,id:string,run:UiRunDetail) {
   };
   schedule();
 }
+const renderedNavigation=new Map<HTMLElement,string>();
+function updateNavigation(selector:string,links:string) {
+  const group=$(selector);
+  if(renderedNavigation.get(group)===links)return;
+  group.innerHTML=links;
+  renderedNavigation.set(group,links);
+}
 let renderedLocation:string|null=null;
 async function render(discardEdits=false) {
   const seq = ++token;
@@ -951,8 +956,8 @@ async function render(discardEdits=false) {
         esc(label) +
         "</a>",
     );
-    $("#work").innerHTML = items.slice(0, 8).join("");
-    $("#env").innerHTML = items.slice(8).join("");
+    updateNavigation("#work",items.slice(0,4).join("")+'<div class="railgroup rail-subgroup">Review</div>'+items.slice(4,8).join(""));
+    updateNavigation("#env",items.slice(8).join(""));
     $("#crumb").textContent =
       route === "run"
         ? rec === undefined
