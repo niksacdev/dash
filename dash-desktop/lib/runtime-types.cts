@@ -77,11 +77,21 @@ export interface AgentCandidate extends CandidateIdentity {
 const agentIdentifier=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const hostModel=z.string().min(1).max(240).refine(publicAgentMetadata);
 const signedRevision=z.string().regex(/^[A-Z]$/);
+const packetId=z.string().regex(/^RC-\d{1,6}$/);
+export const packetToolRequest=z.strictObject({packet_id:packetId});
+const checklistRecord=z.strictObject({cell:z.string().regex(/^\d{1,3}$/),document:z.literal("commissioning checklist"),
+  inventoryComplete:z.boolean(),inventory:z.array(z.strictObject({revision:signedRevision,signed:z.boolean()})).max(8)});
 export const packetToolEvidence=z.discriminatedUnion("status",[
   z.strictObject({kind:z.literal("commissioning-packet"),status:z.literal("not_found")}),
-  z.strictObject({kind:z.literal("commissioning-packet"),status:z.literal("found"),packetId:z.string().regex(/^RC-\d{1,6}$/),
-    requiredSignedRevision:signedRevision,signedRevisions:z.array(signedRevision).max(8)}),
+  z.strictObject({kind:z.literal("commissioning-packet"),status:z.literal("found"),packetId,
+    requiredSignedRevision:signedRevision,signedRevisions:z.array(signedRevision).max(8),record:checklistRecord.optional()})
+    .refine(v=>!v.record || JSON.stringify(v.record.inventory.filter(row=>row.signed).map(row=>row.revision))===JSON.stringify(v.signedRevisions)),
 ]);
+const publicToolIdentifier=agentIdentifier.refine(publicAgentMetadata);
+const modelToolCall=z.strictObject({tool:publicToolIdentifier,callId:publicToolIdentifier});
+function uniqueCalls(rows:readonly {callId:string}[]){return new Set(rows.map(row=>row.callId)).size===rows.length;}
+export const requestedToolsSchema=z.array(modelToolCall).max(8).refine(uniqueCalls);
+export const receivedToolResultsSchema=z.array(modelToolCall.extend({error:z.boolean()})).max(8).refine(uniqueCalls);
 export const agentEvidenceEnvelope=z.strictObject({schema:z.literal(1),digest:agentDigest,runId:agentIdentifier,sessionId:agentIdentifier,
   actions:z.array(z.strictObject({callId:agentIdentifier,tool:z.literal("lookup_packet"),evidence:packetToolEvidence})).max(32)});
 const turnNumber=z.int().min(1).max(1024);
@@ -100,23 +110,31 @@ export const agentRunReceiptSchema=z.strictObject({
     seq:z.number().int().nonnegative(),tool:agentIdentifier,turn:turnNumber.optional(),
     phase:z.enum(["started","completed","failed"]),
     at:z.iso.datetime().optional(),durationMs:z.number().nonnegative().finite().optional(),callId:agentIdentifier.optional(),
-    durationSource:z.enum(["native","event-interval"]).optional(),evidence:packetToolEvidence.optional(),
+    durationSource:z.enum(["native","event-interval"]).optional(),request:packetToolRequest.optional(),evidence:packetToolEvidence.optional(),
   })).max(256),
   runtime:agentModelIdentity.optional().catch(undefined),
   turns:z.array(z.strictObject({turn:turnNumber,startedAt:z.iso.datetime().optional(),finishedAt:z.iso.datetime().optional(),
     durationMs:z.number().nonnegative().max(86400000).optional(),runtime:agentModelIdentity.optional().catch(undefined),usage:turnUsage.optional(),
     stopReason:z.enum(["stop","length","toolUse","error","aborted"]).optional(),
-    thinking:turnThinking.optional(),
+    thinking:turnThinking.optional(),receivedToolResults:receivedToolResultsSchema.optional(),requestedTools:requestedToolsSchema.optional(),
     publicNote:z.strictObject({source:z.literal("assistant-commentary"),text:z.string().min(1).max(600).refine(publicAgentMetadata)}).optional().catch(undefined)})).max(64).optional(),
   retries:z.array(z.strictObject({attempt:turnNumber,phase:z.enum(["started","completed"]),at:z.iso.datetime().optional(),success:z.boolean().optional()})).max(64).optional(),
   publicRationale:z.strictObject({source:z.literal("final-answer"),field:z.enum(["rationale","handoff"]),text:z.string().min(1).max(1200)}).optional(),
 }).refine(receipt=>receipt.actions.every(action=>{
-  if(!action.evidence)return true;
+  if(!action.evidence && !action.request)return true;
   const pair=receipt.actions.filter(row=>row.callId===action.callId);
+  if(action.request && (receipt.provider!=="pi" || !receipt.remoteRunId || !receipt.servedRevision || !action.callId ||
+     action.tool!=="lookup_packet" || action.phase!=="started" || pair[0]!==action || pair.length>2 ||
+     pair.some((row,i)=>row.tool!==action.tool || (i>0 && (row.phase==="started" || row.seq<=action.seq ||
+       (row.turn!==undefined && action.turn!==undefined && row.turn!==action.turn))))))return false;
+  if(!action.evidence)return true;
+  if(action.evidence.status==="found" && action.evidence.record && receipt.provider!=="pi")return false;
   return !!receipt.remoteRunId && !!receipt.servedRevision && receipt.traceCoverage==="complete" && receipt.status==="completed" &&
     !!action.callId && action.phase==="completed" && action.tool==="lookup_packet" && pair.length===2 && pair[0].phase==="started" &&
     pair[0].tool===action.tool && pair[0].seq<action.seq;
-}),"Public tool evidence requires an attributable, successful pinned lookup.").refine(receipt=>!receipt.turns?.some(turn=>turn.publicNote &&
+}),"Public tool data requires an attributable pinned lookup.").refine(receipt=>!receipt.turns?.some(t=>
+  (t.receivedToolResults || t.requestedTools) && (receipt.provider!=="pi" || !receipt.remoteRunId || !receipt.servedRevision)),
+"Model tool references require a pinned Pi turn.").refine(receipt=>!receipt.turns?.some(turn=>turn.publicNote &&
   (receipt.provider!=="pi" || !receipt.remoteRunId || !receipt.actions.some(action=>action.phase==="started" && action.callId && action.turn===turn.turn))),
 "Public assistant commentary requires a matching observed tool call on the same turn.");
 export type AgentRunReceipt=z.infer<typeof agentRunReceiptSchema>;

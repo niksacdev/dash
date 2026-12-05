@@ -148,8 +148,8 @@ export function exportDiagnostics(run:Pick<RunDetail,"manifest"|"results"|"repor
     let result=source;
     if(source.agent){
       const {publicRationale:_localExplanation,actions,turns,...receipt}=source.agent;
-      result={...source,agent:{...receipt,actions:actions.map(({evidence:_evidence,...action})=>action),
-        ...(turns && {turns:turns.map(({publicNote:_localNote,...turn})=>turn)})}};
+      result={...source,agent:{...receipt,actions:actions.map(({evidence:_evidence,request:_request,...action})=>action),
+        ...(turns && {turns:turns.map(({publicNote:_localNote,receivedToolResults:_received,requestedTools:_requested,...turn})=>turn)})}};
     }
     if (!result.error || fixtures.has(result.candidateId)) return result;
     const error=publicProviderError(result.error);

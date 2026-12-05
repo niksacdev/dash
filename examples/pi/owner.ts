@@ -151,7 +151,7 @@ export function createPiOwner(key:string,releases:readonly PiRelease[],store:Run
         const saved=store.snapshot(digest,id);
         if(req.method==="GET" && !action)return json(res,200,saved);
         if(req.method==="GET" && action==="events")return await streamRun(req,res,store,digest,id,closing.signal);
-        if(req.method==="GET" && action==="tool-evidence")return json(res,200,store.evidence(digest,id));
+        if(req.method==="GET" && action==="tool-evidence")return json(res,200,store.evidence(digest,id,req.headers["x-dash-tool-record"]==="1"));
         if(req.method==="POST" && action==="stop"){
           const active=live.get(id);
           active?.abort();

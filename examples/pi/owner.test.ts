@@ -87,9 +87,10 @@ test("concurrent admission executes once; status, SSE replay, usage and evidence
     emit({event:"model.started",turn:1,timestamp});
     emit(Object.assign({event:"retry.started",attempt:1,timestamp} as const,{reason:privateText}));
     emit({event:"retry.completed",attempt:1,success:true,timestamp});
-    emit(Object.assign({event:"tool.started",...tool} as const,{arguments:privateText}));
+    emit(Object.assign({event:"tool.started",...tool,request:{packet_id:"RC-99"}} as const,{arguments:privateText}));
     emit(Object.assign({event:"tool.completed",...tool,error:false,
-      evidence:{...proof,signedRevisions:["B"]}} as const,{rawOutput:privateText}));
+      evidence:{...proof,signedRevisions:["B"],record:{cell:"4",document:"commissioning checklist",inventoryComplete:false,
+        inventory:[{revision:"B",signed:true},{revision:"C",signed:false}]}}} as const,{rawOutput:privateText}));
     emit({event:"model.completed",turn:1,timestamp,duration:0.25,runtime:native,usage:tokens,
       public_note:{source:"assistant-commentary",text:"Check the register for the signed revision."},
       stop_reason:"toolUse",thinking:Object.assign({observed:true,tokens:4} as const,{text:privateText})});
@@ -121,6 +122,7 @@ test("concurrent admission executes once; status, SSE replay, usage and evidence
   assert.equal(frames[6].stop_reason,"toolUse");
   assert.deepEqual(frames[6].usage,tokens);
   assert.deepEqual(frames[6].public_note,{source:"assistant-commentary",text:"Check the register for the signed revision."});
+  assert.deepEqual(frames[4].request,{packet_id:"RC-99"});
   assert.equal(frames[5].evidence,undefined);
   const last=frames.at(-1);
   assert.equal(last.output,output);
@@ -133,6 +135,9 @@ test("concurrent admission executes once; status, SSE replay, usage and evidence
   const evidence=await (await api.get(path+"/tool-evidence")).json();
   assert.deepEqual(evidence,{schema:1,digest:releases[0].digest,runId:admitted.run_id,sessionId:session,
     actions:[{tool:"lookup_packet",callId:"call-a",evidence:proof}]});
+  const detailed=await (await api.get(path+"/tool-evidence",{"X-Dash-Tool-Record":"1"})).json();
+  assert.deepEqual(detailed.actions[0].evidence.record,{cell:"4",document:"commissioning checklist",inventoryComplete:false,
+    inventory:[{revision:"B",signed:true},{revision:"C",signed:false}]});
   assert.equal((await (await api.post()).json()).run_id,admitted.run_id);
   assert.equal(calls,1);
 });
@@ -308,4 +313,23 @@ test("owner drops marked runtime labels and credentials while preserving answer 
     assert.equal(turn?.runtime,undefined);assert.equal(turn?.public_note,undefined);assert.deepEqual(turn?.usage,usage);
     assert.deepEqual(publicAnswer({output:"HOLD",runtime:{model:value,provider:"local"},usage},ownerKey),{output:"HOLD",usage});
   }
+});
+
+test("private or ambiguous SDK fields are omitted while a verified unknown packet remains an observed request",()=>{
+  const start={event:"tool.started",tool:"lookup_packet",tool_call_id:"lookup-1"};
+  assert.deepEqual(publicEvent({...start,request:{packet_id:"RC-199"}})?.event.request,{packet_id:"RC-199"});
+  for(const request of [{packet_id:"private-header"},{packet_id:"RC-199",extra:secret},{authorization:secret}]){
+    assert.equal(publicEvent({...start,request})?.event.request,undefined);
+  }
+  const turn={event:"model.completed",turn:1};
+  for(const refs of [[{tool:"other",callId:"1"}],[{tool:"lookup_packet",callId:secret}],[{tool:"lookup_packet",callId:"sk-test-secret"}],
+    Array(9).fill({tool:"lookup_packet",callId:"1"}),Array(2).fill({tool:"lookup_packet",callId:"duplicate"})]){
+    assert.equal(publicEvent({...turn,requested_tools:refs},secret)?.event.requested_tools,undefined);
+  }
+  const done={event:"tool.completed",tool:"lookup_packet",tool_call_id:"lookup-1",error:false};
+  const record={cell:"4",document:"commissioning checklist",inventoryComplete:true,
+    inventory:[{revision:"C",signed:false,private:secret},{revision:"B",signed:true}]};
+  const result=publicEvent({...done,evidence:{...proof,record}},secret);
+  assert.ok(result?.evidence);assert(!JSON.stringify(result).includes(secret));
+  assert.equal(publicEvent({...done,evidence:{...proof,record:{...record,inventory:[]}}})?.evidence,undefined);
 });

@@ -143,12 +143,13 @@ interface UiTelemetry {
   latency_ms?:number|null;first_token_ms?:number|null;input_tokens?:number|null;cached_input_tokens?:number|null;output_tokens?:number|null;device_power?:(UiDeviceEnergy & {average_w?:number|null})|null}
 interface UiAgentReceipt { servedRevision?:string;
   provider:UiAgentProvider;sessionKey:string;remoteRunId?:string;status:string;traceCoverage:"complete"|"partial"|"unavailable";
-  turns?:{turn:number;stopReason?:"stop"|"length"|"toolUse"|"error"|"aborted";publicNote?:{source:"assistant-commentary";text:string};thinking?:{observed?:true;tokens?:number};startedAt?:string;finishedAt?:string;durationMs?:number;runtime?:{provider:string;model:string};usage?:{inputTokens?:number;outputTokens?:number;cacheReadTokens?:number;cacheWriteTokens?:number}}[];
+  turns?:{turn:number;requestedTools?:{tool:string;callId:string}[];receivedToolResults?:{tool:string;callId:string;error:boolean}[];stopReason?:"stop"|"length"|"toolUse"|"error"|"aborted";publicNote?:{source:"assistant-commentary";text:string};thinking?:{observed?:true;tokens?:number};startedAt?:string;finishedAt?:string;durationMs?:number;runtime?:{provider:string;model:string};usage?:{inputTokens?:number;outputTokens?:number;cacheReadTokens?:number;cacheWriteTokens?:number}}[];
   retries?:{attempt:number;phase:"started"|"completed";at?:string;success?:boolean}[];
   publicRationale?:{source:"final-answer";field:"rationale"|"handoff";text:string};
   actions:{seq:number;turn?:number;tool:string;phase:"started"|"completed"|"failed";at?:string;callId?:string;durationMs?:number;
-    durationSource?:"native"|"event-interval";evidence?:{kind:"commissioning-packet";status:"not_found"}|
-      {kind:"commissioning-packet";status:"found";packetId:string;requiredSignedRevision:string;signedRevisions:string[]}}[];
+    durationSource?:"native"|"event-interval";request?:{packet_id:string};evidence?:{kind:"commissioning-packet";status:"not_found"}|
+      {kind:"commissioning-packet";status:"found";packetId:string;requiredSignedRevision:string;signedRevisions:string[];
+       record?:{cell:string;document:"commissioning checklist";inventoryComplete:boolean;inventory:{revision:string;signed:boolean}[]}}}[];
   runtime?:{provider?:string;model?:string};
 }
 interface UiResult {agent?:UiAgentReceipt;dispatchedMessages?:{role:string;content:string}[];structuredOutputCheck?:{valid:boolean;message:string};gradingError?:string;candidateId:string;caseId:string;dispatchState?:"pending"|"canceled"|"interrupted";error?:string|null;output?:string|null;score?:UiScore|null;telemetry?:UiTelemetry|null;

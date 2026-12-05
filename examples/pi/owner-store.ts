@@ -90,7 +90,7 @@ export class RunStore {
     return this.db.prepare("SELECT seq,body FROM events WHERE run=? AND seq>? ORDER BY seq LIMIT 32").all(id,cursor)
       .map(row=>({seq:Number(row.seq),event:JSON.parse(String(row.body)) as Wire}));
   }
-  evidence(digest:string,id:string){
+  evidence(digest:string,id:string,includeRecord=false){
     const run=this.snapshot(digest,id);
     const envelope={schema:1,digest,runId:id,sessionId:run.session_id};
     if(run.status!=="completed" || this.db.prepare("SELECT truncated FROM runs WHERE id=?").get(id)?.truncated)return {...envelope,actions:[]};
@@ -106,7 +106,8 @@ export class RunStore {
     const actions=[...calls].flatMap(([callId,list])=>{
       if(list.length!==2 || list[0].event.event!=="tool.started" || list[1].event.event!=="tool.completed" ||
          list[1].event.error!==false || !list[1].evidence)return [];
-      return [{tool:"lookup_packet",callId,evidence:list[1].evidence}];
+      const {record,...legacy}=list[1].evidence;
+      return [{tool:"lookup_packet",callId,evidence:includeRecord && record ? {...legacy,record} : legacy}];
     }).slice(0,32);
     return {...envelope,actions};
   }

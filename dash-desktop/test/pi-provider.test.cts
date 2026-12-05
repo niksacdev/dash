@@ -13,10 +13,12 @@ import {agentRunReceiptSchema,bindPublicRationale,type AgentCandidate,type Agent
 const key="synthetic-pi-session-key",revision="d".repeat(64),model="line-reviewer";
 const runtime={model:"local-reported-model",provider:"local-runtime"};
 const usage={input_tokens:32,output_tokens:8,cache_read_tokens:10,cache_write_tokens:2};
+const lookupRef={tool:"lookup_packet",callId:"lookup"};
+const rawRecord={cell:"4",document:"commissioning checklist",inventoryComplete:false,inventory:[{revision:"C",signed:false},{revision:"B",signed:true}]};
 const final=JSON.stringify({decision:"hold",handoff:"Obtain the signed current drawing."});
 async function owner(t:TestContext){
   const nativeThinking:Record<string,unknown>={observed:true,tokens:5,text:"RAW private thought"};
-  const config={provider:"pi",owner:"pi",admission:"pi",events:"pi",status:"pi",session:true,output:final,runtime:{...runtime},compact:false,thinking:nativeThinking,maxBytes:4096,toolTurn:1,note:"I will check the current packet register.",finalField:"handoff",usage,postCount:0,evidenceReads:0};
+  const config={provider:"pi",owner:"pi",admission:"pi",events:"pi",status:"pi",session:true,output:final,runtime:{...runtime},compact:false,tool:"lookup_packet",refs:[lookupRef] as Record<string,unknown>[],thinking:nativeThinking,maxBytes:4096,toolTurn:1,duplicateEnd:false,duplicateTurn:false,conflicting:false,request:{packet_id:"RC-987123"} as Record<string,unknown>,note:"I will check the current packet register.",finalField:"handoff",usage,postCount:0,evidenceReads:0};
   const server=createServer((req,res)=>{
     if(req.headers.authorization!=="Bearer "+key)return void res.writeHead(401).end();
     const root=req.url==="/v1/capabilities";
@@ -39,18 +41,23 @@ async function owner(t:TestContext){
     if(req.url?.endsWith("/events")){
       const events:[string,Record<string,unknown>][]=[
         ["model.started",{turn:1,runtime,thinking:{observed:true,tokens:42}}],["retry.started",{attempt:1,detail:"RAW retry"}],["retry.completed",{attempt:1,success:true}],
-        ["model.completed",{turn:1,runtime,usage:config.usage,duration:0.8,stop_reason:"toolUse",public_note:{source:"assistant-commentary",text:config.note},thinking:config.thinking}],
-        ["tool.started",{tool:"lookup_packet",tool_call_id:"lookup",turn:config.toolTurn,arguments:"RAW args"}],
-        ["tool.completed",{tool:"lookup_packet",tool_call_id:"lookup",turn:config.toolTurn,error:false,preview:"RAW preview"}],
+        ["model.completed",{turn:1,runtime,usage:config.usage,duration:0.8,stop_reason:"toolUse",requested_tools:config.refs,received_tool_results:[],public_note:{source:"assistant-commentary",text:config.note},thinking:config.thinking}],
+        ["tool.started",{tool:config.tool,tool_call_id:"lookup",turn:config.toolTurn,request:config.request,arguments:"RAW args"}],
+        ["tool.completed",{tool:config.tool,tool_call_id:"lookup",turn:config.toolTurn,error:false,preview:"RAW preview"}],
+        ["model.started",{turn:2}],["model.completed",{turn:2,requested_tools:[],received_tool_results:config.refs.map(ref=>({...ref,error:false}))}],
         ["run.completed",config.compact?{}:selected],
       ];
+      if(config.duplicateTurn)events.splice(4,0,["model.completed",{turn:1,requested_tools:[]}]);
+      if(config.duplicateEnd)events.splice(6,0,["tool.completed",{tool:config.tool,tool_call_id:"lookup",turn:1,error:true}]);
+      if(config.conflicting)events.splice(5,0,["tool.started",{tool:"lookup_packet",tool_call_id:"lookup",turn:1,request:{packet_id:"RC-88"}}]);
       res.writeHead(200,{"Content-Type":"text/event-stream"}).end(events.map(([event,fields],seq)=>
         "data: "+JSON.stringify({provider:config.events,run_id:"run-one",session_id:"lane-one",event,seq,timestamp:1750000000+seq,...fields})+"\n\n").join(""));return;
     }
     if(req.url?.endsWith("/tool-evidence")){
       config.evidenceReads++;
+      assert.equal(req.headers["x-dash-tool-record"],"1");
       res.writeHead(200,{"X-Dash-Agent-Version":revision}).end(JSON.stringify({schema:1,digest:revision,runId:"run-one",sessionId:"lane-one",actions:[
-        {callId:"lookup",tool:"lookup_packet",evidence:{kind:"commissioning-packet",status:"found",packetId:"RC-17",requiredSignedRevision:"C",signedRevisions:["B"]}}]}));return;
+        {callId:"lookup",tool:"lookup_packet",evidence:{kind:"commissioning-packet",status:"found",packetId:"RC-17",requiredSignedRevision:"C",signedRevisions:["B"],record:rawRecord}}]}));return;
     }
     if(req.url?.endsWith("/runs/run-one"))return void res.end(JSON.stringify({provider:config.status,session_id:"lane-one",run_id:"run-one",status:"completed",...selected}));
     res.writeHead(404).end();
@@ -83,6 +90,11 @@ test("Pi registration pins a release and records bounded native model, retry and
   assert.deepEqual(receipt.turns?.[0]?.usage,{inputTokens:32,outputTokens:8,cacheReadTokens:10,cacheWriteTokens:2});
   assert.deepEqual(receipt.retries?.map(r=>[r.attempt,r.phase,r.success]),[[1,"started",undefined],[1,"completed",true]]);
   assert.equal(receipt.actions[1]?.turn,1);assert.equal(receipt.actions[1]?.evidence?.status,"found");
+  assert.deepEqual(receipt.actions[0].request,{packet_id:"RC-987123"});
+  assert.deepEqual(receipt.turns?.[0].requestedTools,[lookupRef]);
+  assert.deepEqual(receipt.turns?.[1].receivedToolResults,[{...lookupRef,error:false}]);
+  const evidence=receipt.actions[1].evidence;assert(evidence?.status==="found");
+  assert.deepEqual(evidence.record,rawRecord);assert.equal(evidence.packetId,"RC-17");
   assert.equal(receipt.publicRationale?.text,JSON.parse(final).handoff);
   assert.equal(result.telemetry.cached_input_tokens,10);
   assert.equal(config.postCount,1);assert.equal(config.evidenceReads,1);
@@ -169,5 +181,54 @@ test("unsafe optional provider metadata cannot displace the public answer or ent
       publicNote:{source:"assistant-commentary",text:value},usage:{outputTokens:8}}]});
     assert.doesNotMatch(JSON.stringify(legacy),/PRIVATE_METADATA/);
     assert.equal(legacy.turns?.[0].usage?.outputTokens,8);
+  }
+});
+
+test("malformed and ambiguous tool requests are omitted independently of the saved answer",async t=>{
+  const {baseUrl,registry,config}=await owner(t);
+  await registry.connect({provider:"pi",baseUrl,key});
+  const agent=registry.list()[0];
+  config.request={packet_id:"RC-17",extra:"UNSAFE"};
+  const malformed=await submit(agent);
+  assert.equal(malformed.agent.actions[0].request,undefined);
+  assert.equal(malformed.output,final);
+  config.request={packet_id:"RC-77"};config.conflicting=true;
+  const ambiguous=await submit(agent);
+  assert.ok(ambiguous.agent.actions.every(a=>!a.request && !a.evidence));
+  assert.equal(ambiguous.agent.traceCoverage,"partial");
+  assert.equal(ambiguous.output,final);
+  assert.equal(agentRunReceiptSchema.safeParse(ambiguous.agent).success,true);
+});
+
+test("other Pi owners can report named tool references while tool-specific arguments, result payloads and credentials stay private",async t=>{
+  const {baseUrl,registry,config}=await owner(t);
+  await registry.connect({provider:"pi",baseUrl,key});const [agent]=registry.list();
+  config.tool="lookup_invoice";config.refs=[{tool:config.tool,callId:"lookup"}];
+  const invoice=(await submit(agent)).agent;
+  assert.deepEqual(invoice.turns?.[0].requestedTools,config.refs);
+  assert.deepEqual(invoice.turns?.[1].receivedToolResults,[{tool:"lookup_invoice",callId:"lookup",error:false}]);
+  assert.ok(invoice.actions.every(row=>!row.request && !row.evidence));
+  for(const unsafe of [{tool:config.tool,callId:"lookup",arguments:"RAW body"},{tool:key,callId:"lookup"},{tool:config.tool,callId:key}]){
+    config.refs=[unsafe];
+    const hidden=(await submit(agent)).agent;
+    assert.equal(hidden.turns?.[0].requestedTools,undefined);
+    assert.equal(hidden.turns?.[1].receivedToolResults,undefined);
+    assert.doesNotMatch(JSON.stringify(hidden),/RAW body|synthetic-pi-session-key/);
+  }
+});
+
+
+test("a contradictory second terminal event leaves the answer usable and marks a seemingly paired call as partial",async t=>{
+  const {baseUrl,registry,config}=await owner(t);
+  await registry.connect({provider:"pi",baseUrl,key});
+  for(const field of ["duplicateEnd","duplicateTurn"] as const){
+    config[field]=true;
+    const {agent,output}=await submit(registry.list()[0]);
+    assert.equal(output,final);
+    assert.equal(agent.traceCoverage,"partial");
+    assert.deepEqual(agent.actions.map(a=>a.phase),["started","completed"]);
+    assert.deepEqual(agent.turns?.[1].receivedToolResults,[{...lookupRef,error:false}]);
+    assert.equal(config.evidenceReads,0);
+    config[field]=false;
   }
 });

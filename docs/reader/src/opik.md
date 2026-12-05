@@ -8,6 +8,14 @@ Use this when you want a saved DASH evaluation in the self-hosted Opik dashboard
 
 With Docker running and Compose 2.24.4 or later available, run `npm run setup:local` from `dash-desktop/`. Wait for **Local dashboard and API ready**. If DASH was open during the first setup, reopen it. Use `npm run opik:status` to check the services. For setup, storage and troubleshooting, see the [local Opik guide](https://github.com/niksacdev/dash/blob/main/docs/guides/local-opik.md).
 
+## Inspect a Pi evaluation
+
+DASH records cases locally. To inspect one in Opik, start the self-hosted service and sync the saved evaluation to the destination shown below. An Opik SDK grader can run locally while the Opik server is stopped. A successful local grade and a completed experiment sync have separate receipts.
+
+Open the candidate experiment and select a case trace. For an instrumented Pi run, the first model span’s **Output** lists the observed tool requests. Its case-scoped call reference also appears in the tool span’s **Input**. The tool span’s **Output** shows the operation outcome. For the commissioning sample it can also show whether the lookup found a record and whether the required revision appeared on the signed list. Look for the same reference under **Input** on a later model span to verify that the result was included in that model request. Compare the trace’s final answer with its grader scores. A missing score can indicate a judge error, independently of how the agent performed.
+
+The local DASH inspector retains the owner’s published request and register details. Shared spans omit the packet identifier from tool arguments, the returned inventory and raw session handles. Public candidate text and answers may themselves name the packet. Previously synchronized experiments retain their original spans.
+
 ## Publish one saved evaluation to your chosen destination
 
 1. In **Run history**, select the finished run. Open **Opik experiments** and review the workspace, project, API destination and disclosure.

@@ -80,6 +80,20 @@ DASH saves a confirmed final answer before requesting any missing usage or trace
 
 A correct disposition with the wrong revision citation is a useful calibration case. Inspect what the lookup actually returned and what the answer cited. If the rubric required the active revision and the judge still gave full credit, record the SME’s expected score and rationale on that specific assessment. If the proposed fix is a rubric change, create a new grader version and grade the saved answers again. If it is an agent change, deploy a new revision in Hermes and run it on the same cases with the graders held fixed. The original verdict remains available beside the subsequent review. [Review a result and its evidence](results.md)
 
+## Diagnose a lookup
+
+In an agent journey, select the tool call. Compare the requested packet with the register’s returned packet and signed inventory. For RC-17, revision C is required and only signed B is on file. Check the saved answer for a hold decision and a request for signed C. New instrumented Pi runs can show the issuing turn and the later model input that included the tool result. Older runs may contain just the lookup outcome and returned evidence.
+
+![Pi requested RC-17. The register returned the signed revision B checklist, and the next model turn received the result before answering HOLD.](pi-tool-evidence.png)
+
+Use the first point where the evidence differs to guide the next evaluation. A wrong requested packet suggests testing the agent’s packet-selection instructions. A correct request with no record suggests checking the register or integration. If the correct record reached the next model turn and the agent still approved closure, test how the agent applies the revision rule. When the answer and source agree but a grader abstains, calibrate the rubric and judge before using that case to rank versions.
+
+For latency, open each model turn and compare its duration and reported token counts across agent versions. When both versions retrieve the same record in milliseconds but spend most of the case before the lookup, test a shorter first-turn instruction or a different reasoning budget on the same cases. Track decision accuracy alongside latency to detect a faster version that misses a required document.
+
+For a grounding check, compare the scope of the final claim with the returned record. In a real RC-18 example, the agent found signed C and correctly answered **CLOSE**. It also wrote “No documents are missing.” The register establishes that the required checklist is present. A disposition grader and a tool-use grader can both pass while this broader assertion still warrants SME review.
+
+Pi deployments can also publish tool-call references for other named tools. For those tools the inspector can connect model turns to the execution. The commissioning owner supplies the packet-specific arguments and register fields shown above.
+
 ## Publish versions from your Hermes endpoint
 
 The Docker example includes an optional owner-operated extension to the native Hermes capabilities response. The owner lists available releases in `dash_agent_versions` at `GET /v1/capabilities`. The catalogue carries a stable flow ID, name, description and releases, current first. Each release gives a label, its native profile name and a lowercase SHA-256 digest. An owner using a different deployment system can implement the same contract. [Version discovery contract](https://github.com/niksacdev/dash/blob/main/dash-desktop/lib/agent-versions.cts)

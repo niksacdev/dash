@@ -14,7 +14,7 @@ import {prepareInput} from "./guardrail.cjs";
 import {resolveDatasetFamily} from "./opik-dataset-family.cjs";
 import {caseData,nativeVersion,visualReceipt} from "./opik-dataset-versions.cjs";
 import type {RunManifest,CaseRow} from "./run-types.cjs";
-import {cachedInputTokenCount,isRecord} from "./runtime-types.cjs";
+import {cachedInputTokenCount,isRecord,type AgentRunReceipt} from "./runtime-types.cjs";
 import {datasetVersion,promptLink,syncReceipt,statusCode,type SyncOptions,type SyncStore,type SyncReceipt,type Checkpoint,
   type SavedRun,type PublishState,type OpikConfiguration,type Destination,type NativeOpik,type NativeScore,type NativeTrace,type NativeSpan,type NativeItem} from "./opik-types.cjs";
 export type {PublishState,SyncReceipt} from "./opik-types.cjs";
@@ -56,6 +56,39 @@ function runtimePrivacy(saved:SavedRun) {
   }
   return {label,metadata};
 }
+// IDs may repeat in incomplete owner traces. Publish links only for a unique execution.
+function observedCallLinks(receipt:AgentRunReceipt,traceId:string) {
+  const byCall=new Map<string,AgentRunReceipt["actions"]>();
+  for(const event of receipt.actions) {
+    if(!event.callId)continue;
+    const previous=byCall.get(event.callId);
+    if(previous)previous.push(event);
+    else byCall.set(event.callId,[event]);
+  }
+  const requests=(receipt.turns ?? []).flatMap(turn=>
+    (turn.requestedTools ?? []).map(call=>({...call,turn:turn.turn})));
+  const deliveries=(receipt.turns ?? []).flatMap(turn=>
+    (turn.receivedToolResults ?? []).map(result=>({...result,turn:turn.turn})));
+  return (id:string,tool:string,observation?:{issued:number}|{received:number})=>{
+    if(receipt.traceCoverage!=="complete")return {};
+    const call=byCall.get(id) ?? [];
+    const issuers=requests.filter(request=>request.callId===id);
+    const starts=call.filter(event=>event.phase==="started");
+    const ends=call.filter(event=>event.phase!=="started");
+    if(!call.length || starts.length>1 || ends.length>1 || issuers.length>1 ||
+       call.some(event=>event.tool!==tool) || issuers.some(event=>event.tool!==tool) ||
+       (starts[0] && ends[0] && starts[0].seq>=ends[0].seq))return {};
+    const turns=new Set([...call,...issuers].flatMap(event=>event.turn===undefined?[]:[event.turn]));
+    if(turns.size>1 || (observation && "issued" in observation && !turns.has(observation.issued)))return {};
+    if(observation) {
+      if(starts.length!==1 || issuers.length!==1)return {};
+      if("received" in observation && (ends.length!==1 || deliveries.some(result=>result.callId===id &&
+         (result.tool!==tool || result.error!==(ends[0].phase==="failed") || result.turn<=issuers[0].turn))))return {};
+    }
+    return {call_ref:digest([traceId,id]).slice(0,24)};
+  };
+}
+
 type Metric=RunReport["metrics"][number];
 function opaqueId(id:string) {
   return /^(?:[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(id) ? id : digest(id);
@@ -444,6 +477,9 @@ export class OpikExperiments {
             ...(!timedTurns.length && "cost_usd" in tel && typeof tel.cost_usd==="number" && Number.isFinite(tel.cost_usd) && {totalEstimatedCost:tel.cost_usd})});
         }
         if(result.agent) {
+          // The same observed call can appear in a model output, a tool span and the next model input.
+          // Scope its public identifier to this case so owner session handles stay local.
+          const callLink=observedCallLinks(result.agent,traceId);
           // The trace retains aggregate usage. Count measured turns only once in billable LLM spans.
           for (const {turn,start,end} of timedTurns) {
             const u=turn.usage;
@@ -456,6 +492,12 @@ export class OpikExperiments {
             spans.push({id:this.stableId(key+"/agent-turn/"+turn.turn),parentSpanId:this.stableId(key+"/span"),traceId,projectName,
               name:"Model turn "+turn.turn,type:"llm",startTime:start,endTime:end,source:"experiment",
               ...(turn.runtime && {model:privacy.label(turn.runtime.model),provider:privacy.label(turn.runtime.provider)}),
+              ...(turn.receivedToolResults && {input:{received_tool_results:turn.receivedToolResults.map(r=>({
+                tool:privacy.label(r.tool),...callLink(r.callId,r.tool,{received:turn.turn}),error:r.error,
+              }))}}),
+              ...(turn.requestedTools && {output:{requested_tools:turn.requestedTools.map(r=>({
+                tool:privacy.label(r.tool),...callLink(r.callId,r.tool,{issued:turn.turn}),
+              })),...(turn.stopReason && {stop_reason:turn.stopReason})}}),
               ...(Object.keys(usage).length && {usage}),metadata:{turn:turn.turn,
                 ...(turn.stopReason && {stop_reason:turn.stopReason}),...(turn.thinking?.observed && {thinking_observed:true}),
                 ...(turn.thinking?.tokens!=null && {reasoning_tokens:turn.thinking.tokens})}});
@@ -469,7 +511,12 @@ export class OpikExperiments {
             if(!Number.isFinite(end.getTime()) || !Number.isFinite(start.getTime()))continue;
             spans.push({id:this.stableId(key+"/agent-tool/"+event.seq),parentSpanId:this.stableId(key+"/span"),traceId,projectName,
               name:privacy.label(event.tool),type:"tool",provider:result.agent.provider,startTime:start,
-              endTime:end,source:"experiment",metadata:{event_sequence:event.seq,outcome:event.phase,...(event.turn!=null && {turn:event.turn})}});
+              endTime:end,source:"experiment",
+              ...(event.callId && {input:callLink(event.callId,event.tool)}),
+              output:{outcome:event.phase,...(event.phase==="completed" && event.evidence?.kind==="commissioning-packet" &&
+                {lookup_status:event.evidence.status,...(event.evidence.status==="found" &&
+                  {required_revision_listed_as_signed:event.evidence.signedRevisions.includes(event.evidence.requiredSignedRevision)})})},
+              metadata:{event_sequence:event.seq,outcome:event.phase,...(event.turn!=null && {turn:event.turn})}});
           }
         }
         links.push({id:this.stableId(key+"/item"),experimentId:eid,datasetItemId:version.caseIds[result.caseId],traceId,projectName});
