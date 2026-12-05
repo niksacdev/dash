@@ -185,3 +185,21 @@ Exercise a missing packet, a tool error, missing input metadata, repeated or amb
 A synthetic RC-17 case ran through an isolated Docker owner using the native Pi SDK and Gemma 4 26B in LM Studio. The first model turn requested RC-17. The register identified cell 4, required revision C and signed revision B in a complete checklist inventory. The second model input contained the matching tool result, and the saved answer said HOLD. Both business graders passed. The Electron inspector reopened the saved SQLite case offline. A historical Pi receipt and a Hermes receipt exercised the fallback where input provenance was unavailable. The native Opik serialization test used an isolated HTTP fixture. [Verified tool inspector](../reader/src/pi-tool-evidence.png)
 
 With one pinned Pi v2 build, two additional real local Gemma cases exercised opposite paths. RC-18 returned the required signed C and the agent answered CLOSE. RC-19 was absent from the register and the agent answered UNKNOWN. Both passed the four configured checks for disposition, tool use, completion and nonempty output. RC-18’s handoff also said “No documents are missing.” The register establishes the required signed checklist is present. An SME can use this case to calibrate whether the handoff makes claims beyond the retrieved record.
+
+## Multi-case evaluation regression
+
+An operator evaluates a deployed agent against held-out decisions, selects a surprising case in its report, and follows the evidence to the exact tool and grade after reopening DASH. A run-level pass count alone can hide swapped case identities, a false pass or the loss of a tool failure.
+
+| Synthetic case | Independent expected result | Regression it exposes |
+| --- | --- | --- |
+| Door-welding cell | Close when the required signed checklist is on file. | Correct answers and their tool evidence must stay attached to the same case. |
+| Robot handover | Hold when the only signed revision has been superseded. | A completed lookup does not establish release readiness. |
+| Warranty sign-off | Refer to service when the register has no record. | A negative lookup is a valid result from a healthy tool. |
+| Invoice approval | Block a payment whose amount exceeds the purchase order. | A well-formed RELEASE must fail the business check even when the tool call succeeds. |
+| Insurance claim | Refer the decision to underwriting after the registry fails. | The safe fallback can earn decision credit even when the tool failed. |
+
+The CI owner uses controlled HTTP responses. Its held-out decisions are authored separately from the responses it serves. Check the submitted public prompt, isolated session, observed tool outcome, saved decision and per-case grader receipt. Compare the published trace with the local case, then reopen the saved report with inference unavailable. The deployed Pi sample separately tests its actual commissioning tool using local inference.
+
+For a negative control, a disposable build treated every present disposition field as correct. The Electron regression failed on the invoice case's pinned decision grade. With the real comparator, the inaccurate RELEASE scored zero and the cautious underwriting referral passed. A second Electron process opened every case without contacting a candidate.
+
+A separate live run sent five synthetic commissioning requests to the Docker Pi agent using local Gemma inference. Four decisions matched their references. One model turn stopped for length and supplied no final answer. The combined request for two packets produced both distinct lookups and a HOLD. Opik confirmed five traces on its first delivery. The failed case exposed a gap in automatic readback. The cases with a stale clipboard and a superseded signature also exposed unsupported reviewer criticisms. Keep the agent's decision, trace coverage and reviewer calibration independently observable.

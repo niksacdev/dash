@@ -20,7 +20,7 @@ const receipt=z.object({
 });
 type Receipt=z.infer<typeof receipt>;
 
-function capture(run:RunDetail,candidateId:string,versionLabel:string,quickEvidence:unknown,pending=false):Receipt {
+function capture(run:RunDetail,candidateId:string,versionLabel:string,quickEvidence:unknown,pending=false,pinsOnly=false):Receipt {
   const m=run.manifest,c=m.candidates.find(candidate=>candidate.id===candidateId);
   if (!c) throw Error("Choose a candidate saved in this run.");
   if (!pending && (run.status==="running" || run.status==="queued")) throw Error("Wait for the run to finish before adding it to a series.");
@@ -55,7 +55,7 @@ function capture(run:RunDetail,candidateId:string,versionLabel:string,quickEvide
     title:m.title,status:run.status,mode:m.mode,prompt:m.approvedPrompt?"v"+m.approvedPrompt.version+" · "+m.approvedPrompt.title:m.promptSource || "Recorded prompt",
     promptHash:m.promptHash,dataset:m.datasetId?(m.datasetMetadata?.family || m.title)+" · "+(m.datasetVersion || m.datasetId):"Quick input",
     marks,cases:hash([m.mode,m.fixture,m.datasetId,m.datasetVersion,m.split,m.caseSetHash,m.mode==="quick"?[m.promptHash,quickEvidence]:null]),
-    policy:hash([m.policyHash,m.graders,m.measureGraders ?? [],m.scorecard ?? null,m.deliverableChecklistHashes ?? {},m.taskAnswerDecisionGraderIds ?? [],judges]),
+    policy:hash([m.policyHash,m.graders,m.measureGraders ?? [],m.scorecard ?? null,m.deliverableChecklistHashes ?? {},m.taskAnswerDecisionGraderIds ?? [],pinsOnly?[]:judges]),
     comparable:!!m.caseSetHash && !!m.promptHash && (m.mode==="quick" || !!m.datasetId && !!m.policyHash) && !m.inspectionOnly &&
       !m.measureGraders?.some(row=>!row.graderId) && !metrics.some(metric=>metric.comparisonIssue)});
 }
@@ -149,8 +149,9 @@ export class RunSeries {
       this.db.prepare("SELECT facts,inspection FROM quick_case_answer_keys WHERE run=?").get(runId) ?? null,
     ]:null;
   }
-  comparisonBasis(run:RunDetail,candidate:string) {
-    const {cases,policy,inputs,comparable}=capture(run,candidate,"",this.quickEvidence(run));
+  comparisonBasis(run:RunDetail,candidate:string,comparePinnedRulesOnly=false) {
+    // After a baseline produced no final answer, its answering judge has no execution receipt to compare.
+    const {cases,policy,inputs,comparable}=capture(run,candidate,"",this.quickEvidence(run),false,comparePinnedRulesOnly);
     return {cases,policy,inputs,comparable};
   }
   private attachReceipts(series:string,run:RunDetail,candidate:string,versionLabel:string,peers:boolean) {

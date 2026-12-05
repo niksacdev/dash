@@ -52,6 +52,25 @@ function run(scores = [.9, .7, .6, .4]): RunData {
   };
 }
 
+test("terminal report counts recorded answers with answer-quality scores across candidate cases",()=>{
+  const sample=run(),last=sample.results.at(-1)!;
+  sample.status="failed";last.output=null;last.error="No final answer.";last.score=null;
+  const report=present(buildReport(sample));
+  assert.match(report.summary,/3 of 4 candidate cases returned a final answer. 3 had at least one answer-quality score. 1 had no recorded final answer/);
+  assert.equal(report.verdict,"incomplete");assert.equal(report.winnerId,null);
+  const bench=new Bench(":memory:");
+  try{
+    const old={...report,summary:"A previous terminal summary.",assistance:{analyzer:{name:"Output Analyzer",status:"verified" as const},
+      reporter:{name:"Report agent",status:"verified" as const},citations:[]}};
+    const reports=new RunReports(bench.db);
+    bench.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(sample.manifest.id,sample.manifest.created,sample.status,JSON.stringify(sample.manifest));
+    reports.save(sample,old);
+    const reopened=present(reports.get(sample));
+    assert.match(reopened.summary,/3 of 4/);assert.deepEqual(reopened.assistance,old.assistance);
+    reports.save(sample,report);assert.equal(reports.get(sample)?.summary,report.summary);
+  }finally{bench.db.close();}
+});
+
 test("a persistent series pins a candidate, measures matching cases, and explains changes to the yardstick",()=>{
   const bench=new Bench(":memory:");
   const seriesId="0222b34f-cc99-4b6c-9b63-67079c533372", samples=new Map<string,RunData>();

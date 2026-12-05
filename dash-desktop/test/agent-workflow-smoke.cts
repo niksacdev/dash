@@ -11,9 +11,10 @@ import {z} from "zod";
 import localSample = require("../lib/local-agent-sample.cjs");
 import type {RunManifest} from "../lib/run-types.cjs";
 import {verifyDelayedGraderScope,verifyLegacyGrading} from "./agent-workbench-recovery-smoke.cjs";
+import {agentJourneyCases} from "./agent-journey-cases.cjs";
 import {verifyAgentCaseReview} from "./agent-case-review-smoke.cjs";
 
-interface WindowChecks {
+export interface WindowChecks {
   route:(name:string)=>Promise<void>;
   fill:(selector:string,value:string)=>Promise<void>;
   click:(selector:string)=>Promise<void>;
@@ -30,7 +31,7 @@ interface WindowChecks {
   profile:string;
 }
 
-async function agentGateway(provider:"pi"|"hermes",key="session-only-fixture",fixedDecision?:"HOLD"|"CLOSE") {
+export async function agentGateway(provider:"pi"|"hermes",key="session-only-fixture",fixedDecision?:"HOLD"|"CLOSE",journeys=false) {
   const versions=[{label:"v2",digest:"2".repeat(64),model:"current-receiver"},{label:"v1",digest:"1".repeat(64),model:"archive-receiver"}];
   let published=2;
   const requests:{profile:string;session_id:string;input:string;id:string}[]=[];
@@ -75,6 +76,34 @@ async function agentGateway(provider:"pi"|"hermes",key="session-only-fixture",fi
       const [,id,events]=/^runs\/(run-\d+)(\/(?:events|tool-evidence))?$/.exec(route) ?? [];
       const known=requests.find(row=>row.id===id);assert.ok(known);assert.equal(known.profile,name);
       const identity={run_id:id,provider,session_id:known.session_id};
+      const frame=(seq:number,event:string,fields:Record<string,unknown>={})=>
+        "id: "+seq+"\ndata: "+JSON.stringify({seq,...identity,event,...fields})+"\n\n";
+      if(journeys){
+        const item=agentJourneyCases.find(c=>c.prompt===known.input);
+        assert.ok(item,"The agent must receive exactly one public task, with no private grading fields.");
+        const call={tool:item.tool,callId:"public-lookup"};
+        if(events==="/tool-evidence"){
+          assert.ok(digest);res.setHeader("X-Dash-Agent-Version",digest);
+          return void res.end(JSON.stringify({schema:1,digest,runId:id,sessionId:known.session_id,
+            actions:item.evidence?[{...call,evidence:item.evidence}]:[]}));
+        }
+        const runtime={provider:"qa-owner",model:"case-reviewer-fixture"};
+        const done={output:item.output,runtime,usage:{input_tokens:48,output_tokens:9}};
+        if(!events)return void res.end(JSON.stringify({...identity,status:"completed",...done}));
+        const duration=item.id==="release-signed"?4.6:.25;
+        res.writeHead(200,{"content-type":"text/event-stream"});
+        res.end([
+          frame(0,"run.started"),
+          frame(1,"model.started",{turn:1,timestamp:100,runtime}),
+          frame(2,"model.completed",{turn:1,timestamp:100+duration,duration,runtime,stop_reason:"toolUse",requested_tools:[call],usage:{input_tokens:20,output_tokens:4}}),
+          frame(3,"tool.started",{turn:1,timestamp:105,tool:item.tool,tool_call_id:call.callId,...(item.packetId && {request:{packet_id:item.packetId}})}),
+          frame(4,"tool.completed",{turn:1,timestamp:105.05,duration:.05,tool:item.tool,tool_call_id:call.callId,error:item.toolError}),
+          frame(5,"model.started",{turn:2,timestamp:106,runtime}),
+          frame(6,"model.completed",{turn:2,timestamp:106.3,duration:.3,runtime,stop_reason:"stop",received_tool_results:[{...call,error:item.toolError}],usage:{input_tokens:28,output_tokens:5}}),
+          frame(7,"run.completed",done)
+        ].join(""));
+        return;
+      }
       if(events==="/tool-evidence"){
         assert.ok(digest);res.setHeader("X-Dash-Agent-Version",digest);
         const packetId=known.input.match(/RC-\d+/)?.[0];assert.ok(packetId);
@@ -87,8 +116,6 @@ async function agentGateway(provider:"pi"|"hermes",key="session-only-fixture",fi
       const completed={...(provider==="pi"?piAnswer:{output:disposition}),runtime:{provider:"local-fixture",model:"receiving-test"},usage:{input_tokens:17,output_tokens:3}};
       if(events) {
         res.writeHead(200,{"content-type":"text/event-stream"});
-        const frame=(seq:number,event:string,fields:Record<string,unknown>={})=>
-          "id: "+seq+"\ndata: "+JSON.stringify({seq,...identity,event,...fields})+"\n\n";
         res.write(frame(0,"run.started"));
         if(id==="run-4"){res.write(frame(1,"clarify.request"));return;}
         const first=id==="run-1" && pendingReview;
@@ -129,7 +156,7 @@ async function agentGateway(provider:"pi"|"hermes",key="session-only-fixture",fi
   }};
 }
 
-async function attachGrader(ui:WindowChecks,id:string) {
+export async function attachGrader(ui:WindowChecks,id:string) {
   await ui.click("[data-run-choose-graders]");
   const version='[data-grade-version="'+id+'"] [data-use-version="'+id+'"]';
   await ui.click(version+" [data-quick-attach]");await ui.click(version+" [data-quick-confirm]");

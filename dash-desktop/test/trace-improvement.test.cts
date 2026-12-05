@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {agentNoAnswer,agentLengthStop,lastLengthLimitedTurn} from "../lib/agent-length-stop.cjs";
+import {decodeResult} from "../lib/run-decode.cjs";
+import {publicProviderError} from "../lib/export-diagnostics.cjs";
+import {executeAgentCase} from "../lib/agent-case.cjs";
 import {linkedToolExperiment} from "../lib/trace-improvement.cjs";
 import {reviewTraceCase,type TraceReviewRemoteFacts} from "../lib/trace-reviewers.cjs";
 import type {RunData,RunResult} from "../lib/run-types.cjs";
@@ -72,4 +76,47 @@ test("an unrelated quicker turn cannot hide a verifiable slower tool-selection e
   const actual=await reviewTraceCase(run,result,{},[],AbortSignal.timeout(3000),undefined,["trace-grounding-reviewer"]);
   assert.deepEqual(actual.findings[0]?.measuredTurns,{slow:1,fast:2});
   assert.equal(actual.reviewers[0].provider,"dash");
+});
+
+test("a failed pinned agent with a terminal length stop reports the observed limit, preserves an unscored answer and proposes a bounded retest offline",async()=>{
+  const {result,run}=example();
+  assert.ok(result.agent?.turns);
+  result.output=null;result.error=agentNoAnswer;
+  result.agent.status="failed";
+  for(const event of result.agent.actions)delete event.evidence;
+  result.agent.turns[1]={turn:2,stopReason:"length",durationMs:78418,usage:{outputTokens:2776},thinking:{tokens:2774}};
+  // An earlier private request and a changed label cannot appear in the operator message.
+  const reopened=decodeResult(JSON.stringify(result));
+  assert.equal(reopened.error,agentLengthStop);assert.equal(publicProviderError(reopened.error),agentLengthStop);
+  assert.equal(reopened.output,null);assert.equal(reopened.score,null);
+  const scoped=native();scoped.turns=[{turn:2,durationMs:78500,outputTokens:2776,lengthLimited:true}];
+  for(const evidence of [undefined,scoped]){
+    const review=await reviewTraceCase(run,result,{},[],AbortSignal.timeout(2000),evidence);
+    assert.equal(review.status,"partial");assert.equal(review.reviewers[0].issue,"insufficient_evidence");
+    assert.equal(review.reviewers[1].provider,"dash");assert.equal(review.reviewers[1].model,null);
+    assert.equal(review.findings.length,1);
+    const [finding]=review.findings;
+    assert.match(finding.observation,/2,776 output tokens, including 2,774 reasoning tokens/);
+    assert.match(finding.change,/context limit and input size/);assert.match(finding.retest,/Grade any completed answer/);
+    assert.match(finding.citations[0].source,evidence?/Opik/:/Agent/);
+    assert.doesNotMatch(JSON.stringify(finding),/private-call-id|session/);
+  }
+  const preserved={...result,agent:{...result.agent,turns:[...result.agent.turns,{turn:3,stopReason:"stop" as const}]}};
+  assert.equal(lastLengthLimitedTurn(preserved),undefined);
+  assert.equal(lastLengthLimitedTurn({...result,dispatchState:"interrupted"}),undefined);
+  assert.equal(lastLengthLimitedTurn({...result,output:"Existing public answer"}),undefined);
+  assert.equal(lastLengthLimitedTurn({...result,error:"Answer withheld"}),undefined);
+  assert.equal(lastLengthLimitedTurn({...result,agent:{...result.agent,traceCoverage:"partial"}}),undefined);
+});
+
+test("agent dispatch saves a safe operator reason from an actual failed receipt",async()=>{
+  const {result,run}=example(),candidate=run.manifest.candidates[0];assert.equal(candidate.kind,"agent");if(candidate.kind!=="agent")return;
+  const agent=result.agent;assert.ok(agent?.turns);
+  const revision="a".repeat(64);const versioned={...candidate,flow:{id:"qa",name:"review",description:"test",endpoint:"http://localhost",label:"v2",digest:revision,available:true,current:true}};
+  result.output=null;delete result.agent;
+  const dispatch=executeAgentCase(versioned,[{role:"user",content:"Check the record."}],result,async(_target,_input,options)=>{
+    options.onReceipt({...agent,actions:[],sessionKey:options.sessionKey,servedRevision:revision,status:"failed",turns:[{turn:1,stopReason:"length"}]});
+    throw Error("provider-specific private text");
+  },undefined,AbortSignal.timeout(2000),()=>{});
+  await assert.rejects(dispatch);assert.equal(result.error,agentLengthStop);assert.equal(result.output,null);assert.equal(result.dispatchState,undefined);
 });

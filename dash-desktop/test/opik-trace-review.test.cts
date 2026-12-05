@@ -69,6 +69,11 @@ test("the official Opik SDK projects only bounded journaled evidence and checks 
   assert.doesNotMatch(JSON.stringify(facts),new RegExp(privateText));
   assert.ok(fixture.requests.every(q=>q.searchParams.get("strip_attachments")==="true"));
   assert.ok(fixture.requests.some(q=>q.searchParams.get("trace_id")===row.traceId && q.searchParams.get("project_id")===row.projectId));
+  fixture.spans[2].metadata={turn:2,stop_reason:"length",privateText};
+  assert.equal((await read()).turns[0].lengthLimited,true);
+  fixture.spans[2].metadata={turn:1,stop_reason:"length"};
+  assert.equal((await read()).turns[0].lengthLimited,undefined);
+  fixture.spans=nativeSpans();
   assert.deepEqual(await read({...row,projectId:undefined}),facts);
   assert.ok(fixture.requests.some(q=>q.pathname.includes("/projects/")));
   for(const change of [{id:"other"},{project_id:"elsewhere"},{metadata:{...nativeTrace().metadata,candidate_id:"agent/two"}}]){
@@ -186,7 +191,8 @@ test("a malformed recorded case stays unavailable while healthy siblings and lat
   const save=db.prepare("INSERT INTO results VALUES(?,?,?,?)");
   save.run(broken,row.candidate,"damaged","{");
   save.run(broken,row.candidate,"sibling",JSON.stringify({trace:{id:"another-local-trace"},output:"ok"}));
-  save.run(row.run,row.candidate,row.caseId,JSON.stringify({trace:{id:row.localTraceId},output:"ok"}));
+  save.run(row.run,row.candidate,row.caseId,JSON.stringify({trace:{id:row.localTraceId},output:null,
+    agent:{status:"failed",remoteRunId:"owned-run",servedRevision:"a".repeat(64),turns:[{turn:2,stopReason:"length"}]}}));
   published(db,service.config.key);local.admit(row.run);
   native.wake();await until(()=>db.prepare("SELECT indexed FROM expert_opik_runs WHERE run=?").get(broken)?.indexed===1);
   assert.ok(db.prepare("SELECT 1 FROM expert_opik_cases WHERE run=? AND case_id='sibling'").get(broken));

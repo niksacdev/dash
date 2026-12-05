@@ -23,10 +23,13 @@ import {alpamayoVqa} from "../lib/alpamayo-contract.cjs";
 import {d1Panel} from "../lib/automotive-visual-contract.cjs";
 import {attachRestartImage,verifyVisualWorkflow,visualGateway,visualModelRows,panelLfm} from "./visual-workflow-smoke.cjs";
 import {verifyAgentWorkflow,verifyCrossProviderWorkflow} from "./agent-workflow-smoke.cjs";
+import {launchFiveAgentJourneys,verifyAgentJourneyReport} from "./agent-journey-smoke.cjs";
+import {answerFiveCaseTraceReviewer,startFiveCaseOpik,verifyFiveCaseExpertHistory} from "./five-case-opik.cjs";
 import {verifyLiveRace} from "./live-race-fixture.cjs";
 
 const restartPhase=process.argv.includes("--workbench-restart-write")?"write":process.argv.includes("--workbench-restart-read")?"read":null;
-const profile = restartPhase?z.string().min(1).parse(process.env.DASH_DRAFT_SMOKE_PROFILE):mkdtempSync(path.join(os.tmpdir(), "dash-workflow-smoke-"));
+const journeyPhase=process.argv.includes("--agent-journeys-write")?"write":process.argv.includes("--agent-journeys-read")?"read":null;
+const profile = journeyPhase?z.string().min(1).parse(process.env.DASH_AGENT_JOURNEY_PROFILE):restartPhase?z.string().min(1).parse(process.env.DASH_DRAFT_SMOKE_PROFILE):mkdtempSync(path.join(os.tmpdir(), "dash-workflow-smoke-"));
 app.setPath("userData", profile);
 let pausedSave:{channel:string;gate:Promise<void>;received:number}|null=null;
 let failWorkbenchSave=false,failSeriesSave=false,previousPromptReply=false;
@@ -111,6 +114,7 @@ const guidance = "Cite the inspection record and identify the next review step."
 const roleEdit = "Trace the inspection record to the incoming lot.";
 
 function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
+  if(stage==="trace-review" && journeyPhase)return answerFiveCaseTraceReviewer(raw);
   if(stage==="trace-review" && z.object({turns:z.array(z.unknown())}).safeParse(raw).success)return {variable:"measure_first_token"};
   if(stage==="trace-review")return {claim_check:"The answer makes no unsupported claim against the supplied records.",claimScope:"record_limited",classification:"supported"};
   if(stage==="sample-answer"){
@@ -222,7 +226,8 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
 const localFetch=globalThis.fetch;
 let decisionOrigin="",hostedGrades=0;
 const agentOrigins=new Set<string>();
-let visualOrigin="";
+let visualOrigin="",journeyOpikOrigin="";
+const replayDispatches:string[]=[];
 const decisionQuestion=z.object({model:z.string(),state:z.string(),questions:z.object({criterion:z.object({type:z.literal("noul"),instructions:z.string()})})});
 function decisionAnswer(model:string,probability:number){
   return {model,answers:{criterion:{type:"noul",noul:probability}},usage:{input_tokens:12,output_tokens:0}};
@@ -234,7 +239,17 @@ const streamedQuick:{armed:boolean; send?:(part:0|1|2)=>void}={armed:false};
 // streaming response parsing and all Electron IPC handlers remain in use.
 globalThis.fetch = async (url, options = {}) => {
   const target = new URL(url instanceof Request ? url.url : url);
-  if(target.origin===decisionOrigin || agentOrigins.has(target.origin))return localFetch(url,options);
+  if(journeyPhase==="read"){
+    const method=(options.method ?? (url instanceof Request?url.method:"GET")).toUpperCase();
+    // Runtime inventory can refresh at startup. Reject before *any* inference fixture
+    // (candidate, hosted/local judge, or background reviewer) can serve a response.
+    const inventory=method==="GET" && (target.pathname==="/health" || /\/(?:api\/(?:ps|tags)|v1\/(?:models|capabilities))$/.test(target.pathname));
+    if(!inventory || target.origin===journeyOpikOrigin){
+      replayDispatches.push(method+" "+target.pathname);
+      throw Error("The recorded Agent EvalBench evaluation must reopen without generation or Opik traffic.");
+    }
+  }
+  if(target.origin===journeyOpikOrigin || target.origin===decisionOrigin || agentOrigins.has(target.origin))return localFetch(url,options);
   if(visualOrigin && (target.origin===alpamayoVqa.origin || target.origin===d1Panel.origin))return localFetch(visualOrigin+target.pathname,options);
   if(visualOrigin && target.port==="1234"){
     if(target.pathname==="/api/v1/models")return Response.json({models:visualModelRows});
@@ -329,7 +344,13 @@ mock.method(power, "startPower", startPower);
 async function smoke() {
   // These workflow transports are synthetic. Never discover a developer's real
   // self-hosted project or credentials when background publication is exercised.
-  process.env.DASH_OPIK_API_URL="http://127.0.0.1:1/api";
+  const opikFixture=journeyPhase==="write"?await startFiveCaseOpik():null;
+  const endpointFile=path.join(profile,"qa-opik-url.txt");
+  if(opikFixture)writeFileSync(endpointFile,opikFixture.apiUrl);
+  const opikUrl=opikFixture?.apiUrl ?? (journeyPhase==="read"?readFileSync(endpointFile,"utf8"):"http://127.0.0.1:1/api");
+  assert.equal(new URL(opikUrl).hostname,"127.0.0.1");
+  if(journeyPhase)journeyOpikOrigin=new URL(opikUrl).origin;
+  process.env.DASH_OPIK_API_URL=opikUrl;
   process.env.OPIK_PROJECT_NAME="Isolated workflow smoke";
   delete process.env.OPIK_API_KEY;
   delete process.env.DASH_OPIK_UI_URL;
@@ -1519,14 +1540,26 @@ async function smoke() {
     }finally{visualOrigin="";await visual.close();db.close();}
     return;
   }
-  if(process.argv.some(arg=>["--external-agents","--pi-agents","--cross-agents"].includes(arg))){
+  if(journeyPhase || process.argv.some(arg=>["--external-agents","--pi-agents","--cross-agents"].includes(arg))){
     try{
       const verify=process.argv.includes("--cross-agents")?verifyCrossProviderWorkflow:verifyAgentWorkflow;
-      await verify({route,click,fill,js,text,wait,exists,reveal,generateCriteria,completedRun,profile,holdQuickGraders:()=>holdReply("quickGraderOptions"),
+      const tools:Parameters<typeof verify>[0]={route,click,fill,js,text,wait,exists,reveal,generateCriteria,completedRun,profile,holdQuickGraders:()=>holdReply("quickGraderOptions"),
         allowOrigin:(...urls)=>{agentOrigins.clear();for(const url of urls)if(url)agentOrigins.add(url);},reload:async()=>{
           const loaded=once(win.webContents,"did-finish-load");win.webContents.reload();await loaded;
-        }},process.argv.includes("--pi-agents")?"pi":"hermes");
-    }finally{db.close();}
+        }};
+      if(opikFixture){
+        const id=await launchFiveAgentJourneys(tools);
+        await opikFixture.verify(id,profile);
+        console.log("Five-case Agent EvalBench evaluation:",id);
+      }else if(journeyPhase==="read"){
+        const run=await completedRun(1);
+        await verifyAgentJourneyReport(tools,run.id);
+        await verifyFiveCaseExpertHistory(run.id,profile);
+        assert.deepEqual(replayDispatches,[],"Reopening may only request runtime inventory.");
+        assert.deepEqual({starts:dispatchedStarts,generation:calls.length,reviewers:backgroundReviewCalls.length,hostedJudges:hostedGrades},
+          {starts:0,generation:0,reviewers:0,hostedJudges:0},"Offline reports and Expert Log cannot trigger inference.");
+      }else await verify(tools,process.argv.includes("--pi-agents")?"pi":"hermes");
+    }finally{db.close();await opikFixture?.close();}
     return;
   }
   if(process.argv.includes("--regenerate-structured")){try{await verifyStructuredQuick();}finally{db.close();}return;}
@@ -3756,7 +3789,8 @@ async function smoke() {
 }
 
 app.whenReady().then(smoke).then(() => {
-  if(restartPhase)console.log("Workbench Drafts process restart phase passed:",restartPhase);
+  if(journeyPhase)console.log("Five-case Agent EvalBench "+journeyPhase+" passed.");
+  else if(restartPhase)console.log("Workbench Drafts process restart phase passed:",restartPhase);
   else if(process.argv.includes("--workbench-drafts"))console.log("Workbench Drafts smoke passed for Quick and Dataset, including Stay, Discard, Save, reload and catalogue return.");
   else if(process.argv.includes("--requested-items"))console.log("Requested items smoke passed using local simulated native decisions, Quick compare and Dataset run.");
   else if(process.argv.includes("--visual-cases"))console.log("Visual workflow smoke passed for local image and clip ingestion, two lanes and per-case report replay.");
@@ -3766,7 +3800,7 @@ app.whenReady().then(smoke).then(() => {
   else if(process.argv.includes("--simulation-first"))console.log("Sequential Quick compare smoke passed for plain and modified prompts, independent criteria, responsive highlighting and structured dispatch.");
   else if(process.argv.includes("--structured-quick"))console.log("Structured Quick smoke passed: opt-in, input and schema approval, token preflight, matching dispatch and distinct per-model format results.");
   else console.log("Workflow smoke passed: mobile planning, mapped Quick graders, mixed verdict and case rationale, blocked preflight, direct dataset runs, approved variants, revisions, decision-grader consent, catalog forks, pinned prior revisions across two runs, native metric defaults, version-specific run links and structured Quick conformance.");
-  if(!restartPhase)rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  if(!restartPhase && !journeyPhase)rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   app.exit(0);
 }).catch(err => {
   console.error(err, "\nIsolated test profile:", profile);
