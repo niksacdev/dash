@@ -13,11 +13,23 @@ const sample = "bearing-inspection.jsonl";
 const summary = readFileSync(join(source, "SUMMARY.md"), "utf8");
 const chapters = Array.from(summary.matchAll(/\]\(([\w-]+\.md)\)/g), match => match[1]);
 const quickSetup = "quick-evaluation-setup.png";
-const inputs = new Set(["SUMMARY.md", sample, quickSetup, ...chapters]);
+const sceneAssets = ["cases.jsonl", "view-1.png", "view-2.png", "view-3.png", "setup.png"]
+  .map(name => "scene-review/" + name);
+const assets = [sample, quickSetup, ...sceneAssets];
+const inputs = new Set(["SUMMARY.md", ...assets, ...chapters]);
 if (!chapters.includes("index.md")) throw Error("The reader needs a landing page.");
-for (const entry of readdirSync(source, { withFileTypes: true })) {
-  if (!entry.isFile() || !inputs.has(entry.name)) throw Error("Unlisted reader input: " + entry.name);
+function checkInputs(subdir: string) {
+  for (const entry of readdirSync(join(source, subdir), { withFileTypes: true })) {
+    const name = subdir + entry.name;
+    if (entry.isFile() && inputs.has(name)) continue;
+    if (entry.isDirectory() && assets.some(asset => asset.startsWith(name + "/"))) {
+      checkInputs(name + "/");
+      continue;
+    }
+    throw Error("Unlisted reader input: " + name);
+  }
 }
+checkInputs("");
 for (const file of inputs) {
   const path = join(source, file);
   if (!lstatSync(path).isFile()) throw Error("Missing reader input: " + file);
@@ -65,7 +77,7 @@ function verifyLinks(output: string) {
     const editLink = "https://github.com/niksacdev/dash/edit/main/docs/reader/src/" + chapter;
     if (!links.get(page)?.includes(editLink)) throw Error("Missing chapter or source edit link: " + chapter);
   }
-  for (const required of ["searchindex.js", sample, quickSetup, "LICENSE.txt", "NOTICE.txt", "circuit.jpg"]) {
+  for (const required of ["searchindex.js", ...assets, "LICENSE.txt", "NOTICE.txt", "circuit.jpg"]) {
     if (!files.has(required)) throw Error("Missing reader asset: " + required);
   }
 }
