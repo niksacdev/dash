@@ -1,3 +1,5 @@
+import {bootstrapFailureCode,bootstrapRecovery} from "./bootstrap-contract.cjs";
+
 type Operation = Exclude<keyof DashBridge, "onPlanningStage"> | "startup";
 
 function hasCode(error:unknown):error is Error & {code:string; errcode?:unknown} {
@@ -7,6 +9,7 @@ function hasCode(error:unknown):error is Error & {code:string; errcode?:unknown}
 // Keep OS paths, SQLite statements and parser excerpts out of desktop error messages.
 export function desktopFailure(operation:Operation, error:unknown):string {
   if (hasCode(error)) {
+    if (error.code===bootstrapFailureCode) return bootstrapRecovery;
     if (error.code==="ERR_SQLITE_ERROR") {
       const primary=typeof error.errcode==="number" ? error.errcode & 0xff : null;
       if (primary===5 || primary===6) return "The workspace database is busy. Let other workspace operations finish and check Run history before retrying.";

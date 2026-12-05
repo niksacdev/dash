@@ -14,15 +14,17 @@ These definitions run inside DASH’s existing planning, grading and reporting s
 
 To change how a Manufacturing expert reasons, edit its Markdown. To change how every expert translates a business goal into measurable criteria, edit the shared workflow expert. The expert assignment supports the literal placeholder `{{objective}}`. The runner supplies the operator's objective when preparing the request.
 
-The shared [grading evidence guide](../../dash-desktop/agents/prompts/grading-evidence-v1.md) is appended to the evaluator roles that declare its versioned Markdown path as `guidance` in the manifest. Their existing agent pins hash both the role and the effective guide. To revise the guide, add its next version, point the affected roles to it, and increment those role versions. Candidate-facing prompt writers have independent instructions.
+The [grading evidence guide](../../dash-desktop/agents/prompts/grading-evidence-v3.md) supplies the observable anchors and G-Eval authoring rules used by the current expert, auditor and grader designer. The manifest pins the guidance version used by each role. Their existing agent pins hash both the role and the effective guide. To revise the guide, add its next version, point the affected roles to it, and increment those role versions. Candidate-facing prompt writers have independent instructions.
 
 1. Edit the appropriate Markdown or source references. Increment that agent's integer `version` in the manifest and retain its ID. Preserve each domain role's `legacyHash`. It identifies the original SQLite default during migration.
-2. Build and test in `dash-desktop` using the commands in the [setup guide](../../README.md). The deployment includes the manifest and its Markdown next to the compiled registry. Review the change and its synthetic test through a pull request.
+2. Build and test in `dash-desktop` using the commands in the [setup guide](../../README.md). The build writes active agent metadata, effective Markdown and version hashes to `dash-desktop/dist/bootstrap/dash-bootstrap.sqlite`. The desktop registry reads this catalog in read-only mode. Review the change and its synthetic test through a pull request.
 3. Restart DASH with the new build. Agent definitions are loaded once per process. A new prompt approval records the effective domain role revisions, instruction hashes, and workflow agent pins. A pin records the manifest ID, version, path and SHA-256 of the normalized instructions and definition metadata. Use the matching Git revision to inspect that bundle.
 
 ## Occupational specialists
 
 Use **Workspace → Domain agents** to find a specialist by occupation, inspect its instructions and save a local version. Planning can select the occupation from the business task. A specialist can request a GDPval lookup for additional context. DASH searches its development index locally and retrieves the matching public source by row. The lookup is enabled by default and can be disabled for an individual specialist. At review time, inspect the cited criteria and edit or dismiss any proposed practice before adopting it. Verify the changed specialist on an unfamiliar case.
+
+The shipped occupational notes cite development tasks from the pinned GDPval release. Check the cited source row and criterion before applying a lesson to another task. The four occupations have separate sources for auditing, purchasing, financial analysis and industrial engineering. [Public catalogue and verified offline sources](../reader/src/first-run.md#prepare-the-public-catalogue)
 
 Use **Developer → Platform agent traces** to inspect the selected specialist, model turns and source lookups. Developer and saved customer runs share the journey controls. Each view reads its evidence from its own local records. [Occupational expert instructions](../reader/src/models.md#build-an-occupational-expert-from-gdpval) · [Trace guide](../reader/src/results.md)
 

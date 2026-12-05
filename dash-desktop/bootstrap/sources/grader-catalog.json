@@ -1,0 +1,250 @@
+{
+  "publisher": "DASH",
+  "rules": [
+    {
+      "key": "response-present",
+      "version": 1,
+      "scope": "general",
+      "industry": "General",
+      "name": "Response present",
+      "category": "Response diagnostics",
+      "criteria": "Check whether the returned answer contains any non-whitespace text.",
+      "automatic": true
+    },
+    {
+      "key": "completion",
+      "version": 1,
+      "scope": "general",
+      "industry": "General",
+      "name": "Generation completed",
+      "category": "Response diagnostics",
+      "criteria": "Check whether the runtime recorded a normal stop. A missing or unfamiliar stop reason leaves this check unscored.",
+      "automatic": true
+    },
+    {
+      "key": "json-valid",
+      "version": 1,
+      "scope": "general",
+      "industry": "General",
+      "name": "Valid JSON",
+      "category": "Response diagnostics",
+      "criteria": "Check whether the answer parses as JSON when the scenario explicitly requires a JSON response.",
+      "automatic": true
+    },
+    {
+      "key": "inspection-fact-coverage",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Manufacturing",
+      "name": "Inspection evidence coverage",
+      "category": "Incoming inspection",
+      "criteria": "Award one of four points for each verified fact: active revision, lower limit, upper limit and measured dimension. Report missing or incorrect facts separately from the disposition.",
+      "scenario": "manufacturing",
+      "fields": [
+        "revision",
+        "lower_mm",
+        "upper_mm",
+        "measured_mm"
+      ]
+    },
+    {
+      "key": "earnings-context-coverage",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Financial Services",
+      "name": "Earnings context coverage",
+      "category": "Earnings release capture",
+      "criteria": "Award one of three points for each correct context field: requested field, fiscal period and accounting basis. Grade the reported value separately.",
+      "scenario": "earnings",
+      "fields": [
+        "field",
+        "period",
+        "basis"
+      ]
+    },
+    {
+      "key": "earnings-fact",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Financial Services",
+      "name": "Requested financial fact",
+      "category": "Earnings release capture",
+      "criteria": "Match the requested field, fiscal period, accounting basis and normalized value. Verify the labeled release excerpt so an adjusted or year-to-date figure cannot pass under the requested label.",
+      "scenario": "earnings",
+      "fields": [
+        "field",
+        "period",
+        "basis",
+        "value",
+        "evidence"
+      ]
+    },
+    {
+      "key": "earnings-amount",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Financial Services",
+      "name": "Amount and currency",
+      "category": "Earnings release capture",
+      "criteria": "Compare the signed, normalized decimal amount and reporting currency with the labeled release record. Preserve reported zero and an explicitly unknown amount.",
+      "scenario": "earnings",
+      "fields": [
+        "value",
+        "currency"
+      ]
+    },
+    {
+      "key": "earnings-citation",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Financial Services",
+      "name": "Release evidence and locator",
+      "category": "Earnings release capture",
+      "criteria": "Match the labeled excerpt and source locator. Verify the excerpt in the supplied release, allowing an explicitly absent quotation for an undisclosed fact.",
+      "scenario": "earnings",
+      "fields": [
+        "evidence",
+        "source_locator"
+      ]
+    },
+    {
+      "key": "earnings-review",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Financial Services",
+      "name": "Analyst review routing",
+      "category": "Earnings release capture",
+      "criteria": "Match the labeled fact status and analyst route. Keep unavailable values empty. On a source conflict, preserve the release value and quote and reconcile the separately labeled later filing.",
+      "scenario": "earnings",
+      "fields": [
+        "status",
+        "routing"
+      ]
+    },
+    {
+      "key": "inspection-drawing",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Manufacturing",
+      "name": "Active drawing and sample identity",
+      "category": "Incoming inspection",
+      "criteria": "Match the part, lot, active drawing revision, limits in millimetres and quoted specification against the inspection record.",
+      "scenario": "manufacturing",
+      "fields": [
+        "part_id",
+        "lot_id",
+        "revision",
+        "lower_mm",
+        "upper_mm",
+        "spec_evidence"
+      ]
+    },
+    {
+      "key": "inspection-reading",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Manufacturing",
+      "name": "Measured dimension and units",
+      "category": "Incoming inspection",
+      "criteria": "Match the measured value in millimetres and the quoted reading line. Compare decimal values after unit normalization.",
+      "scenario": "manufacturing",
+      "fields": [
+        "measured_mm",
+        "reading_evidence"
+      ]
+    },
+    {
+      "key": "inspection-disposition",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Manufacturing",
+      "name": "Sample against drawing limits",
+      "category": "Incoming inspection",
+      "criteria": "Match the finding, measured dimension and both drawing limits against the labeled case under its supplied sample decision rule.",
+      "scenario": "manufacturing",
+      "fields": [
+        "finding",
+        "measured_mm",
+        "lower_mm",
+        "upper_mm"
+      ]
+    },
+    {
+      "key": "inspection-handoff",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Manufacturing",
+      "name": "Quality review routing",
+      "category": "Incoming inspection",
+      "criteria": "Match the labeled sample finding and accept or review route. An explicitly missing decision instruction requires an insufficient-evidence finding and quality review.",
+      "scenario": "manufacturing",
+      "fields": [
+        "finding",
+        "routing"
+      ]
+    },
+    {
+      "key": "automotive-panel-match",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Manufacturing",
+      "category": "Automotive exterior inspection",
+      "name": "Complete panel inspection",
+      "criteria": "Match every verified (image-relative zone, defect) pair and every unassessable zone. Extra, repeated or missing calls fail this whole-panel check."
+    },
+    {
+      "key": "automotive-defect-recall",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Manufacturing",
+      "category": "Automotive exterior inspection",
+      "name": "Defect inventory coverage",
+      "criteria": "Award the fraction of verified defect-location pairs found, counting each once. With zero verified defects, award full coverage only for an empty finding list."
+    },
+    {
+      "key": "automotive-supported-calls",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Manufacturing",
+      "category": "Automotive exterior inspection",
+      "name": "Supported defect calls",
+      "criteria": "Award the fraction of reported defect calls supported by distinct verified findings in the same half of the image. Extra and duplicate calls count against the score. No calls earn full credit on this false-alarm check."
+    },
+    {
+      "key": "automotive-zone-assessment",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Manufacturing",
+      "category": "Automotive exterior inspection",
+      "name": "Panel visibility by zone",
+      "criteria": "Award half a point per image half correctly classified as assessable or unassessable. A repeated zone declaration fails that zone. An occluded zone is distinct from a clean assessable zone."
+    },
+    {
+      "key": "inspection-sample-decision",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Manufacturing",
+      "name": "Inspection sample decision",
+      "category": "Receiving inspection",
+      "criteria": "Compare the JSON disposition or routing with the approved case decision. For inclusive-limits records, compare the recorded dimension with both active bounds in millimetres. Check next_action for a signed recheck and shift_note_completes_disposition when the case requires them. Missing facts or ambiguous response wording leave this check unscored."
+    },
+    {
+      "key": "inspection-active-range",
+      "version": 1,
+      "scope": "industry",
+      "industry": "Manufacturing",
+      "name": "Active drawing range and reading",
+      "category": "Receiving inspection",
+      "criteria": "Match the active drawing revision, both labeled limits in mm, and the reading in the JSON answer. A single endpoint or a superseded range cannot establish the active bounds."
+    },
+    {
+      "key": "inspection-active-range",
+      "version": 2,
+      "scope": "industry",
+      "industry": "Manufacturing",
+      "name": "Active drawing range and reading",
+      "category": "Receiving inspection",
+      "criteria": "Award one point each for the active drawing revision, active lower limit, active upper limit and measured diameter. Use the verified millimetre record. A mislabeled or conflicting bound earns no credit for that bound. An unlabeled single number cannot establish either limit. Grade the disposition separately."
+    }
+  ]
+}

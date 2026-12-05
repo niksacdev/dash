@@ -7,11 +7,13 @@ The [published reader](https://niksacdev.github.io/dash/) helps a first-time DAS
 Install Node.js 22.13 or later and [mdBook 0.5.4](https://github.com/rust-lang/mdBook/releases/tag/v0.5.4). Put the executable on your PATH or set `MDBOOK` to its path. From the repository root:
 
 ```sh
+npm --prefix dash-desktop ci
+npm --prefix dash-desktop run bootstrap
 npm --prefix dash-desktop run docs:check
 node --experimental-strip-types docs/reader/build.mts
 ```
 
-Open `dist/reader/index.html` for a quick read or serve the directory under `/dash/` on a local HTTP server to check navigation, deep links, search and downloads. Test a narrow viewport and keyboard navigation after changing layout. The build uses the Markdown chapters, their explicitly listed sample datasets and images, the project notices and the bundled circuit artwork. It checks generated chapter links, fragments and assets. Keep private run data outside the source directory.
+Open `dist/reader/index.html` for a quick read or serve the directory under `/dash/` on a local HTTP server to check navigation, deep links, search and downloads. Test a narrow viewport and keyboard navigation after changing layout. The build uses the Markdown chapters, their explicitly listed sample datasets and images, the project notices and the bundled circuit artwork. It also creates the downloadable public SQLite catalogue directly from repository inputs in the fresh site directory. It checks generated chapter links, fragments and assets. Keep private run data outside the source directory.
 
 ## Publish a change
 

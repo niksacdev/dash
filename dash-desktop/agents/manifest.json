@@ -3,23 +3,51 @@
   "agents": [
     {
       "id": "industrial-engineering-expert",
-      "version": 1,
-      "path": "prompts/industrial-engineering-expert-v1.md"
+      "version": 2,
+      "path": "prompts/industrial-engineering-expert-v2.md",
+      "guidance": "prompts/occupational-evidence-v1.md",
+      "sources": [
+        {
+          "title": "OpenAI GDPval · Fulfillment throughput analysis · train row 104, human criteria 7, 10 and 16",
+          "url": "https://datasets-server.huggingface.co/rows?dataset=openai%2Fgdpval&config=default&split=train&revision=11e7900cdcac61bc4daf59e65feb238acda98fbf&offset=104&length=1"
+        }
+      ]
     },
     {
       "id": "manufacturing-purchasing-expert",
-      "version": 1,
-      "path": "prompts/manufacturing-purchasing-expert-v1.md"
+      "version": 2,
+      "path": "prompts/manufacturing-purchasing-expert-v2.md",
+      "guidance": "prompts/occupational-evidence-v1.md",
+      "sources": [
+        {
+          "title": "OpenAI GDPval · Comparison of headlamp quotations · train row 18, human criteria 12, 19 and 28",
+          "url": "https://datasets-server.huggingface.co/rows?dataset=openai%2Fgdpval&config=default&split=train&revision=11e7900cdcac61bc4daf59e65feb238acda98fbf&offset=18&length=1"
+        }
+      ]
     },
     {
       "id": "investment-analysis-expert",
-      "version": 1,
-      "path": "prompts/investment-analysis-expert-v1.md"
+      "version": 2,
+      "path": "prompts/investment-analysis-expert-v2.md",
+      "guidance": "prompts/occupational-evidence-v1.md",
+      "sources": [
+        {
+          "title": "OpenAI GDPval · Comparison of equity valuation multiples · train row 60, human criteria 9, 12 and 18",
+          "url": "https://datasets-server.huggingface.co/rows?dataset=openai%2Fgdpval&config=default&split=train&revision=11e7900cdcac61bc4daf59e65feb238acda98fbf&offset=60&length=1"
+        }
+      ]
     },
     {
       "id": "accounting-audit-expert",
-      "version": 1,
-      "path": "prompts/accounting-audit-expert-v1.md"
+      "version": 2,
+      "path": "prompts/accounting-audit-expert-v2.md",
+      "guidance": "prompts/occupational-evidence-v1.md",
+      "sources": [
+        {
+          "title": "OpenAI GDPval · Risk-metric audit sample · train row 0, human criteria 4 and 7",
+          "url": "https://datasets-server.huggingface.co/rows?dataset=openai%2Fgdpval&config=default&split=train&revision=11e7900cdcac61bc4daf59e65feb238acda98fbf&offset=0&length=1"
+        }
+      ]
     },
     {
       "id": "expert-gdpval-search",
@@ -138,9 +166,9 @@
     },
     {
       "id": "workflow-expert",
-      "version": 3,
+      "version": 4,
       "path": "prompts/workflow-expert-v2.md",
-      "guidance": "prompts/grading-evidence-v2.md"
+      "guidance": "prompts/grading-evidence-v3.md"
     },
     {
       "id": "quick-prompt-revision-assignment",
@@ -174,9 +202,15 @@
     },
     {
       "id": "grader-designer",
-      "version": 11,
-      "path": "prompts/grader-designer-v11.md",
-      "guidance": "prompts/grading-evidence-v2.md"
+      "version": 12,
+      "path": "prompts/grader-designer-v12.md",
+      "guidance": "prompts/grading-evidence-v3.md",
+      "sources": [
+        {
+          "title": "Opik TypeScript SDK · G-Eval task introduction and evaluation criteria",
+          "url": "https://www.comet.com/docs/opik/reference/typescript-sdk/evaluation/metrics#geval"
+        }
+      ]
     },
     {
       "id": "report-analyzer",
@@ -207,9 +241,9 @@
     },
     {
       "id": "workflow-metric-auditor",
-      "version": 5,
+      "version": 6,
       "path": "prompts/workflow-metric-auditor-v5.md",
-      "guidance": "prompts/grading-evidence-v2.md"
+      "guidance": "prompts/grading-evidence-v3.md"
     },
     {
       "id": "quick-real-world-simulator",
@@ -218,8 +252,8 @@
     },
     {
       "id": "gdpval-knowledge-extractor",
-      "version": 1,
-      "path": "prompts/gdpval-knowledge-extractor-v1.md"
+      "version": 2,
+      "path": "prompts/gdpval-knowledge-extractor-v2.md"
     },
     {
       "id": "trace-grounding-reviewer",

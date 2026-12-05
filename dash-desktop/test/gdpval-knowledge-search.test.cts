@@ -1,10 +1,10 @@
 import {strict as assert} from "node:assert";
-import {mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
+import {mkdtemp,readFile,readdir,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {test,type TestContext} from "node:test";
 import {gdpvalKnowledgePins} from "../lib/gdpval-knowledge-catalog.cjs";
-import {isGdpvalKnowledgeCitation,isGdpvalKnowledgeHit,searchGdpvalKnowledge} from "../lib/gdpval-knowledge-search.cjs";
+import {isGdpvalKnowledgeCitation,isGdpvalKnowledgeHit,loadGdpvalExcerpt,searchGdpvalKnowledge} from "../lib/gdpval-knowledge-search.cjs";
 import {gdpvalRevision,gdpvalRowUrl,gdpvalTaskPins} from "../lib/gdpval-source.cjs";
 
 import {passages,rowAt,rowResponse,verifiedRows} from "./gdpval-search-fixture.cjs";
@@ -109,4 +109,26 @@ test("cancelled expert lookup never returns unrelated context or reports cancell
     throw canceled;
   }});
   await assert.rejects(result,canceled);
+});
+
+test("prefetched public excerpts serve a fresh workspace offline and can be repaired in place",async t=>{
+  const cache=await workspace(t),profile=await workspace(t),requests:number[]=[];
+  const pin=gdpvalKnowledgePins.find(entry=>entry.id===dashboardId);
+  assert.ok(pin);
+  const network=verifiedRows(requests);
+  const offline={offline:true,fetch:async()=>assert.fail("Offline verification reached the network")};
+  await assert.rejects(loadGdpvalExcerpt(pin,cache,offline),/Missing or invalid GDPval cache entry/);
+  await loadGdpvalExcerpt(pin,cache,{fetch:network});
+  const again=await loadGdpvalExcerpt(pin,cache,offline);
+  assert.equal(again.retrievedFrom,"cache");
+  const [fromApp]=await searchGdpvalKnowledge(dashboard,profile,{...offline,bootstrapDirectory:cache});
+  assert.deepEqual(fromApp,again);
+  assert.deepEqual(await readdir(profile),[]);
+  assert.deepEqual(requests,[87]);
+  const entry=join(cache,"gdpval","professional-context",gdpvalRevision,pin.id+".json");
+  await writeFile(entry,"{}");
+  await assert.rejects(loadGdpvalExcerpt(pin,cache,offline),/Missing or invalid GDPval cache entry/);
+  await loadGdpvalExcerpt(pin,cache,{fetch:network});
+  assert.deepEqual(await loadGdpvalExcerpt(pin,cache,offline),again);
+  assert.deepEqual(requests,[87,87]);
 });

@@ -2459,7 +2459,7 @@ async function smoke() {
       await fill(answer,"Unsaved industry-specific answer");
       await click('#work a[href="#home"]');await click(stay);
       assert.equal(await text("document.activeElement.value"),"Unsaved industry-specific answer");
-      const replay=z.record(z.string(),z.unknown()).parse(JSON.parse(readFileSync(path.join(__dirname,"../packs",example.pack,"replay.json"),"utf8")));
+      const replay=z.record(z.string(),z.unknown()).parse(JSON.parse(readFileSync(path.join(__dirname,"../../packs",example.pack,"replay.json"),"utf8")));
       for(const [caseId,expected] of [[example.pass,1],[example.fail,0]] as const){
         await fill(cases,caseId);
         await fill(answer,"");

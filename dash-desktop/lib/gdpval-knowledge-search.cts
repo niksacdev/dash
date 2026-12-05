@@ -2,7 +2,7 @@ import {createHash} from "node:crypto";
 import {join} from "node:path";
 import {z} from "zod";
 import {gdpvalKnowledgePins,type GdpvalKnowledgePin} from "./gdpval-knowledge-catalog.cjs";
-import {gdpvalRevision,gdpvalTaskPins,gdpvalRowUrl,readGdpvalRow,readGdpvalCache,writeGdpvalCache} from "./gdpval-source.cjs";
+import {gdpvalRevision,gdpvalTaskPins,gdpvalRowUrl,readGdpvalRow,findGdpvalCache,writeGdpvalCache,type GdpvalLoadOptions} from "./gdpval-source.cjs";
 
 export interface GdpvalKnowledgeHit {
   taskId:string; revision:string; sourceUrl:string; occupation:string; sector:string;
@@ -71,15 +71,18 @@ export function isGdpvalKnowledgeHit(value:unknown):value is GdpvalKnowledgeHit 
   return !!pin && digest(JSON.stringify([value.taskId,value.sector,value.occupation,value.excerpt]))===pin.digest;
 }
 
-async function readExcerpt(pin:GdpvalKnowledgePin,directory:string,fetchRows:typeof fetch,signal:AbortSignal):Promise<GdpvalKnowledgeHit>{
-  signal.throwIfAborted();
-  const target=join(directory,pin.id+".json");
-  let publicText=await readGdpvalCache(target,value=>checkedExcerpt(pin,value));
+export async function loadGdpvalExcerpt(pin:GdpvalKnowledgePin,cacheDirectory:string,options:GdpvalLoadOptions={},signal?:AbortSignal):Promise<GdpvalKnowledgeHit>{
+  signal?.throwIfAborted();
+  const relativeDirectory=join("gdpval","professional-context",gdpvalRevision);
+  const relative=join(relativeDirectory,pin.id+".json");
+  const directory=join(cacheDirectory,relativeDirectory);
+  const target=join(cacheDirectory,relative);
+  let publicText=await findGdpvalCache(cacheDirectory,relative,value=>checkedExcerpt(pin,value),options);
   let retrievedFrom:GdpvalKnowledgeHit["retrievedFrom"]="cache";
-  signal.throwIfAborted();
+  signal?.throwIfAborted();
   if(!publicText){
-    const entry=await readGdpvalRow(pin.row,fetchRows,signal);
-    signal.throwIfAborted();
+    const entry=await readGdpvalRow(pin.row,options.fetch??fetch,signal);
+    signal?.throwIfAborted();
     const row=publicRow.safeParse(entry.row);
     if(!row.success || entry.truncated_cells.some(name=>Object.hasOwn(publicRow.shape,name)))
       throw Error("The public GDPval request is incomplete.");
@@ -88,18 +91,17 @@ async function readExcerpt(pin:GdpvalKnowledgePin,directory:string,fetchRows:typ
     await writeGdpvalCache(directory,target,publicText);
     retrievedFrom="remote";
   }
-  signal.throwIfAborted();
+  signal?.throwIfAborted();
   return {...publicText,revision:gdpvalRevision,sourceUrl:gdpvalRowUrl(pin.row),retrievedFrom};
 }
 
-export async function searchGdpvalKnowledge(query:KnowledgeQuery,cacheDirectory:string,options:{fetch?:typeof fetch}={}):Promise<GdpvalKnowledgeHit[]> {
+export async function searchGdpvalKnowledge(query:KnowledgeQuery,cacheDirectory:string,options:GdpvalLoadOptions={}):Promise<GdpvalKnowledgeHit[]> {
   query.signal?.throwIfAborted();
   const pins=relevantSources(query);
   if(!pins.length)return [];
   const timeout=AbortSignal.timeout(6000);
   const signal=query.signal?AbortSignal.any([query.signal,timeout]):timeout;
-  const directory=join(cacheDirectory,"gdpval","professional-context",gdpvalRevision);
-  const results=await Promise.allSettled(pins.map(pin=>readExcerpt(pin,directory,options.fetch??fetch,signal)));
+  const results=await Promise.allSettled(pins.map(pin=>loadGdpvalExcerpt(pin,cacheDirectory,options,signal)));
   query.signal?.throwIfAborted();
   const hits=results.flatMap(result=>result.status==="fulfilled"?[result.value]:[]);
   if(!hits.length)throw Error("The matching public GDPval context could not be verified or loaded. The expert can continue using the supplied case.");

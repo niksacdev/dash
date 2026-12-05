@@ -4,7 +4,7 @@ Use **Workspace → Datasets** when you have examples of the decisions your team
 
 ## Try a published GDPval task
 
-On **Overview**, open **GDPval work samples** in Quick compare or Dataset run. Choose a collection, preview the published request and inspect its selected rubric items. The first explicit load retrieves the source row from the OpenAI dataset on Hugging Face and verifies its fingerprint. Once loaded, the local snapshot can be reopened offline. Each collection currently contains one task. Both workflows use the same original request and identify the DASH instruction to return the work in text.
+On **Overview**, open **GDPval work samples** in Quick compare or Dataset run. Choose a collection, preview the published request and inspect its selected rubric items. DASH verifies the pinned source row from the local cache or retrieves it from the OpenAI dataset on Hugging Face. Once loaded, the local snapshot can be reopened offline. To prepare the public tasks and expert context for a disconnected machine, [prefetch the optional sources](first-run.md#prepare-optional-sources-and-services). Each collection currently contains one task. Both workflows use the same original request and identify the DASH instruction to return the work in text.
 
 | DASH collection | Published occupation | What the candidate works on | Written-content coverage |
 | --- | --- | --- | --- |

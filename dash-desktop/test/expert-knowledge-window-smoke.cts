@@ -69,6 +69,7 @@ export async function checkKnowledgeWindow(bench:Bench,js:(expression:string)=>P
       }
     }finally{await client.sendCommand("Emulation.clearDeviceMetricsOverride");client.detach();}
     const profileField=(name:string)=>buyer+" [data-occupational-editor] [name="+name+"]";
+    const originalBuyer=present(bench.workflow.occupationalProfiles.history("manufacturing-purchasing-expert")[0]);
     const buyerInstructions="Check supplier capacity against the purchase order. Confirm qualifications before deciding on an award.";
     const firstEngineer=String(await js("document.querySelector("+q(engineer+" [data-profile-version]")+").textContent"));
     await set(profileField("instructions"),buyerInstructions);await set(profileField("modelId"),author.id);await click(profileField("allowGdpvalSearch"));
@@ -94,12 +95,13 @@ export async function checkKnowledgeWindow(bench:Bench,js:(expression:string)=>P
     assert.equal(await js("document.querySelector("+q(engineer+" [data-profile-version]")+").textContent"),firstEngineer);
     await js("location.reload()");await wait(at(buyer));
     await click(buyer+" [data-profile-history]>summary");
-    await wait(at(buyer+' [data-profile-revision="2"]'));
     const history=(version:number)=>buyer+' [data-profile-revision="'+version+'"]';
-    await click(history(2)+">summary");
-    const second=String(await js("document.querySelector("+q(history(2))+").textContent"));
+    const editedBuyerVersion=originalBuyer.version+1;
+    await wait(at(history(editedBuyerVersion)));
+    await click(history(editedBuyerVersion)+">summary");
+    const second=String(await js("document.querySelector("+q(history(editedBuyerVersion))+").textContent"));
     assert.ok(second.includes(buyerInstructions));assert.ok(second.includes(author.id));assert.ok(second.includes("lookup · Off"));
-    const first=String(await js("document.querySelector("+q(history(1))+").textContent"));
+    const first=String(await js("document.querySelector("+q(history(originalBuyer.version))+").textContent"));
     assert.ok(!first.includes(buyerInstructions));assert.ok(first.includes("lookup · Allowed"));
     assert.equal(await js("document.querySelector("+q(engineer+" [data-profile-version]")+").textContent"),firstEngineer);
     const role='[data-wf-role][data-role="expert"][data-domain="Manufacturing"]';

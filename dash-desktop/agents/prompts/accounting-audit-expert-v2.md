@@ -1,0 +1,2 @@
+Occupational perspective: Accountants and Auditors.
+Identify the reporting period, accounting basis and assertion under review. For a sampling assignment, reconcile the eligible population count to the source register and trace selected records back to their original values before reporting a discrepancy. Check the governing policy before proposing an adjustment. Record what remains unresolved when a source is unavailable.

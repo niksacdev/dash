@@ -15,7 +15,28 @@ npm start
 
 The **Overview tour** opens on the first Overview visit in a profile. Choose **Next** to read it or **Close tour** to work through the recorded case below. You can reopen it from the top right of Overview.
 
-The initial install needs an internet connection. DASH has been exercised on Apple Silicon macOS. If you already have a checkout, run `npm start` from its `dash-desktop` directory.
+The initial install needs internet access for npm packages and the matching Electron executable. To download Electron ahead of an offline launch, run `npm exec --no -- install-electron` inside `dash-desktop/` after `npm ci`. DASH has been exercised on Apple Silicon macOS.
+
+### Prepare the public catalogue
+
+`npm start` builds the catalogue and launches DASH. To generate the catalogue on its own, run this command **from the repository root** after installing dependencies.
+
+```sh
+npm --prefix dash-desktop run bootstrap
+```
+
+The output is `dash-desktop/dist/bootstrap/dash-bootstrap.sqlite`. The `agents` table holds shipped versions, instructions and fingerprints. The `domain_packs` table includes earnings, incoming inspection and support-routing cases and their replay answers. The `catalog_data` table holds domain starters, grader definitions and the pinned GDPval source index. You can inspect the published catalogue with a SQLite reader. DASH keeps workspace edits, imported cases and run evidence in each operator’s profile. [Download the public SQLite catalogue](https://niksacdev.github.io/dash/downloads/dash-bootstrap.sqlite)
+
+### Prepare optional sources and services
+
+Run the commands in this section **from the repository root**. The recorded earnings walkthrough below is ready after the basic install.
+
+| To use | Setup |
+| --- | --- |
+| Published GDPval tasks and expert context offline | Run `npm --prefix dash-desktop run bootstrap:gdpval` while connected. It checks source revision and content fingerprints and saves the public files under `dash-desktop/dist/bootstrap/gdpval-source/`. Run `npm --prefix dash-desktop run bootstrap:gdpval -- --offline` to verify them with networking disabled. A failed download retains previously verified entries. To prepare another checkout of the same revision, copy only this public cache directory into its matching location. [GDPval work samples](datasets.md#try-a-published-gdpval-task) |
+| Local model inference | Install LM Studio or Ollama, download the weights you intend to evaluate and start the local server. DASH discovers LM Studio on loopback port `1234` and Ollama on `11434`. Open **Workspace → Local runtimes** and refresh to see what is loaded. For a hosted or private OpenAI-compatible model, choose **Connect a model endpoint**, enter its base URL, exact model identifier and any required session key. [Connect models](models.md#connect-a-candidate) |
+| Pi or Hermes agent samples | Start Docker with Compose and a loaded tool-calling model. Run `npm --prefix dash-desktop run agent:pi` for Pi or `npm --prefix dash-desktop run agent:compare` for Pi and Hermes. The repository includes the owners, tools, versioned prompts and Compose files. Each owner generates its local sample key during setup. Set `DASH_PI_MODEL` and, for Hermes, `DASH_AGENT_MODEL` if the loaded model differs from the sample default. [Agent setup and model address](agent-fixtures.md) |
+| Opik trace publication | With Docker and Compose running, `npm --prefix dash-desktop run setup:local` downloads verified configuration and pinned service images, then records the local connection. Reopen DASH and review the destination. For a managed service, set `DASH_OPIK_API_URL` before starting DASH and supply `OPIK_API_KEY` if required. [Opik setup and destination](opik.md) |
 
 ### Open DASH from Finder on macOS
 
@@ -25,7 +46,7 @@ Finder shows the red D launcher. The running workbench uses the same Dock mark, 
 
 ### When the desktop cannot open
 
-Read the startup dialog before retrying. For an interrupted file read, make the checkout and installed dependencies available locally. For a permissions or disk error, check the workspace drive and profile folder. Keep the existing profile so its saved runs can be recovered. When a command says the running version is outdated, copy any unsaved objective or edits, quit DASH completely, and reopen the launcher. Opening the launcher while DASH is running focuses the existing process.
+If the startup dialog identifies the bundled catalogue, run `npm --prefix dash-desktop run bootstrap` from the repository root, then restart DASH. This rebuilds the shipped defaults and preserves your workspace. For an interrupted file read, make the checkout and installed dependencies available locally. For a permissions or disk error, check the workspace drive and profile folder. Keep the existing profile so its saved runs can be recovered. When a command says the running version is outdated, copy any unsaved objective or edits, quit DASH completely, and reopen the launcher. Opening the launcher while DASH is running focuses the existing process.
 
 ## Find an incorrect earnings figure
 

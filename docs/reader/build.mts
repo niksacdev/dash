@@ -13,6 +13,7 @@ const sample = "bearing-inspection.jsonl";
 const summary = readFileSync(join(source, "SUMMARY.md"), "utf8");
 const chapters = Array.from(summary.matchAll(/\]\(([\w-]+\.md)\)/g), match => match[1]);
 const quickSetup = "quick-evaluation-setup.png";
+const publicCatalog = "downloads/dash-bootstrap.sqlite";
 const sceneAssets = ["cases.jsonl", "view-1.png", "view-2.png", "view-3.png", "setup.png"]
   .map(name => "scene-review/" + name);
 const assets = [sample, "commissioning-packets.jsonl", quickSetup, "agent-trace-journey.png", "available-agents.png", "pi-tool-evidence.png", ...sceneAssets];
@@ -77,7 +78,7 @@ function verifyLinks(output: string) {
     const editLink = "https://github.com/niksacdev/dash/edit/main/docs/reader/src/" + chapter;
     if (!links.get(page)?.includes(editLink)) throw Error("Missing chapter or source edit link: " + chapter);
   }
-  for (const required of ["searchindex.js", ...assets, "LICENSE.txt", "NOTICE.txt", "circuit.jpg"]) {
+  for (const required of ["searchindex.js", ...assets, "LICENSE.txt", "NOTICE.txt", "circuit.jpg", publicCatalog]) {
     if (!files.has(required)) throw Error("Missing reader asset: " + required);
   }
 }
@@ -92,6 +93,11 @@ try {
   execFileSync(mdbook, ["build", book, "--dest-dir", output], { stdio: "inherit" });
   copyFileSync(join(root, "dash-desktop/ui/assets/scarlet-circuit.jpg"), join(output, "circuit.jpg"));
   for (const name of ["LICENSE", "NOTICE"]) copyFileSync(join(root, name), join(output, name + ".txt"));
+  // Generate from repository sources into this empty build. A workspace database is never a publication input.
+  mkdirSync(join(output, "downloads"));
+  execFileSync(process.execPath, [join(root, "dash-desktop/dist/scripts/bootstrap.mjs"), "--output", join(output, publicCatalog)], {
+    cwd: join(root, "dash-desktop"), stdio: "inherit",
+  });
   verifyLinks(output);
   rmSync(site, { recursive: true, force: true });
   renameSync(output, site);

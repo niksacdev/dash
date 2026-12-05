@@ -7,6 +7,9 @@ import * as path from "node:path";
 import * as os from "node:os";
 
 import {z} from "zod";
+import {listOccupationalExperts} from "../lib/occupational-experts.cjs";
+import {gdpvalKnowledgePins} from "../lib/gdpval-knowledge-catalog.cjs";
+import {gdpvalRowUrl,gdpvalTaskPins} from "../lib/gdpval-source.cjs";
 import {OccupationalProfiles} from "../lib/occupational-profiles.cjs";
 import {RoleStore,transaction,expertInstructionsFor,occupationalKnowledgePin} from "../lib/domain-profiles.cjs";
 import {PlannerSettings} from "../lib/planner-settings.cjs";
@@ -54,7 +57,7 @@ function setup(t:TestContext) {
   const folder=fs.mkdtempSync(path.join(os.tmpdir(),"dash-agent-upgrade-"));
   t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
   const assets=path.join(folder,"agents");
-  fs.cpSync(path.join(__dirname,"../agents"),assets,{recursive:true});
+  fs.cpSync(path.join(__dirname,"../../agents"),assets,{recursive:true,dereference:true});
   const manifestFile=path.join(assets,"manifest.json");
   const entry=z.object({id:z.string(),path:z.string(),version:z.number().int()}).passthrough();
   const manifest=z.object({schemaVersion:z.literal(1),agents:z.array(entry)}).parse(JSON.parse(fs.readFileSync(manifestFile,"utf8")));
@@ -129,6 +132,17 @@ test("reviewed occupational knowledge retains its own identity across other occu
 
 test("specialist edits, local model and retrieval policy version independently and verified history survives source upgrades",t=>{
   const {db,assets,manifest,manifestFile}=setup(t);
+  const currentManifest=fs.readFileSync(manifestFile,"utf8");
+  // Recreate the shipped first release using its original Markdown and metadata.
+  for(const id of ["manufacturing-purchasing-expert","industrial-engineering-expert"]){
+    const entry=manifest.agents.find(agent=>agent.id===id);
+    assert.ok(entry);
+    entry.version=1;
+    entry.path="prompts/"+id+"-v1.md";
+    delete entry.guidance;
+    delete entry.sources;
+  }
+  fs.writeFileSync(manifestFile,JSON.stringify(manifest));
   const open=()=>new OccupationalProfiles(db,readAgentRegistry(assets));
   const store=open(),buyer=store.get("manufacturing-purchasing-expert"),engineer=store.get("industrial-engineering-expert");
   assert.equal(buyer.origin,"bundle");assert.equal(buyer.hash,buyer.bundle.hash);
@@ -143,14 +157,12 @@ test("specialist edits, local model and retrieval policy version independently a
   assert.throws(()=>store.save({...edits,instructions:"Stale edit"},[model]),/changed/);
   assert.equal(store.save({...edits,expectedVersion:updated.version},[]).version,updated.version);
   assert.deepEqual(store.history(buyer.id).map(row=>row.version),[updated.version,buyer.version]);
-  for(const id of [engineer.id,buyer.id]){
-    const release=manifest.agents.find(a=>a.id===id);assert.ok(release);release.version++;
-    fs.appendFileSync(path.join(assets,release.path),"\nSynthetic updated specialist default.\n");
-  }
-  fs.writeFileSync(manifestFile,JSON.stringify(manifest));
+  fs.writeFileSync(manifestFile,currentManifest);
   const reopened=open();
   assert.deepEqual(reopened.get(buyer.id),updated);assert.deepEqual(reopened.pinned(buyer),buyer);
-  assert.ok(reopened.get(engineer.id).instructions.includes("updated specialist default"));
+  assert.equal(reopened.get(engineer.id).bundle.hash,bundledAgents.get(engineer.id).hash);
+  assert.equal(reopened.get(engineer.id).knowledge,undefined);
+  assert.notEqual(reopened.get(engineer.id).path,engineer.path);
   assert.deepEqual(reopened.pinned(engineer),engineer);
   assert.throws(()=>reopened.pinned({...updated,hash:engineer.hash}),/does not match/);
   db.prepare("UPDATE occupational_profiles SET spec=json_set(spec,'$.modelId',NULL) WHERE id=? AND version=?").run(buyer.id,updated.version);
@@ -191,12 +203,27 @@ test("the manifest rejects duplicate or external prompt files before a role can 
   assert.throws(()=>readAgentRegistry(assets),/Markdown path/);
 });
 
+test("each shipped specialist cites a pinned development task in its own occupation",()=>{
+  const evaluationIds=new Set(gdpvalTaskPins.map(pin=>pin.taskId));
+  for(const specialist of listOccupationalExperts()){
+    const agent=bundledAgents.get(specialist.id);
+    assert.ok(agent.sources.length,specialist.id);
+    for(const source of agent.sources){
+      const pin=gdpvalKnowledgePins.find(row=>gdpvalRowUrl(row.row)===source.url);
+      assert.ok(pin,specialist.id+" needs a registered development row");
+      assert.equal(pin.occupation,specialist.occupation);
+      assert.ok(!evaluationIds.has(pin.id));
+      assert.match(source.title,/human criteria [1-9]/);
+    }
+  }
+});
+
 test("changing shared grading guidance revises only its consumers and rejects an external guide",t=>{
   const {assets,manifest,manifestFile}=setup(t);
   const registry=readAgentRegistry(assets);
-  const file="prompts/grading-evidence-v2.md";
+  const file="prompts/grading-evidence-v3.md";
   const consumers=manifest.agents.filter(entry=>entry.guidance===file);
-  assert.deepEqual(consumers.map(a=>a.id).sort(),["grader-designer","report-analyzer","report-reporter","workflow-expert","workflow-metric-auditor"]);
+  assert.deepEqual(consumers.map(a=>a.id).sort(),["grader-designer","workflow-expert","workflow-metric-auditor"]);
   fs.appendFileSync(path.join(assets,file),"\nSynthetic revision to the shared evidence policy.\n");
   const updated=readAgentRegistry(assets);
   for(const entry of manifest.agents){

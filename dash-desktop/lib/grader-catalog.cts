@@ -1,11 +1,14 @@
-import { RegexMatch, IsJson, z } from "opik";
-import {isPanelKey,panelRuleKeys,scorePanelInventory} from "./automotive-panel.cjs";
+import { RegexMatch, IsJson } from "opik";
+import {z} from "zod";
+import {graderCatalogSchema,type ScenarioRule} from "./bootstrap-seeds.cjs";
+import {readBootstrapData} from "./bootstrap-catalog.cjs";
+import {isPanelKey,scorePanelInventory} from "./automotive-panel.cjs";
 import { grade, packField, packDecimal } from "./packs.cjs";
 import { isRecord } from "./run-types.cjs";
 import type { ScoredPack } from "./run-types.cjs";
 import type { GraderEvidence } from "./grader-types.cjs";
 
-import {inspectionRuleKey,scoreInspectionDecision,inspectionRangeKey,inspectionRangeVersion,scoreInspectionRange} from "./inspection-decision.cjs";
+import {inspectionRuleKey,scoreInspectionDecision,inspectionRangeKey,scoreInspectionRange} from "./inspection-decision.cjs";
 
 type Scenario = "earnings" | "manufacturing";
 export interface CatalogRule {
@@ -19,76 +22,12 @@ export interface CatalogRule {
   scenario?:Scenario;
   automatic?:boolean;
 }
-interface ScenarioRule extends CatalogRule {
-  scenario:Scenario;
-  fields:readonly string[];
-}
 interface RuleScore { value:number|null; reason:string; evaluator:string }
 
-function general(key:string, name:string, criteria:string):CatalogRule {
-  return {key, version:1, scope:"general", industry:"General", name, category:"Response diagnostics", criteria, automatic:true};
-}
-function industry(scenario:Scenario, key:string, name:string, criteria:string, fields:string[]):ScenarioRule {
-  return {key, version:1, scope:"industry", industry:scenario==="earnings" ? "Financial Services" : "Manufacturing",
-    name, category:scenario==="earnings" ? "Earnings release capture" : "Incoming inspection",
-    criteria, scenario, fields};
-}
-const diagnostics = [
-  general("response-present", "Response present", "Check whether the returned answer contains any non-whitespace text."),
-  general("completion", "Generation completed", "Check whether the runtime recorded a normal stop. A missing or unfamiliar stop reason leaves this check unscored."),
-  general("json-valid", "Valid JSON", "Check whether the answer parses as JSON when the scenario explicitly requires a JSON response."),
-];
-const operations = [
-  industry("manufacturing","inspection-fact-coverage","Inspection evidence coverage",
-    "Award one of four points for each verified fact: active revision, lower limit, upper limit and measured dimension. Report missing or incorrect facts separately from the disposition.",
-    ["revision","lower_mm","upper_mm","measured_mm"]),
-  industry("earnings","earnings-context-coverage","Earnings context coverage",
-    "Award one of three points for each correct context field: requested field, fiscal period and accounting basis. Grade the reported value separately.",
-    ["field","period","basis"]),
-  industry("earnings","earnings-fact","Requested financial fact",
-    "Match the requested field, fiscal period, accounting basis and normalized value. Verify the labeled release excerpt so an adjusted or year-to-date figure cannot pass under the requested label.",
-    ["field","period","basis","value","evidence"]),
-  industry("earnings","earnings-amount","Amount and currency",
-    "Compare the signed, normalized decimal amount and reporting currency with the labeled release record. Preserve reported zero and an explicitly unknown amount.",
-    ["value","currency"]),
-  industry("earnings","earnings-citation","Release evidence and locator",
-    "Match the labeled excerpt and source locator. Verify the excerpt in the supplied release, allowing an explicitly absent quotation for an undisclosed fact.",
-    ["evidence","source_locator"]),
-  industry("earnings","earnings-review","Analyst review routing",
-    "Match the labeled fact status and analyst route. Keep unavailable values empty. On a source conflict, preserve the release value and quote and reconcile the separately labeled later filing.",
-    ["status","routing"]),
-  industry("manufacturing","inspection-drawing","Active drawing and sample identity",
-    "Match the part, lot, active drawing revision, limits in millimetres and quoted specification against the inspection record.",
-    ["part_id","lot_id","revision","lower_mm","upper_mm","spec_evidence"]),
-  industry("manufacturing","inspection-reading","Measured dimension and units",
-    "Match the measured value in millimetres and the quoted reading line. Compare decimal values after unit normalization.",
-    ["measured_mm","reading_evidence"]),
-  industry("manufacturing","inspection-disposition","Sample against drawing limits",
-    "Match the finding, measured dimension and both drawing limits against the labeled case under its supplied sample decision rule.",
-    ["finding","measured_mm","lower_mm","upper_mm"]),
-  industry("manufacturing","inspection-handoff","Quality review routing",
-    "Match the labeled sample finding and accept or review route. An explicitly missing decision instruction requires an insufficient-evidence finding and quality review.",
-    ["finding","routing"]),
-];
-const panelDescriptions={
-  "automotive-panel-match":["Complete panel inspection","Match every verified (image-relative zone, defect) pair and every unassessable zone. Extra, repeated or missing calls fail this whole-panel check."],
-  "automotive-defect-recall":["Defect inventory coverage","Award the fraction of verified defect-location pairs found, counting each once. With zero verified defects, award full coverage only for an empty finding list."],
-  "automotive-supported-calls":["Supported defect calls","Award the fraction of reported defect calls supported by distinct verified findings in the same half of the image. Extra and duplicate calls count against the score. No calls earn full credit on this false-alarm check."],
-  "automotive-zone-assessment":["Panel visibility by zone","Award half a point per image half correctly classified as assessable or unassessable. A repeated zone declaration fails that zone. An occluded zone is distinct from a clean assessable zone."],
-};
-const panelRules:CatalogRule[]=panelRuleKeys.map(key=>({key,version:1,scope:"industry",industry:"Manufacturing",
-  category:"Automotive exterior inspection",name:panelDescriptions[key][0],criteria:panelDescriptions[key][1]}));
-export const catalogRules:readonly CatalogRule[] = [...diagnostics, ...operations,...panelRules, {
-  key:inspectionRuleKey,version:1,scope:"industry",industry:"Manufacturing",name:"Inspection sample decision",category:"Receiving inspection",
-  criteria:"Compare the JSON disposition or routing with the approved case decision. For inclusive-limits records, compare the recorded dimension with both active bounds in millimetres. Check next_action for a signed recheck and shift_note_completes_disposition when the case requires them. Missing facts or ambiguous response wording leave this check unscored.",
-},{
-  key:inspectionRangeKey,version:1,scope:"industry",industry:"Manufacturing",name:"Active drawing range and reading",category:"Receiving inspection",
-  criteria:"Match the active drawing revision, both labeled limits in mm, and the reading in the JSON answer. A single endpoint or a superseded range cannot establish the active bounds.",
-},{
-  key:inspectionRangeKey,version:inspectionRangeVersion,scope:"industry",industry:"Manufacturing",name:"Active drawing range and reading",category:"Receiving inspection",
-  criteria:"Award one point each for the active drawing revision, active lower limit, active upper limit and measured diameter. Use the verified millimetre record. A mislabeled or conflicting bound earns no credit for that bound. An unlabeled single number cannot establish either limit. Grade the disposition separately.",
-}];
-export const isInformationalRule = (key:string|undefined):boolean => diagnostics.some(rule=>rule.key===key);
+const {rules}=graderCatalogSchema.parse(readBootstrapData("grader-catalog"));
+const operations=rules.filter((rule):rule is ScenarioRule=>"scenario" in rule);
+export const catalogRules:readonly CatalogRule[]=rules;
+export const isInformationalRule=(key:string|undefined):boolean=>rules.some(rule=>rule.scope==="general" && rule.key===key);
 
 const nonwhite = new RegexMatch("response_present",false);
 const json = new IsJson("json_valid",false);
@@ -184,6 +123,6 @@ export async function scoreCatalogRule(key:string,e:GraderEvidence,version=1):Pr
   if(isPanelKey(key))return {...scorePanelInventory(key,e.output,e.reference),evaluator};
   if(key===inspectionRangeKey)return {...scoreInspectionRange(e,version),evaluator};
   if(key===inspectionRuleKey)return {...scoreInspectionDecision(e),evaluator};
-  const rule=operations.find(rule=>rule.key===key);
+  const rule=operations.find(rule=>rule.key===key && rule.version===version);
   return rule ? scoreIndustry(rule,e.caseContext,e.output,evaluator) : unscored("Unknown catalog rule.");
 }

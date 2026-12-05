@@ -1,6 +1,8 @@
 # 0090. Build and version occupational experts in DASH
 
-**Status** Proposed
+**Status** Accepted
+
+[Merged implementation, PR #106](https://github.com/niksacdev/dash/pull/106)
 
 Extends [GDPval domain evaluation](0089-gdpval-industry-samples.md), [domain routing](0033-domain-routing-provenance.md) and [local provider reasoning](0088-local-provider-reasoning.md).
 

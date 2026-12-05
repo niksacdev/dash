@@ -1,86 +1,9 @@
-import type {GdpvalCollectionId} from "./gdpval-source.cjs";
+import {readBootstrapData} from "./bootstrap-catalog.cjs";
+import {decodeGdpvalKnowledge,type GdpvalKnowledgePin} from "./bootstrap-seeds.cjs";
+import {gdpvalRevision,gdpvalTaskPins} from "./gdpval-source.cjs";
+export type {GdpvalKnowledgePin} from "./bootstrap-seeds.cjs";
 
-export interface GdpvalKnowledgePin {
-  row:number;domain:GdpvalCollectionId;title:string;topic:readonly string[];work:readonly string[];
-  id:string;sector:string;occupation:string;start:number;end:number;digest:string;objectiveDigest:string;
-}
-// Local search metadata for public practice examples, verified against the Parquet SHA in gdpval-source.
-// Offsets use JavaScript string indices. The digest covers [task_id, sector, occupation, verbatim excerpt].
-// The normalized public objective fingerprint excludes a pasted source task from its own search.
-export const gdpvalKnowledgePins:readonly GdpvalKnowledgePin[]=[
-  {row:16,domain:"automotive",title:"EV battery sourcing",
-    topic:["EV battery","battery pack","electric vehicle"],work:["sourcing","procurement","localisation","localization","supplier"],
-    id:"93b336f3-61f3-4287-86d2-87445e1e0f90",sector:"Manufacturing",occupation:"Buyers and Purchasing Agents",
-    start:0,end:92,digest:"4f224b718fddbce69ee1ac622c8191d14e8c84ca711761971d20fc3b1eee02da",
-    objectiveDigest:"8a6d3f49af8f49d2c43f814148e8099da47474d520f27ae1ec7eefd4ed6e2603"},
-  {row:18,domain:"automotive",title:"Compare headlamp supplier quotations",
-    topic:["headlamp","headlight","automotive lighting"],work:["supplier","vendor","sourcing","quotation","net present value","npv"],
-    id:"24d1e93f-9018-45d4-b522-ad89dfd78079",sector:"Manufacturing",occupation:"Buyers and Purchasing Agents",
-    start:811,end:965,digest:"c74bad65b75fc39687f54102d88f456915dfef2c9ac2214a4bb1e6cf3cfc35a9",
-    objectiveDigest:"d22dce20ca22c07262d96162acadf763e1554079e64e1e0ce3f699e5b149b5db"},
-  {row:46,domain:"financial-services",title:"Train contact-center staff on elder financial exploitation",
-    topic:["elder","elderly","senior customer","vulnerable customer"],work:["exploitation","abuse","fraud"],
-    id:"61717508-4df7-41be-bf97-318dfb2475c0",sector:"Finance and Insurance",occupation:"Customer Service Representatives",
-    start:132,end:286,digest:"22012f92d317a23e8d2e1f5acec06cbcc8c017372b6f6b7fc5f8fac57a114008",
-    objectiveDigest:"c0b5e3b00028d2f7ada3ecd535b1909e838b33295f6698efca6d2a0f115b98c2"},
-  {row:60,domain:"financial-services",title:"Compare equity valuation multiples across sectors",
-    topic:["valuation","equity","stock","public market","S&P 500","S&P500","sector"],work:["P/E","price earnings","earnings multiple","pe multiple"],
-    id:"8079e27d-b6f3-4f75-a9b5-db27903c798d",sector:"Finance and Insurance",occupation:"Financial and Investment Analysts",
-    start:100,end:326,digest:"aa2db34773d05266753e153ae357a300eb84b11f3adfca9682f793d5aca3b726",
-    objectiveDigest:"e7a9016906b5fcb7fbd863fb2e578e2148f01b5f49f17870ed23210397507d42"},
-  {row:66,domain:"financial-services",title:"Standardize branch and regional performance reporting",
-    topic:["branch","regional"],work:["management reporting","reporting package","financial performance","financial report","performance reporting","business performance"],
-    id:"5f6c57dd-feb6-4e70-b152-4969d92d1608",sector:"Finance and Insurance",occupation:"Financial Managers",
-    start:77,end:301,digest:"56d80f75504ea05001f63e7984904132d8ca0807cccba3eb56db26d74e7e20b5",
-    objectiveDigest:"07df1d161034da012d2d46fd44af6ba1127a132539c88937e80a66153c439d1a"},
-  {row:85,domain:"manufacturing",title:"Recover a welding production schedule",
-    topic:["welding","welded","MIG"],work:["capacity","backlog","schedule","catch up","overtime"],
-    id:"bf68f2ad-eac5-490a-adec-d847eb45bd6f",sector:"Manufacturing",occupation:"First-Line Supervisors of Production and Operating Workers",
-    start:326,end:438,digest:"0743a97da9f908765ed67e941ca781e5d2645630c790a7534e942c79e98b2b97",
-    objectiveDigest:"7435cce0763b64b42bf3ebe0a5099d3c75dbb01665188f0cf85dec290d5cd880"},
-  {row:86,domain:"automotive",title:"Restart automotive parts production after a supply shortage",
-    topic:["automotive part","running board","truck part","vehicle part"],work:["shortage","production restart","production schedule","order backlog","supply disruption"],
-    id:"efca245f-c24f-4f75-a9d5-59201330ab7a",sector:"Manufacturing",occupation:"First-Line Supervisors of Production and Operating Workers",
-    start:183,end:326,digest:"82a37732c3114f2b1f9a3967715282a3c4bd3c545b77ed8c71f1584ecfbd519b",
-    objectiveDigest:"25a4583dc6b7a1e9b6dfdaf0d8dadbe60a2280bea4d36fb49c0af47c91bdd8bf"},
-  {row:87,domain:"manufacturing",title:"Track operator and machine-line production output",
-    topic:["machine line","operator output","machine output","shift output","production output"],work:["dashboard","tracker","weekly performance","performance monitoring"],
-    id:"9e39df84-ac57-4c9b-a2e3-12b8abf2c797",sector:"Manufacturing",occupation:"First-Line Supervisors of Production and Operating Workers",
-    start:209,end:332,digest:"eb367f51937d7e098dc34d1fef7be6afcb943b9d3b82a7881d0ba8d513464409",
-    objectiveDigest:"e6fa716c8670c81bfb873b65259ea6415fff55d2f2dbd3db284f71b8c7239d5a"},
-  {row:101,domain:"manufacturing",title:"Specify monitoring for a robotic CNC cell",
-    topic:["robotic","robot","work cell","workcell","CNC"],work:["automation","monitoring","industrial protocol","interoperability","visibility","safety zone","lidar","optoelectronic"],
-    id:"40a99a31-42d6-4f23-b3ec-8f591afe25b6",sector:"Manufacturing",occupation:"Industrial Engineers",
-    start:0,end:172,digest:"98f773a164084207e8b017de075a3d71a18a1e0e80fab8bc3c5335640633d8e9",
-    objectiveDigest:"841f82a7e140a813364155e7fae2d3d159fcbd09fe884b6496dbba3516635133"},
-  {row:104,domain:"manufacturing",title:"Analyze fulfillment throughput using Lean Six Sigma",
-    topic:["lean six sigma","greenbelt","green belt","tollgate"],work:["fulfillment","processing rate","throughput"],
-    id:"be830ca0-b352-4658-a5bd-57139d6780ba",sector:"Manufacturing",occupation:"Industrial Engineers",
-    start:70,end:270,digest:"1b12c59853d50138fd8be9b85bd905151e5870af422261641d4dd9c508101dff",
-    objectiveDigest:"db2f42095539b181e36cbbece346da90801aaa2a554dc8e35374c68c80f798e4"},
-  {row:113,domain:"manufacturing",title:"Compare hardness after quenching and tempering",
-    topic:["steel","AISI","Rockwell","hardness"],work:["tempering","quenching","heat treatment","soak duration"],
-    id:"8077e700-2b31-402d-bd09-df4d33c39653",sector:"Manufacturing",occupation:"Mechanical Engineers",
-    start:76,end:186,digest:"f64d29df4ac7b119575e0a69899922f56f45c626af8e8a73331740693442e03f",
-    objectiveDigest:"ba848ee7608cc3b740684cf1aa6cf4841c8d3ddacd1af0ea5bd1e086eda6bf1d"},
-  {row:206,domain:"financial-services",title:"Review portfolio diversification across international indices",
-    topic:["portfolio","investment","asset allocation","equity market"],work:["correlation","diversification","diversified","international indices"],
-    id:"1d4672c8-b0a7-488f-905f-9ab4e25a19f7",sector:"Finance and Insurance",occupation:"Securities, Commodities, and Financial Services Sales Agents",
-    start:393,end:688,digest:"cf552678b433a525764642f786f4327512cc7300ebedb7ad0d5a6dcb65bb90ff",
-    objectiveDigest:"b05bc3a3af8be967e7e82ab0c3689600fd0376cddfce1ecc753206659d0772b9"},
-  {row:212,domain:"manufacturing",title:"Analyze warehouse returns and work-order incidents",
-    topic:["warehouse","inventory","supplier"],work:["RMA","return merchandise","work order incident","inventory incident"],
-    id:"552b7dd0-96f4-437c-a749-0691e0e4b381",sector:"Manufacturing",occupation:"Shipping, Receiving, and Inventory Clerks",
-    start:212,end:311,digest:"15d6228de32900e9133a94844ca816584f990916130e834a11de8102d466fa45",
-    objectiveDigest:"635a97ec25749f0f7772e02d6803cd9d9461c99e1ea937b58287a02438a101c3"},
-  {row:213,domain:"automotive",title:"Reconcile automotive receiving and storage locations",
-    topic:["automotive","parts receiving","inventory"],work:["receiving log","putaway","put away","storage location","assigned location"],
-    id:"11dcc268-cb07-4d3a-a184-c6d7a19349bc",sector:"Manufacturing",occupation:"Shipping, Receiving, and Inventory Clerks",
-    start:62,end:171,digest:"88430b6dc1f15a53bc6a83ad2e532f2c4b684beeed4ec8a0eb33743b32ad1698",
-    objectiveDigest:"7730a35d039636d158487ba3880a3b5a0af7dc0f7306d8c9213ea086043252f6"},
-  {row:214,domain:"automotive",title:"Select shipping methods for automotive parts",
-    topic:["automotive","vehicle part","car part","sedan"],work:["shipment","shipping","freight","carrier"],
-    id:"76418a2c-a3c0-4894-b89d-2493369135d9",sector:"Manufacturing",occupation:"Shipping, Receiving, and Inventory Clerks",
-    start:179,end:264,digest:"61d0c0c1423a2addb5a27ad4e90d9c56833cb481a12742f093b3b71000feeafa",
-    objectiveDigest:"ba8c4d2ed36114aaf2a3e1a2bfb499b37949fc7533d464e5af043d2b96f24ffe"}
-];
+const knowledge=decodeGdpvalKnowledge({revision:gdpvalRevision,tasks:gdpvalTaskPins},readBootstrapData("gdpval-knowledge"));
+// Offsets are JavaScript string indices. The excerpt hash covers [task_id, sector, occupation, excerpt].
+// The normalized objective fingerprint also excludes a pasted original from its own search.
+export const gdpvalKnowledgePins:readonly GdpvalKnowledgePin[]=knowledge.pins;
