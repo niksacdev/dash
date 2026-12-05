@@ -1,4 +1,4 @@
-import {gdpvalRevision,gdpvalSourceUrl,gdpvalRowUrl,gdpvalTaskPins} from "./lib/gdpval-source.cjs";
+import {gdpvalBootstrapDirectory,loadGdpvalTask,gdpvalRevision,gdpvalSourceUrl,gdpvalRowUrl,gdpvalTaskPins} from "./lib/gdpval-source.cjs";
 import {gdpvalKnowledgePins} from "./lib/gdpval-knowledge-catalog.cjs";
 import {gdpvalCatalog,previewGdpvalTask,loadGdpvalExample} from "./lib/gdpval-example.cjs";
 import {ExpertRetests} from "./lib/expert-retests.cjs";
@@ -137,14 +137,15 @@ function initialize(prepared?:Bench):void {
     return image.toJPEG(90);
   };
   const gdpvalCache=path.join(app.getPath("userData"),"gdpval-source");
+  const readGdpval=(id:string,directory:string)=>loadGdpvalTask(id,directory,{bootstrapDirectory:gdpvalBootstrapDirectory});
   bind("occupationalProfileHistory",id=>bench.workflow.occupationalProfiles.history(id));
   bind("saveOccupationalProfile",request=>bench.saveOccupationalProfile(request));
   bind("expertKnowledge",domain=>bench.workflow.knowledge.list(domain));
-  bind("extractExpertKnowledge",request=>bench.extractExpertKnowledge(request,gdpvalCache));
+  bind("extractExpertKnowledge",request=>bench.extractExpertKnowledge(request,gdpvalCache,readGdpval));
   bind("reviewExpertKnowledge",request=>bench.reviewExpertKnowledge(request));
   bind("gdpvalCatalog",()=>gdpvalCatalog());
-  bind("previewGdpvalTask",request=>previewGdpvalTask(bench,request,gdpvalCache));
-  bind("loadGdpvalExample",request=>loadGdpvalExample(bench,request,gdpvalCache));
+  bind("previewGdpvalTask",request=>previewGdpvalTask(bench,request,gdpvalCache,readGdpval));
+  bind("loadGdpvalExample",request=>loadGdpvalExample(bench,request,gdpvalCache,readGdpval));
   bind("automotiveExample",(mode,noise)=>loadAutomotiveExample(bench,z.enum(["quick","dataset"]).parse(mode),z.boolean().optional().parse(noise) ?? false,normalizeVisual),1);
   bind("saveVisualEvidence",async raw=>visualReview(await bench.visualEvidence.save(raw,normalizeVisual)));
   bind("readVisualEvidence",id=>visualReview(bench.visualEvidence.describe(id)));

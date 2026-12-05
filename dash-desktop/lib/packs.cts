@@ -1,10 +1,9 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
+import {readBundledPacks} from "./bootstrap-catalog.cjs";
+export {parseDataset} from "./dataset-input.cjs";
 import {hash} from "./content-hash.cjs";
 import {isDeepStrictEqual} from "node:util";
-import {validateCase} from "./evaluation-cases.cjs";
-import {jsonField as field,isRecord,isCaseRow,isScenarioPack,objectValue,stringValue,errorMessage,jsonText,duplicateKey} from "./run-types.cjs";
-import type {ScoredPack,ScenarioPack,DatasetCase,CaseRow} from "./run-types.cjs";
+import {jsonField as field,isRecord,duplicateKey} from "./run-types.cjs";
+import type {ScoredPack,CaseRow} from "./run-types.cjs";
 
 export {hash};
 function decimal(value:unknown) {
@@ -80,66 +79,4 @@ export function grade(pack:ScoredPack, row:CaseRow, text:string) {
     review: !(pass && proposedAccept),
   };
 }
-export function parseDataset(text:string, pack:ScenarioPack):DatasetCase[] {
-  if (Buffer.byteLength(text) > 2_000_000)
-    throw Error("Maximum dataset size is 2 MB.");
-  const seen = new Set();
-  const rows:DatasetCase[] = [];
-  for (const [i, line] of text.split(/\r?\n/).entries()) {
-    if (!line.trim()) continue;
-    try {
-      const row = objectValue(jsonText(line),"case");
-      if (duplicateKey(line) !== null) throw Error("Duplicate JSON key");
-      if (
-        !row ||
-        !/^[\w.-]{1,100}$/.test(
-          typeof row.case_id === "string" ? row.case_id : "",
-        ) ||
-        seen.has(row.case_id)
-      )
-        throw Error("Missing, invalid or duplicate case ID");
-      validateCase(row, pack);
-      if (pack.kind !== "reference") {
-        if (
-          !isRecord(row.input) || !isRecord(row.gold)
-        )
-          throw Error("Expected input and gold objects");
-        if (pack.sourceText && typeof row.input[pack.sourceText] !== "string")
-          throw Error("Missing source text");
-        for (const check of pack.checks)
-          if (!check.optional && field(row, check.ref) === undefined)
-            throw Error("Missing " + check.ref);
-        if (![pack.accept, pack.review].includes(String(row.gold[pack.decisionField])))
-          throw Error("Invalid gold decision");
-      }
-      if (!isCaseRow(row) || !row.dataset_version.trim()) throw Error("Expected split and dataset_version");
-      if (
-        rows.length &&
-        (rows[0].split !== row.split ||
-          rows[0].dataset_version !== row.dataset_version)
-      )
-        throw Error("Mixed dataset versions or splits");
-      if (rows.length >= 200) throw Error("Limit is 200 cases");
-      rows.push(row);
-      seen.add(row.case_id);
-    } catch (e) {
-      throw Error("Line " + (i + 1) + ": " + errorMessage(e));
-    }
-  }
-  if (!rows.length) throw Error("The dataset has no cases.");
-  return rows;
-}
-export function loadPacks() {
-  const root = path.join(__dirname, "../packs");
-  return fs
-    .readdirSync(root, { withFileTypes: true })
-    .filter((f) => f.isDirectory())
-    .map((f) => {
-      const read = (name:string) =>
-        fs.readFileSync(path.join(root, f.name, name), "utf8");
-      const { casesFile = "cases.jsonl", ...pack } = objectValue(jsonText(read("pack.json")), "scenario pack");
-      if (!isScenarioPack(pack) || pack.kind === "reference") throw Error("Invalid domain scenario pack: " + f.name);
-      const rows = parseDataset(read(stringValue(casesFile)), pack);
-      return { pack, rows, replay: objectValue(jsonText(read("replay.json")),"fixture replay") };
-    });
-}
+export const loadPacks=readBundledPacks;

@@ -1,9 +1,10 @@
+export {validateCase} from "./dataset-input.cjs";
 import {completenessChecklist} from "./semantic-completeness.cjs";
 import {rubricEvidenceInstruction} from "./measure-graders.cjs";
 import {quickStructuredMessages} from "./quick-structure.cjs";
 import {isExternalOutcomeMetric} from "./metric-audit.cjs";
 import { isDeepStrictEqual } from "node:util";
-import { isRecord, validTurns } from "./run-types.cjs";
+import { isRecord } from "./run-types.cjs";
 import type { CaseRow, CaseScore, RunResult, RunManifest, ScenarioPack, ReferencePack } from "./run-types.cjs";
 import type { LocalCandidate, ChatTurn } from "./runtime-types.cjs";
 import { exactTextScore,opikVersion,decodeGraderSpec } from "./graders.cjs";
@@ -15,31 +16,6 @@ export const referencePack:ReferencePack = {
   description: "Compare answers to versioned evaluation cases and SME guidance.",
   system: "", outputSchema: null, metrics: [], scorer: "Case reference or selected grader",
 };
-
-function nonempty(value:unknown):value is string { return typeof value === "string" && !!value.trim(); }
-
-export function validateCase(row:Record<string,unknown>, pack:ScenarioPack) {
-  for (const key of ["rubric", "sme_rationale"]) {
-    if (row[key] != null && !nonempty(row[key])) throw Error(key + " must be nonempty text");
-  }
-  if (row.prompt !== undefined && !nonempty(row.prompt)) throw Error("prompt must be nonempty text");
-  if (pack.kind !== "reference") {
-    if (row.messages !== undefined) throw Error("Import chat messages using Prompt and reference evaluation");
-    return;
-  }
-  if ((row.prompt !== undefined) === (row.messages !== undefined))
-    throw Error("Provide either a prompt or a messages array ending with a user turn");
-  if (row.messages !== undefined) {
-    if (!validTurns(row.messages) || !row.messages.length || row.messages.at(-1)?.role !== "user")
-      throw Error("messages must end with a user turn. Put the expected answer in reference");
-    for (const [i,m] of row.messages.entries()) {
-      if (!m || !["system","user","assistant"].includes(m.role) || !nonempty(m.content) ||
-          (m.role === "system" && i !== 0)) throw Error("Invalid role or content in messages");
-    }
-    if (row.input != null) throw Error("Include case inputs in the chat messages");
-  }
-  if (typeof row.reference === "string" && !row.reference.trim()) throw Error("The reference answer is empty");
-}
 
 export function caseMessages(manifest:{pack?:ScenarioPack|null;effectiveSystem?:string|null;prompt?:string|null;approvedPrompt?:RunManifest["approvedPrompt"]}, row:Partial<CaseRow>):ChatTurn[] {
   if (!manifest.pack) {

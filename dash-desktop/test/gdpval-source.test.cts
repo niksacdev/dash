@@ -4,7 +4,7 @@ import {createHash} from "node:crypto";
 import {mkdir,mkdtemp,readFile,rm,symlink,unlink,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {gdpvalCollections,gdpvalRevision,gdpvalTaskPins,loadGdpvalTask,verifyGdpvalRow,type GdpvalTaskPin} from "../lib/gdpval-source.cjs";
+import {gdpvalCollections,gdpvalRevision,gdpvalTaskPins,findGdpvalCache,loadGdpvalTask,verifyGdpvalRow,type GdpvalTaskPin} from "../lib/gdpval-source.cjs";
 
 const publishedId="a2c8ff86-ed50-48f2-a002-50f56dbcfd89";
 const omittedId="6a0aafb0-ff8b-498a-8c5c-9ebd623bb536";
@@ -99,4 +99,25 @@ test("GDPval treats oversized cache files and links as cache misses",async t=>{
   await assert.rejects(loadGdpvalTask(pin.taskId,cache,{fetch:offline}));
   assert.equal(calls,2);
   assert.equal(await readFile(target,"utf8"),"leave this file alone");
+});
+
+test("portable task cache verifies pinned content on read and keeps profile data independent",async t=>{
+  const root=await mkdtemp(join(tmpdir(),"dash-gdpval-portable-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const {pin,row}=synthetic(),published=join(root,"public"),profile=join(root,"profile");
+  const relative=join("gdpval",gdpvalRevision,pin.taskId+".json");
+  const options={bootstrapDirectory:published,offline:true};
+  const read=()=>findGdpvalCache(profile,relative,value=>verifyGdpvalRow(pin,value),options);
+  await assert.rejects(read(),/Missing or invalid GDPval cache entry/);
+  await mkdir(join(published,"gdpval",gdpvalRevision),{recursive:true});
+  await writeFile(join(published,relative),JSON.stringify(row));
+  assert.equal((await read())?.sha256,pin.sha256);
+  await assert.rejects(readFile(join(profile,relative)),{code:"ENOENT"});
+  await writeFile(join(published,relative),JSON.stringify({...row,prompt:"changed"}));
+  await assert.rejects(read(),/Missing or invalid GDPval cache entry/);
+  await mkdir(join(profile,"gdpval",gdpvalRevision),{recursive:true});
+  await writeFile(join(profile,relative),JSON.stringify(row));
+  assert.equal((await read())?.sha256,pin.sha256);
+  await assert.rejects(loadGdpvalTask(gdpvalTaskPins[0].taskId,profile,{offline:true,
+    fetch:async()=>assert.fail("Offline verification reached the network")}),/Missing or invalid GDPval cache entry/);
 });

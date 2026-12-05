@@ -4,44 +4,19 @@ import {lstat,mkdir,open,rename,unlink,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {z} from "zod";
 
-export const gdpvalRevision="11e7900cdcac61bc4daf59e65feb238acda98fbf";
-export const gdpvalSourceUrl="https://huggingface.co/datasets/openai/gdpval/tree/"+gdpvalRevision;
-export type GdpvalCollectionId="manufacturing"|"automotive"|"financial-services";
-export interface GdpvalTaskPin {
-  taskId:string; collectionId:GdpvalCollectionId; title:string; sector:string; occupation:string;
-  rowIndex:number; sha256:string; originalRubricCount:number; rubricItemIds:readonly string[];
-}
+import {readBootstrapData} from "./bootstrap-catalog.cjs";
 
-// The seven hashed fields below were verified against the immutable train Parquet file
-// (LFS SHA-256 f8422fab9b21d90c0ee5f0659842ab666d418cb8940842918f9f4b0df7ae0202).
-// These local titles describe the tasks. Source prompts and rubric prose are fetched on demand.
-export const gdpvalTaskPins:readonly GdpvalTaskPin[]=[
-  {taskId:"8a7b6fca-60cc-4ae3-b649-971753cbf8b9",collectionId:"manufacturing",title:"Map parcel sorting and exception routing",
-    sector:"Manufacturing",occupation:"Industrial Engineers",rowIndex:100,originalRubricCount:31,
-    sha256:"f69ba8e15e07a6d6bdf79e670c590e6f8aada1b28743b9469360e32075d30821",
-    rubricItemIds:["8968bde9-932e-4499-b33e-ad98aab14b55","c94d9ae8-1cd0-415a-b859-c81c5b57ce23",
-      "88f2549d-b769-4075-b39a-e0a04c116316","c8525ad3-60f7-49fe-bad1-e348149ae085",
-      "ea269187-baa3-4c52-9c2d-07eb3f3d2745","363f49ef-cff9-4bfb-9e84-b4c21a06a75d"]},
-  {taskId:"1b1ade2d-f9f6-4a04-baa5-aa15012b53be",collectionId:"automotive",title:"Revise an automotive electronics sourcing workflow",
-    sector:"Manufacturing",occupation:"Buyers and Purchasing Agents",rowIndex:15,originalRubricCount:51,
-    sha256:"8a268f3923962d006a2d5854877dfda44ffd27d2a98b366faf799c9e91cc1548",
-    rubricItemIds:["169394e2-ecf9-4046-8335-4b9292a6fd8c","11e5164b-2d35-498a-be74-5d895439f12c",
-      "0f39e717-913b-49b6-82cd-9cbc0e6aaa1a","a219e78d-97aa-4d8d-9de6-0ed247d5fd70",
-      "9a16c32a-b580-4360-bda6-fbd1d6c50870","58b2cf9a-2922-41e0-9d40-5b1507c19e70"]},
-  {taskId:"c7d83f01-2874-4876-b7fd-52582ec99e1a",collectionId:"financial-services",title:"Recommend an American option pricing method",
-    sector:"Finance and Insurance",occupation:"Financial and Investment Analysts",rowIndex:63,originalRubricCount:43,
-    sha256:"28f209f2b7b0b5ac523612c0eee8343fa60171dd24f26a894a46447d9647be32",
-    rubricItemIds:["369e20c4-bc0d-4e9a-af19-1d4c34d26536","0a6c3882-dfd3-4922-870e-8f03369f41e8",
-      "f13a57c7-8dd0-42ad-a49c-ec45ed73b9cf","515fe212-b678-4403-b98e-3f49481e04d9"]}
-];
-interface GdpvalCollection {id:GdpvalCollectionId;title:string;industry:"Manufacturing"|"Financial Services";taskIds:readonly string[]}
-const personas:ReadonlyArray<Omit<GdpvalCollection,"taskIds">>=[
-  {id:"manufacturing",title:"Manufacturing · Industrial engineer",industry:"Manufacturing"},
-  {id:"automotive",title:"Automotive · Electronics purchasing manager",industry:"Manufacturing"},
-  {id:"financial-services",title:"Financial services · Quantitative researcher",industry:"Financial Services"}
-];
-export const gdpvalCollections:readonly GdpvalCollection[]=personas.map(persona=>({
-  ...persona,taskIds:gdpvalTaskPins.filter(pin=>pin.collectionId===persona.id).map(pin=>pin.taskId)
+import {gdpvalLaunchSchema,type GdpvalTaskPin,type GdpvalCollectionId} from "./bootstrap-seeds.cjs";
+export type {GdpvalTaskPin,GdpvalCollectionId} from "./bootstrap-seeds.cjs";
+
+const launch=gdpvalLaunchSchema.parse(readBootstrapData("gdpval-launch"));
+
+// Only published IDs and integrity metadata ship. Selection still verifies the full original row.
+export const gdpvalRevision=launch.revision;
+export const gdpvalSourceUrl="https://huggingface.co/datasets/openai/gdpval/tree/"+gdpvalRevision;
+export const gdpvalTaskPins:readonly GdpvalTaskPin[]=launch.tasks;
+export const gdpvalCollections=launch.collections.map(collection=>({
+  ...collection,taskIds:gdpvalTaskPins.filter(pin=>pin.collectionId===collection.id).map(pin=>pin.taskId)
 }));
 
 const rowSchema=z.object({
@@ -151,12 +126,35 @@ export async function readGdpvalCache<T>(path:string,decode:(value:unknown)=>T):
   }finally{await file.close();}
 }
 
-export async function loadGdpvalTask(taskId:string,cacheDirectory:string,options:{fetch?:typeof fetch}={}):Promise<GdpvalTask>{
+// Installed beside the compiled application, independent of any operator profile.
+export const gdpvalBootstrapDirectory=join(__dirname,"..","bootstrap","gdpval-source");
+
+export interface GdpvalLoadOptions {
+  fetch?:typeof fetch;
+  bootstrapDirectory?:string;
+  offline?:boolean;
+}
+
+export async function findGdpvalCache<T>(directory:string,relative:string,decode:(value:unknown)=>T,options:GdpvalLoadOptions):Promise<T|undefined>{
+  const local=await readGdpvalCache(join(directory,relative),decode);
+  if(local!==undefined)return local;
+  if(options.bootstrapDirectory){
+    // A shared installation may have no readable optional downloads. Ordinary profile loading still works.
+    const bundled=await readGdpvalCache(join(options.bootstrapDirectory,relative),decode).catch(()=>undefined);
+    if(bundled!==undefined)return bundled;
+  }
+  if(options.offline)throw Error("Missing or invalid GDPval cache entry "+relative+". Run bootstrap:gdpval while connected to download it.");
+  return undefined;
+}
+
+export async function loadGdpvalTask(taskId:string,cacheDirectory:string,options:GdpvalLoadOptions={}):Promise<GdpvalTask>{
   const pin=gdpvalTaskPins.find(task=>task.taskId===taskId);
   if(!pin)throw Error("Choose a task from the GDPval catalogue.");
-  const directory=join(cacheDirectory,"gdpval",gdpvalRevision);
-  const target=join(directory,pin.taskId+".json");
-  const cached=await readGdpvalCache(target,row=>verifyGdpvalRow(pin,row));
+  const relativeDirectory=join("gdpval",gdpvalRevision);
+  const relative=join(relativeDirectory,pin.taskId+".json");
+  const directory=join(cacheDirectory,relativeDirectory);
+  const target=join(cacheDirectory,relative);
+  const cached=await findGdpvalCache(cacheDirectory,relative,row=>verifyGdpvalRow(pin,row),options);
   if(cached)return cached;
   const entry=await readGdpvalRow(pin.rowIndex,options.fetch??fetch);
   const parsed=rowSchema.safeParse(entry.row);

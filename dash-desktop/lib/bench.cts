@@ -1,5 +1,5 @@
 import {knowledgeRequest,type ReviewedKnowledge} from "./expert-knowledge-contract.cjs";
-import {gdpvalTaskPins,loadGdpvalTask} from "./gdpval-source.cjs";
+import {gdpvalBootstrapDirectory,gdpvalTaskPins,loadGdpvalTask} from "./gdpval-source.cjs";
 import {loadGdpvalExample,savedGdpvalTask,gdpvalPlannerCases,setupGdpvalSources,verifyGdpvalSnapshot,quickGdpvalRow} from "./gdpval-example.cjs";
 import {isGdpvalJudge,readGdpvalRubric} from "./gdpval-grading.cjs";
 import {join,dirname} from "node:path";
@@ -194,7 +194,7 @@ export class Bench {
     this.catalog = new Catalog(this.db, this.packs);
     this.plannerSettings = new PlannerSettings(this.db,this.endpoints);
     this.workflow = new OutcomeWorkflow(this.db, adapters, {platformTraces:this.platformTraces,powerSampler:this.powerSampler,openaiFallback:()=>this.plannerSettings.fallback(),scopeReviewer:()=>this.plannerSettings.scopeReviewer()},undefined,
-      file===":memory:" ? undefined : options=>searchGdpvalKnowledge(options,join(dirname(file),"gdpval-source")));
+      file===":memory:" ? undefined : options=>searchGdpvalKnowledge(options,join(dirname(file),"gdpval-source"),{bootstrapDirectory:gdpvalBootstrapDirectory}));
     this.designing = false;
     this.servers = [];
     this.active = null;

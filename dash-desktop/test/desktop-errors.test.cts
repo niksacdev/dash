@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {DatabaseSync} from "node:sqlite";
 import {operatorProviderMessage} from "../lib/provider-errors.cjs";
+import {bootstrapFailureCode,bootstrapRecovery} from "../lib/bootstrap-contract.cjs";
 import {desktopFailure} from "../lib/desktop-errors.cjs";
 
 test("startup and file operations explain recovery without exposing the local path",()=>{
   const osError=(code:string)=>Object.assign(Error("private-workspace-path"),{code});
+  assert.equal(desktopFailure("startup",osError(bootstrapFailureCode)),bootstrapRecovery);
   assert.match(desktopFailure("startup",osError("EINTR")),/file access was interrupted/);
   assert.match(desktopFailure("startup",osError("MODULE_NOT_FOUND")),/required DASH file/);
   assert.match(desktopFailure("import",osError("ENOENT")),/Choose the JSONL file again/);

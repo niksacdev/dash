@@ -22,7 +22,7 @@ The illustrated **Overview tour** opens once per local profile and can be reopen
 
 ## Run it locally
 
-Install Node.js 22.13 or later and npm. The desktop application has been exercised on Apple Silicon macOS. Dependency installation needs an internet connection. The recorded example runs offline.
+Install Git, Node.js 22.13 or later and npm. These commands install the locked dependencies, build the public catalogue from the checkout and launch Electron. Allow internet access for the first dependency and Electron downloads. The desktop has been exercised on Apple Silicon macOS.
 
 ```sh
 git clone https://github.com/niksacdev/dash.git
@@ -31,7 +31,15 @@ npm ci
 npm start
 ```
 
-To run the Opik service locally with Docker, use `npm run setup:local` before starting DASH. The command configures the local dashboard and API for this user. [Local Opik guide](docs/guides/local-opik.md)
+On a fresh profile, open **Dataset run → Earnings release capture → Test the scenario grader with saved answers → Replay saved answers**. This scores eight bundled cases offline. The recorded walkthrough needs no model, account or API key. [First run and optional services](docs/reader/src/first-run.md)
+
+### Bootstrap data and optional downloads
+
+From the repository root, `npm --prefix dash-desktop run bootstrap` generates **`dash-desktop/dist/bootstrap/dash-bootstrap.sqlite`** without opening DASH. It contains the shipped agent instructions and versions, synthetic scenario packs with recorded answers, domain starters, grader definitions and GDPval source pins. The app reads the catalogue and stores operator edits and runs in the local profile. The published guide offers the same build artifact from its published revision. [Download the public SQLite catalogue](https://niksacdev.github.io/dash/downloads/dash-bootstrap.sqlite)
+
+For offline GDPval use, run `npm --prefix dash-desktop run bootstrap:gdpval` while connected. It verifies the public evaluation tasks and occupational context excerpts and saves them under `dash-desktop/dist/bootstrap/gdpval-source/`. Re-run with `-- --offline` to check the cache without network requests. Ordinary builds retain these files. [GDPval tasks and scoring](docs/reader/src/datasets.md#try-a-published-gdpval-task)
+
+For live inference, install LM Studio or Ollama and load a model, or connect your own endpoint in DASH. For the Docker agent samples, start a compatible tool-calling model before using `npm --prefix dash-desktop run agent:pi` or `agent:compare`. To enable local Opik, start Docker and run `npm --prefix dash-desktop run setup:local`. [Model settings](docs/reader/src/models.md#connect-a-candidate) · [Pi and Hermes configuration](docs/reader/src/agent-fixtures.md) · [Local Opik setup](docs/guides/local-opik.md)
 
 On macOS, double-click `Open DASH.command` after installing dependencies to build and open **DASH.app** from your user Applications folder (`~/Applications`). To build it without opening a window, run `npm run package:mac` from `dash-desktop/`. Switch **Light / Dark** beside **New run**. Your choice is saved on this device. [Light appearance](docs/design/overview-light.png)
 
