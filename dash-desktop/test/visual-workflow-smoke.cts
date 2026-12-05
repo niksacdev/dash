@@ -241,6 +241,10 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   await click('#work a[href="#drafts"]');await click('dialog button[value=leave]');await restoreSaved();
   await approveVisualQuestion();
   await waitFor("#setup");await waitFor(review);
+  assert.equal(await js("document.querySelector('[data-visual-setup]').open"),false,"Final model setup summarizes attached frames");
+  assert.equal(await js("document.querySelector('input[data-visual-files]').checkVisibility()"),false,"The upload form stays out of the final model setup until requested");
+  await click('[data-visual-setup] > summary');
+  assert.equal(await js("document.querySelector('input[data-visual-files]').checkVisibility()"),true);
   await click('.wf-steps [data-wf-step="0"]');await click('.wf-steps [data-wf-step="3"]');await waitFor(review);
   await verifyRoster();await wait(()=>js("document.querySelector("+q(alpa)+")?.disabled===true"),"An unmatched two-camera sequence cannot select Alpamayo");
   const mapped='[data-qc-measure="0"] [data-qc-field=choice]';
@@ -285,6 +289,8 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   try{dataset=await text("window.dash.import('reference').then(d=>window.dash.commitImport(d.token,"+q({industry:"Manufacturing",family:"Receiving scenes",category:"Receiving",tags:[],source:"Synthetic",changeNote:"",parentId:null})+"))");}finally{chooser.mock.restore();}
   await route("new");await fill("#pack","reference");await fill("#ds",dataset);
   const chooseCase="select[data-visual-case]";
+  assert.equal(await js("document.querySelector('[data-visual-setup]').open"),false,"A dataset can opt in to attaching evidence per case");
+  await click('[data-visual-setup] > summary');
   await waitFor(chooseCase+' option[value="gate-A"]');
   await fill(chooseCase,"gate-A");await attach('Promise.all(["#243423"].map('+imageFile+'))');
   await rejectLargeReplacement(`[pad(new File([Uint8Array.from(atob(${q(videoFixture)}),s=>s.charCodeAt(0))],"clip.webm",{type:"video/webm"}),32,1)]`,"trim clips to 32 MiB");

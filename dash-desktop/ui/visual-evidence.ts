@@ -78,7 +78,9 @@ function panelBindingIssue(w:UiWorkflow):string {
   }
   return "";
 }
+const unsupportedAgentImages="These agent endpoints accept text. Remove the saved images from this draft to continue.";
 function visualLaunchIssue(w:UiWorkflow):string {
+  if(activeScopes[w.mode]!=="models" && w.visualEvidence?.length)return unsupportedAgentImages;
   if(visualEditorState(w).operation)return "Finish attaching visual evidence before starting.";
   const binding=panelBindingIssue(w);if(binding)return binding;
   const stored=visualStoredIssue(w);if(stored)return stored;
@@ -127,15 +129,39 @@ function visualEditorContents(w:UiWorkflow):string {
     '<p class="muted">For a visual accuracy score, give the grader verified observations or an expected answer. Text judges receive the answer and grading evidence.</p>'+
     '<p data-visual-status role="status">'+esc(!visualAvailable()?visualRestart:edit.notice || '')+'</p>';
 }
-function visualEditor(w:UiWorkflow):string {
+function visualSetupLabel(w:UiWorkflow):string {
+  const count=w.visualEvidence?.length ?? 0;
+  if(!count)return w.mode==="dataset"?"Attach images to dataset cases":"Attach visual evidence";
+  if(w.mode==="dataset")return "Review visual evidence for "+count+(count===1?" case":" cases");
+  const ref=w.visualEvidence?.[0];
+  const descriptor=ref && visualEditorState(w).descriptions.get(ref.evidenceId);
+  const frames=descriptor?.frames.length;
+  return frames?"Review "+frames+(frames===1?" attached frame":" attached frames"):"Review attached visual evidence";
+}
+function visualEditor(w:UiWorkflow,setup=false):string {
+  const attached=!!w.visualEvidence?.length;
+  if(activeScopes[w.mode]!=="models"){
+    if(!attached)return "";
+    return '<section class="visual-editor" data-visual-editor="'+w.mode+'" aria-label="Saved visual evidence"><p>'+unsupportedAgentImages+'</p>'+
+      (w.repeat?'<button type="button" class="link" data-repeat-customize>Customize this repeat</button>':'<button type="button" class="quiet" data-remove-agent-images>Remove saved images from this draft</button>')+'</section>';
+  }
+  if(setup && w.mode==="quick" && !attached)return "";
   if(w.visualEvidence?.length)queueMicrotask(()=>{void checkVisualRefs(w);});
   if(w.mode==="dataset" && visualAvailable())queueMicrotask(()=>{void visualDatasetCases(w);});
-  return '<section class="visual-editor" data-visual-editor="'+w.mode+'" aria-label="Attach case evidence">'+visualEditorContents(w)+'</section>';
+  const editor='<section class="visual-editor" data-visual-editor="'+w.mode+'" aria-label="Attach case evidence">'+visualEditorContents(w)+'</section>';
+  if(!setup)return editor;
+  return '<details class="wf-options" data-visual-setup'+(firstMissingVisual(w)?' open':'')+'><summary>'+visualSetupLabel(w)+'</summary>'+editor+'</details>';
 }
 function paintVisualEditor(w:UiWorkflow,updateRoster=false) {
   if(workflows[w.mode]!==w || workflowMode()!==w.mode)return;
   const editor=document.querySelector<HTMLElement>('[data-visual-editor="'+w.mode+'"]');
-  if(editor)editor.innerHTML=visualEditorContents(w);
+  if(editor && activeScopes[w.mode]==="models"){
+    editor.innerHTML=visualEditorContents(w);
+    const disclosure=editor.closest<HTMLDetailsElement>("[data-visual-setup]");
+    const summary=disclosure?.querySelector("summary");
+    if(summary)summary.textContent=visualSetupLabel(w);
+    if(disclosure && firstMissingVisual(w))disclosure.open=true;
+  }
   if(w.mode==="quick")updateQuickPromptButtons(w);
   if(updateRoster){
     const picker=document.querySelector<HTMLElement>('[data-picker-mode="'+w.mode+'"]');
@@ -221,7 +247,7 @@ document.addEventListener("toggle",async e=>{
   catch(error){host.textContent=errorText(error)+" Close and reopen to retry.";}
 },true);
 document.addEventListener("click",async e=>{
-  const button=e.target instanceof Element?e.target.closest<HTMLButtonElement>("[data-visual-remove],[data-visual-frame],[data-visual-retry],[data-visual-read-retry],[data-visual-select-missing]"):null;
+  const button=e.target instanceof Element?e.target.closest<HTMLButtonElement>("[data-visual-remove],[data-visual-frame],[data-visual-retry],[data-visual-read-retry],[data-visual-select-missing],[data-remove-agent-images]"):null;
   if(!button || button.disabled)return;
   if(button.hasAttribute("data-visual-frame")){
     const review=button.closest<HTMLElement>("[data-visual-review]"),stage=review?.querySelector<HTMLElement>("[data-visual-stage]");
@@ -239,6 +265,15 @@ document.addEventListener("click",async e=>{
   }
   const w=visualRouteWorkflow(button);if(!w || w.busy)return;
   const edit=visualEditorState(w);
+  if(button.hasAttribute("data-remove-agent-images")){
+    if(activeScopes[w.mode]==="models" || w.repeat)return;
+    edit.operation?.abort();
+    delete w.visualEvidence;
+    invalidateBundledPanelKey(w);clearBudgetPreviews();
+    const mounted=mountedDrafts.get(w.mode);if(mounted)mounted.edited=true;
+    await render();
+    return;
+  }
   if(button.hasAttribute("data-visual-read-retry")){edit.failedReads.clear();paintVisualEditor(w,true);await checkVisualRefs(w);return;}
   if(button.hasAttribute("data-visual-select-missing")){
     const missing=firstMissingVisual(w);

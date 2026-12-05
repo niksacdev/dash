@@ -77,7 +77,7 @@ const request = z.looseObject({
   options: z.looseObject({num_predict:z.number().optional()}).optional(),
   max_tokens: z.number().optional(),
 });
-type Stage = "noise-review" | "scene-plan" | "grader-plan" | "audit" | "native-relevance" | "expert" | "implementer" | "route" | "analyzer" | "reporter" | "expert-log" | "candidate" | "geval-score" | "geval-steps";
+type Stage = "sample-answer" | "noise-review" | "scene-plan" | "grader-plan" | "audit" | "native-relevance" | "expert" | "implementer" | "route" | "analyzer" | "reporter" | "expert-log" | "candidate" | "geval-score" | "geval-steps";
 let inlineDesignerFixture=false;
 let graderDesignGate:Promise<void>|undefined;
 let holdDiscovery:(()=>Promise<void>)|undefined;
@@ -104,6 +104,10 @@ const guidance = "Cite the inspection record and identify the next review step."
 const roleEdit = "Trace the inspection record to the incoming lot.";
 
 function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
+  if(stage==="sample-answer"){
+    const {publicRecord}=z.object({publicRecord:z.string()}).parse(raw);
+    return {status:"draft",text:"The original inspection record calls for a signed recheck.",quotes:[publicRecord.slice(0,90)]};
+  }
   if(stage==="scene-plan")return fixtureScene(raw);
   if(stage==="noise-review")return acceptedNoiseReview(raw);
   if(stage==="grader-plan") {
@@ -262,7 +266,7 @@ globalThis.fetch = async (url, options = {}) => {
   const schema = body.format ?? body.response_format?.json_schema?.schema;
   const props = schema?.properties ?? {};
   const evaluation = opikJudgeRequest(body.messages);
-  const stage = evaluation?.stage ?? (props.workContext ? "scene-plan" : props.scope ? "noise-review" : props.M1 ? "grader-plan" : props.answer_relevance_score ? "native-relevance" : props.findings ? "expert-log" : props.highlights ? "reporter" : props.evidence?.type === "array" ? "analyzer" :
+  const stage = evaluation?.stage ?? (props.quotes && props.status ? "sample-answer" : props.workContext ? "scene-plan" : props.scope ? "noise-review" : props.M1 ? "grader-plan" : props.answer_relevance_score ? "native-relevance" : props.findings ? "expert-log" : props.highlights ? "reporter" : props.evidence?.type === "array" ? "analyzer" :
     props.audit ? "audit" : props.check ? "route" : props.requirements ? "expert" : (props.prompt || props.colleagueQuestion || props.aside || props.recollection || props.questionStyle) ? "implementer" : "candidate");
   const brief:unknown = evaluation ? evaluation.evidence : stage === "candidate" || stage === "native-relevance" ? null : JSON.parse(body.messages[body.messages.length - 1].content);
   calls.push({ stage, body, brief });
@@ -1110,7 +1114,45 @@ async function smoke() {
       }
       const checks=await js("Array.from(document.querySelectorAll('#wf-business-checks [data-business-field]'),el=>el.value)");
       if(modifiers.length)assert.deepEqual(checks,baselineChecks,"Difficulty leaves business checks unchanged");
-      else baselineChecks=checks;
+      else{
+        baselineChecks=checks;
+        const originalTheme=await text("document.documentElement.dataset.appearance");
+        const originalSize=win.getContentSize();
+        for(const width of [390,1280]){
+          win.setMinimumSize(320,480);win.setContentSize(width,850);
+          await wait(()=>js("innerWidth==="+width),"Criteria review fits viewport "+width);
+          for(const theme of ["dark","light"]){
+            await click('#appearance input[value="'+theme+'"] + span');
+            const layout=await js(`(() => {
+              const form=document.getElementById("wf-approval-form");
+              const primary=form.querySelector("#wf-approve");
+              const visible=[...form.querySelectorAll("button,input,textarea")].filter(el=>el.getBoundingClientRect().width>0);
+              const gold=getComputedStyle(primary).backgroundColor;
+              return {
+                gold,
+                primaryActions:visible.filter(el=>el.tagName==="BUTTON" && getComputedStyle(el).backgroundColor===gold).map(el=>el.id),
+                fits:visible.every(el=>{const box=el.getBoundingClientRect();return box.left>=0 && box.right<=innerWidth+1;}),
+                defaultAction:form.querySelector('button[type="submit"]').id,
+              };
+            })()`);
+            assert.deepEqual(layout,{gold:"rgb(255, 207, 0)",primaryActions:["wf-approve"],fits:true,defaultAction:"wf-approve"});
+          }
+        }
+        win.setContentSize(originalSize[0],originalSize[1]);
+        await click('#appearance input[value="'+originalTheme+'"] + span');
+        await click("#wf-add-business");
+        assert.equal(await js("document.activeElement===document.querySelector('.quick-business-row:last-child [data-business-field=metric]')"),true);
+        await click(".quick-business-row:last-child [data-remove-business]");
+        assert.equal(await js("document.activeElement===document.querySelector('.quick-business-row:last-child [data-business-field=metric]')"),true);
+        const rows=z.number().int().parse(await js("document.querySelectorAll('.quick-business-row').length"));
+        for(let index=0;index<rows;index++)await click("[data-remove-business]");
+        assert.equal(await text("document.activeElement.id"),"wf-add-business");
+        assert.ok(await js("document.querySelector('.criteria-recovery #wf-retry-criteria').checkVisibility()"));
+        const reviewedId=await text("workflows.quick.draft.draftId");
+        await click("#wf-retry-criteria");
+        await wait(()=>js("workflows.quick.draft.draftId!=="+q(reviewedId)+" && !!document.querySelector('.quick-business-row')"),"Retry restores editable measures without approving the evaluation");
+        assert.equal(await exists("#setup"),false);
+      }
       assert.equal(roleCount(),initialRuns);
       const beforeBack=calls.length;
       await click('.wf-steps [data-wf-step="1"]');await wait(()=>exists("#wf-prompt"),"Back returns to the same candidate editor");
@@ -1133,8 +1175,49 @@ async function smoke() {
         await click('[data-model="lmstudio/'+models.lmstudio+'"]');await click('[data-model="ollama/'+models.ollama+'"]');
         for(let i=0;i<(latest.metricCriteria?.length ?? 0);i++)
           await fill('[data-qc-measure="'+i+'"] [data-qc-field=judgeId]',"ollama/"+independentJudge);
-        if(await js("document.querySelector('#qc-expected-answer')?.required"))
-          await fill("#qc-expected-answer","Only the verified current drawing and the signed recheck status establish disposition.");
+        await fill('[data-qc-measure="0"] [data-qc-field=evidence]',"reference");
+        const magic="[data-draft-sample-answer]",review="#qc-sample-answer",accepted="SME verified: use the active drawing and obtain a signed recheck.";
+        await wait(()=>exists(magic),"A plain-language reference can be drafted");
+        const pending=holdReply("draftCaseAnswer");
+        try{
+          await click(magic);await wait(pending.pending,"Answer drafting reached the local planner");
+          await fill("#qc-expected-answer","SME edit while the reply is pending");
+        }finally{pending.release();}
+        await click(magic);await wait(()=>exists(review),"Local draft available for SME review");
+        assert.equal(await value("#qc-expected-answer"),"SME edit while the reply is pending");
+        assert.equal(await js("document.querySelector('#setup .go-button').disabled"),true);
+        const sampleCall=modelCalls(start,"sample-answer").at(-1);
+        assert.ok(sampleCall);assert.equal(z.object({publicRecord:z.string()}).parse(sampleCall.brief).publicRecord,source);
+        assert.ok(!JSON.stringify(sampleCall.body).includes("SME edit while the reply is pending"));
+        assert.ok(!JSON.stringify(sampleCall.body).includes(inspectionRecollection));
+        const save="[data-save-run-draft]",clean=()=>js("!mountedIsDirty('quick')");
+        await click(save);await wait(clean,"Saved setup is clean before adopting the sample without editing it");
+        const generated=await value(review);
+        await click("[data-use-sample-answer]");
+        assert.equal(await value("#qc-expected-answer"),generated);
+        assert.ok(!await clean(),"Adopting a sample marks the saved setup dirty without typing");
+        assert.equal(await text("document.activeElement.id"),"qc-expected-answer");
+        await click(save);await wait(clean,"Explicit save acknowledges the private edit");
+        const cancelled=holdReply("draftCaseAnswer");
+        try{
+          await click(magic);await wait(cancelled.pending,"Local request is in flight");
+          await click("[data-dismiss-sample-answer]");
+        }finally{cancelled.release();}
+        assert.ok(await js("document.activeElement.matches('[data-draft-sample-answer]')"));
+        assert.equal(await value("#qc-expected-answer"),generated);
+        assert.ok(await clean(),"Cancelling the suggestion preserves the saved setup");
+        await click(magic);await wait(()=>exists(review),"Fresh sample for SME editing");
+        await fill(review,accepted);
+        assert.ok(await clean(),"Provisional edits leave the accepted key unchanged");
+        const saving=holdReply("saveWorkbenchDraft");
+        try{
+          await click(save);await wait(saving.pending,"Earlier setup save is still in flight");
+          await click("[data-use-sample-answer]");
+        }finally{saving.release();}
+        await wait(()=>js("!document.querySelector('[data-save-run-draft]').disabled"),"Earlier save reply received");
+        assert.ok(!await clean(),"Adopting the reviewed answer after submission survives a delayed save");
+        assert.equal(await value("#qc-expected-answer"),accepted);
+        assert.ok(!(await text("JSON.stringify(localStorage)")).includes(accepted));
         for(const width of [390,1280]){
           win.setMinimumSize(320,480);win.setContentSize(width,850);
           await wait(()=>js("innerWidth==="+width),"Candidate setup viewport "+width);
@@ -1173,6 +1256,7 @@ async function smoke() {
         assert.equal(run.parameters.topK,8);
         const candidates=modelCalls(dispatch,"candidate");assert.equal(candidates.length,2);
         for(const call of candidates)assert.ok(call.body.messages.some(turn=>turn.role==="user" && turn.content===submitted));
+        assert.ok(!JSON.stringify(candidates).includes(accepted),"The SME-reviewed key stays out of both candidate inputs");
         assert.deepEqual(run.measureGraders?.map(r=>[r.metric,r.criterion]).flat(),checks);
         assert.ok(run.measureGraders?.every(pin=>pin.graderId && pin.graderVersion));
         const details=gradedDetail.parse(await js("window.dash.detail("+q(run.id)+")"));

@@ -195,15 +195,78 @@ function hasQuickKey(plan:UiQuickPlan,g:UiGrader){
   if(automotivePanelRule(g))return validQuickPanelKey(plan.expectedAnswer,plan.options?.panelVocabulary);
   return !!(inspectionDecisionRule(g)?plan.inspectionDraft:plan.expectedAnswer)?.trim();
 }
+interface SampleAnswerReview {
+  plan:UiQuickPlan;
+  requestId:string;
+  pending:boolean;
+  reply?:UiAnswerKeyProposal;
+  message?:string;
+}
+let sampleAnswerReview:SampleAnswerReview|undefined;
+
+function clearSampleAnswerReview() {
+  const current=sampleAnswerReview;
+  sampleAnswerReview=undefined;
+  if(current?.pending)void api.cancelDesign(current.requestId).catch(()=>{});
+}
+
+function sampleAnswerControls(plan:UiQuickPlan) {
+  const current=sampleAnswerReview?.plan===plan?sampleAnswerReview:undefined;
+  const proposal=current?.reply;
+  const review=proposal?.status==="draft"?
+    '<div class="sample-answer-review"><label for="qc-sample-answer">Review the AI draft</label>'+
+    '<small>'+esc(proposal.model)+' · Answer drafter v'+esc(proposal.agentVersion)+'</small>'+
+    '<textarea id="qc-sample-answer" rows="4" maxlength="12000">'+esc(proposal.answer)+'</textarea>'+
+    '<details><summary>Check the source excerpts</summary><ul>'+proposal.quotes.map(quote=>'<li>'+esc(quote)+'</li>').join("")+'</ul></details>'+
+    '<div class="sample-answer-actions"><button type="button" class="quiet" data-use-sample-answer '+(proposal.answer.trim()?'':'disabled')+'>Use reviewed answer</button>'+
+    '<button type="button" class="link" data-dismiss-sample-answer>Discard suggestion</button></div></div>':'';
+  return '<div data-sample-answer-status role="status">'+esc(current?.pending?'Drafting from the original case record on this device…':
+      proposal?.status==="missing"?proposal.missing:current?.message ?? '')+'</div>'+
+    (current?.pending?'<button type="button" class="link" data-dismiss-sample-answer>Cancel draft</button>':review);
+}
+
+function eligibleSampleAnswer(plan:UiQuickPlan) {
+  const facts=quickKeyUsers(plan).facts;
+  return facts.length>0 && !workflows.quick.visualEvidence?.length && typeof api.draftCaseAnswer==="function" &&
+    !plan.options?.available.some(g=>automotivePanelRule(g) && facts.includes(g.name));
+}
+
+function paintSampleAnswerControls(plan:UiQuickPlan,focus?:string) {
+  const controls=document.querySelector<HTMLElement>("[data-sample-answer-controls]");
+  if(!controls || quickGradePlan()!==plan)return;
+  controls.innerHTML=sampleAnswerControls(plan);
+  document.querySelector("[data-draft-sample-answer]")?.setAttribute("aria-disabled",String(!!sampleAnswerReview?.pending));
+  updateQuickGradingControls();
+  if(focus)document.querySelector<HTMLElement>(focus)?.focus({preventScroll:true});
+}
+
+async function requestSampleAnswer(plan:UiQuickPlan) {
+  const id=workflows.quick.approved?.id;
+  if(!id || !eligibleSampleAnswer(plan) || sampleAnswerReview?.pending)return;
+  const stillHere=currentVisit();
+  const review:SampleAnswerReview={requestId:crypto.randomUUID(),plan,pending:true};
+  sampleAnswerReview=review;
+  paintSampleAnswerControls(plan,"[data-draft-sample-answer]");
+  try {review.reply=await api.draftCaseAnswer(id,review.requestId);}
+  catch(error){review.message=errorText(error);}
+  finally {review.pending=false;}
+  if(sampleAnswerReview!==review || !stillHere() || quickGradePlan()!==plan || workflows.quick.approved?.id!==id || !eligibleSampleAnswer(plan))return;
+  const focus=document.activeElement?.matches("[data-draft-sample-answer],[data-dismiss-sample-answer]") ?
+    (review.reply?.status==="draft"?"#qc-sample-answer":"[data-draft-sample-answer]"):undefined;
+  paintSampleAnswerControls(plan,focus);
+}
+
 function quickCaseKeyPanel(plan:UiQuickPlan){
   const {facts,inspection,sourced}=quickKeyUsers(plan),signature=JSON.stringify([facts,inspection.map(g=>g.id),sourced.map(g=>g.id)]);
   const automotive=plan.options?.available.find(g=>automotivePanelRule(g) && facts.includes(g.name));
+  const sample=eligibleSampleAnswer(plan);
   const users=(names:string[])=>'<small>Used by '+esc(names.join(" · "))+'</small>';
-  return '<section class="qc-expected" data-qc-expected data-key-shape="'+esc(signature)+'" '+(facts.length || inspection.length || sourced.length?'':'hidden')+'><h3>Answer key for this case</h3>'+
+  return '<section class="qc-expected" data-qc-expected data-key-shape="'+esc(signature)+'" '+(facts.length || inspection.length || sourced.length?'':'hidden')+'><div class="sample-answer-heading"><h3>Answer key for this case</h3>'+
+    (sample?'<button type="button" class="quiet" data-draft-sample-answer aria-disabled="'+(sampleAnswerReview?.plan===plan && sampleAnswerReview.pending)+'"><span aria-hidden="true">✦</span> Draft sample answer</button>':'')+'</div>'+
     '<p>Graders use this private key after the candidate answers are saved.</p>'+
     (sourced.length?'<p>Inspection facts already supplied by the verified Manufacturing sample.</p>'+users(sourced.map(g=>g.name)):'')+
     '<div '+(facts.length?'':'hidden')+'><label for="qc-expected-answer">What should a correct answer say?</label>'+users(facts)+(automotive?'<small>'+esc(expectedAnswerHelp(automotive))+'</small>':'')+
-    '<textarea id="qc-expected-answer" rows="3" maxlength="12000" placeholder="Write the verified answer in your own words." '+(facts.length?'required':'disabled')+'>'+esc(plan.expectedAnswer)+'</textarea></div>'+
+    '<textarea id="qc-expected-answer" rows="3" maxlength="12000" placeholder="Write the verified answer in your own words." '+(facts.length?'required':'disabled')+'>'+esc(plan.expectedAnswer)+'</textarea>'+(sample?'<div data-sample-answer-controls>'+sampleAnswerControls(plan)+'</div>':'')+'</div>'+
     (inspection.length?'<h4>Verified inspection facts</h4>'+users(inspection.map(g=>g.name))+guidedKey("quick",inspection,plan.inspectionDraft ?? "",true):'')+'</section>';
 }
 interface ScoreSetupCheck {label:string;correction?:string}
@@ -287,6 +350,8 @@ function quickGraderCount(payload:ReturnType<typeof quickGradePayload>) {
 }
 function quickGradeIssue(plan?:UiQuickPlan) {
   if (!plan?.options || plan.error) return plan?.error || "Loading grader options.";
+  if(sampleAnswerReview?.plan===plan && sampleAnswerReview.reply?.status==="draft" && eligibleSampleAnswer(plan))
+    return "Review the suggested answer and choose Use reviewed answer or Discard suggestion.";
   if(plan.options.scoringVersion!==1)return "Quit and reopen DASH to verify scoring readiness before running.";
   const {graderIds,measureGraders=[],outcomeRubric}=quickGradePayload(plan);
   if(outcomeRubric || measureGraders.some(row=>row.kind==="rubric")){
@@ -448,7 +513,10 @@ function updateQuickGradingControls() {
     if(section){
       const {facts,inspection,sourced}=quickKeyUsers(plan);
       const shape=JSON.stringify([facts,inspection.map(g=>g.id),sourced.map(g=>g.id)]);
-      if(section.dataset.keyShape!==shape)section.outerHTML=quickCaseKeyPanel(plan);
+      if(section.dataset.keyShape!==shape){
+        if(sampleAnswerReview?.plan===plan)clearSampleAnswerReview();
+        section.outerHTML=quickCaseKeyPanel(plan);
+      }
     }
   }
 }
@@ -461,6 +529,26 @@ function changeQuickGrader(plan:UiQuickPlan,editor:UiMeasureEditor,choice:string
 }
 document.addEventListener("click",async e=>{
   if (!(e.target instanceof Element)) return;
+  const action=e.target.closest<HTMLButtonElement>("[data-draft-sample-answer],[data-use-sample-answer],[data-dismiss-sample-answer]");
+  if(action){
+    const plan=quickGradePlan();
+    if(!plan || !eligibleSampleAnswer(plan))return;
+    if(action.hasAttribute("data-draft-sample-answer")){
+      await requestSampleAnswer(plan);return;
+    }
+    const pending=sampleAnswerReview;
+    if(pending?.plan!==plan)return;
+    if(action.hasAttribute("data-dismiss-sample-answer")){
+      clearSampleAnswerReview();
+      paintSampleAnswerControls(plan,"[data-draft-sample-answer]");return;
+    }
+    if(pending.reply?.status!=="draft" || !pending.reply.answer.trim())return;
+    const field=requireElement("#qc-expected-answer",HTMLTextAreaElement);
+    clearSampleAnswerReview();
+    field.value=pending.reply.answer.trim();
+    field.dispatchEvent(new Event("input",{bubbles:true}));
+    paintSampleAnswerControls(plan,"#qc-expected-answer");return;
+  }
   const restore=e.target.closest<HTMLElement>("[data-restore-quick-rubric],[data-restore-quick-introduction]");
   if (restore) {
     const plan=quickGradePlan(),row=plan?.options && quickGradingRows(plan.options)[Number(restore.dataset.restoreQuickRubric ?? restore.dataset.restoreQuickIntroduction)];
@@ -504,7 +592,18 @@ function handleQuickGradingField(e:Event) {
     if(e.type==="change"){plan.inspectionOnly=target.checked;rememberQuickLineup();updateQuickGradingControls();}return;
   }
   if(target.id==="qc-inspection-key"){plan.inspectionDraft=target.value;updateQuickGradingControls();return;}
+  if(target.id==="qc-sample-answer" && sampleAnswerReview?.plan===plan && sampleAnswerReview.reply?.status==="draft"){
+    sampleAnswerReview.reply.answer=target.value;
+    const accept=document.querySelector<HTMLButtonElement>("[data-use-sample-answer]");
+    if(accept)accept.disabled=!target.value.trim();
+    return;
+  }
   if (target.id==="qc-expected-answer") {
+    if(target.value!==plan.expectedAnswer && sampleAnswerReview?.plan===plan){
+      clearSampleAnswerReview();
+      plan.expectedAnswer=target.value;
+      paintSampleAnswerControls(plan);return;
+    }
     plan.expectedAnswer=target.value;
     updateQuickGradingControls();return;
   }

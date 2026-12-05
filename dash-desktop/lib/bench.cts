@@ -255,6 +255,9 @@ export class Bench {
       ...(visualEvidenceId!==undefined && {hasVerifiedVisualEvidence:true}),
       ...(request.sourceRunId && {priorRun:this.refinementEvidence(request.sourceRunId,request.parentId)})}));
   }
+  draftCaseAnswer(id:string,requestId:string) {
+    return this.withPromptPlanning(()=>this.workflow.draftCaseAnswer(id,requestId));
+  }
   generateSuccessCriteria(raw:unknown,onStage?:DesignContext["onStage"]) {
     return this.withPromptPlanning(()=>this.workflow.generateSuccessCriteria(raw,{onStage}));
   }
@@ -521,7 +524,7 @@ export class Bench {
       plannerFallback: this.plannerSettings.status(),
       servers: this.servers,
       endpoints: this.endpoints.list(),
-      agentProviders:[...agentProviders],
+      agentProviders:[...agentProviders],localPiSampleConnection:true,
       agentEndpoints: this.agentEndpoints.list(),
       scenarioCacheSupport,
       graders: this.graders.list().map(grader=>({...grader,generalDefaultKey:generalDefaultKey(grader)})),

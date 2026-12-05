@@ -97,6 +97,11 @@
       "legacyHash": "4e2825660bee49d7857a33cff2fcd29aa0c71011266cb1fbc48c42a1e3f0c6e8"
     },
     {
+      "id": "case-answer-drafter",
+      "version": 1,
+      "path": "prompts/case-answer-drafter-v1.md"
+    },
+    {
       "id": "prompt-guide",
       "version": 1,
       "path": "prompts/prompt-guide.md"

@@ -1,3 +1,4 @@
+import {draftCaseAnswer} from "./case-answer-drafter.cjs";
 import {approvedBusiness,criteriaBasis,criteriaRequest,inheritedBusiness,retainsSource,withinPublishedBasis} from "./objective-criteria.cjs";
 import {evidencedAudit,scenarioBusiness,simulationAuditSchema,scorableSuggestion,businessRows,challengeRows,combineMeasures,fallbackBusiness,reviewedPairs,simulationMeasures,validateReviewedMeasures,type SimulationMeasure,type SimulationResult} from "./simulation-measures.cjs";
 import {applyPlanningAnswers,planningAnswers,SceneVariations,clarification,obviousClarification,hasDraftFocus,explicitVisualRequest,planPublicScene,sceneBelongsToCase,type Scene,type SimulationClarification} from "./simulation-scene.cjs";
@@ -148,6 +149,14 @@ export class OutcomeWorkflow {
   history(id:unknown) {
     const { familyId } = this.get(id);
     return this.db.prepare("SELECT spec FROM outcome_prompts WHERE family=? ORDER BY version").all(familyId).map(row => decodeSaved(row.spec));
+  }
+  async draftCaseAnswer(id:string,requestId:string):Promise<UiAnswerKeyProposal> {
+    const approved=this.get(id),controller=new AbortController();
+    this.controllers.set(controller,requestId);
+    try {
+      return await draftCaseAnswer(approved,this.adapters,this.registry.get("case-answer-drafter"),
+        AbortSignal.any([controller.signal,AbortSignal.timeout(65000)]));
+    } finally {this.controllers.delete(controller);}
   }
   cancel(requestId?:string) {
     for (const [controller,id] of this.controllers) if(requestId===undefined || requestId===id)controller.abort();

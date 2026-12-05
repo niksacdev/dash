@@ -1,12 +1,12 @@
 // Run from Node or directly with the Electron binary that ships with DASH.
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
-import { promisify } from "node:util";
+import { localAgentSamples as samples, readSampleProfileKey, sampleAddress as address, type LocalAgentSample } from "../../dash-desktop/lib/sample-owner-key.mts";
 import { findDemoRuntime } from "./demo-runtime.ts";
 import type { Bench as DashBench } from "../../dash-desktop/lib/bench.cjs";
 import type { openWindow as openDashWindow, openWorkspaceWindow } from "../../dash-desktop/desktop.cjs";
@@ -16,52 +16,12 @@ const self = fileURLToPath(import.meta.url);
 const example = dirname(self);
 const pi = process.argv.includes("--pi");
 const versions = pi || process.argv.includes("--versions");
-const samples = {
-  pi: { provider:"pi", file:"pi/compose.yaml", project:"dash-pi-agent", service:"owner", port:18654 },
-  hermes: { provider:"hermes", file:"hermes/versions.compose.yaml", project:"dash-packet-versions", service:"owner", port:18652 },
-  single: { provider:"hermes", file:"hermes/compose.yaml", project:"dash-packet-agent", service:"agent", port:18651 },
-} as const;
-type Sample = (typeof samples)[keyof typeof samples];
 const sample = pi ? samples.pi : versions ? samples.hermes : samples.single;
-const selectedSamples:Sample[] = pi && process.argv.includes("--with-hermes") ? [sample,samples.hermes] : [sample];
-const address = (owner:Sample) => "http://127.0.0.1:" + owner.port + "/v1";
+const selectedSamples:LocalAgentSample[] = pi && process.argv.includes("--with-hermes") ? [sample,samples.hermes] : [sample];
 const endpoint = address(sample);
 const revision = "packet-review-v2";
 const profileName = pi ? "DASH Pi Agent EvalBench" : versions ? "DASH Agent Versions Demo" : "DASH Commissioning Demo";
 const launchRequestId = "d9982f19-a557-4fa4-90be-18e174972134";
-const exec = promisify(execFile);
-async function docker(args: string[]): Promise<string> {
-  try {
-    const { stdout } = await exec("docker", args, { timeout: 15000, maxBuffer: 64 * 1024, encoding: "utf8", windowsHide: true });
-    return stdout.trim();
-  } catch {
-    throw Error("Check that Docker is running locally and the commissioning service is healthy with docker compose ps.");
-  }
-}
-
-async function readProfileKey(owner:Sample) {
-  const {port, project, service} = owner;
-  const compose=resolve(example,"..",owner.file);
-  const composeCommand="docker compose -f examples/"+owner.file;
-  const context = await docker(["context", "show"]);
-  const socket = !process.env.DOCKER_CONTEXT && process.env.DOCKER_HOST ||
-    await docker(["context", "inspect", context, "--format", "{{.Endpoints.docker.Host}}"]);
-  if (!socket.startsWith("unix:///") && !socket.startsWith("npipe:////./pipe/")) {
-    throw Error("Choose a local Docker context on this computer before connecting the example.");
-  }
-  const container = await docker(["compose", "-f", compose, "ps", "-q", service]);
-  if (!/^[a-f0-9]{64}$/.test(container)) throw Error("Start the commissioning service with " + composeCommand + " up -d --build --wait.");
-  const binding = await docker(["port", container, "8642/tcp"]);
-  const health = await docker(["inspect", "--format", "{{.State.Health.Status}}", container]);
-  const identity = await docker(["inspect", "--format", '{{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}}', container]);
-  if (binding !== "127.0.0.1:" + port || health !== "healthy" || identity !== project + "/" + service) {
-    throw Error("The commissioning service must be healthy and published on 127.0.0.1:" + port + ". Check " + composeCommand + " ps.");
-  }
-  const key = await docker(["exec", container, "cat", "/var/lib/packet-agent/profile-key"]);
-  if (!/^[A-Za-z0-9_-]{43}$/.test(key)) throw Error("The commissioning agent key is unavailable. Check the agent service.");
-  return key;
-}
-
 function acquireDemoProfile(): string | undefined {
   const { app }: typeof import("electron") = createRequire(import.meta.url)("electron");
   app.setName(profileName);
@@ -120,7 +80,7 @@ async function desktop(root: string, directory: string) {
     try {
       if (versions) {
         for (const owner of selectedSamples) {
-          const key=await readProfileKey(owner);
+          const key=await readSampleProfileKey(owner);
           const baseUrl=address(owner);
           await bench.agentEndpoints.connect({ baseUrl, key, provider:owner.provider });
           const available = bench.agentEndpoints.list().filter(agent => agent.provider===owner.provider &&
@@ -130,7 +90,7 @@ async function desktop(root: string, directory: string) {
           }
         }
       } else {
-        const key=await readProfileKey(sample);
+        const key=await readSampleProfileKey(sample);
         const id = await bench.agentEndpoints.connect({ baseUrl: endpoint, key, revision });
         if (!bench.agentEndpoints.list().some(agent => agent.id === id && agent.model === revision && agent.toolEvents && !agent.needsKey)) {
           throw Error("The endpoint must identify the packet-review-v2 agent with recorded tool events.");

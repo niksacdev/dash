@@ -100,6 +100,10 @@ In **Quick compare → Language model examples**, choose the work product you wa
 | **Review earnings for publication** | Which figures can the analyst publish, and which claims need follow-up? Check that it labels reported and adjusted diluted EPS for Q2, attributes the freight comment to management and identifies the missing reconciliation. |
 | **Review a robot commissioning packet** | Can the coordinator close packet RC-17 for robot cell 4? Check the signed checklist revision required by the index, the revision on file and the document the answer requests. |
 
+On **Review success criteria**, edit each business measure together with its pass condition. If the expert is unavailable, the retry action appears with the explanation. Approving the criteria takes you to candidate and grader selection.
+
+For a free-text case reference, choose **Draft sample answer** in **Answer key for this case**. Check the proposed facts against the source record and edit the wording. Use the reviewed answer when you are ready for the graders to score against it. If the source omits a needed fact, supply verified information or enter the answer yourself. The answer key stays private from the candidates.
+
 For the commissioning example, the packet should stay open. The index requires a signed revision C commissioning checklist. The inventory contains signed revision B only, so the coordinator should request signed revision C. Use this answer in the grader’s **What should a correct answer say?** field if you select a grader that requires a reference. The candidates receive the public packet record and your approved request.
 
 You can bring other work in this form. A maintenance handoff might summarize the symptoms in a technician’s notes and identify an open repair ticket. A supplier-quality review could draft a question about a material certificate’s missing lot number. In Financial Services, compare how two candidates attribute a change in guidance to the correct speaker, or turn an unresolved earnings-call question into a research follow-up. Supply the source text and decide what a reviewer could actually verify.

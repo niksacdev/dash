@@ -877,7 +877,6 @@ document.addEventListener("submit", async e=>{
   if (!(e.target instanceof HTMLFormElement)) return;
 
   const form=e.target;
-  if (!(form instanceof HTMLFormElement)) return;
   if (form.matches("[data-wf-role]")) {
     e.preventDefault();
     if (form.dataset.saving) return;
@@ -896,16 +895,19 @@ document.addEventListener("submit", async e=>{
     finally { delete form.dataset.saving; button.disabled=false; instructionsField.disabled=false; }
     return;
   }
-  const anotherVariation=form.id==="wf-approval-form" && e.submitter instanceof HTMLButtonElement && e.submitter.value==="another-variation";
-  const design=form.id==="wf-design-form" || anotherVariation;
-  if (!design && form.id!=="wf-approval-form") return;
+  if(form.id!=="wf-design-form" && form.id!=="wf-approval-form")return;
   e.preventDefault();
+  const intent=e.submitter instanceof HTMLButtonElement ? e.submitter.value : "";
+  await submitWorkflowPreparation(form,intent);
+});
+async function submitWorkflowPreparation(form:HTMLFormElement,intent:string) {
+  const anotherVariation=form.id==="wf-approval-form" && intent==="another-variation";
+  const design=form.id==="wf-design-form" || anotherVariation;
   const w=activeWorkflow();
-  const retryCriteria=e.submitter instanceof HTMLButtonElement && e.submitter.value==="retry-criteria";
+  const retryCriteria=intent==="retry-criteria";
   if (!w || w.busy || (!retryCriteria && !form.reportValidity())) return;
   if (design && !w.objective.trim()) {$("#wf-objective",form).focus();return;}
   if (!design && !w.draft?.outputSchema && !w.reviewPrompt.trim()) {$("#wf-prompt",form).focus();return;}
-  const intent=e.submitter instanceof HTMLButtonElement ? e.submitter.value : "";
   const suggest=design && intent==="suggest";
   const optimize=!design && intent==="simulate" && w.mode==="quick";
   const criteria=!design && !activeGraderPlanning() && w.draft?.workflowVersion===2 && (retryCriteria || intent==="generate-criteria" || (intent==="" && (w.quickStep ?? quickReached(w))===1));
@@ -1095,9 +1097,16 @@ document.addEventListener("submit", async e=>{
       (w.error ? document.querySelector('[role="alert"]') : document.querySelector(criteria?"#wf-business-checks, #wf-generate-criteria":firstSimulation?"#wf-sim-annotations, #wf-simulate-first":optimize?"#wf-opt-control":suggest?"#wf-measures":w.approved?(grader?"[data-gd-scope] .gd-proposals":"#setup"):"#wf-prompt, #wf-json-input"))?.scrollIntoView({block:"nearest"});
     }
   }
-});
+}
+
 document.addEventListener("click", async e=>{
   if (!(e.target instanceof Element)) return;
+
+  const retry=e.target.closest<HTMLButtonElement>("#wf-retry-criteria");
+  if(retry?.form){
+    await submitWorkflowPreparation(retry.form,"retry-criteria");
+    return;
+  }
 
   const chip=e.target.closest<HTMLButtonElement>("button[data-difficulty]");
   if(chip){

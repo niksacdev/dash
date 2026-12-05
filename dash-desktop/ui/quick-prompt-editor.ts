@@ -169,14 +169,25 @@ function businessProvenance(w:UiWorkflow,row:UiSimulationMeasure) {
 }
 function quickBusinessFields(w:UiWorkflow) {
   const rows=quickBusinessRows(w);
-  return '<div id="wf-business-checks">'+rows.map((row,i)=>'<div class="quick-business-row"><div><label class="field"><span>Business measure</span><input required maxlength="2000" data-business-field="metric" data-business-index="'+i+'" value="'+esc(row.metric)+'"></label>'+businessProvenance(w,row)+'</div><label class="field"><span>Pass condition</span><textarea required maxlength="2000" rows="2" data-business-field="criterion" data-business-index="'+i+'">'+esc(row.criterion)+'</textarea></label><button type="button" class="quiet" data-remove-business="'+i+'" aria-label="Remove measure '+(i+1)+'">Remove</button></div>').join("")+'</div>';
+  return '<div id="wf-business-checks">'+rows.map((row,i)=>
+    '<div class="quick-business-row" role="group" aria-label="Measure '+(i+1)+'">'+
+    '<label class="field"><span>Business measure</span><input required maxlength="2000" data-business-field="metric" data-business-index="'+i+'" value="'+esc(row.metric)+'"></label>'+
+    '<label class="field"><span>Pass condition</span><textarea required maxlength="2000" rows="2" data-business-field="criterion" data-business-index="'+i+'">'+esc(row.criterion)+'</textarea></label>'+
+    '<div class="criteria-row-tools">'+businessProvenance(w,row)+
+    '<button type="button" class="criteria-secondary criteria-remove" data-remove-business="'+i+'" aria-label="Remove measure '+(i+1)+'">Remove</button></div></div>'
+  ).join("")+'</div>';
 }
 function quickCriteriaStage(w:UiWorkflow) {
+  const count=quickBusinessRows(w).length;
+  const notice=w.draft?.criteriaNotice;
+  const next=activeScopes[w.mode]==="agents"?"Approve &amp; choose agents":"Approve &amp; choose models";
   return '<h2>Review success criteria</h2><p>Each grader checks a candidate’s answer against the business measure and pass condition you approve.</p>'+
-    (w.draft?.criteriaNotice?'<p role="status" class="wf-hint">'+esc(w.draft.criteriaNotice)+'</p>':'')+
-    quickBusinessFields(w)+'<button type="button" class="quiet" id="wf-add-business"'+(quickBusinessRows(w).length>=8?' disabled':'')+'>Add business measure</button>'+
-    '<div class="wf-actions"><button type="button" data-wf-step="1">Back to prompt</button><button class="yellow" id="wf-approve" type="submit">'+(w.busy==="approve"?'Saving…':'Approve &amp; choose models and graders →')+'</button></div>'+
-    (w.draft?.criteriaNotice || !quickBusinessRows(w).length?'<button type="submit" class="quiet" formnovalidate id="wf-retry-criteria" value="retry-criteria">Retry industry expert</button>':'');
+    '<div class="criteria-recovery"'+(notice || !count?'':' hidden')+'><p role="status">'+esc(notice || "Add a business measure or ask the industry expert to suggest one.")+'</p>'+
+    '<button type="button" class="criteria-secondary" id="wf-retry-criteria">Retry industry expert</button></div>'+
+    quickBusinessFields(w)+'<div class="criteria-add"><button type="button" class="criteria-secondary" id="wf-add-business"'+(count>=8?' disabled':'')+'><span aria-hidden="true">+</span> Add business measure</button>'+
+    '<small id="wf-business-limit"'+(count>=8?'':' hidden')+'>All 8 measures are in use.</small></div>'+
+    '<div class="criteria-navigation"><button type="button" class="criteria-secondary" data-wf-step="1"><span aria-hidden="true">←</span> Back to prompt</button>'+
+    '<button id="wf-approve" type="submit">'+(w.busy==="approve"?'Saving…':next+' <span aria-hidden="true">→</span>')+'</button></div>';
 }
 function quickStagedReview(w:UiWorkflow,criteria:boolean) {
   const activity=planningActivity(w);
@@ -252,11 +263,22 @@ document.addEventListener("click",async event=>{
     return;
   }
   const rows=quickBusinessRows(w).map(row=>({...row}));
-  if(button.id==="wf-add-business"){if(rows.length>=8)return;rows.push({kind:"business",source:"operator",metric:"",criterion:""});}
-  else{const n=Number(button.dataset.removeBusiness);if(!Number.isInteger(n)||n<0||n>=rows.length)return;rows.splice(n,1);}
+  let focusRow:number;
+  if(button.id==="wf-add-business"){
+    if(rows.length>=8)return;
+    focusRow=rows.length;
+    rows.push({kind:"business",source:"operator",metric:"",criterion:""});
+  }else{
+    const index=Number(button.dataset.removeBusiness);
+    if(!Number.isInteger(index)||index<0||index>=rows.length)return;
+    rows.splice(index,1);
+    focusRow=Math.min(index,rows.length-1);
+  }
   syncReviewPairs(w,rows);
   const list=document.getElementById("wf-business-checks");if(list)list.outerHTML=quickBusinessFields(w);
   const add=dashElement("#wf-add-business",HTMLButtonElement);if(add)add.disabled=rows.length>=8;
-  if(button.id==="wf-add-business")document.querySelector<HTMLElement>('[data-business-field="metric"][data-business-index="'+(rows.length-1)+'"]')?.focus();
-  else add?.focus();
+  const limit=document.getElementById("wf-business-limit");if(limit)limit.hidden=rows.length<8;
+  const recovery=document.querySelector<HTMLElement>(".criteria-recovery");if(recovery)recovery.hidden=!!rows.length && !w.draft.criteriaNotice;
+  const metric=document.querySelector<HTMLInputElement>('[data-business-field="metric"][data-business-index="'+focusRow+'"]');
+  (metric ?? add)?.focus();
 });

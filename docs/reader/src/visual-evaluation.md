@@ -17,8 +17,9 @@ The dataset includes three stills and a four-frame lamp sweep of a paint run. Ve
 1. Open **New run → Quick compare**. In the objective, ask which lane contains the cone and whether the scene is clear. Attach [the first camera view](scene-review/view-1.png) under **Visual evidence**.
    With a view attached, you can write a direct question such as “Which lane contains the orange traffic cone?” Leave the real-world modifiers off to use that question as written. Generate success measures separately, using descriptions of what a correct observation would establish.
 2. Expand the evidence preview and select a frame. Review the exact normalized image that DASH will send. For a short MP4 or WebM clip, review the sampled stills and their timestamps. Audio and events between samples are outside this evaluation. If the decoder cannot confirm a frame at a given time, DASH names the timestamp. Export the clip again or attach verified stills.
-3. Review the candidate prompt, approve the measures, and choose compatible loaded models in the roster. Check the reason shown for a disabled candidate. A visual model can still participate in text comparisons when its runtime supports text.
-4. Keep the expected observations in the private case answer key. For this view, the road is clear and the cone is on the right. One check for visibility and another for cone location preserve partial credit. The report lets you inspect the evidence alongside the answers.
+3. In final model setup, expand the attached-frame summary to review the evidence. A dataset can attach frames per case under **Attach images to dataset cases**. Agent EvalBench accepts text inputs for Pi and Hermes.
+4. Review the candidate prompt, approve the measures, and choose compatible loaded models in the roster. Check the reason shown for a disabled candidate. A visual model can still participate in text comparisons when its runtime supports text.
+5. Keep the expected observations in the private case answer key. For this view, the road is clear and the cone is on the right. One check for visibility and another for cone location preserve partial credit. The report lets you inspect the evidence alongside the answers.
 
 ![Quick compare showing a numbered camera frame, its timestamp, and the candidate setup below it](scene-review/setup.png)
 

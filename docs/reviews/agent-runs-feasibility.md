@@ -160,6 +160,14 @@ A local Agent EvalBench dataset run compared the v2 Pi and Hermes commissioning 
 
 Pi reported two model turns per case and identified `google/gemma-4-26b-a4b-qat` from the LM Studio response. Each Pi case included measured token usage, a thinking-block observation and an explicit public handoff. Only RC-19 included a public note before tool use. The Hermes receipts contained the observed lookup and register result. This deployment did not supply per-turn usage or a case-level serving-model identity. A separate local Pi control using a 128-token output limit stopped for length with 126 reported thinking tokens, before any lookup or final answer.
 
+## Choose an agent for a business case
+
+A commissioning reviewer opens Agent EvalBench in the installed desktop app. With the bundled owner running, one click should discover the agent and its two releases. Verify the button in the empty and reconnect states and in the shared catalogue. Discovering the agent makes zero inference calls. Test missing Docker, a remote context, a different container and an edited address. Keep the resulting key in the main process for the session. A remote owner retains its manual connection path.
+
+Present each agent once, with its published business purpose, provider, endpoint location and selectable releases. Distinguish unavailable versions from versions the operator can use. When a local endpoint fronts a remote model, the card must still describe the endpoint accurately. Compare a working local Pi sample to a different provider and check keyboard and narrow-screen navigation. In both single-case workspaces, separate editing, recovery and approval. Text-only agent setup should contain no upload prompt. Verify a pinned model attachment can still be reviewed, and dataset evidence remains per case.
+
+A real local Pi connection from a fresh desktop profile returned two selectable releases. The owner received three capabilities reads and two model catalogue reads with no inference request. Reopening the app and reconnecting found the same releases. The rendered catalogue fit light and dark windows at 390 and 1280 pixels.
+
 ## Read one case as a journey
 
 A commissioning reviewer selects RC-17 and follows the public packet request, the serving model turn, the register lookup, the handoff and the pinned grades. An operator can switch lanes and cases, follow a failed call, and return to the same saved report without dispatching or synchronizing anything. Use the same renderer in the report and the case opened from history or Expert Log.
