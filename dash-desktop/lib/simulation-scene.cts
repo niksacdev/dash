@@ -26,7 +26,7 @@ const missingDetail=z.enum(["decision","work-context","public-record"]);
 type MissingDetail=z.infer<typeof missingDetail>;
 export const planningAnswers=z.array(z.strictObject({missing:missingDetail,answer:z.string().trim().min(1).max(12000)})).max(12000)
   .refine(rows=>rows.reduce((total,row)=>total+row.answer.length+2,0)<=12000,"Keep planning answers within the 12,000-character task limit.");
-export function applyPlanningAnswers(objective:string,answers:z.infer<typeof planningAnswers>):string{
+export function restoredPlanningBrief(objective:string,answers:z.infer<typeof planningAnswers>):string{
   if(!answers.length)return objective;
   const original=splitQuickObjective(objective);
   const briefs=[original.brief],records=[original.evidence].filter(Boolean);
@@ -39,7 +39,10 @@ export function applyPlanningAnswers(objective:string,answers:z.infer<typeof pla
       if(detail.evidence)records.push(detail.evidence);
     }
   }
-  const clarified=[...briefs,...records].filter(Boolean).join("\n\n");
+  return [...briefs,...records].filter(Boolean).join("\n\n");
+}
+export function applyPlanningAnswers(objective:string,answers:z.infer<typeof planningAnswers>):string{
+  const clarified=restoredPlanningBrief(objective,answers);
   if(clarified.length>12000)throw Error("Keep the task objective and its answers within 12,000 characters.");
   return clarified;
 }
@@ -114,7 +117,12 @@ export function sceneBelongsToCase(scene:Scene,input:PublicSimulationCase,starte
     candidates.some(span=>span.text===scene.subject && (!targetId || span.id===targetId)) && subjects.some(span=>span.text===scene.workContext) &&
     (deliverables.some(span=>span.text===scene.deliverable) || (scene.inferred===true && candidates.some(span=>span.text===scene.deliverable)));
 }
-export async function planPublicScene(route:PlanningRoute,domain:string,publicCase:PublicSimulationCase,instructions:string,starterSubject?:string,infer=false):Promise<ScenePlan|SimulationClarification>{
+// A subject can sustain an open evidence review even if the outcome is unknown.
+export function hasDraftFocus(input:PublicSimulationCase,starterSubject?:string):boolean {
+  const spans=publicSceneSpans(input,starterSubject);
+  return !!spans.subjects.length && (!!spans.deliverables.length || !!focusCandidates(input,spans.subjects).length);
+}
+export async function planPublicScene(route:PlanningRoute,domain:string,publicCase:PublicSimulationCase,instructions:string,starterSubject?:string,infer=false,statedTask=false):Promise<ScenePlan|SimulationClarification>{
   const input={objective:publicCase.objective,record:publicCase.record};
   const {targetId,...publicSpans}=publicSceneSpans(input,starterSubject);
   if(!publicSpans.subjects.length)return clarification("work-context");
@@ -126,9 +134,9 @@ export async function planPublicScene(route:PlanningRoute,domain:string,publicCa
     publicSpans.deliverables=labeled(focusSubjects.map(span=>span.text),"D");
   }
   const actions=materials.length===2?["compare","review","next-step"]:["review","next-step"];
-  const subjects=targetId?[targetId]:(infer && focusSubjects.length?focusSubjects:publicSpans.subjects).map(span=>span.id);
+  const subjects=targetId?[targetId]:(infer && !statedTask && focusSubjects.length?focusSubjects:publicSpans.subjects).map(span=>span.id);
   const options=(ids:string[])=>infer?ids:["",...ids];
-  const choices={status:infer?(targetId || !focusSubjects.length?["ready"]:implicit?actions:["ready",...actions]):["ready","needs-detail"],
+  const choices={status:infer?(targetId || !focusSubjects.length || statedTask || explicitVisualRequest(input)?["ready"]:implicit?actions:["ready",...actions]):["ready","needs-detail"],
     subject:options(subjects),workContext:options(publicSpans.subjects.map(s=>s.id)),deliverable:options(publicSpans.deliverables.map(s=>s.id)),
     missing:infer?["none"]:["none",...missingDetail.options]};
   const properties=Object.fromEntries(Object.entries(choices).map(([key,values])=>[key,{type:"string",enum:values}]));

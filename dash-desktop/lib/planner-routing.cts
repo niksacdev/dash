@@ -27,6 +27,8 @@ export function selectLocalPlanner(inventory:Pick<RuntimeInventory,'models'>[]):
 }
 
 class InvalidOutput extends Error {}
+/** All contacted planners replied, but none produced acceptable content for the stage. */
+export class PlanningValidationFailure extends Error {}
 class EndpointFailure extends Error {}
 export function tokens(text:string) {
   return text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) || [];
@@ -133,7 +135,7 @@ export class PlanningRoute {
     if(pinned)this.checkScopeReviewer();
     const local=pinned?pinned.model:this.local;
     const before = this.attempts.length;
-    let invalidLocalReply=false, unconfirmedLocalDispatch=false;
+    let invalidLocalReply=false, unconfirmedLocalDispatch=false, onlyInvalidReplies=true;
     const tryModel = async (candidate:LocalCandidate|{provider:'openai';model:string;revision:null}, apiKey:string|null, fallbackReason:string|null):Promise<T|null> => {
       const { provider, model, revision } = candidate;
       const input=provider==="openai" && hosted ? hosted : {payload,schema,validate};
@@ -199,6 +201,7 @@ export class PlanningRoute {
           receipt = { ...current, ...this.designer, ...timing, elapsedMs:Math.round(performance.now()-start), status:"succeeded", usage:response.usage };
           return result;
         } catch (error) {
+          if(!(error instanceof InvalidOutput))onlyInvalidReplies=false;
           const timedOut=timeout.aborted || (this.signal.aborted && this.signal.reason?.name==="TimeoutError") ||
             (error instanceof Error && error.name==="TimeoutError");
           const canceled=this.signal.aborted && !timedOut;
@@ -257,7 +260,9 @@ export class PlanningRoute {
           (unconfirmedLocalDispatch ? " Completion was unconfirmed. Check the server activity before starting another request." :
             " Review the failed step in Planning activity and retry, or configure the direct OpenAI fallback.")
         : (this.discoveryUnavailable ? "DASH could not verify the local runtimes. Check their server connections, then refresh Local runtimes." : noPlanner);
-    throw Error(stage + " could not finish. " + (summary ? summary + ". " : "") + recovery);
+    const message=stage + " could not finish. " + (summary ? summary + ". " : "") + recovery;
+    if(failures.length && onlyInvalidReplies)throw new PlanningValidationFailure(message);
+    throw Error(message);
   }
 }
 

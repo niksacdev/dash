@@ -59,7 +59,7 @@ test("a stored visual source permits a concrete Quick question without scene aut
   models[0]={...models[0],id:"lmstudio/lfm3-test",model:"lfm3-test"};
   adapters.invoke=async(_model,messages)=>{
     calls.push(JSON.stringify(messages));
-    if(messages[1]?.content.includes('"businessTask"'))return reply(JSON.stringify({colleagueQuestion:"Where is the traffic cone in this image?"}));
+    if(messages[1]?.content.includes('"businessTask"'))return reply(JSON.stringify({colleagueQuestion:"Which lane in the supplied image contains the orange traffic cone?"}));
     return reply(JSON.stringify(fixtureScene(JSON.parse(messages[1].content))));
   };
   const bench=new Bench(":memory:",adapters,withoutPower);t.after(()=>bench.db.close());await bench.refresh();
@@ -73,15 +73,15 @@ test("a stored visual source permits a concrete Quick question without scene aut
   assert.equal(prompt.prompt,input.objective);assert.equal(prompt.promptRationale?.kind,"retained");
   assert.equal(prompt.designer,null);assert.equal(prompt.criteriaStage,"pending");assert.deepEqual(prompt.metrics,[]);
   const vague=await bench.generateQuickPrompt({...visual,objective:"Test our robot"});
-  assert.ok("missing" in vague);
+  assert.ok("draftId" in vague);assert.match(vague.prompt,/robot.*\?/i);assert.equal(vague.simulation?.scene?.inferred,true);
   const answered=await bench.generateQuickPrompt({...visual,objective:"Test our robot",planningAnswers:[{missing:"decision",answer:input.objective}]});
   assert.ok("draftId" in answered);assert.equal(answered.prompt,"Test our robot\n\n"+input.objective);assert.equal(answered.criteriaStage,"pending");
-  assert.equal(calls.length,0,"Pinned-domain plain generation and early clarification have no planner or scorer calls");
+  assert.equal(calls.length,1,"The explicit visual question is retained; only the vague task needs a scene selection");
   for(const request of [{...input,hasVerifiedVisualEvidence:true},{...visual,difficulties:["ambiguity"]}]){
     const result=await bench.generateQuickPrompt(request);assert.ok("draftId" in result);
-    assert.match(result.prompt,/Where is the traffic cone/);assert.deepEqual(result.metrics,[]);
+    assert.match(result.prompt,/Which lane in the supplied image contains the orange traffic cone/);assert.deepEqual(result.metrics,[]);
   }
-  assert.equal(calls.length,4,"The scene planner and request writer prepare each review without invoking a scorer");
+  assert.equal(calls.length,5,"The scene planner and request writer prepare each review without invoking a scorer");
   assert.ok(calls.every(call=>!call.includes(receipt.evidenceId) && !call.includes("data:image")));
 });
 

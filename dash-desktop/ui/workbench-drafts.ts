@@ -12,7 +12,7 @@ function captureRunDraft(mode:UiMode):WorkbenchDraftBody{
   const scorer=d?(pack()?.kind==="reference"?datasetScoringMethod(d):"scenario"):null;
   return {mode,candidateScope:activeScopes[mode],...visualLaunchFields(w),...(w.sampling && {sampling:{...w.sampling}}),launchRequestId:w.launchRequestId,...(w.lineageParentId && {lineageParentId:w.lineageParentId}),...(w.repeat && {repeat:{sourceId:w.repeat.sourceId,requestId:w.repeat.requestId}}),datasetId:d?.id ?? "",approvedId:w.approved?.id ?? null,preparedId:w.approved?null:w.draft?.draftId ?? null,parentId:w.parentId,sourceRunId:w.sourceRunId,
     objective:w.objective,metrics:w.metrics,domain:w.domain,chosenMetrics:w.chosenMetrics,criteria:w.criteria,inputCap:w.inputCap,outputCap:w.outputCap,
-    ...(w.clarification && awaitingObjectiveDetail(w) && {clarification:w.clarification}),
+    ...(w.clarification && {clarification:w.clarification}),
     ...(w.quickStep!==undefined && {quickStep:w.quickStep}),...(w.inlineMarks && {inlineMarks:w.inlineMarks.map(mark=>({...mark}))}),
     ...(w.sourceOffset!==undefined && {sourceOffset:w.sourceOffset}),...(w.reviewBindings!==undefined && {reviewBindings:w.reviewBindings}),
     ...(w.viewedStep!==undefined && {viewedStep:w.viewedStep}),...(w.simulationEdits && {simulationEdits:[...w.simulationEdits]}),
@@ -57,6 +57,7 @@ function detachWorkbenchDraft(mode:UiMode){
   try{sessionStorage.removeItem(draftSessionKey(mode));}catch{/* The persistent copy lives in SQLite. */}
 }
 function installDraft(body:WorkbenchDraftBody,prepared:UiDraft|null){
+  if(body.clarification?.answers?.length)throw Error("Quit DASH completely, then reopen this saved draft to load its previously submitted answers.");
   const mode=body.mode;
   activateScope(mode,inferredScope(body.lanes,body.candidateScope));
   const w=plannerState(mode);

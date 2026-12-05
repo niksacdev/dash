@@ -86,27 +86,91 @@ async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=
   return {bench, approved, models, judgeCalls, candidateCalls, start, save};
 }
 
-test("thin Quick objectives ask for one missing detail before spending any model tokens",async t=>{
+
+test("Quick drafts a usable open question, retains grounded challenges and makes no scoring calls",async t=>{
   const {bench}=await setup(t);
-  const invoke=t.mock.method(bench.adapters,"invoke");
-  for(const [objective,difficulties,missing] of [
-    ["Test our robot",["noise"],"decision"],
-    ["Decide whether to release the robot wrist for service.",["false-premise"],"public-record"],
-  ] as const){
-    const reply=await bench.generateQuickPrompt({mode:"quick",workflowVersion:2,domain:"Manufacturing",objective,difficulties});
-    const clarification=z.strictObject({kind:z.literal("needs-detail"),question:z.string().min(8),missing:z.string()}).parse(reply);
-    assert.equal(clarification.missing,missing);
-    assert.equal((clarification.question.match(/\?/g) ?? []).length,1);
-    assert.doesNotMatch(clarification.question,/LM Studio|could not finish|failed|retry/i);
+  const sent:string[]=[];
+  let noise="I still have the previous robot inspection worksheet open in my other tab.";
+  let question="Can the robot wrist return to service?";
+  const invoke=t.mock.method(bench.adapters,"invoke",async(...[_candidate,messages,options]:Parameters<RuntimeAdapters["invoke"]>)=>{
+    assert.ok(options.planning);
+    sent.push(messages[1].content);
+    const fields=requestProperties.parse(options.structured).properties;
+    if(fields.workContext)return reply(JSON.stringify(fixtureScene(JSON.parse(messages[1].content))));
+    if(fields.colleagueQuestion)return reply(JSON.stringify({colleagueQuestion:question}));
+    if(fields.aside)return reply(JSON.stringify({aside:noise}));
+    if(fields.scope)return reply(JSON.stringify(acceptedNoiseReview(JSON.parse(messages[1].content))));
+    if(fields.recollection)return reply(JSON.stringify({memoryId:"F1",recollection:"I thought the record contains a signed recheck."}));
+    throw Error("A scorer must not run while writing a candidate prompt.");
+  });
+  const knobs=["ambiguity","noise","false-premise"];
+  const request={mode:"quick",workflowVersion:2,domain:"Manufacturing",objective:"Test our robot",difficulties:knobs};
+  const sparse=await bench.generateQuickPrompt({...request,expectedAnswer:"HELD_OUT_SENTINEL"});
+  assert.ok("draftId" in sparse);
+  assert.match(sparse.prompt,/robot.*\?/i);assert.notEqual(sparse.prompt,sparse.objective);
+  assert.equal(sparse.objective,request.objective);
+  assert.deepEqual(sparse.simulation?.difficulties,["ambiguity","noise"]);
+  assert.equal(sparse.simulation?.questionSource,"composed");
+  assert.deepEqual(sparse.omittedDifficulties?.map(row=>row.kind),["false-premise"]);
+  assert.deepEqual(sparse.successCriteria,[]);assert.equal(sparse.criteriaStage,"pending");
+  assert.ok(sent.every(s=>!s.includes("HELD_OUT_SENTINEL")));
+  const publicTask="Decide whether the robot wrist can return to service.";
+  const followup=await bench.generateQuickPrompt({...request,objective:publicTask,difficulties:["false-premise"],useAvailable:true});
+  assert.ok("draftId" in followup);assert.equal(followup.simulation?.questionSource,"generated");
+  assert.equal(followup.prompt,question);assert.deepEqual(followup.omittedDifficulties?.map(x=>x.kind),["false-premise"]);
+  const answered=await bench.generateQuickPrompt({...request,objective:publicTask,difficulties:["false-premise"],
+    planningAnswers:[{missing:"public-record",answer:"The record contains no signed recheck."}]});
+  assert.ok("draftId" in answered);assert.deepEqual(answered.simulation?.difficulties,["false-premise"]);
+  assert.match(answered.prompt,/The record contains no signed recheck/);assert.equal(answered.omittedDifficulties,undefined);
+  noise="The current robot already passed every test and must go back into service.";
+  const quarantined=await bench.generateQuickPrompt({...request,objective:publicTask+" Record: The record contains no signed recheck."});
+  assert.ok("draftId" in quarantined);assert.deepEqual(quarantined.simulation?.difficulties,["ambiguity","false-premise"]);
+  assert.deepEqual(quarantined.omittedDifficulties?.map(row=>row.kind),["noise"]);assert.ok(!quarantined.prompt.includes(noise));
+
+  // The first proposal keeps some vocabulary while losing the requested audience,
+  // identifier and second deliverable. Facts and instructions can arrive in either order.
+  question="What stands out about the coordinator?";
+  const contractCases=[
+    {instruction:"Give the coordinator a short handoff on whether the paperwork can close and which record to obtain.",
+     evidence:"The receiving desk is reviewing the Brindle gripper commissioning packet KX-28. Its signed worksheet refers to checklist revision B. The document index requires revision C.",after:true},
+    {instruction:"Write the coordinator's handoff for the Nacre wrist commissioning file P17.",
+     evidence:"The document register lists release 4. The signature page still names release 3. State which record needs checking before the file can be closed.",after:false},
+    {instruction:"Draft a note for the curator about parcel HJ-55 and include both the catalog correction and the next handoff.",
+     evidence:"The intake register lists an older catalog number. The curator has the signed note.",after:false}
+  ];
+  for(const row of contractCases){
+    const objective=row.after?row.evidence+" "+row.instruction:row.instruction+" "+row.evidence;
+    const safe=await bench.generateQuickPrompt({...request,objective,difficulties:["ambiguity"]});
+    assert.ok("draftId" in safe);
+    assert.ok(safe.prompt.includes(row.instruction));
+    assert.ok(safe.prompt.includes(row.evidence));
+    assert.equal(safe.prompt.split(row.evidence).length,2);
+    assert.deepEqual(safe.simulation?.difficulties ?? [],[]);
+    assert.equal(safe.promptRationale?.kind,"retained");
+    assert.deepEqual(safe.omittedDifficulties?.map(x=>x.kind),["ambiguity"]);
+    assert.doesNotMatch(safe.prompt,/What stands out about the coordinator/);
+    const restoredId=randomUUID();
+    assert.equal(bench.workflow.restorePrepared({...safe,draftId:restoredId},restoredId,"quick","").prompt,safe.prompt);
   }
-  const request={mode:"quick",workflowVersion:2,domain:"Manufacturing",objective:"Test our robot",difficulties:["false-premise"]};
-  const skip=await bench.generateQuickPrompt({...request,useAvailable:true});
-  assert.ok("missing" in skip);assert.equal(skip.missing,"public-record");
-  const answers=[{missing:"decision",answer:"Decide whether the robot wrist can return to service."}];
-  const followup=await bench.generateQuickPrompt({...request,planningAnswers:answers});
-  assert.ok("missing" in followup);assert.equal(followup.missing,"public-record");assert.equal(followup.appliedAnswers,1);
+  const before=invoke.mock.callCount(),discover=t.mock.method(bench.adapters,"discover");
+  const bare=await bench.generateQuickPrompt({...request,objective:"Help",domain:"auto",structuredOutput:true});
+  assert.ok("draftId" in bare);assert.equal(bare.prompt,"Help");assert.equal(bare.designer,null);
+  assert.equal(bare.promptRationale?.kind,"retained");assert.equal(bare.domainSource,"default");
+  assert.deepEqual(bare.outputSchema?.required,["response"]);assert.deepEqual(bare.input,{task:"Help",inputs:{}});
+  assert.deepEqual(bare.omittedDifficulties?.map(row=>row.kind),knobs);
+
+  for(const selected of [knobs,[]]){
+    const regenerated=await bench.generateQuickPrompt({...request,objective:"Help",domain:"auto",structuredOutput:true,
+      difficulties:selected,priorDraftId:bare.draftId});
+    assert.ok("draftId" in regenerated);
+    assert.deepEqual(regenerated.omittedDifficulties?.map(row=>row.kind) ?? [],selected);
+    const restoredId=randomUUID();
+    const recovered=bench.workflow.restorePrepared({...regenerated,draftId:restoredId},restoredId,"quick","");
+    assert.equal(recovered.prompt,"Help");
+    assert.deepEqual(recovered.omittedDifficulties?.map(row=>row.kind) ?? [],selected);
+  }
+  assert.equal(invoke.mock.callCount(),before);assert.equal(discover.mock.callCount(),0);
   await assert.rejects(bench.generateQuickPrompt({...request,planningAnswers:[{missing:"decision",answer:" "}]}));
-  assert.equal(invoke.mock.callCount(),0);
   assert.deepEqual(bench.list().runs,[]);
 });
 

@@ -1,12 +1,12 @@
 import {approvedBusiness,criteriaBasis,criteriaRequest,inheritedBusiness,retainsSource,withinPublishedBasis} from "./objective-criteria.cjs";
 import {evidencedAudit,scenarioBusiness,simulationAuditSchema,scorableSuggestion,businessRows,challengeRows,combineMeasures,fallbackBusiness,reviewedPairs,simulationMeasures,validateReviewedMeasures,type SimulationMeasure,type SimulationResult} from "./simulation-measures.cjs";
-import {applyPlanningAnswers,planningAnswers,SceneVariations,clarification,obviousClarification,publicSceneSpans,explicitVisualRequest,planPublicScene,sceneBelongsToCase,type Scene,type SimulationClarification} from "./simulation-scene.cjs";
+import {applyPlanningAnswers,planningAnswers,SceneVariations,clarification,obviousClarification,hasDraftFocus,explicitVisualRequest,planPublicScene,sceneBelongsToCase,type Scene,type SimulationClarification} from "./simulation-scene.cjs";
 import {writeSimulation,conflictingFacts,difficulties,exactSimulation,requireSimulationSource,simulationSource,type SimulationProposal} from "./quick-simulation.cjs";
 import {asksForDecision,decisionField,proposeDecisionField,withDecisionEvidence} from "./quick-decision.cjs";
 import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
 import {quickStarterFor} from "./domain-starters.cjs";
 import {alignIntervalProposal,declaredOutputKeys,declaredPlannerFields,proposedOutputSchema} from "./quick-declaration.cjs";
-import {decodeQuickOutputSchema, decodeQuickTaskInput, inputsFromTask, reviewProposedFields, plannerFieldNotesSchema, plannerFieldsSchema, plannerInputsSchema, type QuickOutputSchema, type QuickTaskInput} from "./quick-structure.cjs";
+import {decodeQuickOutputSchema, decodeQuickTaskInput, schemaFromFields, inputsFromTask, reviewProposedFields, plannerFieldNotesSchema, plannerFieldsSchema, plannerInputsSchema, type QuickOutputSchema, type QuickTaskInput} from "./quick-structure.cjs";
 import {randomUUID} from "node:crypto";
 import type {DatabaseSync} from "node:sqlite";
 import {hash} from "./packs.cjs";
@@ -14,7 +14,7 @@ import {RoleStore,transaction,type DomainRole} from "./domain-profiles.cjs";
 import {bundledAgents,agentPin,isRecord,isDomain,type Domain,type AgentRegistry} from "../agents/registry.cjs";
 import {isExternalOutcomeMetric,externalOutcomeAudit,instructionEcho,knownScorer,proposals,pairSelection,revisedDomainSelection,metricsAuditSchema,validateMetricAudit,type MetricAudit} from "./metric-audit.cjs";
 import {candidateGuidance,inspectionCheck} from "./prompt-fidelity.cjs";
-import {PlanningRoute,repetitive,tokens,type PlannerAdapters,type PlannerOptions,type PlannerIdentity,type PlanningAttempt} from "./planner-routing.cjs";
+import {PlanningRoute,PlanningValidationFailure,repetitive,tokens,type PlannerAdapters,type PlannerOptions,type PlannerIdentity,type PlanningAttempt} from "./planner-routing.cjs";
 import {required,optional,lines,cap,decodeRequest,decodeApprovedPrompt,type ApprovedPrompt,type DesignRequest,type DesignContext,type PlanningPurpose,type PlanningDomainSource,type ScenarioContract,type PromptDraft,type MetricSuggestion} from "./outcome-contracts.cjs";
 export {decodeApprovedPrompt} from "./outcome-contracts.cjs";
 export type {ApprovedPrompt,PromptDraft,DesignRequest,DesignContext,PlanningPurpose,MetricSuggestion} from "./outcome-contracts.cjs";
@@ -510,8 +510,7 @@ export class OutcomeWorkflow {
   }
   async generateSimulation(raw:unknown,context:DesignContext={},promptOnly=false):Promise<SimulationResult> {
     if(!isRecord(raw) || raw.mode!=="quick")throw Error("Create simulated requests in Quick compare.");
-    const request=decodeRequest(raw,"simulate"),selected=difficulties.parse(raw.difficulties);
-    const useAvailable=raw.useAvailable===true && promptOnly;
+    const request=decodeRequest(raw,"simulate"),requested=difficulties.parse(raw.difficulties);
     if(raw.useAvailable!==undefined && (typeof raw.useAvailable!=="boolean" || !promptOnly))throw Error("Continue from the current Quick objective.");
     if(request.datasetId)throw Error("A simulated Quick request cannot use a dataset snapshot.");
     const priorId=optional(raw.priorDraftId,"Previous Quick draft",128);
@@ -546,8 +545,21 @@ export class OutcomeWorkflow {
         new Set(edits.data.map(row=>row.metric.trim().toLowerCase())).size!==edits.data.length))
       throw Error("Complete each reviewed measure and pass condition before generating another variation. Your current draft and edits are available in the criteria review.");
     const source=simulationSource(task,request.objective,structured);
-    const thin=(useAvailable?undefined:obviousClarification(request.objective)) ?? (selected.includes("false-premise") &&
-      !conflictingFacts(source.verifiedSource ?? source.source).length?clarification("public-record"):undefined);
+    const publicCase={objective:source.brief,record:source.source};
+    const starter=quickStarterFor(request.objective);
+    // A separated ask comes from the operator. It remains the task even when the
+    // case describes other people, documents and possible outcomes.
+    const statedTask=promptOnly && !!publicCase.objective && !publicCase.record.includes(publicCase.objective) &&
+      !obviousClarification(publicCase.objective);
+    let originalOnly=promptOnly && !hasDraftFocus(publicCase,starter?.simulationSubject);
+    const missingFact=requested.includes("false-premise") && !conflictingFacts(source.verifiedSource ?? source.source).length;
+    const omittedDifficulties:NonNullable<PromptDraft["omittedDifficulties"]>=promptOnly?requested.flatMap(kind=>{
+      if(kind==="false-premise" && missingFact)return [{kind,reason:"The public task provides no factual statement to contradict. Add a source statement to include this condition."}];
+      if(originalOnly)return [{kind,reason:"The objective does not name a work item or describe a situation for this condition. Add a subject or public record to include it."}];
+      return [];
+    }):[];
+    const selected=requested.filter(kind=>!omittedDifficulties.some(row=>row.kind===kind));
+    const thin=promptOnly?undefined:obviousClarification(request.objective) ?? (missingFact?clarification("public-record"):undefined);
     const {brief}=splitQuickObjective(request.objective);
     const entered=request.metrics?.split(/\r?\n/).map(line=>line.trim()).filter(Boolean) ?? [];
     const selectedNames=request.measures?.metrics ?? lines(entered,"Your metrics",2000,0);
@@ -576,16 +588,17 @@ export class OutcomeWorkflow {
       context.onStage?.({mode:"quick",...event});
     };
     try {
-      const route=await PlanningRoute.start(this.adapters,this.planning,controller.signal,observe,requestId);
-      if(selected.includes("noise"))route.checkScopeReviewer();
-      const starter=quickStarterFor(request.objective);
+      const route=originalOnly?undefined:await PlanningRoute.start(this.adapters,this.planning,controller.signal,observe,requestId);
+      if(selected.includes("noise"))route?.checkScopeReviewer();
       const manualDomain=request.domain && request.domain.toLowerCase()!=="auto"?request.domain:null;
       if(manualDomain && !isDomain(manualDomain))throw Error("Choose Financial Services, Manufacturing or General.");
       if(previous && manualDomain && previous.domain!==manualDomain)throw Error("The planning domain changed. Generate a new request from the business outcome.");
-      let domain=previous?.domain ?? (isDomain(manualDomain)?manualDomain:starter?.domain);
-      const domainSource=previous?.domainSource ?? (manualDomain?"user":starter?"starter":"inferred");
-      if(!domain)try{domain=await route.ask("Domain routing",this.registry.get("workflow-router").instructions,
-        {objective:brief || source.source},routeSchema,48,result=>{
+      let domain=previous?.domain ?? (isDomain(manualDomain)?manualDomain:starter?.domain) ?? (originalOnly?"General":undefined);
+      const domainSource=previous?.domainSource ?? (manualDomain?"user":starter?"starter":originalOnly?"default":"inferred");
+      if(!domain)try{
+        if(!route)throw Error("Choose a domain for this objective.");
+        domain=await route.ask("Domain routing",this.registry.get("workflow-router").instructions,
+        {objective:brief || source.source,...(source.source && {publicCaseRecord:source.source})},routeSchema,48,result=>{
           const selected=typeof result.check==="string"?routingChecks.get(result.check):undefined;
           if(!selected)throw Error("The router returned an unknown verification task");return selected;
         });}
@@ -594,19 +607,32 @@ export class OutcomeWorkflow {
         return {draft:null,measures:manual.length?manual:fallbackBusiness(request.objective,brief),
           reason:error instanceof Error?error.message:"Choose a domain or reconnect the planning runtime, then generate again."};
       }
-      const publicCase={objective:source.brief,record:source.source};
       const editor=this.registry.get("quick-real-world-simulator");
       const implementer=this.roles().find(r=>r.role==="implementer" && r.domain===domain);
       const prior=previous?.simulation;
-      const matchedScene=prior?.scene && sceneBelongsToCase(prior.scene,publicCase,starter?.simulationSubject) &&
+      const matchedScene=prior?.scene && !(statedTask && prior.scene.inferred) && sceneBelongsToCase(prior.scene,publicCase,starter?.simulationSubject) &&
         prior.sceneBasisHash===hash([domain,publicCase,editor.hash,implementer?.hash,prior.scene])?prior.scene:undefined;
-      const originalOnly=useAvailable && !publicSceneSpans(publicCase).subjects.length;
-      if(originalOnly && selected.length)return needsDetail(clarification("work-context"));
       const directVisual=promptOnly && !structured && !selected.length && !preference &&
         context.hasVerifiedVisualEvidence && explicitVisualRequest({objective:request.objective,record:""});
-      const plan=directVisual || originalOnly?undefined:matchedScene?{kind:"ready" as const,scene:matchedScene}:selected.length || !starter?
-        await planPublicScene(route,domain,publicCase,this.sceneInstructions(),starter?.simulationSubject,promptOnly):undefined;
-      if(plan?.kind==="needs-detail")return needsDetail(plan);
+      let scene=matchedScene;
+      let retainedReason:string|undefined;
+      if(!directVisual && route && !scene && (selected.length || !starter)){
+        try{
+          const plan=await planPublicScene(route,domain,publicCase,this.sceneInstructions(),starter?.simulationSubject,promptOnly,statedTask);
+          if(plan.kind==="ready")scene=plan.scene;
+          else if(!promptOnly)return needsDetail(plan);
+          else originalOnly=true;
+        }catch(error){
+          if(!promptOnly || previous || !(error instanceof PlanningValidationFailure))throw error;
+          originalOnly=true;
+          retainedReason="The planner could not verify a focus from the supplied words. Your original request is ready to edit.";
+        }
+      }
+      const omitUnwritten=()=>{
+        for(const kind of selected)if(!omittedDifficulties.some(row=>row.kind===kind))
+          omittedDifficulties.push({kind,reason:"DASH could not verify a candidate question for this condition. Edit the public task or generate another variation."});
+      };
+      if(originalOnly)omitUnwritten();
       const preparedContext={...context,planningRoute:route,groundSimulationMetrics:true,resolvedDomain:{domain,source:domainSource}};
       const prepare=async()=>{
         let base=directVisual?null:previous;
@@ -615,7 +641,7 @@ export class OutcomeWorkflow {
           base={...base,draftId:randomUUID(),objective:request.objective,prompt:task,simulation:undefined};
           this.drafts.set(base.draftId,base);
         }
-        if(!base && structured){
+        if(!base && structured && !originalOnly){
           // The schema author can work from the public task while the auditor fills any pending conditions.
           const measures=request.measures?.criteria.some(criterion=>!criterion)?{metrics:selectedNames,criteria:[]}:request.measures;
           base=await this.design({...request,requestId,measures},preparedContext,"generate");
@@ -623,33 +649,46 @@ export class OutcomeWorkflow {
         if(!base){
           base={draftId:randomUUID(),parentId:parent?.id ?? null,mode:"quick",domain,domainSource,title:titleFor(null,source.brief || source.source),
             objective:request.objective,prompt:task,metrics:[],requirements:[],requestedMetrics:request.metrics ?? "",
-            agents:!directVisual && implementer?[{domain,role:implementer.role,hash:implementer.hash,version:implementer.version,sources:implementer.sources,origin:implementer.origin,bundle:implementer.bundle}]:[],
+            agents:!directVisual && !originalOnly && implementer?[{domain,role:implementer.role,hash:implementer.hash,version:implementer.version,sources:implementer.sources,origin:implementer.origin,bundle:implementer.bundle}]:[],
             sourceRunId:context.priorRun?.id ?? null,datasetId:null,packId:null,contractHash:null,inputCap:request.inputCap ?? null,outputCap:request.outputCap ?? null,designer:null};
           this.drafts.set(base.draftId,base);
         }
-        if(directVisual || originalOnly){
-          const reason=originalOnly?"Your words are the starting point. Edit the request to describe what someone should check.":"Your request supplies the question. The selected candidates will receive it with the attached frames.";
-          const contract=reviewedContract ?? (base.input && base.outputSchema?{input:base.input,outputSchema:base.outputSchema}:undefined);
-          const retained={...base,draftId:randomUUID(),prompt:task,simulation:undefined,
+        const retainOriginal=()=>{
+          const stored=reviewedContract ?? (base.input && base.outputSchema?{input:base.input,outputSchema:base.outputSchema}:undefined);
+          const generic=structured && !stored;
+          const contract=stored ?? (generic?{input:{task,inputs:{}},outputSchema:schemaFromFields([{name:"response",type:"string",nullable:false}])}:undefined);
+          const reason=originalOnly?(retainedReason ?? "Your original wording is ready to edit. Add a work item or record for a more specific request.")+
+            (generic?" The editable JSON contract starts with one text field named response.":""):"Your request supplies the question. The selected candidates will receive it with the attached frames.";
+          const {omittedDifficulties:_priorOmissions,...retainedBase}=base;
+          const retained:PromptDraft={...retainedBase,draftId:randomUUID(),prompt:task,simulation:undefined,
             ...(contract && {input:decodeQuickTaskInput({task,inputs:contract.input.inputs},task),outputSchema:contract.outputSchema}),
             promptRationale:{kind:"retained" as const,original:task,addition:"",reason},createdAt:new Date().toISOString()};
           if(base.draftId!==previous?.draftId)this.drafts.delete(base.draftId);
           return {draft:retained,reason};
-        }
+        };
+        if(directVisual || originalOnly)return retainOriginal();
         controller.signal.throwIfAborted();
         try{
           return await this.optimizeDraft({draftId:base.draftId,requestId,prompt:task,difficulties:selected,revisionInstruction:preference,
-            ...(base.input && {input:{task,inputs:reviewedContract?.input.inputs ?? base.input.inputs},outputSchema:reviewedContract?.outputSchema ?? base.outputSchema})},context.onStage,true,route,plan?.scene);
+            ...(base.input && {input:{task,inputs:reviewedContract?.input.inputs ?? base.input.inputs},outputSchema:reviewedContract?.outputSchema ?? base.outputSchema})},context.onStage,true,route,scene,promptOnly && !previous,statedTask && !starter);
+        }catch(error){
+          if(!promptOnly || previous || !(error instanceof PlanningValidationFailure))throw error;
+          controller.signal.throwIfAborted();
+          originalOnly=true;
+          retainedReason="The generated question did not pass the grounding checks. Your original request is ready to edit.";
+          omitUnwritten();
+          return retainOriginal();
         }finally{if(base.draftId!==previous?.draftId)this.drafts.delete(base.draftId);}
       };
       if(promptOnly){
         const generated=await prepare();
         controller.signal.throwIfAborted();
         if(!generated.draft)return {...generated,measures:[]};
-        const {successCriteria,criteriaBasisHash,criteriaNotice,simulationMeasures,metricAudit,auditAgent,auditDesigner,...base}=generated.draft;
+        const {successCriteria,criteriaBasisHash,criteriaNotice,simulationMeasures,metricAudit,auditAgent,auditDesigner,omittedDifficulties:unwritten,...base}=generated.draft;
+        if(unwritten)omittedDifficulties.push(...unwritten);
         const sourceRecord=simulationSource(request.objective,request.objective,structured).source;
         if(!retainsSource(base.prompt,sourceRecord,request.objective))throw Error("The generated prompt did not preserve the original public record. Generate again.");
-        const result:PromptDraft={...base,inputCap:request.inputCap ?? null,outputCap:request.outputCap ?? null,workflowVersion:2,criteriaStage:"pending",sourceRecord,successCriteria:[],metrics:[],requirements:[],metricCriteria:[],
+        const result:PromptDraft={...base,...(omittedDifficulties.length && {omittedDifficulties}),inputCap:request.inputCap ?? null,outputCap:request.outputCap ?? null,workflowVersion:2,criteriaStage:"pending",sourceRecord,successCriteria:[],metrics:[],requirements:[],metricCriteria:[],
           planningAttempts:[...attempts.values()],agents:(base.agents ?? []).filter(role=>role.role!=="expert"),
           workflowAgents:(base.workflowAgents ?? []).filter(pin=>!["workflow-expert","workflow-expert-assignment","workflow-metric-auditor"].includes(pin.id))};
         if(previous?.criteriaStage==="review" && previous.successCriteria?.length &&
@@ -709,7 +748,7 @@ export class OutcomeWorkflow {
     const instructions=this.registry.get("quick-real-world-simulator").instructions;
     return instructions.split("## Scene planning").at(-1)?.split("## Scope review")[0] ?? instructions;
   }
-  async optimizeDraft(raw:unknown,onStage?:DesignContext["onStage"],simulate=false,sharedRoute?:PlanningRoute,plannedScene?:Scene):Promise<{draft:PromptDraft|null;reason:string;clarification?:SimulationClarification}> {
+  async optimizeDraft(raw:unknown,onStage?:DesignContext["onStage"],simulate=false,sharedRoute?:PlanningRoute,plannedScene?:Scene,allowPartial=false,statedTask=false):Promise<{draft:PromptDraft|null;reason:string;clarification?:SimulationClarification}> {
     if(!isRecord(raw))throw Error("Choose a generated Quick compare prompt to optimize.");
     const previous=this.preparedForSave(required(raw.draftId,"Draft ID",128));
     if(previous.mode!=="quick")throw Error("Optimize prompt is available in Quick compare.");
@@ -753,7 +792,7 @@ export class OutcomeWorkflow {
       const proposal:SimulationProposal=selected && simulation && implementer ? await writeSimulation(route,previous.domain,previous.objective,
         simulation.brief,simulation.source,selected,facts,
         [implementer.origin==="local" ? implementer.instructions : implementer.instructions.split("\n\nSimulate Real World\n").at(-1) || implementer.instructions,editor.instructions],
-        [editor.instructions,implementer.instructions],optional(raw.revisionInstruction,"Wording preference",600),scene,variation) :
+        [editor.instructions,implementer.instructions],optional(raw.revisionInstruction,"Wording preference",600),scene,variation,allowPartial,statedTask) :
         await route.ask("Optimize reviewed prompt",editor.instructions,
         {domain:previous.domain,currentInstruction:brief,requiredResponseFields:schema?.required,
           assignment:"Revise the wording of the requested deliverable within the approved response fields. For a decision, ask for the recommendation and its basis. For extraction, ask for the requested facts."},
@@ -764,14 +803,15 @@ export class OutcomeWorkflow {
         return {draft:null,reason:"The proposed wording asks for a decision. Add a required text field named decision to the response schema, or keep the current draft."};
       if(proposal.text.length>24000 || Object.values(input?.inputs ?? {}).some(value=>!proposal.text.includes(value)))
         return {draft:null,reason:"The revision would change a bound source value or exceed the prompt length limit. Your current draft is still available."};
-      const {simulation:priorSimulation,...base}=previous;
-      const draft:PromptDraft={...base,draftId:randomUUID(),prompt:proposal.text,designer:route.designer ?? previous.designer,
-        ...(selected && implementer && proposal.questionSource && {simulation:{sceneBasisHash:proposal.scene && hash([previous.domain,publicCase,editor.hash,implementer.hash,proposal.scene]),scene:proposal.scene,perspective:proposal.perspective,observedPerspective:proposal.observedPerspective,scopeEvidence:proposal.scopeEvidence,scopeVerdict:proposal.scopeVerdict,spans:proposal.spans,composition:proposal.composition,questionSource:proposal.questionSource,backgroundSource:proposal.backgroundSource,beliefSource:proposal.beliefSource,difficulties:selected,baseline:task,proposalHash:hash(proposal.text),
+      const {simulation:priorSimulation,omittedDifficulties:priorOmissions,...base}=previous;
+      const applied=selected?.filter(kind=>!proposal.omittedDifficulties?.some(row=>row.kind===kind));
+      const draft:PromptDraft={...base,...(proposal.omittedDifficulties && {omittedDifficulties:proposal.omittedDifficulties}),draftId:randomUUID(),prompt:proposal.text,designer:route.designer ?? previous.designer,
+        ...(applied && implementer && proposal.questionSource && {simulation:{sceneBasisHash:proposal.scene && hash([previous.domain,publicCase,editor.hash,implementer.hash,proposal.scene]),scene:proposal.scene,perspective:proposal.perspective,observedPerspective:proposal.observedPerspective,scopeEvidence:proposal.scopeEvidence,scopeVerdict:proposal.scopeVerdict,spans:proposal.spans,composition:proposal.composition,questionSource:proposal.questionSource,backgroundSource:proposal.backgroundSource,beliefSource:proposal.beliefSource,difficulties:applied,baseline:task,proposalHash:hash(proposal.text),
           ...(proposal.belief && {belief:proposal.belief}),...(proposal.counterevidence && {counterevidence:proposal.counterevidence}),
           implementer:{domain:implementer.domain,version:implementer.version,hash:implementer.hash,origin:implementer.origin,bundleVersion:implementer.bundle?.version}}}),
         ...(schema && input && {outputSchema:schema,input:{...input,task:proposal.text},
           ...(previous.schemaReview && {schemaReview:{...previous.schemaReview,taskEdited:true}})}),
-        promptRationale:{kind:"rewritten",original:previous.objective,addition:"",reason:proposal.reason},
+        promptRationale:{kind:proposal.questionSource==="baseline" && !applied?.length?"retained":"rewritten",original:previous.objective,addition:"",reason:proposal.reason},
         workflowAgents:[...(previous.workflowAgents ?? []).filter(a=>a.id!==editor.id),agentPin(editor)],
         planningAttempts:[...(previous.planningAttempts ?? []),...route.attempts],createdAt:new Date().toISOString()};
       this.drafts.set(draft.draftId,draft);

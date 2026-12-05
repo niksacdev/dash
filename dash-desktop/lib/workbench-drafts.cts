@@ -4,7 +4,7 @@ import {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
 import {visualCaseLinks,pinVisualCases} from "./visual-cases.cjs";
 import {VisualEvidenceStore} from "./visual-evidence.cjs";
-import {planningAnswers} from "./simulation-scene.cjs";
+import {restoredPlanningBrief,planningAnswers} from "./simulation-scene.cjs";
 import {simulationMeasures} from "./simulation-measures.cjs";
 import type {OutcomeWorkflow} from "./outcome-workflow.cjs";
 
@@ -21,7 +21,9 @@ const form=z.strictObject({
   sampling:z.strictObject({temperature:samplingText,topP:samplingText,topK:samplingText}).optional(),
   repeat:z.strictObject({sourceId:z.uuid(),requestId:z.uuid()}).optional(),
   mode:z.enum(["quick","dataset"]),datasetId:z.string().max(256),approvedId:id.nullable(),preparedId:z.uuid().nullable(),parentId:id.nullable(),sourceRunId:id.nullable(),
-  objective:text,metrics:text,domain:z.string().max(120),chosenMetrics:text.nullable(),criteria:text,inputCap:z.string().max(12),outputCap:z.string().max(12),
+  // Legacy drafts stored submitted public answers separately. Recover them even if
+  // the resulting editor text must be shortened before its next inference call.
+  objective:z.string().max(40000),metrics:text,domain:z.string().max(120),chosenMetrics:text.nullable(),criteria:text,inputCap:z.string().max(12),outputCap:z.string().max(12),
   difficulties:z.array(z.enum(["ambiguity","noise","false-premise"])).max(3).refine(v=>new Set(v).size===v.length).optional(),
   clarification:z.strictObject({kind:z.literal("needs-detail"),missing:z.enum(["decision","public-record","work-context"]),question:z.string().trim().min(1).max(600),reply:z.string().max(12000).optional(),answers:planningAnswers.optional()}).optional(),
   quickStep:z.union([z.literal(0),z.literal(1),z.literal(2)]).optional(),sourceOffset:z.int().min(0).max(24000).optional(),reviewBindings:z.string().max(64000).optional(),
@@ -116,6 +118,12 @@ export class WorkbenchDrafts {
     if(body.datasetId && !this.db.prepare("SELECT 1 FROM datasets WHERE id=?").get(body.datasetId))throw Error("The original dataset snapshot is unavailable. Reconnect it before opening this draft.");
     if(body.approvedId)this.workflow.get(body.approvedId);
     const prepared=body.preparedId?this.workflow.restorePrepared(decode(r.prepared),body.preparedId,body.mode,body.datasetId):null;
+    if(body.mode==="quick" && body.clarification){
+      const {answers,reply,...question}=body.clarification;
+      if(answers?.length)body.objective=restoredPlanningBrief(body.objective,answers);
+      if(reply?.trim())body.clarification={...question,reply};
+      else delete body.clarification;
+    }
     body.candidateScope??=scopeForLanes(body.lanes);
     return {info:info.parse({...r,candidateScope:body.candidateScope}),body,prepared};
   }

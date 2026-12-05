@@ -129,15 +129,21 @@ function simulationPlanSummary(simulation:UiPrompt["simulation"]) {
     '<dt>Wording from your task</dt><dd>'+esc(scene.deliverable)+'</dd><dt>Work context</dt><dd>'+esc(scene.workContext)+'</dd>'+
     (perspective?'<dt>Planned distraction</dt><dd>'+esc(perspective)+'</dd>':'')+'</dl></details>';
 }
+function omittedConditions(draft:UiDraft|null) {
+  if(!draft?.omittedDifficulties?.length)return "";
+  return '<div id="wf-omitted-difficulties" class="wf-condition-note" role="status"><strong>Conditions left out of this draft</strong><ul>'+
+    draft.omittedDifficulties.map(row=>'<li><b>'+esc(difficultyNames[row.kind])+'</b> · '+esc(row.reason)+'</li>').join("")+'</ul></div>';
+}
 function quickPromptStage(w:UiWorkflow) {
   const legend=quickLegend(w);
   const draft=w.draft;
   const focus=draft?.simulation?.scene?.inferred?draft.prompt.split("?")[0]+"?":"";
   return '<h2>Review your prompt</h2>'+(focus?'<p id="wf-draft-assumption"><strong>Suggested focus</strong> · '+esc(focus)+' DASH phrased this question from the planner’s selection. You can edit it below.</p>':'')+
+    (draft?.promptRationale?.kind==="retained"?'<p class="wf-hint">'+esc(draft.promptRationale.reason)+'</p>':'')+omittedConditions(draft)+
     '<label for="wf-prompt">Prompt sent to each candidate</label>'+
     '<div class="quick-prompt-editor"><div id="wf-prompt-highlights" aria-hidden="true">'+highlightedPrompt(w)+'</div><textarea id="wf-prompt" rows="9" maxlength="24000" required spellcheck="false"'+(legend?' aria-describedby="wf-prompt-legend"':'')+'>'+esc(w.reviewPrompt)+'</textarea></div>'+
     legend+quickSourceWarning(w)+simulationPlanSummary(w.draft?.simulation)+quickStructuredFields(w)+'<div class="wf-actions"><button type="button" data-wf-step="0">Back to objective</button>'+
-    (selectedChallenges(w).length ? '<button class="quiet" type="submit" value="another-variation" id="wf-another-variation">Generate another variation</button>' : '')+
+    (draft?.simulation?.difficulties.length ? '<button class="quiet" type="submit" value="another-variation" id="wf-another-variation">Generate another variation</button>' : '')+
     '<button class="yellow" type="submit" id="wf-generate-criteria" value="generate-criteria"'+(sourceChanged(w)||!w.reviewPrompt.trim()?' disabled':'')+'>'+(w.draft?.criteriaStage==="review"?"Continue to success criteria":w.busy==="suggest"?"Generating criteria…":"Generate success criteria")+'</button></div>';
 }
 function quickBusinessRows(w:UiWorkflow) {return w.reviewPairs ?? w.draft?.successCriteria ?? [];}

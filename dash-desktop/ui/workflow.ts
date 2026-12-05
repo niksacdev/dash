@@ -70,7 +70,7 @@ function workflowPage(mode:UiMode) {
   return savedDraftControls(mode)+runVersionContext(w)+'<section class="wf-page"><div class="wf-title"><h1>' + entryName(mode,activeScopes[mode]) + '</h1>' + workflowSteps(w,step,reached) + '</div>' +
     (w.error ? '<div role="alert" class="wf-error">' + esc(w.error) + '</div>' : '') +
     (mode === "dataset" && !w.parentId && !w.busy ? '<button class="quiet" type="button" id="dataset-native">← Use dataset instructions</button>' : '') +
-    (w.clarification && mode==="quick" ? workflowCompose(w) : step<reached && step!==2 ? previousStep(w,step) : w.approved ? workflowReady(w) : w.draft ? workflowReview(w) : workflowCompose(w)) + '</section>';
+    (step<reached && step!==2 ? previousStep(w,step) : w.approved ? workflowReady(w) : w.draft ? workflowReview(w) : workflowCompose(w)) + '</section>';
 }
 function objectiveExamples(mode:UiMode):UiObjectiveExample[] {
   return state.packs.flatMap(pack=>{
@@ -182,7 +182,7 @@ document.addEventListener("click",event=>{
   if(button && isRunMode(button.dataset.loadPanel))void loadPanelExample(button,button.dataset.loadPanel);
 });
 function planningDomainLabel(domain:string,source?:string) {
-  const labels:Record<string,string>={dataset:"Dataset domain",user:"Selected domain",starter:"Example domain",inferred:"Inferred domain"};
+  const labels:Record<string,string>={dataset:"Dataset domain",user:"Selected domain",starter:"Example domain",inferred:"Inferred domain",default:"Default domain"};
   return (source && Object.hasOwn(labels,source) ? labels[source] : "Domain")+" · "+domain;
 }
 function domainControl(w:UiWorkflow) {
@@ -282,57 +282,24 @@ function invalidateSuggestions(w:UiWorkflow) {
   const section = document.getElementById("wf-measures");
   if (section) section.innerHTML = measuresSection(w);
 }
-const clarificationInputs=new WeakMap<UiWorkflow,string>();
-function currentClarificationInput(w:UiWorkflow) {
-  return JSON.stringify([w.objective.trim(),w.domain,!!w.structuredOutput,selectedChallenges(w),w.visualEvidence?.[0]?.evidenceId]);
-}
-function awaitingObjectiveDetail(w:UiWorkflow) {
-  if(!w.clarification)return false;
-  const current=currentClarificationInput(w);
-  if(!clarificationInputs.has(w))clarificationInputs.set(w,current);
-  return clarificationInputs.get(w)===current;
-}
+const draftFirstRestart="Save your draft, quit DASH completely, then reopen the draft and generate the prompt again to use the updated planner.";
 function updateQuickPromptButtons(w:UiWorkflow) {
-  const unavailable=!!w.busy || !!visualEditorState(w).operation || !w.objective.trim();
-  const active=awaitingObjectiveDetail(w);
-  const panel=document.getElementById("wf-question-panel");
-  if(panel)panel.hidden=!active;
   const generate=dashElement("#wf-design-form #wf-design",HTMLButtonElement);
-  if(generate)generate.disabled=unavailable || active;
-  const reply=dashElement("#wf-use-reply",HTMLButtonElement);
-  if(reply)reply.disabled=unavailable || !active || !w.clarification?.reply?.trim();
-}
-function acceptPlanningQuestion(w:UiWorkflow,value:UiPlanningClarification,answers:UiPlanningAnswer[]=[]) {
-  if(value.kind!=="needs-detail" || !["decision","work-context","public-record"].includes(value.missing) ||
-      typeof value.question!=="string" || !value.question.trim() || value.question.length>600)
-    throw Error("The planner returned an unreadable follow-up question. Try generating the prompt again.");
-  if(answers.length && value.appliedAnswers!==answers.length)throw Error("Save your draft, quit DASH completely and reopen it to continue with your answer.");
-  w.clarification={kind:value.kind,missing:value.missing,question:value.question.trim(),...(answers.length && {answers})};
-  w.quickStep=0;
-  clarificationInputs.set(w,currentClarificationInput(w));
+  if(generate)generate.disabled=!!w.busy || !!visualEditorState(w).operation || !w.objective.trim();
 }
 function workflowCompose(w:UiWorkflow, grader=false) {
   const busy = !!w.busy;
   const quick=w.mode==="quick";
   const sequential=quick && !grader;
-  const generate='<button class="yellow" id="wf-design" type="submit"'+(sequential && (!w.objective.trim() || awaitingObjectiveDetail(w))?' disabled':'')+'>'+(w.busy==="design" ? "Generating prompt…" : grader ? "Draft evaluation prompt →" : "Generate prompt →")+'</button>';
-  const clarification=sequential?w.clarification:undefined;
-  const skipped=clarification?.missing==="public-record"?selectedChallenges(w).filter(id=>id==="false-premise"):selectedChallenges(w);
-  const continueLabel=skipped.length?"Draft without "+skipped.map(id=>difficultyNames[id]).join(" and "):"Draft from what I entered";
-  const question=clarification ? '<section id="wf-question-panel" class="wf-clarification" aria-labelledby="wf-question-heading"'+(awaitingObjectiveDetail(w)?'':' hidden')+'><strong id="wf-question-heading">Help shape this request</strong>'+
-    (clarification.answers?.length?'<details><summary>Earlier answers</summary>'+metricList(clarification.answers.map(row=>row.answer))+'</details>':'')+
-    '<p id="wf-clarification">'+esc(clarification.question)+'</p><label class="field"><span>Your answer</span>'+
-    '<textarea id="wf-clarification-reply" aria-describedby="wf-clarification wf-reply-hint" rows="2" maxlength="12000">'+esc(clarification.reply ?? "")+'</textarea></label>'+
-    '<small id="wf-reply-hint">Your answer becomes part of the public task. The task and its answers can use up to 12,000 characters together.</small>'+
-    '<button type="submit" class="yellow" id="wf-use-reply" value="answer"'+(!awaitingObjectiveDetail(w) || !clarification.reply?.trim()?' disabled':'')+'>Use answer and continue</button> '+
-    '<button type="submit" id="wf-use-available" value="use-available">'+esc(continueLabel)+'</button></section>' : '';
+  const generate='<button class="yellow" id="wf-design" type="submit"'+(sequential && !w.objective.trim()?' disabled':'')+'>'+(w.busy==="design" ? "Generating prompt…" : grader ? "Draft evaluation prompt →" : "Generate prompt →")+'</button>';
+  const previousReply=sequential && w.clarification?.reply?.trim() ? '<details class="wf-options" id="wf-previous-reply"><summary>Unsubmitted note from this saved draft</summary><div class="wf-options-body"><p>Copy any part you want to include into the task objective. This note stays in your saved draft.</p><p class="wf-local-note">'+esc(w.clarification.reply)+'</p></div></details>' : '';
   const objectiveHint = w.mode === "dataset" ? "What decision should these cases help you make?" : "What should a successful response help you do?";
   return '<form id="wf-design-form" class="wf-panel"><fieldset class="wf-fields"' + (busy ? ' disabled' : '') + '>' +
     '<h2>Define the business outcome</h2>' +
     (!grader && quick && w.sourceRunId && w.parentId ? '<p>Editing a new prompt revision. <button type="button" class="quiet" data-wf-use="'+esc(w.parentId)+'" data-repeat-run="'+esc(w.sourceRunId)+'">Use the approved prompt and continue to setup →</button></p>':'') +
     (!grader && w.mode === "dataset" ? (w.parentId ? scenarioContract({...w,mode:"dataset"}) : pickers()) : '') +
-    question+'<label class="field wf-primary"><span>Task objective</span><textarea id="wf-objective" required maxlength="12000" placeholder="' +
-    objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + (grader?'':outcomeExamples(w)+automotiveExampleControl(w)+visualEditor(w)) +
+    '<label class="field wf-primary"><span>Task objective</span><textarea id="wf-objective" required maxlength="12000" placeholder="' +
+    objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + previousReply + (grader?'':outcomeExamples(w)+automotiveExampleControl(w)+visualEditor(w)) +
     (quick && grader ? '<div class="wf-actions">'+generate+'</div>' : '') +
     (sequential ? '<section class="quick-modifiers"><h3>Real-world conditions <small>Optional</small></h3>'+challengePicker(w)+'</section>' : '')+
     (!sequential ? '<section class="wf-measures" id="wf-measures" aria-label="Success measures">'+measuresSection(w)+'</section>' : '')+
@@ -500,7 +467,12 @@ const challengeChoices:ReadonlyArray<{id:UiDifficulty;label:string;hint:string}>
   {id:"noise",label:"Add noise",hint:"Add a nearby record or a detail about entering the request."},
   {id:"false-premise",label:"Add a false premise",hint:"Include a mistaken belief the public record can disprove."},
 ];
-function selectedChallenges(w:UiWorkflow):UiDifficulty[]{return w.difficulties ?? w.draft?.simulation?.difficulties ?? [];}
+function draftRequestedChallenges(draft:UiDraft|null):UiDifficulty[]{
+  const applied=draft?.simulation?.difficulties ?? [];
+  const omitted=draft?.omittedDifficulties?.map(row=>row.kind) ?? [];
+  return [...applied,...omitted];
+}
+function selectedChallenges(w:UiWorkflow):UiDifficulty[]{return w.difficulties ?? draftRequestedChallenges(w.draft);}
 function simulationAttribution(s:NonNullable<UiPrompt["simulation"]>) {
   const question={generated:"The implementer wrote the question.",composed:s.scene?.inferred?"DASH phrased the question from the planner’s selected focus and public excerpt.":"DASH composed the question from the implementer’s selected subject and speaking style.",baseline:"DASH kept your direct question."}[s.questionSource];
   const aside=s.backgroundSource==="generated"?" The implementer wrote the aside.":s.backgroundSource==="selected"?" The implementer selected the background detail.":"";
@@ -823,11 +795,6 @@ document.addEventListener("input", e => {
   if (!textInput(e.target)) return;
 
   const w = activeWorkflow();
-  if(w?.clarification && !w.busy && e.target.id==="wf-clarification-reply"){
-    w.clarification={...w.clarification,reply:e.target.value};
-    updateQuickPromptButtons(w);
-    return;
-  }
   if(w && !w.busy && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) && (onQuickEditorInput(w,e.target,e) || onSimulationReviewInput(w,e.target)))return;
   if(w && !w.busy && w.draft?.outputSchema) {
     const field=e.target.id==="wf-json-input" ? "JSON input" : e.target.id==="wf-json-schema" ? "Required output schema" : null;
@@ -904,7 +871,6 @@ document.addEventListener("change",e=>{
     w.domain=e.target.value;
     invalidateSuggestions(w);
   }
-  if(w?.clarification && (e.target.name==="wf-domain" || e.target.id==="wf-structured"))updateQuickPromptButtons(w);
   if (w?.mode==="dataset" && ["pack","ds"].includes(e.target.id)) { w.domain=""; w.error=""; invalidateSuggestions(w); }
 });
 document.addEventListener("submit", async e=>{
@@ -937,15 +903,6 @@ document.addEventListener("submit", async e=>{
   const w=activeWorkflow();
   const retryCriteria=e.submitter instanceof HTMLButtonElement && e.submitter.value==="retry-criteria";
   if (!w || w.busy || (!retryCriteria && !form.reportValidity())) return;
-  const answering=design && e.submitter instanceof HTMLButtonElement && e.submitter.value==="answer";
-  const useAvailable=design && e.submitter instanceof HTMLButtonElement && e.submitter.value==="use-available" && awaitingObjectiveDetail(w);
-  const question=(answering || useAvailable) && awaitingObjectiveDetail(w)?w.clarification:undefined;
-  const answer=answering?question?.reply?.trim():undefined;
-  if(design && !anotherVariation && !useAvailable && (answering ? !answer : awaitingObjectiveDetail(w))){
-    dashElement("#wf-clarification-reply",HTMLTextAreaElement)?.focus();return;
-  }
-  const answers=[...(question?.answers ?? [])];
-  if(question && answer)answers.push({missing:question.missing,answer});
   if (design && !w.objective.trim()) {$("#wf-objective",form).focus();return;}
   if (!design && !w.draft?.outputSchema && !w.reviewPrompt.trim()) {$("#wf-prompt",form).focus();return;}
   const intent=e.submitter instanceof HTMLButtonElement ? e.submitter.value : "";
@@ -961,7 +918,7 @@ document.addEventListener("submit", async e=>{
     planningRequests.set(w.activity.requestId,w);
   }
   const submittedId=w.activity?.requestId;
-  const inputIdentity=()=>JSON.stringify([workflowDesignInput(w),w.visualEvidence,w.clarification,w.draft?.draftId,w.difficulties,w.reviewPrompt,w.reviewInput,w.reviewSchema,w.reviewPairs,w.revisionInstruction,w.reviewBindings,w.quickStep]);
+  const inputIdentity=()=>JSON.stringify([workflowDesignInput(w),w.visualEvidence,w.draft?.draftId,w.difficulties,w.reviewPrompt,w.reviewInput,w.reviewSchema,w.reviewPairs,w.revisionInstruction,w.reviewBindings,w.quickStep]);
   const submittedInput=inputIdentity();
   const stillCurrent=()=>activeWorkflow()===w && w.activity?.requestId===submittedId && inputIdentity()===submittedInput;
   w.busy=reuseCriteria ? "review" : suggest || criteria ? "suggest" : firstSimulation ? "simulate" : optimize ? "optimize" : design ? "design" : "approve";
@@ -1029,19 +986,14 @@ document.addEventListener("submit", async e=>{
         ...(contract.input && contract.outputSchema && {reviewedContract:{input:contract.input,outputSchema:contract.outputSchema}}),
         ...(prior && {priorDraftId:prior.draftId}),...(w.revisionInstruction?.trim() && {revisionInstruction:w.revisionInstruction.trim()})});
       if(!stillCurrent())return;
-      if(reply.clarification){
-        acceptPlanningQuestion(w,reply.clarification);
-        return;
-      }
       if(!reply.draft){
-        w.error=reply.reason || "The simulated request could not be generated. Review the objective and try again.";
+        w.error=reply.clarification ? "Choose Edit outcome or domain, then Generate prompt to draft from the available information." : reply.reason || "The simulated request could not be generated. Review the objective and try again.";
         if(!prior && reply.measures.length){
           const retained=reply.measures.filter(row=>row.kind==="business");
           w.chosenMetrics=retained.map(r=>r.metric).join("\n");w.criteria=retained.map(r=>r.criterion).join("\n");
         }
       }else{
         const draft=reply.draft;
-        delete w.clarification;
         if(contract.input && (!sameReviewedJson(contract.input.inputs,draft.input?.inputs) || !sameReviewedJson(contract.outputSchema,draft.outputSchema)))
           throw Error("The planning service returned a different JSON contract. Your reviewed edits are still here. Save this draft and reopen DASH before regenerating it.");
         delete w.simulationEdits;delete w.optimization;
@@ -1057,13 +1009,13 @@ document.addEventListener("submit", async e=>{
     } else if (design) {
       const sequential=w.mode==="quick" && !grader;
       if(!sequential && !api.designPrompt)throw Error("The planning service is unavailable in this session. Reopen DASH to load the domain agents.");
-      if(sequential && !api.generatePrompt)throw Error("Save your edits and reopen DASH to generate a prompt separately from its measures.");
+      if(sequential && !api.generatePrompt)throw Error(draftFirstRestart);
       const request=workflowDesignInput(w);
       if(sequential){delete request.measures;delete request.suggestionId;request.metrics="";}
       const prior=w.draft;
       const reuseContract=prior?.workflowVersion===2 && sameQuickContractBasis(w,prior);
       if(sequential && prior?.workflowVersion===2){
-        const newBasis=answers.length>0 || w.objective.trim()!==prior.objective.trim() || w.domain!==(prior.domainSource==="user"?prior.domain:"");
+        const newBasis=w.objective.trim()!==prior.objective.trim() || w.domain!==(prior.domainSource==="user"?prior.domain:"");
         const losses=[
           w.reviewPrompt!==prior.prompt && "your edits to the generated prompt wording",
           !reuseContract && editedQuickContract(w,prior) && "your edited JSON bindings and response schema",
@@ -1074,33 +1026,23 @@ document.addEventListener("submit", async e=>{
       const contract=reuseContract && prior.outputSchema?quickStructuredApproval(w):{};
       const visualEvidenceId=sequential?w.visualEvidence?.find(ref=>ref.caseId==="prompt")?.evidenceId:undefined;
       if(sequential && visualEditorState(w).operation)throw Error("Wait for the attachment before generating the prompt.");
-      const requestedChallenges=useAvailable?(question?.missing==="public-record"?selectedChallenges(w).filter(kind=>kind!=="false-premise"):[]):selectedChallenges(w);
-      const reply=sequential ? await api.generatePrompt({...request,workflowVersion:2,difficulties:requestedChallenges,...(useAvailable && {useAvailable:true}),
-        ...(visualEvidenceId && {visualEvidenceId}),...(answers.length && {planningAnswers:answers}),
+      const reply=sequential ? await api.generatePrompt({...request,workflowVersion:2,difficulties:selectedChallenges(w),
+        ...(visualEvidenceId && {visualEvidenceId}),
         ...(reuseContract && {priorDraftId:prior.draftId}),
         ...(reuseContract && prior.criteriaStage==="review" && {reviewedSuccessCriteria:quickBusinessRows(w).map(({metric,criterion})=>({metric,criterion}))}),...(contract.input && contract.outputSchema && {reviewedContract:{input:contract.input,outputSchema:contract.outputSchema}})}) : await api.designPrompt(request);
       if(!stillCurrent())return;
-      if("kind" in reply){
-        if(useAvailable && reply.missing===question?.missing)throw Error("Save this draft, quit DASH completely and reopen it to draft from the information you entered.");
-        acceptPlanningQuestion(w,reply,answers);
-        return;
-      }
+      if("kind" in reply)throw Error(draftFirstRestart);
       const draft=reply;
-      if(answers.length && (typeof draft.objective!=="string" || !draft.objective.trim() || draft.objective.length>12000 || draft.objective===request.objective))
-        throw Error("Save your draft, quit DASH completely and reopen it to continue with your answer.");
       const retainedCriteria=prior?.criteriaStage==="review" && draft.criteriaStage==="review" && !!prior.criteriaBasisHash &&
         prior.criteriaBasisHash===draft.criteriaBasisHash && sameQuickContractBasis(w,prior);
       if(sequential && (draft.workflowVersion!==2 || (draft.criteriaStage!=="pending" && !retainedCriteria)))throw Error("Save your objective, quit DASH and reopen it to use the sequential Quick workflow.");
       if(contract.input && (!sameReviewedJson(contract.input.inputs,draft.input?.inputs) || !sameReviewedJson(contract.outputSchema,draft.outputSchema)))
         throw Error("The regenerated prompt returned different JSON bindings or schema. Your reviewed draft is still here. Save it, quit DASH and reopen it before retrying.");
       delete w.optimization;
-      delete w.clarification;
-      if(answers.length)w.objective=draft.objective;
       if (w.activity && draft.planningAttempts) w.activity.calls=draft.planningAttempts.filter(a=>a.requestId===w.activity?.requestId);
       w.reviewInput=draft.input ? JSON.stringify(draft.input,null,2) : undefined;
       w.reviewSchema=draft.outputSchema ? JSON.stringify(draft.outputSchema,null,2) : undefined;
       if(sequential){
-        if(useAvailable)w.difficulties=[...draft.simulation?.difficulties ?? []];
         w.quickStep=retainedCriteria?1:undefined;w.sourceOffset=undefined;w.inlineMarks=undefined;
         w.reviewPairs=retainedCriteria ? [...(draft.successCriteria ?? quickBusinessRows(w))] : carriedBusinessEdits(w,draft);
         w.reviewBindings=draft.input?JSON.stringify(draft.input.inputs,null,2):undefined;
@@ -1144,15 +1086,13 @@ document.addEventListener("submit", async e=>{
     if(w.activity?.requestId!==submittedId)return;
     w.busy="";
     if (showCurrentWorkflow(w)) {
+      const followStep=document.activeElement===document.body || !!document.activeElement?.closest("#wf-design-form, #wf-approval-form");
       await refreshPreparation();
-      if(awaitingObjectiveDetail(w) && !w.error && !grader){
-        const reply=dashElement("#wf-clarification-reply",HTMLTextAreaElement);
-        reply?.focus({preventScroll:true});
-        document.getElementById("wf-clarification")?.scrollIntoView({block:"nearest"});
-      }else if(!w.error && !grader && w.draft?.workflowVersion===2 && !w.approved){
+      if(!showCurrentWorkflow(w) || !followStep || (document.activeElement!==document.body && !document.activeElement?.closest("#wf-design-form, #wf-approval-form")))return;
+      if(!w.error && !grader && w.draft?.workflowVersion===2 && !w.approved){
         document.querySelector<HTMLElement>(criteria?'[data-business-field="metric"], #wf-add-business':'#wf-prompt')?.focus({preventScroll:true});
       }
-      if(!w.clarification || w.error)(w.error ? document.querySelector('[role="alert"]') : document.querySelector(criteria?"#wf-business-checks, #wf-generate-criteria":firstSimulation?"#wf-sim-annotations, #wf-simulate-first":optimize?"#wf-opt-control":suggest?"#wf-measures":w.approved?(grader?"[data-gd-scope] .gd-proposals":"#setup"):"#wf-prompt, #wf-json-input"))?.scrollIntoView({block:"nearest"});
+      (w.error ? document.querySelector('[role="alert"]') : document.querySelector(criteria?"#wf-business-checks, #wf-generate-criteria":firstSimulation?"#wf-sim-annotations, #wf-simulate-first":optimize?"#wf-opt-control":suggest?"#wf-measures":w.approved?(grader?"[data-gd-scope] .gd-proposals":"#setup"):"#wf-prompt, #wf-json-input"))?.scrollIntoView({block:"nearest"});
     }
   }
 });
@@ -1166,7 +1106,6 @@ document.addEventListener("click", async e=>{
     const choices=selectedChallenges(w);
     w.difficulties=choices.includes(choice.id)?choices.filter(id=>id!==choice.id):[...choices,choice.id];
     chip.setAttribute("aria-pressed",String(w.difficulties.includes(choice.id)));
-    if(w.clarification)updateQuickPromptButtons(w);
     const button=document.querySelector<HTMLButtonElement>("#wf-optimize, #wf-simulate-first, #wf-sim-regenerate");
     if(button)button.disabled=!w.difficulties.length || (button.id==="wf-simulate-first" && !w.objective.trim());
     markDraftInput(e);
@@ -1207,7 +1146,7 @@ document.addEventListener("click", async e=>{
     if(sequentialQuick(w)){
       if(w.busy || step>quickReached(w))return;
       if(!w.approved && step>0 && w.quickStep===0 && w.draft && (!sameQuickObjectiveSettings(w,w.draft) ||
-        !sameReviewedJson([...(w.difficulties ?? [])].sort(),[...(w.draft.simulation?.difficulties ?? [])].sort()))){
+        !sameReviewedJson([...selectedChallenges(w)].sort(),draftRequestedChallenges(w.draft).sort()))){
         w.error="Generate a prompt for the changes you made to the objective or its settings.";await render();return;
       }
       if(!w.approved && step===2 && sourceChanged(w)){w.error="Restore the original facts before reviewing success criteria.";await render();return;}
@@ -1255,10 +1194,6 @@ document.addEventListener("click", async e=>{
       const stillHere=currentVisit();
       if (!await confirmNavigationLoss("your current task objective","Replace objective") || !stillHere() ||
           !field.isConnected || field.value!==current || workflows[mode].busy) return;
-    }
-    if(workflows[mode].clarification){
-      delete workflows[mode].clarification;
-      document.querySelector(".wf-clarification")?.remove();
     }
     field.value=replacement;
     field.dispatchEvent(new Event("input",{bubbles:true}));

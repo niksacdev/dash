@@ -326,11 +326,9 @@ aside {overflow-y:auto}
 @media(max-width:700px){.quick-business-row{grid-template-columns:minmax(0,1fr);} .quick-business-row button{justify-self:start;}}
 @media(forced-colors:active){.quick-prompt-editor textarea {background:Canvas;} #wf-prompt-legend i {border:1px solid CanvasText;}}
 
-.wf-clarification {border-inline-start:3px solid var(--accent);background:var(--surface-soft);padding:.75rem 1rem;border-radius:4px;overflow-wrap:anywhere}
-.wf-clarification strong {color:var(--accent)}
-.wf-clarification p {margin:.3rem 0 .65rem;color:var(--ink)}
-.wf-clarification .field {margin:0}
-.wf-clarification #wf-reply-hint {display:block;margin:.25rem 0 .65rem}
+.wf-condition-note {border-inline-start:3px solid var(--accent);padding:.5rem .85rem;overflow-wrap:anywhere}
+.wf-condition-note ul {margin:.25rem 0 0;padding-inline-start:1.25rem}
+.wf-local-note {white-space:pre-wrap;overflow-wrap:anywhere}
 
 .visual-editor,.visual-review {min-width:0;padding:1rem;border:1px solid var(--border);border-radius:.65rem;background:var(--panel);margin:.75rem 0 1rem}
 .visual-title,.visual-actions,.visual-frame-list {display:flex;gap:.65rem 1rem;align-items:center;flex-wrap:wrap}

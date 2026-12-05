@@ -29,7 +29,8 @@ const profile = restartPhase?z.string().min(1).parse(process.env.DASH_DRAFT_SMOK
 app.setPath("userData", profile);
 let pausedSave:{channel:string;gate:Promise<void>;received:number}|null=null;
 let failWorkbenchSave=false,failSeriesSave=false,previousPromptReply=false;
-let rejectPlanningAnswer=false;
+let rejectPromptGeneration=false,oldPlanningQuestion=false;
+const promptGenerationInputs:unknown[]=[];
 let dispatchedStarts=0;
 let delayedReply:{channel:string;received:boolean;gate:Promise<void>}|null=null;
 function holdReply(channel:string){
@@ -42,7 +43,10 @@ const register=ipcMain.handle.bind(ipcMain);
 mock.method(ipcMain,"handle",(channel:string,handler:Parameters<typeof ipcMain.handle>[1])=>{
   register(channel,async(event,...args)=>{
     if(channel==="dash:start")dispatchedStarts++;
-    if(channel==="dash:generatePrompt" && rejectPlanningAnswer)throw Error("Synthetic planning request interrupted");
+    if(channel==="dash:generatePrompt"){
+      promptGenerationInputs.push(args[0]);
+      if(oldPlanningQuestion)return {kind:"needs-detail",missing:"decision",question:"What decision should the person make?"};
+    }
     if(channel==="dash:saveWorkbenchDraft" && failWorkbenchSave)throw Error("Synthetic draft save unavailable");
     if(channel==="dash:saveRunSeries" && failSeriesSave)throw Error("Synthetic series save unavailable");
     if (pausedSave?.channel===channel) {pausedSave.received++;await pausedSave.gate;}
@@ -154,8 +158,17 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
       const {domain,difficulties,businessTask}=simulation.data;
       if(businessTask.includes("museum loan manifest"))return {colleagueQuestion:"How do the museum loan manifest and packing slip compare?"};
       if(businessTask.includes("commissioning packet"))return {colleagueQuestion:"What can we establish about the commissioning packet?"};
-      if(businessTask.includes("Test our robot"))return {colleagueQuestion:"What can we check about our robot with the available information?"};
-      if(businessTask.includes("Nacre wrist"))return {colleagueQuestion:"Can the Nacre wrist at Kestrel station go back into service?"};
+      if(businessTask.includes("accept shaft sample S1") && z.object({operatorRequest:z.string()}).safeParse(raw).success){
+        return {colleagueQuestion:"Can you tell the shift lead which drawing controls, how the measured shaft diameter compares with its limits and what the shift note establishes about a signed recheck, so receiving inspection can decide whether to accept sample S1 or send it to Quality?"};
+      }
+      if(businessTask===quickGoal)return {colleagueQuestion:"Can you help the inspection staff decide which of the nonconforming parts need a second inspection?"};
+      if(businessTask.includes("Nacre wrist")){
+        const question=businessTask.includes("Test our robot")?
+          "For our robot test, how do we decide whether we can return the Nacre wrist to service at Kestrel station?":
+          "Can we return the Nacre wrist to service at Kestrel station?";
+        return {colleagueQuestion:question};
+      }
+      if(businessTask.includes("Test our robot"))return {colleagueQuestion:"What can we test about our robot with the available information?"};
       return {colleagueQuestion:domain==="Financial Services"?"Which reported financial facts should the analyst verify in this release?":
         difficulties.includes("ambiguity")?"Could you take another look at this shaft sample before handover?":"Which inspection decision should the receiving lead record for this part?"};
     }
@@ -252,6 +265,7 @@ globalThis.fetch = async (url, options = {}) => {
     props.audit ? "audit" : props.check ? "route" : props.requirements ? "expert" : (props.prompt || props.colleagueQuestion || props.aside || props.recollection || props.questionStyle) ? "implementer" : "candidate");
   const brief:unknown = evaluation ? evaluation.evidence : stage === "candidate" || stage === "native-relevance" ? null : JSON.parse(body.messages[body.messages.length - 1].content);
   calls.push({ stage, body, brief });
+  if(rejectPromptGeneration)return new Response(null,{status:503,statusText:"Synthetic local model unavailable"});
   if (stage==="route" && holdRouting) await holdRouting();
   if (stage==="grader-plan" && graderDesignGate) await graderDesignGate;
   const structuredCandidate=stage==="candidate" && !!props.lotCode;
@@ -848,52 +862,91 @@ async function smoke() {
     let baselineChecks:unknown;
     await chooseNewRun("quick");
     if(await exists("dialog.navigation-decision"))await click("dialog button[value=leave]");
-    const thin="Test our robot",startThin=calls.length,initialPrompts=records().length;
-    await fill("#wf-objective",thin);await click('[data-difficulty="noise"]');await click("#wf-design");
-    await wait(()=>exists("#wf-clarification"),"A thin task asks one question in the business objective editor");
+    const thin="Test our robot",initialPrompts=records().length;
+    async function leaveGenerated(){
+      await click('#work a[href="#home"]');await click('dialog button[value=leave]');
+      await wait(()=>exists(".hero"),"Leave the unapproved prompt for the next case");
+    }
+    function assertPlanningOnly(start:number){
+      assert.equal(roleCount(),initialRuns);assert.equal(records().length,initialPrompts);
+      assert.ok(calls.slice(start).every(row=>["route","scene-plan","implementer","noise-review"].includes(row.stage)),
+        "Generation only uses prompt-planning roles and creates no score");
+    }
+    async function oneClickReview(keyboard=false){
+      const before=promptGenerationInputs.length;
+      if(keyboard){
+        const input=win.webContents.debugger;input.attach();
+        try{
+          await js("document.querySelector('#wf-design').focus()");
+          for(const type of ["keyDown","keyUp"])await input.sendCommand("Input.dispatchKeyEvent",{type,key:"Enter",code:"Enter",windowsVirtualKeyCode:13,...(type==="keyDown" && {text:"\r"})});
+        }finally{input.detach();}
+      }else await click("#wf-design");
+      await wait(()=>exists("#wf-prompt"),"One Generate action opens the editable request");
+      assert.equal(promptGenerationInputs.length,before+1,"The renderer submits one generate request");
+      assert.equal(await exists("#wf-clarification-reply,#wf-use-reply,#wf-use-available"),false);
+      assert.equal(await exists("#wf-business-checks"),false);
+    }
+    const startThin=calls.length;
+    await fill("#wf-objective",thin);
+    rejectPromptGeneration=true;
+    try{
+      await click("#wf-design");await wait(()=>exists("[role=alert]"),"A real planning transport error offers recovery");
+      assert.ok(calls.length>startThin,"The backend attempted normal local inference before reporting the provider failure");
+      assert.equal(await value("#wf-objective"),thin);assert.equal(await exists("#wf-prompt,#wf-clarification-reply"),false);
+    }finally{rejectPromptGeneration=false;}
+    oldPlanningQuestion=true;
+    try{
+      await click("#wf-design");
+      await wait(()=>js("/restart|reopen|quit/i.test(document.querySelector('[role=alert]')?.textContent)"),"An older desktop response offers restart recovery");
+      assert.equal(await value("#wf-objective"),thin);assert.equal(await exists("#wf-clarification-reply"),false);
+    }finally{oldPlanningQuestion=false;}
+    await oneClickReview(true);
+    await wait(()=>js("document.activeElement.id==='wf-prompt' && !!document.activeElement.labels?.length"),"Keyboard activation moves focus to the editable candidate request");
+    assert.match(await value("#wf-prompt"),/robot/i);
+    await click('button[data-wf-step="0"]');await wait(()=>exists("#wf-objective"),"Return to the supplied objective");
     assert.equal(await value("#wf-objective"),thin);
-    const clarification=await text("document.getElementById('wf-clarification').textContent");
-    assert.equal((clarification.match(/\?/g) ?? []).length,1);
-    assert.ok(await js("document.activeElement.id==='wf-clarification-reply' && document.activeElement.labels[0].innerText.includes('Your answer') && document.activeElement.getAttribute('aria-describedby').split(/\\s+/).includes('wf-clarification')"));
-    assert.equal(await exists("#wf-prompt,[role=alert]"),false);assert.equal(calls.length,startThin);
-    await fill("#wf-clarification-reply","  ");assert.ok(await js("document.querySelector('#wf-use-reply').disabled"));
-    await fill("#wf-clarification-reply",roboticsObjective);
-    await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
-    await wait(()=>exists("[data-open-run-draft]"),"Saved unfinished planning answer");
-    await click("[data-open-run-draft]");await wait(()=>exists("#wf-use-reply"),"Reopen the planning question and reply");
-    assert.equal(await value("#wf-clarification-reply"),roboticsObjective);assert.equal(await value("#wf-objective"),thin);
-    rejectPlanningAnswer=true;
-    try{
-      await click("#wf-use-reply");await wait(()=>exists("[role=alert]"),"A failed generation keeps the answer editable");
-      assert.equal(await value("#wf-clarification-reply"),roboticsObjective);
-    }finally{rejectPlanningAnswer=false;}
-    previousPromptReply=true;
-    try{
-      await click("#wf-use-reply");
-      await wait(()=>js("document.querySelector('[role=alert]')?.textContent.includes('reopen')"),"An older runner ignoring the reply offers a full restart");
-      assert.equal(await value("#wf-clarification-reply"),roboticsObjective);
-    }finally{previousPromptReply=false;}
-    const keyboard=win.webContents.debugger;keyboard.attach();
-    try{
-      await js("document.querySelector('#wf-clarification-reply').focus()");
-      for(const [key,code] of [["Tab",9],["Enter",13]] as const){
-        for(const type of ["keyDown","keyUp"])await keyboard.sendCommand("Input.dispatchKeyEvent",{type,key,code:key,windowsVirtualKeyCode:code,...(type==="keyDown" && key==="Enter" && {text:"\r"})});
-        if(key==="Tab")assert.ok(await js("document.activeElement.id==='wf-use-reply'"));
-      }
-    }finally{keyboard.detach();}
-    await wait(()=>exists("#wf-another-variation"),"Answering the clarification generates a reviewable request");
+    await click('button[data-wf-step="1"]');await wait(()=>exists("#wf-prompt"),"Return to the same editable draft");
+    assertPlanningOnly(startThin);await leaveGenerated();
+
+    await chooseNewRun("quick");await fill("#wf-objective","Help");await click("#wf-structured");
+    await click('[data-difficulty="ambiguity"]');await click('[data-difficulty="noise"]');
+    const emptyStart=calls.length;await oneClickReview();
+    assert.equal(await value("#wf-prompt"),"Help");
+    const baseSchema=z.object({properties:z.record(z.string(),z.unknown()),required:z.array(z.string())}).parse(JSON.parse(await value("#wf-json-schema")));
+    assert.deepEqual(Object.keys(baseSchema.properties),["response"]);assert.deepEqual(baseSchema.required,["response"]);
+    assert.deepEqual(JSON.parse(await value("#wf-json-bindings")),{});
+    assert.equal(calls.length,emptyStart,"No local model or remote provider is invoked to preserve the supplied wording and expose a generic JSON response");
+    const omissions=await text("document.querySelector('#wf-omitted-difficulties').textContent");
+    assert.match(omissions,/ambiguity/i);assert.match(omissions,/noise/i);
+    assert.equal(await exists("[data-highlight-kind],#wf-another-variation"),false);
+    assert.equal(await text("workflows.quick.draft.promptRationale.kind"),"retained");
+    assert.equal(await js("!!workflows.quick.draft.simulation?.questionSource"),false,"The original wording is never attributed to a model");
+    assertPlanningOnly(emptyStart);await leaveGenerated();
+
+    // Seed the last shipped draft format, as it would be restored after updating the app.
+    await chooseNewRun("quick");await fill("#wf-objective",thin);
+    const privateNote="PRIVATE_UNSUBMITTED_WORKSHEET";
+    const oldDraftId=await text("(()=>{const body=captureRunDraft('quick'),id=crypto.randomUUID();return window.dash.saveWorkbenchDraft({id,revision:0,"+
+      "body:{...body,clarification:{kind:'needs-detail',missing:'public-record',question:'Which record?',reply:"+q(privateNote)+
+      ",answers:[{missing:'decision',answer:"+q(roboticsObjective)+"}]}}}).then(row=>row.id)})()");
+    await click('#work a[href="#drafts"]');await click('dialog button[value=leave]');
+    await click('[data-open-run-draft="'+oldDraftId+'"]');await wait(()=>exists("#wf-objective"),"Resume a previous-version unfinished prompt");
+    assert.ok((await value("#wf-objective")).includes(roboticsObjective));
+    assert.ok(!(await value("#wf-objective")).includes(privateNote));assert.equal(await exists("#wf-clarification-reply"),false);
+    assert.equal(await js("document.querySelector('#wf-previous-reply')?.open"),false);
+    await click("#wf-previous-reply summary");
+    assert.equal(await text("document.querySelector('#wf-previous-reply .wf-local-note').textContent"),privateNote);
+    await click("#wf-previous-reply summary");
+    await click('[data-difficulty="noise"]');
+    const startKnown=calls.length,requestIndex=promptGenerationInputs.length;await oneClickReview();
     const firstVariant=await value("#wf-prompt");
-    assert.ok(firstVariant.endsWith("\n\n"+roboticsPublicRecord));
-    const plannedCase=z.object({publicCase:z.object({objective:z.string(),record:z.string()})}).parse(modelCalls(startThin,"scene-plan")[0].brief).publicCase;
+    assert.ok(firstVariant.endsWith("\n\n"+roboticsPublicRecord));assert.ok(!firstVariant.includes(privateNote));
+    assert.ok(!JSON.stringify(promptGenerationInputs.slice(requestIndex)).includes(privateNote));
+    assert.ok(!JSON.stringify(calls.slice(startKnown)).includes(privateNote));
+    const plannedCase=z.object({publicCase:z.object({objective:z.string(),record:z.string()})}).parse(modelCalls(startKnown,"scene-plan")[0].brief).publicCase;
     assert.ok(plannedCase.objective.includes("Decide whether the Nacre wrist"));
     assert.ok(plannedCase.objective.includes(thin));assert.equal(plannedCase.record,roboticsPublicRecord);
-    assert.equal(await text("workflows.quick.draft.simulation.scene.deliverable"),roboticsObjective.split("\n")[0]);
-    await click('button[data-wf-step="0"]');
-    await wait(()=>exists("#wf-objective"),"The objective editor reopens after reviewing the generated prompt");
-    assert.equal(await value("#wf-objective"),thin+"\n\n"+roboticsObjective);
-    assert.equal(await exists("#wf-clarification-reply"),false);
-    await click('button[data-wf-step="1"]');
-    const firstSteps=calls.slice(startThin).map(call=>call.stage);
+    const firstSteps=calls.slice(startKnown).map(call=>call.stage);
     assert.deepEqual(firstSteps.filter(stage=>stage!=="route"),["scene-plan","implementer","implementer","noise-review"]);
     const firstId=await text("workflows.quick.draft.draftId"),again=calls.length;
     await click("#wf-another-variation");
@@ -901,41 +954,8 @@ async function smoke() {
     const nextVariant=await value("#wf-prompt");
     assert.notEqual(nextVariant,firstVariant);assert.ok(nextVariant.endsWith("\n\n"+roboticsPublicRecord));
     assert.deepEqual(calls.slice(again).map(c=>c.stage).filter(stage=>stage!=="route"),["implementer","implementer","noise-review"]);
-    assert.equal(records().length,initialPrompts);assert.equal(roleCount(),initialRuns);
-    await click('#work a[href="#home"]');await click("dialog button[value=leave]");
-    await wait(()=>exists(".hero"),"Discard the unapproved variation");
+    assertPlanningOnly(startKnown);await leaveGenerated();
 
-    await chooseNewRun("quick");
-    const previousCase="Decide whether the retired Orion pump can return to service.";
-    await fill("#wf-objective",thin);await click('[data-difficulty="false-premise"]');await click("#wf-design");
-    await fill("#wf-clarification-reply",previousCase);await click("#wf-use-reply");
-    await wait(()=>js("workflows.quick.clarification?.missing==='public-record'"),"A second question asks for the missing public fact");
-    assert.equal(await text("document.querySelector('#wf-question-panel details li').textContent"),previousCase);
-    await fill("#wf-objective",roboticsObjective);await click('[data-difficulty="false-premise"]');
-    assert.ok(await js("document.querySelector('#wf-question-panel').hidden && !document.querySelector('#wf-design').disabled"));
-    await click("[data-save-run-draft]");
-    await wait(()=>js("document.querySelector('[data-saved-time]').textContent.includes('Saved draft')"),"Save the changed task");
-    const loaded=once(win.webContents,"did-finish-load");win.webContents.reload();await loaded;
-    await wait(()=>js("document.querySelector('#wf-objective')?.value==="+q(roboticsObjective)),"Reopen the changed task without the previous case");
-    assert.equal(await exists("#wf-clarification"),false);
-    const replaced=calls.length;await click("#wf-design");await wait(()=>exists("#wf-prompt"),"Draft the new case independently");
-    assert.ok(!JSON.stringify(calls.slice(replaced)).includes(previousCase));assert.equal(await text("workflows.quick.draft.objective"),roboticsObjective);
-    await click('#work a[href="#home"]');await click("dialog button[value=leave]");
-    await wait(()=>exists(".hero"),"Leave the separate task");
-
-    await chooseNewRun("quick");
-    await fill("#wf-objective","Test our robot");await click("#wf-design");
-    await wait(()=>exists("#wf-use-available"),"The optional follow-up offers a direct draft");
-    await click("#wf-use-available");await wait(()=>exists("#wf-prompt"),"A vague request can proceed without typing an answer");
-    assert.match(await value("#wf-prompt"),/robot/);assert.ok(await exists("#wf-draft-assumption"));
-    assert.equal(roleCount(),initialRuns);assert.equal(records().length,initialPrompts);
-    await click('#work a[href="#home"]');await click('dialog button[value=leave]');await wait(()=>exists(".hero"),"Leave the editable task");
-    await chooseNewRun("quick");await fill("#wf-objective","Help");await click('[data-difficulty="ambiguity"]');await click('[data-difficulty="noise"]');
-    await click("#wf-design");await wait(()=>exists("#wf-use-available"),"An empty subject offers a named opt-out");
-    assert.match(await text("document.querySelector('#wf-use-available').textContent"),/without Ambiguity and Noise/);
-    await click("#wf-use-available");await wait(()=>exists("#wf-prompt"),"Open original wording without the named conditions");
-    assert.equal(await value("#wf-prompt"),"Help");assert.deepEqual(await js("workflows.quick.difficulties"),[]);
-    await click('#work a[href="#home"]');await click('dialog button[value=leave]');await wait(()=>exists(".hero"),"Leave the original wording");
     for(const example of [
       {objective:"We are putting together the commissioning packet for a robot cell.",record:"Record: The packet index lists a signed acceptance checklist. The folder inventory lists a wiring drawing."},
       {objective:"We are reconciling a museum loan manifest.",record:"Record: The crate list includes the bronze bird. The packing slip lists the bronze bird and a stone fox."},
@@ -960,15 +980,29 @@ async function smoke() {
       assert.equal(roleCount(),initialRuns);assert.equal(records().length,initialPrompts);
       await click('#work a[href="#home"]');await click('dialog button[value=leave]');await wait(()=>exists(".hero"),"Leave the editable draft");
     }
-    await chooseNewRun("quick");
-    await fill("#wf-objective","Review the commissioning packet.");await click('[data-difficulty="false-premise"]');await click("#wf-design");
-    await wait(()=>exists("#wf-use-available"),"Missing counterevidence has a concrete alternative");
-    assert.match(await text("document.querySelector('#wf-use-available').textContent"),/without False premise/i);
-    await fill("#wf-clarification-reply","PRIVATE_UNSUBMITTED");const skipStart=calls.length;
-    await click("#wf-use-available");await wait(()=>exists("#wf-prompt"),"Continue without entering a source fact");
-    assert.ok(!JSON.stringify(calls.slice(skipStart)).includes("PRIVATE_UNSUBMITTED"));assert.deepEqual(await js("workflows.quick.difficulties"),[]);
-    assert.equal(roleCount(),initialRuns);assert.equal(records().length,initialPrompts);
-    await click('#work a[href="#home"]');await click('dialog button[value=leave]');await wait(()=>exists(".hero"),"Leave the unapproved draft");
+    await click('#work a[href="#eval-agent"]');await click('[data-agent-launch="quick"]');
+    await wait(()=>js("location.hash==='#eval-agent/single' && !!document.querySelector('#wf-objective')"),"Start a single-case evaluation from Agent EvalBench");
+    const subject="Decide whether the Nacre wrist at Kestrel station can return to service.";
+    await fill("#wf-objective",subject);await click('[data-difficulty="noise"]');await click('[data-difficulty="false-premise"]');
+    const agentStart=calls.length;await oneClickReview();
+    const agentDraft=await value("#wf-prompt"),applied=await text("document.querySelector('[data-highlight-kind=noise]').textContent");
+    assert.ok(applied && agentDraft.includes(applied));assert.equal(await exists("[data-highlight-kind=false-premise]"),false);
+    assert.match(await text("document.querySelector('#wf-omitted-difficulties').textContent"),/false premise/i);
+    assert.ok(await exists("#wf-another-variation"));
+    await click('button[data-wf-step="0"]');await wait(()=>exists("#wf-objective"),"Review the selected agent simulation conditions");
+    for(const kind of ["noise","false-premise"])assert.equal(await js("document.querySelector('[data-difficulty="+kind+"]')?.getAttribute('aria-pressed')"),"true");
+    await click('button[data-wf-step="1"]');await wait(()=>exists("#wf-prompt"),"Return to the same generated request with an omitted condition");
+    assert.equal(await value("#wf-prompt"),agentDraft);
+    assert.doesNotMatch(agentDraft,/requires a public|false premise|signed off|technician sign-off/i);
+    assert.equal(await text("workflows.quick.draft.objective"),subject);assertPlanningOnly(agentStart);
+    await fill("#wf-prompt",agentDraft+" Please note what you still need to verify.");
+    await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
+    const agentId=z.string().parse(db.prepare("SELECT id FROM workbench_drafts WHERE json_extract(body,'$.candidateScope')='agents' ORDER BY rowid DESC LIMIT 1").get()?.id);
+    await click('[data-open-run-draft="'+agentId+'"]');await wait(()=>exists("#wf-prompt"),"Resume the Agent single-case prompt at its editable step");
+    assert.ok((await value("#wf-prompt")).endsWith("what you still need to verify."));
+    assert.equal(await text("location.hash"),"#eval-agent/single");
+    await fill("#wf-prompt",agentDraft+" Keep the remaining uncertainty explicit.");
+    await leaveGenerated();
 
     for(const modifiers of [[],kinds]){
       await chooseNewRun("quick");

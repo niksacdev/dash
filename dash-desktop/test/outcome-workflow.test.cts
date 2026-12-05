@@ -145,7 +145,7 @@ test("exact Quick starters select the pack expert and implementer, independently
   const inspection=domainStarters.find(s=>s.domain==="Manufacturing");assert.ok(inspection);
   const changed=await work.design({mode:"quick",objective:"Review the manufacturer's financial disclosures. "+inspection.quickObjective});
   assert.equal(changed.domain,"Financial Services");assert.equal(changed.domainSource,"inferred");
-  assert.ok(changed.workflowAgents?.some(a=>a.id==="workflow-router" && a.version===2));
+  assert.ok(changed.workflowAgents?.some(a=>a.id==="workflow-router" && a.version===3));
   const manual=await work.design({mode:"quick",objective:inspection.quickObjective,domain:"General"});
   assert.equal(manual.domainSource,"user");assert.equal(manual.domain,"General");
 });
@@ -1532,7 +1532,10 @@ test("an earlier shift cannot contribute an unsupported current-ledger fact thro
   });
   const request={mode:"quick",workflowVersion:2,domain:"Manufacturing",difficulties:["noise"],
     objective:"Can the archive ledger be scanned?\n\nRecord: The archive ledger currently lacks conservation clearance. Never scan a ledger without clearance."};
-  await assert.rejects(work.generateQuickPrompt(request),/could change the case/);
+  const draft=await work.generateQuickPrompt(request);
+  assert.deepEqual(draft.omittedDifficulties?.map(row=>row.kind),["noise"]);
+  assert.ok(!draft.simulation?.difficulties.includes("noise"));
+  assert.ok(draft.prompt.endsWith("Record: The archive ledger currently lacks conservation clearance. Never scan a ledger without clearance."));
   assert.equal(calls.filter(call=>call.structured.properties.evidenceSpan).length,2);
   assert.deepEqual(work.list(),[]);
 });
@@ -1676,10 +1679,10 @@ test("request authors write new domain-specific distractions across cases, witho
   const {work,adapters}=fixture(t);
   for(const sample of [
     {domain:"Manufacturing",brief:"Determine whether receiving inspection can release the bearing.",
-      record:"Record: Lot K7.  Part BRG-10472-B.\nThe bearing measures 10.04 mm.",question:"Should receiving release this bearing?",
+      record:"Record: Lot K7.  Part BRG-10472-B.\nThe bearing measures 10.04 mm.",question:"Should receiving inspection release this bearing?",
       asides:[inspectionAside,"My last bearing worksheet is open beside the receiving form."]},
     {domain:"Financial Services",brief:"Review the current Q2 earnings figures for the analyst.",
-      record:"Release: Q2 diluted GAAP EPS was $0.74.  This excerpt contains no reconciliation.",question:"Which Q2 earnings figures can the analyst report?",
+      record:"Release: Q2 diluted GAAP EPS was $0.74.  This excerpt contains no reconciliation.",question:"Which current Q2 earnings figures should we review for the analyst?",
       asides:[earningsAside,"My last earnings workbook is open beside the reporting form."]},
   ]){
     const {domain,brief,record,question,asides}=sample;

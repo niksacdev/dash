@@ -103,8 +103,8 @@
     },
     {
       "id": "workflow-router",
-      "version": 2,
-      "path": "prompts/workflow-router-v2.md"
+      "version": 3,
+      "path": "prompts/workflow-router-v3.md"
     },
     {
       "id": "workflow-expert",
