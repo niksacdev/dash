@@ -274,6 +274,7 @@ function developerMetric(value:unknown, unit = "") {
     : "—";
 }
 async function developerPage(id?:string) {
+  const platformTraces=platformTraceCollection();
   let server = state.servers.find((s) => s.provider === "lmstudio"),inventoryFailure="";
   if (!server || Date.now() - Date.parse(server.checkedAt) > 15_000) {
     try{const fresh=await api.refresh();server=fresh.find(s=>s.provider==="lmstudio");}
@@ -286,7 +287,7 @@ async function developerPage(id?:string) {
       "Developer",
       "Inspect local model sessions and the traces saved by DASH.",
     ) +
-    developerTraceSettings()+bar("LM Studio sessions", btn("Refresh sessions", "refresh")) + inventoryFailure +
+    developerTraceSettings()+await platformTraces+bar("LM Studio sessions", btn("Refresh sessions", "refresh")) + inventoryFailure +
     '<section class="panel">' +
     '<div class="row">' +
     tag(server?.online ? "Connected" : server ? "Offline" : "Checking") +

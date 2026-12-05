@@ -214,6 +214,8 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
         judged && pin && run.conflictingReviewGraderIds?.includes(pin.id) ? '<p>The pinned judge configuration includes a candidate. Choose an independent grader to review the saved responses.</p>' : '')+
       (pin?'<details class="er-original-rule"><summary>Original scoring rule</summary>'+
         '<small>'+esc(required.length?'Requires '+required.join(" and "):pin.evidenceView==="answer-only"?"Uses candidate answer only":"No extra evidence required")+esc(reference)+'</small>'+
+        (pin.producer?.expertLookup?expertLookupEvidence({expertLookup:pin.producer.expertLookup}):'')+
+        (pin.occupationalJudge?'<h6>Occupational judge</h6><p>'+esc(pin.occupationalJudge.expert.occupation)+' · v'+esc(pin.occupationalJudge.expert.version)+'</p><pre>'+esc(pin.occupationalJudge.instructions)+'</pre>':'')+
         (pin.taskIntroduction?'<h6>Judge task introduction</h6><pre>'+esc(pin.taskIntroduction)+'</pre><h6>Evaluation criteria</h6>':'')+'<pre>'+esc(pin.criteria)+'</pre>'+checkpointList(pin.checkpoints)+'</details>':'')+
       expertReceiptLink(run,result,metric,grade)+'</li>';
   }).join("");

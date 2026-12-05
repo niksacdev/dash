@@ -238,8 +238,9 @@ function coversPublicRequest(brief:string,wording:string,ambiguous:boolean):bool
 
 // Known tasks use the author’s returned wording. Inferred tasks use an open question
 // composed from the model’s operation and a literal public excerpt.
+type SimulationActors={writer:{actor:UiPlatformActor;modelId?:string|null};scope:UiPlatformActor};
 export async function writeSimulation(route:PlanningRoute,domain:string,objective:string,brief:string,source:string,selected:Difficulty[],
-  facts:ConflictingFact[],instructions:string[],privateSources:string[],preference:string,scene?:Scene,variation?:PerspectiveAssignment,allowPartial=false,statedTask=false){
+  facts:ConflictingFact[],instructions:string[],privateSources:string[],preference:string,scene?:Scene,variation?:PerspectiveAssignment,allowPartial=false,statedTask=false,actors?:SimulationActors){
   let ambiguous=selected.includes("ambiguity");
   const [role,versioned]=instructions;
   const sections=versioned.split(/^## (?:Question|Noise|False premise|Scene planning|Scope review)\s*$/m);
@@ -260,7 +261,7 @@ export async function writeSimulation(route:PlanningRoute,domain:string,objectiv
     const wording=String(result.colleagueQuestion).trim();
     if(statedTask && !coversPublicRequest(brief,wording,ambiguous))throw Error("Retain the named work, identifiers and each requested deliverable in your question.");
     return wording;
-  }); }catch(error){
+  },undefined,actors?.writer); }catch(error){
     if(!statedTask || !(error instanceof PlanningValidationFailure))throw error;
     question=brief;
     retained=true;
@@ -294,7 +295,7 @@ export async function writeSimulation(route:PlanningRoute,domain:string,objectiv
             if(!eligibleForScopeReview(note,brief,source,identifiers,scene) || instructionEcho(note,privateSources) || asksAboutNoise(question,brief,note,source))
               throw Error("Keep your observation tied to this public subject. Describe the surrounding work only. Omit current-case evidence, instructions and new numbers.");
             return note;
-          });
+          },undefined,actors?.writer);
           if(!scene || !variation)return validate({aside});
           const passages=aside.split(/[,;]|\b(?:but|while|because|although)\b/i).map((text,index)=>({id:"A"+(index+1),text:text.trim()})).filter(part=>part.text);
           const verdict=await fork.ask(domain+" noise scope review",sections[5] || "Check that the quoted remark is peripheral to the public decision.",{
@@ -306,7 +307,7 @@ export async function writeSimulation(route:PlanningRoute,domain:string,objectiv
               observedPerspective:perspectiveKinds,evidenceSpan:z.string()}).safeParse(raw);
             if(!decoded.success || !passages.some(part=>part.id===decoded.data.evidenceSpan))throw Error("Return the three scope labels and select one supplied passage ID.");
             return decoded.data;
-          },undefined,{scopeReview:true});
+          },undefined,{scopeReview:true,actor:actors?.scope,modelId:actors?.writer.modelId});
           const explicit=explicitlyPeripheral(aside,scene);
           // Specific first-person descriptions of a handoff or procedural uncertainty can
           // disambiguate a small critic's broad "previous job" or "familiarity" tag.
@@ -333,7 +334,7 @@ export async function writeSimulation(route:PlanningRoute,domain:string,objectiv
         const receipt={conflictingFactId:reply.memoryId,mistakenBelief:reply.recollection};
         try{return validate(receipt);}
         catch{throw Error("Voice only the memory in first person. Use the exact subject and object with their stated relationship, then stop.");}
-      });
+      },undefined,actors?.writer);
     }finally{route.attempts.push(...fork.attempts);}
   }
   // Independent authors share cancellation but isolate attempts and fallbacks. Wait for

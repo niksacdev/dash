@@ -3,6 +3,8 @@ import {composeSimulation,simulationSource,type Difficulty} from "../lib/quick-s
 import {hasInspectionSource} from "../lib/inspection-decision.cjs";
 import {randomUUID} from "node:crypto";
 import {hash} from "../lib/content-hash.cjs";
+import {PlatformTraces} from "../lib/platform-traces.cjs";
+import {loadAgent} from "../agents/registry.cjs";
 import {planPublicScene,sceneBelongsToCase} from "../lib/simulation-scene.cjs";
 import {WorkbenchDrafts} from "../lib/workbench-drafts.cjs";
 import {domainStarters,quickStarters} from "../lib/domain-starters.cjs";
@@ -24,7 +26,12 @@ const review=z.object({omitted:z.number(),supplementSource:z.string().optional()
 const attempts=z.array(z.object({status:z.string(),provider:z.string(),revision:z.string().nullable().optional(),reason:z.string().optional(),fallbackReason:z.string().optional()}));
 interface PlannerCall {candidate:ModelCandidate; messages:ChatTurn[]; structured:z.infer<typeof planSchema>; signal:AbortSignal}
 interface ReplyFields {check?:string;title?:string;domain?:string;metrics?:string[];requirements?:string[];prompt?:string}
+import type {ExpertSearch} from "../lib/expert-lookup.cjs";
+import {gdpvalKnowledgePins} from "../lib/gdpval-knowledge-catalog.cjs";
+import {gdpvalRevision,gdpvalRowUrl} from "../lib/gdpval-source.cjs";
+
 interface FixtureOptions {
+  expertSearch?:ExpertSearch;
   noiseReview?:(input:unknown)=>unknown;
   audit?:(messages:ChatTurn[])=>unknown;
   inventory?:(Omit<LocalCandidate,"provider"> & {provider:string;endpoint?:string})[];
@@ -63,7 +70,7 @@ function fixture(t:TestContext, options:FixtureOptions = {}) {
     // Include inconsistent and hosted advertisements to exercise the runtime-discovery boundary.
     t.mock.method(adapters,"discover",async()=>[{...runtime,models:options.inventory}]);
   }
-  return { db, adapters, calls, work:new OutcomeWorkflow(db, adapters) };
+  return { db, adapters, calls, work:new OutcomeWorkflow(db,adapters,{},undefined,options.expertSearch) };
 }
 
 test("Workbench drafts save the trusted proposed prompt across a new workflow instance and reject conflicts and private fields",async t=>{
@@ -734,10 +741,23 @@ test("a focused revision replaces rejected authoring once and keeps custom sourc
   const source="Source: The East account has an amendment. West has none.";
   const objective=goal+"\n\n"+source;
   let written=0;
-  const {work}=fixture(t,{reply:r=>r.prompt ? JSON.stringify({prompt:++written===1 ? objective :
+  const {calls,db,adapters}=fixture(t,{reply:r=>r.prompt ? JSON.stringify({prompt:++written===1 ? objective :
     "Prepare a renewal recommendation for purchasing by account. Explain how each amendment affects the proposed next step."}) : null});
-  const draft=await work.design({mode:"quick",domain:"General",objective,measures:{metrics:[],criteria:[]}});
+  const traces=new PlatformTraces(db);
+  const work=new OutcomeWorkflow(db,adapters,{platformTraces:traces});
+  const buyer=work.occupationalProfiles.get("manufacturing-purchasing-expert"),requestId=randomUUID();
+  const draft=await work.design({mode:"quick",domain:"Manufacturing",expertOccupation:buyer.occupation,requestId,objective,measures:{metrics:[],criteria:[]}});
   assert.equal(written,2);
+  const revision=loadAgent("quick-prompt-revision");
+  const steps=traces.detail(requestId)?.steps ?? [];
+  const initial=steps.findIndex(step=>step.stage==="Manufacturing implementer");
+  const repaired=steps.findIndex(step=>step.stage==="Manufacturing prompt revision");
+  assert.ok(initial>=0 && repaired>initial);
+  assert.ok(calls[initial].messages[0].content.includes(buyer.instructions));
+  assert.equal(steps[initial].actor?.id,buyer.id);
+  assert.ok(!calls[repaired].messages[0].content.includes(buyer.instructions));
+  assert.ok(calls[repaired].messages[0].content.includes(revision.instructions));
+  assert.deepEqual(steps[repaired].actor,{id:revision.id,version:String(revision.version),hash:revision.hash});
   assert.equal(draft.promptRationale?.kind,"rewritten");
   assert.ok(draft.prompt.endsWith("Operator brief:\n"+goal+"\n\n"+source));
   assert.equal(draft.workflowAgents?.filter(a=>a.id==="quick-prompt-revision").length,1);
@@ -1540,6 +1560,51 @@ test("an earlier shift cannot contribute an unsupported current-ledger fact thro
   assert.deepEqual(work.list(),[]);
 });
 
+test("Developer receipts identify the actual occupational writer and independent simulation scope reviewer",async t=>{
+  const writer:LocalCandidate={...model,id:"lmstudio/variation-writer",model:"variation-writer",revision:"writer-r4"};
+  const reviewer:LocalCandidate={...model,id:"ollama/scope-checker",provider:"ollama",model:"scope-checker",revision:"review-r2"};
+  const {calls,db,adapters}=fixture(t,{inventory:[model,writer,reviewer],reply:(_,fields)=>writerReply(fields)});
+  const traces=new PlatformTraces(db);
+  const work=new OutcomeWorkflow(db,adapters,{platformTraces:traces,scopeReviewer:()=>reviewer.id});
+  const profile=work.occupationalProfiles.get("industrial-engineering-expert");
+  const occupationalInstructions="At every shift handoff distinguish maintenance evidence from production assumptions.";
+  const changed=work.occupationalProfiles.save({id:profile.id,expectedVersion:profile.version,instructions:occupationalInstructions,
+    modelId:writer.id,allowGdpvalSearch:false},[writer]);
+  const request={...simulationRequest,requestId:randomUUID(),workflowVersion:2,difficulties:["noise"],expertOccupation:changed.occupation};
+  const draft=await work.generateQuickPrompt(request);
+  assert.ok(draft.simulation?.difficulties.includes("noise"));
+  const steps=traces.detail(request.requestId)?.steps ?? [];
+  assert.equal(steps.length,calls.length);
+  const scopeAsset=loadAgent("quick-real-world-simulator");
+  const checked=calls.filter(call=>call.structured.properties.scope);
+  assert.ok(checked.length>0);
+  for(const [i,call] of calls.entries()){
+    const step=steps[i],system=call.messages[0].content;
+    assert.equal(call.candidate.model,step.model);
+    if(call.structured.properties.scope){
+      assert.equal(step.model,reviewer.model);
+      assert.equal(step.revision,reviewer.revision);
+      assert.equal(step.actor?.id,scopeAsset.id);
+      assert.equal(step.actor.version,String(scopeAsset.version));
+      assert.equal(step.actor.hash,scopeAsset.hash);
+      assert.equal(step.actor.occupation,undefined);
+      assert.ok(system.includes(scopeAsset.instructions.split("## Scope review")[1].trim()));
+      assert.ok(!system.includes(occupationalInstructions));
+    }else if(call.structured.properties.colleagueQuestion || call.structured.properties.aside){
+      assert.equal(step.model,writer.model);
+      assert.equal(step.revision,writer.revision);
+      assert.equal(step.actor?.id,changed.id);
+      assert.equal(step.actor.version,String(changed.version));
+      assert.equal(step.actor.hash,changed.hash);
+      assert.ok(system.includes(occupationalInstructions));
+    }else{
+      assert.ok(call.structured.properties.workContext);
+      assert.notEqual(step.actor?.id,changed.id);
+      assert.ok(!system.includes(occupationalInstructions));
+    }
+  }
+});
+
 test("a selected local reviewer runs only the Noise scope check and its identity is recorded; missing reviewers stop preparation before dispatch",async t=>{
   const reviewer:LocalCandidate={...model,id:"ollama/reviewer-x",provider:"ollama",model:"reviewer-x",revision:"scope-v1"};
   const {calls,db,adapters}=fixture(t,{inventory:[model,reviewer],reply:(_,fields)=>writerReply(fields)});
@@ -1718,5 +1783,50 @@ test("request authors write new domain-specific distractions across cases, witho
         assert.deepEqual(draft.successCriteria,[]);assert.deepEqual(work.list(),[]);
       }finally{author.mock.restore();}
     }
+  }
+});
+
+test("expert requests GDPval evidence once, keeps the source outside candidate preparation, and reloads its citation",async t=>{
+  const pin=gdpvalKnowledgePins.find(p=>p.domain==="manufacturing")!;
+  const query="production supervisor output report";
+  const excerpt="Synthetic public work example for search transport verification.";
+  const scopes:string[]=[];
+  const {work,calls}=fixture(t,{
+    expertSearch:async request=>{
+      scopes.push(request.objective);
+      assert.equal(request.domain,"Manufacturing");
+      assert.equal(request.signal.aborted,false);
+      return [{taskId:pin.id,revision:gdpvalRevision,sourceUrl:gdpvalRowUrl(pin.row),occupation:pin.occupation,sector:pin.sector,
+        retrievedFrom:"cache",excerpt}];
+    },
+    reply:(result,fields)=>JSON.stringify(fields.includes("gdpvalSearch")?{gdpvalSearch:query,metrics:[],requirements:[]}:result),
+  });
+  const request={...quick,domain:"Manufacturing"};
+  const suggestion=await work.design(request,{},"suggest");
+  assert.equal(suggestion.expertLookup?.status,"found");
+  assert.equal(suggestion.expertLookup.sources[0].taskId,pin.id);
+  assert.deepEqual(scopes,[query]);
+  assert.equal(calls.filter(c=>JSON.stringify(c.messages).includes(excerpt)).length,1);
+  const draft=await work.design({...request,suggestionId:suggestion.id});
+  assert.equal(draft.expertLookup?.sources[0].revision,gdpvalRevision);
+  const saved=work.approve({draftId:draft.draftId,prompt:draft.prompt});
+  assert.deepEqual(work.get(saved.id).expertLookup,suggestion.expertLookup);
+  assert.ok(!saved.prompt.includes(excerpt));
+  assert.deepEqual(scopes,[query]);
+});
+
+test("a confident expert uses zero lookups; unavailable and no-match searches leave the public task usable",async t=>{
+  for(const status of ["confident","no-match","unavailable"] as const){
+    let searches=0;
+    const {work}=fixture(t,{
+      expertSearch:async()=>{searches++;if(status==="unavailable")throw Error("private provider error");return [];},
+      reply:(result,fields)=>JSON.stringify(status!=="confident"&&fields.includes("gdpvalSearch")?
+        {gdpvalSearch:"material routing evidence",metrics:[],requirements:[]}:result),
+    });
+    const suggestion=await work.design({...quick,domain:"Manufacturing"},{},"suggest");
+    assert.equal(suggestion.expertLookup?.status,status==="confident"?undefined:status);
+    assert.equal(searches,status==="confident"?0:1);
+    assert.ok(suggestion.metrics.length);
+    assert.ok(!JSON.stringify(suggestion).includes("private provider error"));
   }
 });

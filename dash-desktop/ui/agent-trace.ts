@@ -21,9 +21,11 @@ function recordedOperations(receipt:UiAgentReceipt):UiToolOperation[] {
 
 function packetLookupEvidence(end:UiToolEvent|undefined,requestedId:string|undefined) {
   const evidence=end?.evidence;
-  if(end?.tool!=="lookup_packet" || end.phase!=="completed" || evidence?.kind!=="commissioning-packet")return "";
-  if(evidence.status==="not_found")return '<section class="agent-tool-evidence"><h5>Packet register returned</h5>'+
-    '<p>No matching packet. Check the identifier against the public request.</p></section>';
+  if(end?.tool!=="lookup_packet" || end.phase!=="completed" || evidence?.kind!=="commissioning-packet")return;
+  if(evidence.status==="not_found"){
+    const body='<p>No matching packet. Check the identifier against the public request.</p>';
+    return {body,detail:body};
+  }
   const required=evidence.requiredSignedRevision,record=evidence.record;
   const matchesRequest=requestedId===undefined || requestedId===evidence.packetId;
   const signed=evidence.signedRevisions.includes(required);
@@ -35,12 +37,14 @@ function packetLookupEvidence(end:UiToolEvent|undefined,requestedId:string|undef
   let detail="";
   if(record){
     const entries=record.inventory.map(item=>'<li>Revision '+esc(item.revision)+' · '+(item.signed?'Signed':'Unsigned')+'</li>').join("");
-    detail='<details class="agent-return-details"><summary>Returned register details</summary><dl class="agent-turn-metrics">'+
+    detail='<dl class="agent-turn-metrics">'+
       traceFact("Cell",record.cell)+traceFact("Document",record.document)+traceFact("Inventory marked complete",record.inventoryComplete?"Yes":"No")+
-      '</dl><h6>Inventory entries</h6>'+(entries?'<ul>'+entries+'</ul>':'<p>No inventory entries returned.</p>')+'</details>';
+      '</dl><h6>Inventory entries</h6>'+(entries?'<ul>'+entries+'</ul>':'<p>No inventory entries returned.</p>');
   }
-  return '<section class="agent-tool-evidence"><h5>Packet register returned</h5><p class="agent-record-comparison" data-signal="'+
-    (!matchesRequest?"mismatch":signed?"present":"missing")+'">'+esc(summary)+'</p><dl class="agent-turn-metrics">'+facts+'</dl>'+detail+'</section>';
+  const body='<p class="agent-record-comparison" data-signal="'+(!matchesRequest?"mismatch":signed?"present":"missing")+'">'+esc(summary)+'</p>';
+  const fields='<dl class="agent-turn-metrics">'+facts+'</dl>';
+  return {body:body+fields,detail:fields+detail};
+
 }
 
 function toolOperationRow({start,end}:UiToolOperation) {
@@ -56,11 +60,13 @@ function toolOperationRow({start,end}:UiToolOperation) {
     '<dl class="agent-turn-metrics">'+traceFact("Packet ID",requestedId)+'</dl><small>Source · Observed tool argument <code>packet_id</code></small>';
   const noResult=end?.phase==="failed"?"The owner reported a tool failure. No successful result was recorded.":
     end?"The owner did not share returned fields for this call.":"A completion event was not recorded for this call.";
-  return '<div class="agent-tool-operation" data-tool-outcome="'+esc(event.phase)+'">'+
-    '<div class="agent-tool-status"><strong>'+esc(outcome)+'</strong><small>'+esc(duration)+'</small></div>'+
-    (knownLookup?'<p class="agent-tool-function">Looks up a commissioning packet’s checklist requirement and signed inventory.</p>':'')+
-    '<section class="agent-tool-input"><h5>Requested input</h5>'+input+'</section>'+
-    (packetLookupEvidence(end,requestedId) || '<section class="agent-tool-evidence"><h5>Returned evidence</h5><p class="tool-detail-gap">'+noResult+'</p></section>')+'</div>';
+  const packet=packetLookupEvidence(end,requestedId);
+  const result=packet?.body ?? '<p class="tool-detail-gap">'+esc(noResult)+'</p>';
+  return journeyToolInspector({outcome,phase:event.phase,duration,
+    purpose:knownLookup?"Looks up a commissioning packet’s checklist requirement and signed inventory.":undefined,
+    input,resultTitle:packet?"Packet register returned":"Returned evidence",result,
+    access:{kind:"case",input,output:packet?.detail ?? result}});
+
 }
 
 function traceFact(label:string,value:string|number|undefined) {

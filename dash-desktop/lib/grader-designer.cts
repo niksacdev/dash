@@ -1,3 +1,6 @@
+import {readExpertLookup,type ExpertLookupReceipt,type ExpertSearch} from "./expert-lookup.cjs";
+import {occupationalExpertInstructions,occupationalExpertRoute,occupationalJudgeLens,selectOccupationalExpert,type OccupationalProfileLookup,type OccupationalJudgeLens} from "./occupational-experts.cjs";
+import {domainRoleRevision,occupationalKnowledgePin,reviewedLessonInstructions,selectReviewedLessons,type DomainRole} from "./domain-profiles.cjs";
 import {gdpvalPlannerCases} from "./gdpval-example.cjs";
 import {starterMeasure} from "./domain-starters.cjs";
 import {measureTaskIntroduction,gevalEvidenceInstruction} from "./measure-graders.cjs";
@@ -20,8 +23,9 @@ import type {DatasetSnapshot,ScenarioPack} from "./run-types.cjs";
 import type {PlannerSettings} from "./planner-settings.cjs";
 interface CatalogOptions {automatic:GraderSpec[];available:GraderSpec[]}
 interface DesignerBench {
+  platformTraces?:import("./platform-traces.cjs").PlatformTraces;
   active:unknown;designing:boolean;readonly modelLoading:boolean;readonly adapters:PlannerAdapters;readonly db:DatabaseSync;readonly graders:Graders;
-  workflow:{get(id:string):ApprovedPrompt};dataset(id:string):DatasetSnapshot;pack(id:string):{pack:ScenarioPack};
+  workflow:{get(id:string):ApprovedPrompt;roles?():DomainRole[];occupationalProfiles?:OccupationalProfileLookup;expertSearch?:ExpertSearch};dataset(id:string):DatasetSnapshot;pack(id:string):{pack:ScenarioPack};
   quickGraderOptions(id:string):CatalogOptions;datasetGraderOptions(id:string):CatalogOptions;
   powerSampler?:import("./planner-routing.cjs").PlannerOptions["powerSampler"];
   plannerSettings:Pick<PlannerSettings,"fallback">;servers:RuntimeInventory[];
@@ -47,9 +51,9 @@ const proposedSchema=z.object({checkpoints:rubricCheckpoints.optional(),taskIntr
   evidenceView:rubricEvidenceView.optional(),requiredEvidence:z.array(z.enum(["reference","trajectory"])).optional(),action:z.enum(["reuse","derive","create"]),source:sourceSchema.nullable()});
 type Proposed=z.infer<typeof proposedSchema>;
 const coveredMeasureSchema=z.object({measure:z.string(),reason:z.string(),grader:z.object({id:textId,name:z.string(),version:z.number().int().positive()})});
-const draftSchema=z.object({request:designRequest,producer:graderProducer.optional(),checks:z.array(proposedSchema).max(8),covered:z.array(coveredMeasureSchema).optional()});
+const draftSchema=z.object({request:designRequest,occupationalLens:occupationalJudgeLens.optional(),producer:graderProducer.optional(),checks:z.array(proposedSchema).max(8),covered:z.array(coveredMeasureSchema).optional()});
 const editableMethod=z.enum(["opik","decision","contains","exact","field","trajectory"]);
-const reviewFields=z.strictObject({checkpoints:z.union([rubricCheckpoints,z.tuple([])]).optional(),taskIntroduction:taskIntroductionSchema.optional(),decision:decisionConfig.optional(),decisionView:rubricEvidenceView.optional(),evidenceView:rubricEvidenceView.optional(),type:editableMethod.optional(),industry:z.string().trim().min(1).max(100).optional(),name:z.string().trim().min(1).max(100),category:z.string().trim().min(1).max(100),
+const reviewFields=z.strictObject({useOccupationalJudge:z.boolean().optional(),checkpoints:z.union([rubricCheckpoints,z.tuple([])]).optional(),taskIntroduction:taskIntroductionSchema.optional(),decision:decisionConfig.optional(),decisionView:rubricEvidenceView.optional(),evidenceView:rubricEvidenceView.optional(),type:editableMethod.optional(),industry:z.string().trim().min(1).max(100).optional(),name:z.string().trim().min(1).max(100),category:z.string().trim().min(1).max(100),
   criteria:z.string().trim().min(1).max(6000),threshold:z.number().gt(0).lte(1),judgeId:textId.nullable().optional()});
 const index=z.number().int().min(0).max(7);
 const confirmationSchema=z.strictObject({draftId:z.string().uuid(),choices:z.array(z.discriminatedUnion("action",[
@@ -77,12 +81,37 @@ function gradingBrief(bench:DesignerBench, request:z.infer<typeof designRequest>
   const industry = bounded(domain,100,"an industry");
   const target = dataset || request.target !== "agent" ? "response" : "agent";
   const published=dataset?gdpvalPlannerCases(bench.db,dataset,typeof binding?.taskId==="string"?binding.taskId:undefined):[];
+  const pinned=approved?.occupationalExpert==null?undefined:occupationalExpertRoute.parse(approved.occupationalExpert);
+  const occupations=[...new Set(published.map(row=>row.occupation))];
+  if(pinned && (pinned.domain!==industry || occupations.some(name=>name!==pinned.occupation)))
+    throw Error("The approved occupational expert and verified source disagree. Reopen the approved task.");
+  const occupationalExpert=pinned ?? (isDomain(industry) && occupations.length<=1
+    ? selectOccupationalExpert({domain:industry,objective,verifiedOccupation:occupations[0],
+      role:bench.workflow.roles?.().find(item=>item.role==="expert" && item.domain===industry)},undefined,bench.workflow.occupationalProfiles) : undefined);
+  let occupationalLens:OccupationalJudgeLens|undefined;
+  if(occupationalExpert){
+    let instructions=occupationalExpertInstructions(occupationalExpert,undefined,bench.workflow.occupationalProfiles);
+    if(occupationalExpert.knowledge){
+      const {domainRoleVersion,domainRoleHash}=occupationalExpert.knowledge;
+      const pin=domainRoleVersion && domainRoleHash ? {domain:occupationalExpert.domain,role:"expert" as const,version:domainRoleVersion,hash:domainRoleHash} :
+        approved?.agents?.find(agent=>agent.role==="expert" && agent.domain===industry);
+      if(!pin)throw Error("The approved occupational guidance is missing its domain revision. Prepare the task again.");
+      const archived=domainRoleRevision(bench.db,pin);
+      const actual=occupationalKnowledgePin(archived,occupationalExpert.occupation);
+      if(actual.revision!==occupationalExpert.knowledge.revision)
+        throw Error("The occupational guidance could not be verified against the approved revision.");
+      const relevant=occupationalExpert.knowledge.appliedLessonIds ?? selectReviewedLessons(archived,occupationalExpert.occupation,objective);
+      if(relevant.some(id=>!actual.lessonIds.includes(id)))throw Error("The approved professional practice is missing from its recorded revision.");
+      instructions=[instructions,reviewedLessonInstructions(archived,occupationalExpert.occupation,relevant)].filter(Boolean).join("\n\n");
+    }
+    occupationalLens=occupationalJudgeLens.parse({expert:occupationalExpert,instructions});
+  }
   const references = dataset?.rows.map(r=>r.reference ?? r.gold) || [];
   const referenceFields = published.length ? [] : Object.keys(references[0] && typeof references[0]==="object" && !Array.isArray(references[0]) ? references[0] : {})
     .filter(k=>references.every(item=>isRecord(item) && Object.hasOwn(item,k)));
   const referenceCount=references.filter(value=>value!=null && value!=="").length;
   const referenceCoverage=referenceCount===0?"none":referenceCount===references.length?"all":"partial";
-  return { objective, ...(published.length && {publishedTaskRubrics:published.map(({taskId,occupation,scope,criteria})=>({taskId,occupation,scope,criteria})),
+  return {objective,...(occupationalLens && {occupationalLens}), ...(published.length && {publishedTaskRubrics:published.map(({taskId,occupation,scope,criteria})=>({taskId,occupation,scope,criteria})),
       rubricGuidance:"Ground proposed checks in the named task and retained source points. Score only evidence observable in this response."}), ...(approved && {approvedPrompt:approved.prompt,metricCriteria:approved.metricCriteria,metricAudit:approved.metricAudit?.filter(row=>metrics.includes(row.metric))}), metrics, industry, target, criteria:approved?.requirements || [], referenceFields,referenceCoverage,canSupplyReference:!dataset || referenceCount>0,
     outputFields:Object.keys(pack?.outputSchema?.properties || {}), existingScorer:pack?.kind==="reference"?null:pack?.scorer };
 }
@@ -219,7 +248,8 @@ export async function designGraderPlan(bench:DesignerBench,raw:unknown,onStage?:
     const needsApprovedReference=(metric:string)=>brief.metricAudit?.some(row=>row.metric===metric && row.evidenceBasis==="reference")===true;
     const goals=[...new Set(brief.metrics)].map((metric,i)=>({key:"M"+(i+1),metric,external:brief.metricAudit?.some(row=>row.metric===metric && row.status==="external") || isExternalOutcomeMetric(metric),answerContent:asksForAnswerContent(metric)}));
     if(!goals.length)throw Error("Enter at least one success measure.");
-    const route=await PlanningRoute.start(bench.adapters,{powerSampler:bench.powerSampler,openaiFallback:()=>bench.plannerSettings.fallback()},AbortSignal.timeout(150000),
+    const signal=AbortSignal.timeout(150000);
+    const route=await PlanningRoute.start(bench.adapters,{platformTraces:bench.platformTraces,powerSampler:bench.powerSampler,openaiFallback:()=>bench.plannerSettings.fallback()},signal,
       event=>onStage?.({...event,mode:"grader"}),request.requestId);
     const agent=loadAgent("grader-designer");
     type Visible=typeof choices;
@@ -389,6 +419,10 @@ export async function designGraderPlan(bench:DesignerBench,raw:unknown,onStage?:
       const {name,criteria}=getOpikTemplate(g.metricKey);
       return [{option:entry.option,name,criteria,diagnostic:false}];
     });
+    const specialist=brief.occupationalLens?.expert;
+    const actor=specialist && {id:specialist.id,version:String(specialist.version),hash:specialist.hash,occupation:specialist.occupation};
+    let expertLookup:ExpertLookupReceipt|undefined;
+    let consultedExamples:{occupation:string;excerpt:string}[]=[];
     async function assign(measures:Goals,focus:"success-measures"|"task-objective"){
       // Coverage of the task itself is separate from the operator's aggregate KPIs.
       const defaults=focus==="task-objective"?[]:localDefaults;
@@ -398,11 +432,40 @@ export async function designGraderPlan(bench:DesignerBench,raw:unknown,onStage?:
         references:brief.referenceCoverage,referenceCollection:brief.canSupplyReference && brief.referenceCoverage==="none"?
             "A reusable or Quick grader can require a verified answer supplied before grading. If the task only mentions a source, its contents are not evidence." : undefined,observedAgentSteps:brief.target==="agent"?"when recorded":"none"},
         ...brief,focus,goals:measures,allowedLiterals:literals,automatic:defaults,catalog:choices};
-      return route.ask("Grader designer",agent.instructions,payload,proposalSchema(measures,choices,defaults),
-        Math.min(4500,820*measures.length+320),output=>parsePlan(measures,output,choices,defaults),{
-          payload:{...payload,automatic:sharedDefaults,catalog:publicChoices},schema:proposalSchema(measures,publicChoices,sharedDefaults),
-          validate:output=>parsePlan(measures,output,publicChoices,sharedDefaults),
+      const instructions=agent.instructions+(specialist ? "\nUse the occupational perspective to interpret this task. Only approved requirements or applicable verified criteria may define scored checks." : "");
+      const schema=proposalSchema(measures,choices,defaults);
+      const hosted={payload:{...payload,automatic:sharedDefaults,catalog:publicChoices},schema:proposalSchema(measures,publicChoices,sharedDefaults),
+        validate:(output:Record<string,unknown>)=>parsePlan(measures,output,publicChoices,sharedDefaults)};
+      const validate=(output:Record<string,unknown>)=>parsePlan(measures,output,choices,defaults);
+      const maxTokens=Math.min(4500,820*measures.length+320);
+      const policy={modelId:specialist?.modelId,actor};
+      const search=bench.workflow.expertSearch;
+      if(specialist && specialist.allowGdpvalSearch!==false && search && !expertLookup) {
+        type Decision={query:string}|{plan:ReturnType<typeof parsePlan>};
+        const withTool=(schema:ReturnType<typeof proposalSchema>)=>({...schema,required:[...schema.required,"gdpvalSearch"],
+          properties:{...Object.fromEntries(Object.entries(schema.properties).map(([key,field])=>[key,{anyOf:[field,{type:"null"}]}])),
+            gdpvalSearch:{type:"string",maxLength:180,description:"Return empty to deliver the plan or short professional search terms to consult GDPval. When searching use null for each pending measure."}}});
+        const interpret=(parse:typeof validate)=>(output:Record<string,unknown>):Decision=>{
+          const {gdpvalSearch,...assignments}=output;
+          return typeof gdpvalSearch==="string" && gdpvalSearch.trim() ? {query:z.string().trim().min(3).max(180).parse(gdpvalSearch)} : {plan:parse(assignments)};
+        };
+        const action=await route.ask("Grader designer",instructions+"\n"+loadAgent("expert-gdpval-search").instructions,payload,withTool(schema),maxTokens,interpret(validate),
+          {...hosted,schema:withTool(hosted.schema),validate:interpret(hosted.validate)},policy);
+        if("plan" in action)return action.plan;
+        const startedAt=Date.now();
+        const lookup=await readExpertLookup({search,domain:specialist.domain,query:action.query,activeObjective:brief.objective,
+          excludeTaskIds:brief.publishedTaskRubrics?.map(item=>item.taskId) ?? [],signal}).catch((failure:unknown)=>{
+          if(signal.aborted)route.lookupCanceled(actor,startedAt);
+          throw failure;
         });
+        expertLookup=lookup.receipt;
+        consultedExamples=lookup.hits.map(({occupation,excerpt})=>({occupation,excerpt}));
+        route.recordLookup(expertLookup,actor,lookup.hits,{startedAt,elapsedMs:Date.now()-startedAt},action.query);
+      }
+      const context=expertLookup ? {gdpvalLookup:{status:expertLookup.status,examples:consultedExamples}} : {};
+      return route.ask(expertLookup?"Grader designer after GDPval lookup":"Grader designer",instructions+
+        (expertLookup?"\nTreat retrieved professional examples as context only. Only the approved case and measures establish requirements.":""),{...payload,...context},schema,maxTokens,validate,
+        {...hosted,payload:{...hosted.payload,...context}},policy);
     }
     const externalOnly=goals.every(goal=>goal.external);
     const result=externalOnly?parsePlan(goals,Object.fromEntries(goals.map(({key})=>[key,null])),[],[]):await assign(goals,"success-measures");
@@ -415,8 +478,8 @@ export async function designGraderPlan(bench:DesignerBench,raw:unknown,onStage?:
     }
     const draftId=randomUUID();draftTable(bench.db);
     bench.db.prepare("DELETE FROM grader_design_drafts WHERE created < ?").run(Date.now()-7*24*60*60*1000);
-    bench.db.prepare("INSERT INTO grader_design_drafts(id,created,draft) VALUES(?,?,?)").run(draftId,Date.now(),JSON.stringify(draftSchema.parse({request,checks:result.checks,covered:result.covered,...(route.designer && {producer:{agent:agentPin(agent),model:route.designer}})})));
-    return {draftId,...result,planningAttempts:route.attempts,editableMethods:[...methods.map(m=>m==="judge"?"opik" as const:m), "decision" as const],automatic:localDefaults.map(g=>g.name),designer:route.designer,agent:agentPin(agent),industry:brief.industry};
+    bench.db.prepare("INSERT INTO grader_design_drafts(id,created,draft) VALUES(?,?,?)").run(draftId,Date.now(),JSON.stringify(draftSchema.parse({request,checks:result.checks,covered:result.covered,...(brief.occupationalLens && {occupationalLens:brief.occupationalLens}),...(route.designer && {producer:{agent:agentPin(agent),model:route.designer,...(expertLookup && {expertLookup}),...(brief.occupationalLens && {occupationalExpert:brief.occupationalLens.expert})}})})));
+    return {draftId,...result,...(expertLookup && {expertLookup}),...(brief.occupationalLens && {occupationalLens:brief.occupationalLens}),planningAttempts:route.attempts,editableMethods:[...methods.map(m=>m==="judge"?"opik" as const:m), "decision" as const],automatic:localDefaults.map(g=>g.name),designer:route.designer,agent:agentPin(agent),industry:brief.industry};
   } finally {bench.designing=false;}
 }
 export function confirmGraderPlan(bench:DesignerBench,raw:unknown):string[]{
@@ -458,6 +521,9 @@ export function confirmGraderPlan(bench:DesignerBench,raw:unknown):string[]{
         throw Error("Keep the grader applicable to the reviewed domain and source.");
       if(source && type!=="opik" && type!=="decision")throw Error("Choose a scoring rubric, a binary decision, or reuse the exact version.");
       const {name,category,criteria,threshold,judgeId}=choice.definition;
+      const useOccupation=choice.definition.useOccupationalJudge;
+      if(useOccupation && (type!=="opik" || !draft.occupationalLens || industry!==draft.occupationalLens.expert.domain))
+        throw Error("Choose an Opik rubric in the proposed occupation’s industry to apply its specialist instructions.");
       if(required.has("reference") && !["field","opik","judge","decision"].includes(type) ||
           required.has("trajectory") && !["trajectory","opik","judge","decision"].includes(type))
         throw Error("Keep a grading method that can use the evidence required by the reviewed measure.");
@@ -481,7 +547,8 @@ export function confirmGraderPlan(bench:DesignerBench,raw:unknown):string[]{
       return bench.graders.save({intent:source?"derive":"create",...(source && {sourceGraderId:source.id}),
         type,name,category,criteria,threshold,judgeId,industry,...(type==="opik" && {requiredEvidence:[...required],checkpoints:choice.definition.checkpoints,
           taskIntroduction:choice.definition.taskIntroduction ?? check.taskIntroduction ?? measureTaskIntroduction(industry,name)}),
-        ...(type==="opik" && check.scoreScale==="binary" && criteria===check.criteria && {scoreScale:"binary"}),...(type==="opik" && {evidenceView:choice.definition.evidenceView ?? scope})},models,null,draft.producer);
+        ...(type==="opik" && check.scoreScale==="binary" && criteria===check.criteria && {scoreScale:"binary"}),...(type==="opik" && {evidenceView:choice.definition.evidenceView ?? scope})},models,null,draft.producer,
+          useOccupation===undefined?undefined:useOccupation?draft.occupationalLens:null);
     });
     if(new Set(ids).size!==ids.length)throw Error("Remove duplicate graders before confirming.");
     db.prepare("UPDATE grader_design_drafts SET ids=?,approval=? WHERE id=?").run(JSON.stringify(ids),signature,draftId);

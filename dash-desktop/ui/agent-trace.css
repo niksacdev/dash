@@ -100,11 +100,14 @@
 .agent-tool-operation .agent-record-comparison {margin:.4rem 0 .7rem;padding:.5rem .65rem;border-inline-start:3px solid var(--accent);background:var(--panel)}
 .agent-record-comparison[data-signal=missing] {border-color:var(--warning-ink)}
 .agent-record-comparison[data-signal=mismatch] {border-color:var(--danger)}
-.agent-return-details {margin-top:.7rem}
-.agent-return-details summary {cursor:pointer;font-weight:600}
-.agent-return-details .agent-turn-metrics {margin:.55rem 0}
-.agent-return-details h6 {margin:.45rem 0 0;font-size:.8rem}
-.agent-return-details ul {margin:.25rem 0;padding-inline-start:1.2rem}
+.trace-exchange {margin-top:.75rem}
+.trace-exchange summary {cursor:pointer;font-weight:600}
+.trace-exchange small,.trace-exchange [role=status] {color:var(--muted)}
+.trace-exchange h5 {margin:.75rem 0 .25rem;font-size:.88rem}
+.trace-exchange h6,.trace-exchange p {margin:.4rem 0}
+.trace-exchange ul {margin:.25rem 0;padding-inline-start:1.2rem}
+.trace-exchange pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:22rem;overflow:auto}
+.trace-exchange :focus-visible {outline:2px solid var(--focus);outline-offset:2px}
 .agent-tool-follow {margin-top:.8rem}
 .agent-tool-follow>div {display:flex;flex-wrap:wrap;gap:.4rem}
 .agent-tool-follow small {display:block;margin-top:.4rem}
@@ -122,3 +125,5 @@
 .provider-reasoning pre {white-space:pre-wrap;overflow-wrap:anywhere;max-block-size:22rem;overflow:auto;font:1rem/1.55 var(--sans);margin:.45rem 0 0;padding:.65rem;background:var(--panel);color:var(--ink)}
 .provider-reasoning button {margin-top:.6rem}
 @media(pointer:coarse){.provider-reasoning summary {min-height:44px}}
+
+.journey-controls {display:flex;gap:.6rem;flex-wrap:wrap}

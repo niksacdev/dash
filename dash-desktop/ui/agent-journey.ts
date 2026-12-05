@@ -209,15 +209,6 @@ function agentJourney(scope:string,result:UiResult|undefined,deployment:UiModel|
   steps.push(...activity.unplaced);
   const inspected=detail?steps.findIndex(step=>step.kind==="tool" && step.failed):-1;
   const active=inspected>=0?inspected:answerIndex;
-  const icons:Record<JourneyKind,string>={request:"case",model:"candidate",tool:"tool",retry:"retry",coverage:"device",answer:"response",grading:"runs"};
-  const tabs=steps.map((step,index)=>{
-    const key=scope+"-"+index;
-    const group=index===unplacedStart?'<span class="journey-break">Position unavailable</span>':step.kind==="grading"?'<span class="journey-break">DASH evaluation</span>':"";
-    return group+'<button type="button" role="tab" id="step-'+key+'" aria-controls="inspect-'+key+'" aria-selected="'+(index===active)+'" tabindex="'+(index===active?0:-1)+
-      '" data-journey-kind="'+step.kind+'"'+(step.failed?' data-failed':'')+'>'+
-      '<span class="journey-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#'+icons[step.kind]+'-i"></use></svg></span>'+
-      '<span class="journey-label"><strong>'+esc(step.title)+'</strong><small>'+esc([step.placement,step.summary].filter(Boolean).join(" · "))+'</small></span></button>';
-  }).join("");
   const relatedTab=(index:number,label:string)=>'<button type="button" class="journey-related-tab" data-journey-target="step-'+scope+'-'+index+'">'+esc(label)+'</button>';
   const toolLinks=(step:JourneyStep)=>{
     const op=step.operation;if(!op)return "";
@@ -239,8 +230,7 @@ function agentJourney(scope:string,result:UiResult|undefined,deployment:UiModel|
     return '<section class="agent-tool-follow"><h5>Follow the decision</h5><div>'+links.join("")+'</div>'+
       (op.end && handoff.received===undefined?'<small>'+missingLink+'</small>':'')+'</section>';
   };
-  const panels=steps.map((step,index)=>{
-    const key=scope+"-"+index;
+  const inspectedSteps=steps.map(step=>{
     let reasoning="";
     if(detail && runId && receipt?.provider==="pi" && step.kind==="model" && step.turn!==undefined){
       const matches=receipt.turns?.filter(t=>t.turn===step.turn);
@@ -249,19 +239,46 @@ function agentJourney(scope:string,result:UiResult|undefined,deployment:UiModel|
         reasoning=providerReasoningDisclosure(runId,expertTraceId(result),step.turn,"Pi",!!thinking?.observed || (thinking?.tokens ?? 0)>0);
       }else reasoning='<p class="muted">The saved trace does not uniquely identify this model turn.</p>';
     }
+    return {...step,content:step.content+reasoning+toolLinks(step)};
+  });
+  return journeyViewer(scope,inspectedSteps,{title:"Agent journey",provider,coverage,active,unplacedStart,
+    footer:journeyIdentifiers(receipt,deployment,provider)});
+}
+
+interface JourneyViewSettings {title:string;provider:string;coverage:string;active:number;unplacedStart?:number;footer?:string}
+function journeyViewer(scope:string,steps:JourneyStep[],settings:JourneyViewSettings){
+  const {title,provider,coverage,active,unplacedStart}=settings;
+  const icons:Record<JourneyKind,string>={request:"case",model:"candidate",tool:"tool",retry:"retry",coverage:"device",answer:"response",grading:"runs"};
+  const tabs=steps.map((step,index)=>{
+    const key=scope+"-"+index;
+    const group=index===unplacedStart?'<span class="journey-break">Position unavailable</span>':step.kind==="grading"?'<span class="journey-break">DASH evaluation</span>':"";
+    return group+'<button type="button" role="tab" id="step-'+key+'" aria-controls="inspect-'+key+'" aria-selected="'+(index===active)+'" tabindex="'+(index===active?0:-1)+
+      '" data-journey-kind="'+step.kind+'"'+(step.failed?' data-failed':'')+'>'+
+      '<span class="journey-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#'+icons[step.kind]+'-i"></use></svg></span>'+
+      '<span class="journey-label"><strong>'+esc(step.title)+'</strong><small>'+esc([step.placement,step.summary].filter(Boolean).join(" · "))+'</small></span></button>';
+  }).join("");
+  const panels=steps.map((step,index)=>{
+    const key=scope+"-"+index;
     return '<section role="tabpanel" tabindex="0" aria-labelledby="step-'+key+'" id="inspect-'+key+'" data-step-panel="'+step.kind+'"'+
       (step.turn!==undefined?' data-agent-turn="'+step.turn+'"':'')+(index===active?'':' hidden')+'><div class="journey-inspector-head"><small>'+esc(step.source)+'</small><h4>'+
-      esc(step.title)+'</h4></div>'+step.content+reasoning+toolLinks(step)+'</section>';
+      esc(step.title)+'</h4></div>'+step.content+'</section>';
   }).join("");
-  return '<section class="agent-trace" aria-label="Agent journey"><div class="journey-heading"><h3>Agent journey</h3><span>'+esc(provider)+'</span></div>'+
+  return '<section class="agent-trace" aria-label="'+esc(title)+'"><div class="journey-heading"><h3>'+esc(title)+'</h3><span>'+esc(provider)+'</span></div>'+
     '<p class="agent-coverage">'+esc(coverage)+'</p><div class="journey-grid"><div role="tablist" aria-orientation="vertical" aria-label="'+esc(provider)+
-    ' case steps">'+tabs+'</div><div class="journey-inspector">'+panels+'</div></div>'+journeyIdentifiers(receipt,deployment,provider)+'</section>';
+    ' steps">'+tabs+'</div><div class="journey-inspector">'+panels+'</div></div>'+
+    '<nav class="journey-controls" aria-label="Trace navigation"><button type="button" class="journey-related-tab" data-journey-move="-1"'+(active===0?' disabled':'')+'>Previous step</button>'+
+    '<button type="button" class="journey-related-tab" data-journey-move="1"'+(active===steps.length-1?' disabled':'')+'>Next step</button></nav>'+(settings.footer || "")+'</section>';
 }
 
 function selectJourneyTab(tab:HTMLButtonElement){
   const list=tab.closest('[role="tablist"]'),viewer=tab.closest(".agent-trace");
   if(!list || !viewer)return;
-  for(const item of list.querySelectorAll<HTMLButtonElement>('[role="tab"]')){
+  const tabs=Array.from(list.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  for(const move of viewer.querySelectorAll<HTMLButtonElement>("[data-journey-move]")){
+    const destination=tabs.indexOf(tab)+Number(move.dataset.journeyMove);
+    move.disabled=destination<0 || destination>=tabs.length;
+  }
+  for(const item of tabs){
     const selected=item===tab;
     item.tabIndex=selected?0:-1;
     item.setAttribute("aria-selected",String(selected));
@@ -269,10 +286,9 @@ function selectJourneyTab(tab:HTMLButtonElement){
     if(panel && viewer.contains(panel)){
       panel.hidden=!selected;
       if(!selected){
-        const privateReader=panel.querySelector<HTMLDetailsElement>(".provider-reasoning[open]");
-        if(privateReader){
+        for(const privateReader of panel.querySelectorAll<HTMLDetailsElement>(".provider-reasoning[open],[data-trace-exchange][open]")){
           privateReader.open=false;
-          privateReader.querySelector("[data-reasoning-body]")?.replaceChildren();
+          privateReader.querySelector("[data-reasoning-body],[data-trace-exchange-body]")?.replaceChildren();
         }
       }
     }
@@ -281,6 +297,12 @@ function selectJourneyTab(tab:HTMLButtonElement){
 document.addEventListener("click",event=>{
   const tab=event.target instanceof Element && event.target.closest<HTMLButtonElement>('.agent-trace button[role="tab"]');
   if(tab){selectJourneyTab(tab);return;}
+  const move=event.target instanceof Element && event.target.closest<HTMLButtonElement>("[data-journey-move]");
+  if(move){
+    const tabs=Array.from(move.closest(".agent-trace")?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
+    const destination=tabs[tabs.findIndex(item=>item.getAttribute("aria-selected")==="true")+Number(move.dataset.journeyMove)];
+    if(destination){selectJourneyTab(destination);destination.focus();}return;
+  }
   const link=event.target instanceof Element && event.target.closest<HTMLButtonElement>("[data-journey-target]");
   if(!link)return;
   const destination=document.getElementById(link.dataset.journeyTarget ?? "");

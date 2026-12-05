@@ -167,6 +167,7 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0088 · Local provider reasoning](0088-local-provider-reasoning.md) | Accepted | The local case inspector and isolated Pi channel merged on main. | [Merged PR #104](https://github.com/niksacdev/dash/pull/104) |
 | 2026-12-05 | [0089 · GDPval industry samples](0089-gdpval-industry-samples.md) | Proposed | Pin professional tasks and their published weighted text criteria for three initial personas in both run workflows. | [Operator scenarios](../reader/src/datasets.md#try-a-published-gdpval-task) |
 | 2026-12-05 | [0089 · GDPval industry samples](0089-gdpval-industry-samples.md) | Accepted | Adopt verified GDPval requests and weighted content criteria in both run modes upon merge of the implementation. | [#105](https://github.com/niksacdev/dash/pull/105) |
+| 2026-12-05 | [0090 · Occupational experts](0090-occupational-experts.md) | Proposed | Create separately versioned platform experts with reviewed occupational knowledge, read-only evidence lookup and local execution traces. | [Operator scenarios](../reviews/outcome-workflow.md#create-and-improve-a-platform-occupational-expert) |
 
 ## Maintaining the history
 

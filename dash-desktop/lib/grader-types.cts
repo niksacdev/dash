@@ -1,3 +1,5 @@
+import {expertLookupReceipt} from "./expert-lookup.cjs";
+import {occupationalExpertRoute,occupationalJudgeLens} from "./occupational-experts.cjs";
 import {activation,checklistHelp,completenessChecklist,completenessId,completenessPreset,completenessReceipt,isCompleteness,type CompletenessChecklist} from "./semantic-completeness.cjs";
 import {hasPanelReference,isPanelGrader,panelReferenceHelp} from "./automotive-panel.cjs";
 import {isInspectionCheck,canScoreInspection,hasInspectionReferenceFor,inspectionEvidenceHelp} from "./inspection-decision.cjs";
@@ -31,7 +33,7 @@ export const graderLibrary = z.object({
   parentRevisionId:z.string().min(1).optional(), automatic:z.boolean().optional(), scenario:z.string().min(1).optional(),
 });
 export type GraderLibrary = z.infer<typeof graderLibrary>;
-export const graderProducer=z.object({agent:z.unknown().transform(decodeAgentPin),
+export const graderProducer=z.object({expertLookup:expertLookupReceipt.optional(),occupationalExpert:occupationalExpertRoute.optional(),agent:z.unknown().transform(decodeAgentPin),
   model:z.object({provider:z.string().min(1),model:z.string().min(1),revision:z.string().nullable()})});
 export type GraderProducer=z.infer<typeof graderProducer>;
 const base = z.object({
@@ -55,7 +57,7 @@ export const savedGrader = z.union([
   base.extend({type:z.literal("decision"),judge:z.null(),presetId:z.literal(completenessId).optional(),decision:decisionConfig,decisionView:rubricEvidenceView.optional(),requiredEvidence:requiredEvidence.optional()})
     .refine(g => g.decision.failAt < g.threshold, "Invalid decision cutoffs.")
     .refine(g=>!g.presetId || (g.version===1 && g.criteria===completenessPreset.criteria && g.decisionView==="task-answer" && !g.requiredEvidence?.length && activation.safeParse({presetId:g.presetId,decision:g.decision,threshold:g.threshold}).success),"Invalid requested-items preset policy."),
-  base.extend({type:z.enum(["judge","opik"]),judge:judgeModel,taskIntroduction:taskIntroductionSchema.optional(),scoreScale:z.literal("binary").optional(),checkpoints:rubricCheckpoints.optional(),requiredEvidence:requiredEvidence.optional(),evidenceView:rubricEvidenceView.optional()})
+  base.extend({type:z.enum(["judge","opik"]),judge:judgeModel,occupationalJudge:occupationalJudgeLens.optional(),taskIntroduction:taskIntroductionSchema.optional(),scoreScale:z.literal("binary").optional(),checkpoints:rubricCheckpoints.optional(),requiredEvidence:requiredEvidence.optional(),evidenceView:rubricEvidenceView.optional()})
     .refine(g=>!g.checkpoints || (g.type==="opik" && !!g.opikEngine && !g.scoreScale),"Checkpoints require a graded Opik SDK rubric."),
   base.extend({type:z.enum(["contains","exact","field","trajectory"]),judge:z.null()}),
 ]);

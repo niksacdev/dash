@@ -50,7 +50,12 @@ interface UiQuickEditState {clarification?:UiPendingQuestion;quickStep?:0|1|2;in
 interface UiSimulationMeasure {metric:string;criterion:string;kind:"business"|UiDifficulty;source:"operator"|"expert"|"scenario"|"guidance"}
 interface UiSimulationResult {clarification?:UiPlanningClarification;draft:UiDraft|null;reason:string;measures:UiSimulationMeasure[]}
 interface UiTaskInput {task:string;inputs:Record<string,string>}
+interface UiOccupationalExpert {domain:string;occupation:string;id:string;version:number;path:string;hash:string}
+interface UiOccupationalSelection extends UiOccupationalExpert {modelId?:string|null;allowGdpvalSearch?:boolean;origin?:"bundle"|"local";source:"task"|"source"|"operator";knowledge?:{occupation:string;revision:string;lessonIds:string[];appliedLessonIds?:string[]}}
+interface UiState {occupationalExperts?:UiOccupationalProfile[]}
+interface UiExpertLookup {status:"found"|"no-match"|"unavailable";sources:{taskId:string;revision:string;sourceUrl:string;occupation:string;sector:string;retrievedFrom:"cache"|"remote"}[]}
 interface UiPrompt extends UiTokenCaps, UiReviewEvidence {
+  expertOccupation?:string;expertLookup?:UiExpertLookup;occupationalExpert?:UiOccupationalSelection;
   workflowVersion?:2; criteriaStage?:"pending"|"review"; criteriaBasisHash?:string; successCriteria?:UiSimulationMeasure[]; criteriaNotice?:string; sourceRecord?:string;
   omittedDifficulties?:{kind:UiDifficulty;reason:string}[];
   simulationMeasures?:UiSimulationMeasure[];
@@ -75,6 +80,7 @@ interface UiRepeatSetup {
   pins?:{graders:UiGrader[]; measures:UiPinnedMeasure[]; weights:UiWeights; hasKey:boolean; inspection:boolean; seriesId?:string};
 }
 interface UiWorkflow extends UiQuickEditState {
+  expertOccupation?:string;
   visualEvidence?:UiVisualRef[];
   sampling?:UiSamplingForm;
   launchRequestId?:string; lineageParentId?:string;
@@ -88,6 +94,7 @@ interface UiWorkflow extends UiQuickEditState {
   busy:string; error:string; activity?:{requestId:string; startedAt?:number; calls:UiPlanningAttempt[]}; variant?:boolean; caseJudgeId?:string;
 }
 interface UiDesignInput extends UiTokenCaps {
+  expertOccupation?:string;
   workflowVersion?:2;difficulties?:UiDifficulty[];reviewedSuccessCriteria?:{metric:string;criterion:string}[];priorDraftId?:string;revisionInstruction?:string;reviewedContract?:{input:Record<string,unknown>;outputSchema:Record<string,unknown>};
   structuredOutput?:boolean;
   mode:UiMode; requestId?:string; objective:string; metrics:string; domain?:string; datasetId?:string; parentId?:string; sourceRunId?:string;
@@ -110,7 +117,7 @@ interface UiGraderLibrary {scope:UiGraderScope;familyId:string;parentRevisionId?
 type UiGraderSave = UiGraderDefinition & ({intent:"create"}|{intent:"derive"|"revise";sourceGraderId:string});
 interface UiGraderRun {id:string;title:string;created:string}
 interface UiGraderOptions {missingEvidenceCases?:{reference:string[];literal:string[];guidance:string[];inspection:string[];range:string[];fields:Record<string,string[]>};judgeCandidateConflicts?:Record<string,string[]>;modelCandidateConflicts?:Record<string,string[]>;sourcedInspection?:boolean;inspectionCaseCount?:number;inspectionRangeCount?:number;scoringVersion?:1;diagnosticIds?:string[];setupIssues?:Record<string,string>;fieldCoverage?:Record<string,number>;literalAnswerCount?:number;expectedAnswerCount?:number;casesWithoutGuidance?:number;hasReferences?:boolean;automatic:UiGrader[];available:UiGrader[]}
-interface UiGrader extends UiGraderDefinition {presetId?:string;generalDefaultKey?:string|null;library?:UiGraderLibrary;ruleKey?:string;ruleVersion?:number;id:string;version:number;judge?:UiModel|null;origin?:unknown;reason?:string}
+interface UiGrader extends UiGraderDefinition {producer?:{expertLookup?:UiExpertLookup;occupationalExpert?:UiOccupationalSelection};occupationalJudge?:UiOccupationalLens;presetId?:string;generalDefaultKey?:string|null;library?:UiGraderLibrary;ruleKey?:string;ruleVersion?:number;id:string;version:number;judge?:UiModel|null;origin?:unknown;reason?:string}
 interface UiQuickMeasure {referenceRequired?:true;canMapRequestedItems?:boolean;defaultGraderId?:string;metric:string;criterion:string|null;generated:UiGraderDefinition|null;reason:string|null}
 type UiMeasureAssignment = {metric:string;kind:"skip"} | {metric:string;kind:"saved";graderId:string} |
   {metric:string;kind:"rubric";judgeId:string;threshold:number;criteria:string;taskIntroduction?:string;checkpoints?:string[];scoreScale?:"binary";evidence:"task-answer"|"reference"};

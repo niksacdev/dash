@@ -1,12 +1,20 @@
 "use strict";
 
-function providerReasoningDisclosure(run:string, trace:string|undefined, turn:number, source:"Pi"|"LM Studio", reported:boolean) {
-  if(!trace)return '<p class="muted">This saved result has no trace identifier for a private reasoning read.</p>';
-  const label=source==="Pi"?"Pi model turn "+turn:"LM Studio prediction";
-  return '<details class="provider-reasoning" data-reasoning-run="'+esc(run)+'" data-reasoning-trace="'+esc(trace)+
-    '" data-reasoning-turn="'+turn+'"'+(reported?' data-reasoning-reported':'')+'>'+
-    '<summary>Provider reasoning <small>Local only</small></summary><p class="reasoning-source">Source · '+esc(label)+'</p>'+
+type LocalReasoningSource=
+  | {kind:"case";run:string;trace:string;turn:number}
+  | {kind:"platform";request:string;step:string};
+
+function localReasoningDisclosure(target:LocalReasoningSource,sourceLabel:string,reported:boolean) {
+  const attributes=target.kind==="platform" ? 'data-platform-reasoning="'+esc(target.request)+'" data-platform-step="'+esc(target.step)+'"' :
+    'data-reasoning-run="'+esc(target.run)+'" data-reasoning-trace="'+esc(target.trace)+'" data-reasoning-turn="'+esc(target.turn)+'"';
+  return '<details class="provider-reasoning" '+attributes+(reported?' data-reasoning-reported':'')+'>'+
+    '<summary>Provider reasoning <small>Local only</small></summary><p class="reasoning-source">Source · '+esc(sourceLabel)+'</p>'+
     '<div data-reasoning-body></div></details>';
+}
+
+function providerReasoningDisclosure(run:string,trace:string|undefined,turn:number,source:"Pi"|"LM Studio",reported:boolean) {
+  if(!trace)return '<p class="muted">This saved result has no trace identifier for a private reasoning read.</p>';
+  return localReasoningDisclosure({kind:"case",run,trace,turn},source==="Pi"?"Pi model turn "+turn:"LM Studio prediction",reported);
 }
 
 // Keep private text in the expanded reader only. Each request owns a new view;
@@ -19,16 +27,18 @@ async function readReasoningDisclosure(details:HTMLDetailsElement){
   const message=document.createElement("p");
   message.setAttribute("role","status");
   outlet.append(message);
-  if(typeof api.readProviderReasoning!=="function"){
+  const request=details.dataset.platformReasoning,step=details.dataset.platformStep;
+  if(request ? typeof api.readPlatformReasoning!=="function" : typeof api.readProviderReasoning!=="function"){
     message.textContent="Restart DASH to open private reasoning with the updated runner.";
     return;
   }
   const run=details.dataset.reasoningRun,trace=details.dataset.reasoningTrace,turn=Number(details.dataset.reasoningTurn);
-  if(!run || !trace || !Number.isSafeInteger(turn) || turn<1)return;
+
   const active=()=>details.isConnected && details.open && !details.closest("[hidden]") && message.parentElement===outlet;
   message.textContent="Reading this turn from local storage…";
   try{
-    const result=await api.readProviderReasoning(run,trace,turn);
+    const result=request && step ? await api.readPlatformReasoning(request,step)
+      : run && trace && Number.isSafeInteger(turn) && turn>=1 ? await api.readProviderReasoning(run,trace,turn) : null;
     if(!active())return;
     if(!result){
       message.textContent=details.hasAttribute("data-reasoning-reported")?

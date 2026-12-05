@@ -28,7 +28,7 @@ async function verifyToolJourneyEvidence(ui:CaseWindow) {
     const receipt={agent:{provider:"pi",traceCoverage,status:"completed",sessionKey:"synthetic",actions,turns:modelTurns},
       output:JSON.stringify({disposition:"CLOSE"})};
     const html=await ui.js("(()=>{const t=document.createElement('template');t.innerHTML=agentJourney('proof',"+JSON.stringify(receipt)+
-      ",{provider:'pi'},'Saved synthetic answer','','No graders',true);return Array.from(t.content.querySelectorAll('[data-step-panel=tool]'),p=>p.textContent);})()");
+      ",{provider:'pi'},'Saved synthetic answer','','No graders',true);return Array.from(t.content.querySelectorAll('[data-step-panel=tool]'),p=>p.textContent+(p.querySelector('template')?.content.textContent || ''));})()");
     return z.array(z.string()).parse(html);
   }
   // A duplicate terminal event can be omitted by the provider during normalization.
@@ -157,9 +157,15 @@ export async function verifyAgentCaseReview(ui:CaseWindow) {
   for(const term of ["lookup_packet","Packet register returned","Required signed revision","Signed revisions on file"])assert.ok(tool.includes(term),term);
   assert.ok(!String(await js("document.querySelector('#screen').innerText")).includes("synthetic-host-run-"));
   assert.equal(await js("document.querySelectorAll('.agent-tool-operation').length"),1);
+  const exchange='[data-step-panel=tool]:not([hidden]) [data-tool-exchange]';
+  assert.equal(await js("document.querySelector("+JSON.stringify(exchange+" [data-trace-exchange-body]")+").childElementCount"),0);
+  await click(exchange+">summary");
+  await wait(()=>js("document.querySelector("+JSON.stringify(exchange+" [data-trace-exchange-body]")+")?.innerText.includes('RC-71')"),"Open the recorded owner fields using the common tool reader");
+  assert.match(String(await js("document.querySelector("+JSON.stringify(exchange+" [data-trace-exchange-body]")+").innerText")),/does not include the arguments/);
   await click('.agent-tool-follow [data-journey-target]:last-child');
   await wait(()=>js("document.activeElement?.dataset.journeyKind==='answer' && document.querySelector('[data-step-panel=answer]:not([hidden])')?.textContent.includes('CLOSE')"),
     "Review the saved decision from the actual tool inspector");
+  assert.equal(await js("document.querySelector('[data-trace-exchange-body]').childElementCount"),0,"Leaving the customer tool clears the shared reader");
   await inspect("tool");await verifyToolJourneyEvidence(ui);
   const unpaired=await js("recordedOperations({traceCoverage:'partial',actions:[{seq:1,tool:'lookup',phase:'started'},{seq:2,tool:'lookup',phase:'started'},{seq:3,tool:'lookup',phase:'completed'}]}).length");
   assert.equal(unpaired,3);

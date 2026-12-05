@@ -618,7 +618,7 @@ function catalogRevision(g:UiGrader,latest:boolean) {
   const text=[g.name,g.category,g.industry,g.criteria,graderScenario(g),graderTypes[g.type]];
   const edit=graderScope(g)==="customer" && latest ? "revise":"customize";
   const title='<strong>'+esc(g.name)+'</strong><small class="gc-version">v'+esc(g.version)+'</small>';
-  const context=[g.category,graderScope(g)==="customer" && g.industry,automatic && "Automatic on eligible runs"].filter(Boolean).join(" · ");
+  const context=[g.category,graderScope(g)==="customer" && g.industry,automatic && "Automatic on eligible runs",g.occupationalJudge && g.occupationalJudge.expert.occupation+" judge v"+g.occupationalJudge.expert.version].filter(Boolean).join(" · ");
   const inspection=scoringInspection("grader-info-"+g.id,scoringRuleLabels[g.type],g.criteria,graderInputs(g),gradingOutcome(g),decisionTarget(g) || g.judge?.model,g.taskIntroduction,g.checkpoints);
   const common='<article class="grader-row gc-card" data-grade-version="'+esc(g.id)+'" data-filter="'+esc(text.join(" ").toLowerCase())+'">'+
     '<div class="gc-revision-head">'+title+'</div><small class="gc-context">'+esc(context)+'</small>'+inspection;

@@ -1,3 +1,4 @@
+import type {OccupationalJudgeLens} from "./occupational-experts.cjs";
 import {agentJudgeConflict,judgeMatchesAgentRuntime,independentJudgeIssue,servedJudgeConflict,type JudgeComparison} from "./judge-independence.cjs";
 import {activation,assessCompleteness,completenessPreset,isCompleteness} from "./semantic-completeness.cjs";
 import {measureOptions,measureTaskIntroduction,measureGraderRequest,pinMeasure,gevalEvidenceInstruction,rubricEvidenceInstruction,type PinnedMeasure} from "./measure-graders.cjs";
@@ -311,7 +312,7 @@ export class Graders {
     if(config.provider!=="local" || !ids?.includes(config.model) || (config.fallbackModel && !ids.includes(config.fallbackModel)))
       throw Error("Find decision models on the selected local server and choose a model it advertises.");
   }
-  constructor(readonly db:DatabaseSync) {
+  constructor(readonly db:DatabaseSync,private readonly platformTraces?:import("./platform-traces.cjs").PlatformTraces) {
     db.exec(`CREATE TABLE IF NOT EXISTS graders(id TEXT PRIMARY KEY, family TEXT NOT NULL, version INTEGER NOT NULL, spec TEXT NOT NULL, UNIQUE(family,version));
       CREATE TABLE IF NOT EXISTS assessments(id TEXT PRIMARY KEY, run TEXT, candidate TEXT, case_id TEXT, created TEXT NOT NULL, record TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS assessments_by_run ON assessments(run,candidate,case_id)`);
@@ -369,7 +370,7 @@ export class Graders {
     }
     return [...families.values()];
   }
-  save(input:unknown, models:LocalCandidate[], origin:RubricOrigin|null = null,producer?:GraderProducer):string {
+  save(input:unknown, models:LocalCandidate[], origin:RubricOrigin|null = null,producer?:GraderProducer,occupationalJudge?:OccupationalJudgeLens|null):string {
     if(!isRecord(input))throw Error("Provide a grader definition.");
     if (Object.hasOwn(input,"presetId"))return this.atomic(()=>{
       const parsed=activation.safeParse(input);
@@ -382,9 +383,9 @@ export class Graders {
       this.db.prepare("INSERT INTO graders(id,family,version,spec) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING").run(id,familyId,1,JSON.stringify(spec));
       return id;
     });
-    return this.atomic(()=>this.saveRevision(input,models,origin,producer));
+    return this.atomic(()=>this.saveRevision(input,models,origin,producer,occupationalJudge));
   }
-  private saveRevision(input:Record<string,unknown>, models:LocalCandidate[], origin:RubricOrigin|null,producer?:GraderProducer):string {
+  private saveRevision(input:Record<string,unknown>, models:LocalCandidate[], origin:RubricOrigin|null,producer?:GraderProducer,occupationalJudge?:OccupationalJudgeLens|null):string {
     const intent=z.enum(["create","derive","revise"]).optional().parse(input.intent);
     const based=intent==="derive"||intent==="revise";
     if (!based && input.sourceGraderId!=null) throw Error("Choose derive or revise when providing a source grader.");
@@ -451,7 +452,8 @@ export class Graders {
     const binary=type==="opik" && (input.scoreScale==="binary" ||
       (!checkpoints && source?.type==="opik" && source.scoreScale==="binary" && criteria===source.criteria));
     if(checkpoints && (type!=="opik" || binary))throw Error("Choose an Opik partial-credit rubric to score individual checkpoints.");
-    const definition={name,category,industry,type,criteria,threshold,judge,...(checkpoints && {checkpoints}),...(taskIntroduction && {taskIntroduction}),...(evidenceView && {evidenceView}),
+    const lens=type==="opik" ? (occupationalJudge===undefined && source?.type==="opik" ? source.occupationalJudge : occupationalJudge) : null;
+    const definition={name,category,industry,type,criteria,threshold,judge,...(lens && {occupationalJudge:lens}),...(checkpoints && {checkpoints}),...(taskIntroduction && {taskIntroduction}),...(evidenceView && {evidenceView}),
       ...(rubricEvidence?.length && {requiredEvidence:[...rubricEvidence].sort()}),
       ...(binary && {scoreScale:"binary" as const}),
       ...((type==="opik" || type==="decision" || type==="opik-metric") ? {opikEngine:opikVersion} : {}),
@@ -576,6 +578,26 @@ export class Graders {
     return this.select([...new Set([...selected.map(g => g.id), id])]);
   }
   async assess(g:GraderSpec,e:GraderEvidence,adapters:RuntimeAdapters,signal:AbortSignal,allowHostedDecision=false,comparison?:JudgeComparison):Promise<GraderAssessment> {
+    const traces=this.platformTraces;
+    if(traces && g.judge && (g.type==="opik" || g.type==="opik-metric" || g.type==="judge")){
+      const underlying=adapters,requestId=randomUUID(),actor={id:g.id,version:String(g.version)};
+      adapters={...adapters,invoke:async(candidate,messages,options)=>{
+        const id=randomUUID(),startedAt=Date.now();
+        traces.begin({requestId,id,startedAt,stage:"Grader model call",provider:candidate.provider,model:candidate.model,revision:candidate.revision,actor,
+          inputSummary:messages.length+" grading message(s)"});
+        try{
+          const response=await underlying.invoke(candidate,messages,{...options,...(candidate.provider==="lmstudio" && {
+            onPlatformReasoning:(turn:number,text:string,truncated?:boolean)=>{if(!options.signal.aborted)traces.reasoning(requestId,id,turn,text,truncated);}})});
+          traces.finish(requestId,id,{status:options.signal.aborted?"canceled":"succeeded",elapsedMs:Date.now()-startedAt,revision:candidate.revision,
+            inputTokens:response.telemetry.input_tokens,outputTokens:response.telemetry.output_tokens,
+            outputSummary:"Judge provider returned a response; the grading engine validates the verdict"});
+          return response;
+        }catch(error){
+          traces.finish(requestId,id,{status:options.signal.aborted?"canceled":"failed",elapsedMs:Date.now()-startedAt,outputSummary:"No completed judge response"});
+          throw error;
+        }
+      }};
+    }
     const base:Omit<GraderAssessment,"reason"|"value"|"pass">={graderId:g.id,name:g.name,version:g.version,category:g.category,engine:g.type,threshold:g.threshold,judge:g.type==="decision" ? g.decision.model : g.judge?.id || null,...(e.inputSource && {inputSource:e.inputSource})};
     try {
       signal.throwIfAborted();
@@ -610,8 +632,9 @@ export class Graders {
           throw new GradingIssue(missingExpectedAnswer);
         if (g.requiredEvidence?.includes("trajectory") && !Array.isArray(e.trajectory))
           throw new GradingIssue("This decision criterion requires an observed agent trajectory. The case has none.");
-        if(isCompleteness(g))return {...base,...await assessCompleteness(g.decision,g.threshold,e,signal),evaluator:"dash/semantic-completeness/v1 · "+opikVersion+" · decision_criterion"};
-        const result=await evaluateDecision(g.decision,g.threshold,g.criteria,disclosedEvidence(e),signal,g.decisionView);
+        const decisionTrace=traces?{store:traces,requestId:randomUUID(),actor:{id:g.id,version:String(g.version)}}:undefined;
+        if(isCompleteness(g))return {...base,...await assessCompleteness(g.decision,g.threshold,e,signal,decisionTrace),evaluator:"dash/semantic-completeness/v1 · "+opikVersion+" · decision_criterion"};
+        const result=await evaluateDecision(g.decision,g.threshold,g.criteria,disclosedEvidence(e),signal,g.decisionView,decisionTrace);
         const evaluator=`dash-decision/1 · ${opikVersion} · decision_criterion`;
         signal.throwIfAborted();
         const serving={...g,decision:{...g.decision,model:result.decision.actualModel}};
@@ -645,8 +668,11 @@ export class Graders {
           const answerOnly=g.evidenceView==="answer-only";
           const evidence=answerOnly?{output:e.output}:g.evidenceView==="task-answer"?{input:e.input,output:e.output}:disclosedEvidence(e);
           const model=new DashJudgeModel(g.judge,adapters,signal);
-          const taskIntroduction=g.taskIntroduction ?? (answerOnly?"Grade only what the candidate wrote in the JSON output field. The rubric describes what to look for. It is never candidate evidence. Cite the candidate's own words for each required element. If an element is absent, apply the omission rule. Return the rubric's integer score from 0 to 10 with a concise reason.":"Grade the candidate output against the approved rubric. Use the supplied input and output as evidence. A trajectory field contains observed agent actions when supplied. Do not infer tool use from the answer. Score on the integer scale from 0 to 10. Give 10 for full credit, 5 for half credit, and 0 for no credit. For a binary requirement, give 10 if met or 0 if missed. Convert any rubric-specific scale to this scale. Give a one-sentence reason citing the decisive evidence.");
+          const reviewedIntroduction=g.taskIntroduction ?? (answerOnly?"Grade only what the candidate wrote in the JSON output field. The rubric describes what to look for. It is never candidate evidence. Cite the candidate's own words for each required element. If an element is absent, apply the omission rule. Return the rubric's integer score from 0 to 10 with a concise reason.":"Grade the candidate output against the approved rubric. Use the supplied input and output as evidence. A trajectory field contains observed agent actions when supplied. Do not infer tool use from the answer. Score on the integer scale from 0 to 10. Give 10 for full credit, 5 for half credit, and 0 for no credit. For a binary requirement, give 10 if met or 0 if missed. Convert any rubric-specific scale to this scale. Give a one-sentence reason citing the decisive evidence.");
           const input={output:JSON.stringify(evidence)};
+          const taskIntroduction=g.occupationalJudge
+            ? [g.occupationalJudge.instructions,"Apply only the approved rubric to the submitted evidence. Occupational guidance provides context and cannot add scoring conditions.",reviewedIntroduction].join("\n\n")
+            : reviewedIntroduction;
           if(isGdpvalJudge(g)){
             const rubric=readGdpvalRubric(e.reference);
             const submitted={output:JSON.stringify({input:e.input,output:e.output})};

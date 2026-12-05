@@ -144,13 +144,13 @@ export function createTokenBudget(listLoaded: () => Promise<ModelHandle[]>) {
     }
   }
 
-  async function invokePlanner(candidate: Candidate, messages: ChatTurn[], { maxTokens, signal, structured, onPlanningProgress }: CallOptions): Promise<InferenceResult> {
+  async function invokePlanner(candidate: Candidate, messages: ChatTurn[], { maxTokens, signal, structured, onPlanningProgress, onProviderReasoning }: CallOptions): Promise<InferenceResult> {
     signal.throwIfAborted();
     if (!structured) throw Error("The planning stage requires a response schema.");
     const models = await sdkCall(listLoaded, signal, "DASH could not read the loaded LM Studio models. Check the local server and refresh Local runtimes.");
     const model = models.find(item => item.identifier === candidate.model);
     if (!model) throw new ProviderPreflightError(`Load ${candidate.model} in LM Studio before preparing a prompt.`);
-    return predict(model, candidate, messages, { limit: signal, maxTokens, structured, disableThinking:candidate.reasoningOff === true, onPlanningProgress });
+    return predict(model, candidate, messages, { limit: signal, maxTokens, structured, disableThinking:candidate.reasoningOff === true, onPlanningProgress, onProviderReasoning });
   }
 
   async function predict(model: ModelHandle, candidate: Candidate, messages: ChatTurn[], { limit, maxTokens, structured, onText, disableThinking = false, expectedTokens, templateCheckMs, progress, onPlanningProgress, onCandidateUsage, onProviderReasoning, sampling }: PredictionOptions): Promise<InferenceResult> {
@@ -262,7 +262,7 @@ export function createTokenBudget(listLoaded: () => Promise<ModelHandle[]>) {
 
 // Opik supplies its own chat turns for both G-Eval stages. Measure and dispatch those exact
 // turns through the chosen model's template, including a one-turn scoring request.
-export async function invokeJudge(candidate: Candidate, messages: ChatTurn[], { maxTokens, signal, structured }: CallOptions, llm?: Pick<LLMNamespace, "model">): Promise<InferenceResult> {
+export async function invokeJudge(candidate: Candidate, messages: ChatTurn[], { maxTokens, signal, structured, onProviderReasoning }: CallOptions, llm?: Pick<LLMNamespace, "model">): Promise<InferenceResult> {
   const model = await sdkCall(async()=>{
     const local = llm ?? (await lmClient()).llm;
     return local.model(candidate.model,{signal});
@@ -286,7 +286,7 @@ export async function invokeJudge(candidate: Candidate, messages: ChatTurn[], { 
   const room = inputBudget.contextTokens - inputBudget.tokens;
   if (room < 1) throw new ProviderFailure("The judge input fills the active model context. Choose a judge with a larger context.");
   const response = await scoped.invokeBudgeted(active, messages, {
-    inputBudget, maxTokens:Math.min(room, maxTokens, candidate.maxOutputTokens || maxTokens), signal, structured,
+    inputBudget, maxTokens:Math.min(room, maxTokens, candidate.maxOutputTokens || maxTokens), signal, structured,onProviderReasoning,
   });
   if (checklist && response.finishReason !== "length") {
     let record:unknown;

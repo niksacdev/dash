@@ -444,3 +444,39 @@ aside {overflow-y:auto}
 
 .overview-gdpval {margin-block:1rem;padding:1rem 1.15rem;border:1px solid var(--border);border-radius:.6rem;background:var(--panel)}
 .overview-gdpval h2,.overview-gdpval p {margin:0 0 .4rem}
+
+.expert-knowledge {margin-block:1rem;min-width:0;overflow-wrap:anywhere}
+.expert-knowledge>summary {font-weight:650}
+.expert-knowledge summary {cursor:pointer;padding-block:.4rem}
+.expert-knowledge [data-knowledge-extract] {padding-block:.6rem}
+.knowledge-record {margin-block:.45rem;border:1px solid var(--border);border-radius:6px;padding:.45rem .8rem;background:var(--panel)}
+.knowledge-record>summary>small {display:inline-block;margin-inline-start:.65rem;color:var(--muted)}
+.knowledge-provenance {margin:.6rem 0}
+.knowledge-words {margin:.6rem 0}
+.knowledge-words dt {font-weight:600}
+.knowledge-words dd {margin:0 0 .5rem;white-space:pre-wrap}
+.expert-knowledge .field textarea {min-width:0;width:100%}
+
+.expert-knowledge .cols>* {min-width:0}
+.expert-knowledge select {width:100%;max-width:100%}
+
+.occupational-directory {margin-block:1rem 2rem}
+.occupational-directory>p {max-width:68ch}
+.occupational-directory>.field {max-width:38rem}
+.occupational-directory [hidden] {display:none}
+.occupational-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:.8rem;align-items:start}
+.occupational-card {min-width:0;overflow-wrap:anywhere;padding:1rem;border:1px solid var(--border);border-radius:.65rem;background:var(--panel)}
+.occupational-card-head,.occupational-tags {display:flex;align-items:baseline;flex-wrap:wrap;gap:.4rem .6rem}
+.occupational-card-head h4 {font-size:1.05rem;margin:0}
+.occupational-card-head small {color:var(--muted)}
+.occupational-tags {margin:.55rem 0}
+.occupational-tags span {border:1px solid currentColor;border-radius:1rem;padding:.15rem .55rem;font-size:.78rem;font-weight:550}
+.occupational-tags [data-profile-tag=industry] {background:light-dark(#e4f2f5,#213d46);color:light-dark(#1b5365,#afe8f1)}
+.occupational-tags [data-profile-tag=occupation] {background:light-dark(#f3eaf8,#3e3048);color:light-dark(#654075,#e9c8ff)}
+.occupational-card .occupational-purpose {margin:.6rem 0 .8rem}
+.occupational-card summary {padding:.5rem 0;cursor:pointer}
+.occupational-card details+details {border-top:1px solid var(--border)}
+.occupational-card form {display:grid;gap:.65rem;padding:.35rem 0 .6rem}
+.occupational-card textarea,.occupational-card select {min-width:0;width:100%}
+.occupational-instructions {white-space:pre-wrap}
+.occupational-card :focus-visible,.occupational-directory input:focus-visible {outline:2px solid var(--focus);outline-offset:2px}

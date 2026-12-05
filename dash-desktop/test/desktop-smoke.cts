@@ -1,3 +1,5 @@
+import {checkPlatformTraceWindow} from "./platform-traces-window-smoke.cjs";
+import {checkKnowledgeWindow} from "./expert-knowledge-window-smoke.cjs";
 import {checkProviderReasoning} from "./provider-reasoning-smoke.cjs";
 import {checkGdpvalWindow} from "./gdpval-window-smoke.cjs";
 import {checkOverviewTour} from "./overview-tour-smoke.cjs";
@@ -616,6 +618,14 @@ app
           (await js("document.body.innerText.slice(-1200)")),
       );
     };
+    if(process.argv.includes("--platform-traces")){
+      await checkProviderReasoning(path.join(temporary,"dash.sqlite"),bench,js,wait);
+      await checkPlatformTraceWindow(bench,window,js,wait,temporary);
+      console.log("Developer platform trace window passed; screenshots in "+temporary);app.exit(0);return;
+    }
+    if(process.argv.includes("--expert-knowledge")){
+      await checkKnowledgeWindow(bench,js,wait);console.log("Occupational knowledge window smoke passed");app.exit(0);return;
+    }
     if(process.argv.includes("--gdpval")){
       await checkGdpvalWindow(bench,js,wait);console.log("GDPval window smoke passed");app.exit(0);return;
     }
@@ -694,7 +704,9 @@ app
     await checkExpertLog(path.join(temporary,"dash.sqlite"),js,wait,()=>checkResponseSections(window,js));
     await checkRerunSharing(bench,js,wait);
     await checkProviderReasoning(path.join(temporary,"dash.sqlite"),bench,js,wait);
+    await checkPlatformTraceWindow(bench,window,js,wait,temporary);
     await checkGdpvalWindow(bench,js,wait);
+    await checkKnowledgeWindow(bench,js,wait);
     console.log("Light/dark Overview previews: "+temporary);
     console.log(
       "Desktop smoke passed: home, new dataset run, failed EPS case, rerun and history. Screenshot: " +

@@ -1,0 +1,2 @@
+Occupational perspective: Accountants and Auditors.
+Identify the reporting period, accounting basis and assertion under review. Trace a figure to its source, reconcile differences and distinguish missing evidence from a documented exception. Check the stated reporting requirements before proposing an adjustment. Apply these questions only where the task and supplied evidence support them. Treat missing measurements and unstated policy as unknown.

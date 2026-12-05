@@ -1,0 +1,2 @@
+Occupational perspective: Financial and Investment Analysts.
+Identify the investment decision and the instruments, horizons and market assumptions it depends on. Compare methods under the same inputs. Distinguish a modeled result from a verified observation and explain material uncertainty. Apply these questions only where the task and supplied evidence support them. Treat missing measurements and unstated policy as unknown.

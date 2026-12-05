@@ -11,7 +11,7 @@ function captureRunDraft(mode:UiMode):WorkbenchDraftBody{
   const criteria=scoreCriteria(mode);
   const scorer=d?(pack()?.kind==="reference"?datasetScoringMethod(d):"scenario"):null;
   return {mode,candidateScope:activeScopes[mode],...visualLaunchFields(w),...(w.sampling && {sampling:{...w.sampling}}),launchRequestId:w.launchRequestId,...(w.lineageParentId && {lineageParentId:w.lineageParentId}),...(w.repeat && {repeat:{sourceId:w.repeat.sourceId,requestId:w.repeat.requestId}}),datasetId:d?.id ?? "",approvedId:w.approved?.id ?? null,preparedId:w.approved?null:w.draft?.draftId ?? null,parentId:w.parentId,sourceRunId:w.sourceRunId,
-    objective:w.objective,metrics:w.metrics,domain:w.domain,chosenMetrics:w.chosenMetrics,criteria:w.criteria,inputCap:w.inputCap,outputCap:w.outputCap,
+    objective:w.objective,metrics:w.metrics,domain:w.domain,...(w.expertOccupation && {expertOccupation:w.expertOccupation}),chosenMetrics:w.chosenMetrics,criteria:w.criteria,inputCap:w.inputCap,outputCap:w.outputCap,
     ...(w.clarification && {clarification:w.clarification}),
     ...(w.quickStep!==undefined && {quickStep:w.quickStep}),...(w.inlineMarks && {inlineMarks:w.inlineMarks.map(mark=>({...mark}))}),
     ...(w.sourceOffset!==undefined && {sourceOffset:w.sourceOffset}),...(w.reviewBindings!==undefined && {reviewBindings:w.reviewBindings}),
@@ -72,7 +72,7 @@ function installDraft(body:WorkbenchDraftBody,prepared:UiDraft|null){
   if(body.visualEvidence)w.visualEvidence=visualBindings(body.visualEvidence);
   if(body.approvedId && !approved)throw Error("The saved prompt version is unavailable.");
   if(snapshot){packId=snapshot.pack;datasetId=snapshot.id;readDatasetSetup=true;missingDatasetSetup=false;}
-  Object.assign(w,{objective:body.objective,metrics:body.metrics,domain:body.domain,chosenMetrics:body.chosenMetrics,criteria:body.criteria,inputCap:body.inputCap,outputCap:body.outputCap,
+  Object.assign(w,{objective:body.objective,metrics:body.metrics,domain:body.domain,expertOccupation:body.expertOccupation,chosenMetrics:body.chosenMetrics,criteria:body.criteria,inputCap:body.inputCap,outputCap:body.outputCap,
     datasetId:body.datasetId,parentId:body.parentId,sourceRunId:body.sourceRunId,difficulties:body.difficulties,structuredOutput:body.structuredOutput,variant:body.variant,
     clarification:body.clarification,quickStep:body.quickStep,inlineMarks:body.inlineMarks,sourceOffset:body.sourceOffset,reviewBindings:body.reviewBindings,
     viewedStep:body.viewedStep,simulationEdits:body.simulationEdits,reviewPairs:body.reviewPairs,revisionInstruction:body.revisionInstruction,

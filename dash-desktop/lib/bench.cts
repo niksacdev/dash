@@ -1,5 +1,9 @@
-import {gdpvalPlannerCases,setupGdpvalSources,verifyGdpvalSnapshot,quickGdpvalRow} from "./gdpval-example.cjs";
+import {knowledgeRequest,type ReviewedKnowledge} from "./expert-knowledge-contract.cjs";
+import {gdpvalTaskPins,loadGdpvalTask} from "./gdpval-source.cjs";
+import {loadGdpvalExample,savedGdpvalTask,gdpvalPlannerCases,setupGdpvalSources,verifyGdpvalSnapshot,quickGdpvalRow} from "./gdpval-example.cjs";
 import {isGdpvalJudge,readGdpvalRubric} from "./gdpval-grading.cjs";
+import {join,dirname} from "node:path";
+import {searchGdpvalKnowledge} from "./gdpval-knowledge-search.cjs";
 import {agentProviders} from "./agent-providers.cjs";
 import {exampleBindings,setupExampleBindings,verifyExampleBindings} from "./automotive-example.cjs";
 import {automotivePanelTask,panelTaskIssue,d1Panel,d1ChatLoadIssue} from "./automotive-visual-contract.cjs";
@@ -39,6 +43,7 @@ import {isInformationalRule} from "./grader-catalog.cjs";
 import {getOpikTemplate,opikLibraryTemplates,hasEvidence} from "./opik-library.cjs";
 import type {GraderSpec} from "./graders.cjs";
 import {Graders,generalDefaultKey,sdkEnabled} from "./graders.cjs";
+import {PlatformTraces} from "./platform-traces.cjs";
 import {ProviderReasoningStore} from "./provider-reasoning.cjs";
 import {agentCaseInput,executeAgentCase} from "./agent-case.cjs";
 import {AgentEndpoints} from "./agent-endpoints.cjs";
@@ -133,6 +138,7 @@ export class Bench {
   readonly visualEvidence:VisualEvidenceStore;
   readonly expertLog:ExpertLog;
   postRun?:{admit(id:string):void;wake():void};
+  readonly platformTraces:PlatformTraces;
   readonly providerReasoning:ProviderReasoningStore;
   readonly series:RunSeries;
   readonly packs:PackBundle[];
@@ -144,6 +150,7 @@ export class Bench {
   readonly plannerSettings:PlannerSettings;
   readonly workflow:OutcomeWorkflow;
   designing=false;
+  private knowledgeExtraction:{key:string;done:Promise<ReviewedKnowledge[]>}|null=null;
   private modelLoad:{key:string;task:Promise<ModelLoadReceipt>}|null=null;
   private runtimeUsers=0;
   // SQLite can remain readable after a terminal write fails. Startup reconciles the durable row.
@@ -168,6 +175,7 @@ export class Bench {
     this.db.exec("CREATE TABLE IF NOT EXISTS quick_expected_answers(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, answer TEXT NOT NULL)");
     // A separate row format keeps historical free-form answers literal, even when they look like a structured key.
     this.db.exec("CREATE TABLE IF NOT EXISTS quick_case_answer_keys(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, facts TEXT, inspection TEXT, CHECK(facts IS NOT NULL OR inspection IS NOT NULL))");
+    this.platformTraces=new PlatformTraces(this.db);
     this.providerReasoning=new ProviderReasoningStore(this.db);
     this.visualEvidence=new VisualEvidenceStore(this.db);
     setupExampleBindings(this.db);
@@ -179,13 +187,14 @@ export class Bench {
     for (const { pack, rows } of this.packs) if(pack.kind !== "reference")
       this.saveDataset(pack.id, pack.dataset, rows);
     this.packs.push({pack:referencePack, rows:[], replay:{}});
-    this.graders = new Graders(this.db);
+    this.graders = new Graders(this.db,this.platformTraces);
     this.db.exec("CREATE TABLE IF NOT EXISTS general_grader_defaults(metric TEXT PRIMARY KEY, grader_id TEXT NOT NULL REFERENCES graders(id))");
     this.endpoints = new Endpoints(this.db);
     this.agentEndpoints = new AgentEndpoints(this.db,adapters.agentProviderAdapters);
     this.catalog = new Catalog(this.db, this.packs);
     this.plannerSettings = new PlannerSettings(this.db,this.endpoints);
-    this.workflow = new OutcomeWorkflow(this.db, adapters, {powerSampler:this.powerSampler,openaiFallback:()=>this.plannerSettings.fallback(),scopeReviewer:()=>this.plannerSettings.scopeReviewer()});
+    this.workflow = new OutcomeWorkflow(this.db, adapters, {platformTraces:this.platformTraces,powerSampler:this.powerSampler,openaiFallback:()=>this.plannerSettings.fallback(),scopeReviewer:()=>this.plannerSettings.scopeReviewer()},undefined,
+      file===":memory:" ? undefined : options=>searchGdpvalKnowledge(options,join(dirname(file),"gdpval-source")));
     this.designing = false;
     this.servers = [];
     this.active = null;
@@ -265,6 +274,37 @@ export class Bench {
     return this.withPromptPlanning(()=>this.workflow.prepareQuickPrompt(prompt,{onStage,
       ...(visualEvidenceId!==undefined && {hasVerifiedVisualEvidence:true}),
       ...(request.sourceRunId && {priorRun:this.refinementEvidence(request.sourceRunId,request.parentId)})}));
+  }
+  async extractExpertKnowledge(raw:unknown,cache:string,read:typeof loadGdpvalTask=loadGdpvalTask) {
+    const parsed=knowledgeRequest.safeParse(raw);
+    if(!parsed.success)throw Error("Choose a GDPval task and a loaded local chat model to extract guidance.");
+    const {collectionId,taskId,modelId}=parsed.data;
+    if(!gdpvalTaskPins.some(pin=>pin.collectionId===collectionId && pin.taskId===taskId))
+      throw Error("Select a published GDPval task from this occupation.");
+    if(this.exitSignal.signal.aborted)throw Error("DASH is closing. Reopen it to extract expert guidance.");
+    const key=hash([collectionId,taskId,modelId]);
+    if(this.knowledgeExtraction){
+      if(this.knowledgeExtraction.key===key)return this.knowledgeExtraction.done;
+      throw Error("Wait for the current knowledge extraction before selecting another task.");
+    }
+    const work=this.withPromptPlanning(async()=>{
+      const inventory=await this.refresh();
+      const model=inventory.filter(server=>server.online).flatMap(server=>server.models).find(candidate=>candidate.id===modelId);
+      if(!model || !model.loaded || model.loadIssue || (model.provider!=="lmstudio" && model.provider!=="ollama"))
+        throw Error("Select a loaded local chat model from LM Studio or Ollama.");
+      this.exitSignal.signal.throwIfAborted();
+      const dataset=await loadGdpvalExample(this,{mode:"dataset",collectionId},cache,read);
+      const task=savedGdpvalTask(this,dataset.datasetId,taskId);
+      return this.workflow.knowledge.extract(task,dataset.datasetId,model,this.adapters,AbortSignal.any([this.exitSignal.signal,AbortSignal.timeout(180000)]),this.platformTraces);
+    }).finally(()=>{this.knowledgeExtraction=null;});
+    this.knowledgeExtraction={key,done:work};
+    return work;
+  }
+  saveOccupationalProfile(raw:unknown) {
+    return this.workflow.occupationalProfiles.save(raw,this.servers.filter(s=>s.online).flatMap(s=>s.models));
+  }
+  reviewExpertKnowledge(raw:unknown) {
+    return this.workflow.knowledge.review(raw,(datasetId,taskId)=>savedGdpvalTask(this,datasetId,taskId));
   }
   draftCaseAnswer(id:string,requestId:string) {
     return this.withPromptPlanning(()=>this.workflow.draftCaseAnswer(id,requestId));
@@ -522,6 +562,7 @@ export class Bench {
       .all();
     const lineages=this.series.lineages.all();
     return {
+      occupationalExperts:this.workflow.occupationalProfiles.list(),
       visualEvidenceVersion:1 as const,automotivePanelTask,bundledPanelEvidence:exampleBindings(this.db),
       packs: this.packs.map(({pack})=>({...pack,...packStarterCatalog(pack.id)})),
       datasets: datasets.map(decodeDatasetSummary),
@@ -574,7 +615,7 @@ export class Bench {
   beginShutdown():Promise<void>|undefined {
     this.exitSignal.abort();
     const job=this.active;
-    if(!job?.hasAgents)return;
+    if(!job?.hasAgents)return this.knowledgeExtraction?.done.then(()=>{},()=>{});
     if(!job.controller.signal.aborted)this.stop(job.id);
     return job.done;
   }

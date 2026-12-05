@@ -52,7 +52,7 @@ function navFieldChanged(field:NavField) {
 function trackNavigationEdit(event:Event) {
   const field=event.target;
   if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement || field instanceof HTMLSelectElement)) return;
-  if (!field.form?.matches("[data-expert-review],[data-expert-feedback]") && !field.matches("[data-quick-assignment]") && !(field.name==="output" && field.form?.hasAttribute("data-industry-test-form")) && !volatileForms[field.form?.id || ""]) return;
+  if (!field.form?.matches("[data-expert-review],[data-expert-feedback],[data-occupational-editor]") && !field.matches("[data-quick-assignment]") && !(field.name==="output" && field.form?.hasAttribute("data-industry-test-form")) && !volatileForms[field.form?.id || ""]) return;
   document.querySelector("[data-nav-recent]")?.removeAttribute("data-nav-recent");
   const edited=navFieldChanged(field);field.toggleAttribute("data-nav-edited",edited);field.toggleAttribute("data-nav-recent",edited);
 }
@@ -104,7 +104,7 @@ function navigationLoss(owner?:Element) {
     if (!navFieldChanged(field)) continue;
     if (field.form?.id==="grade-sample" && (pendingSample || retrySample)) continue;
     if (field.form?.id==="catalog-import" && !importDraft) continue;
-    const reason=field.form?.matches("[data-expert-review],[data-expert-feedback]")?"the unsubmitted Expert Log review":field.matches("[data-quick-assignment]")?"the unapplied grader assignment":field.form?.hasAttribute("data-industry-test-form")?"the unsubmitted industry case answer":volatileForms[field.form?.id || ""];
+    const reason=field.form?.hasAttribute("data-occupational-editor")?"the unsaved occupational profile":field.form?.matches("[data-expert-review],[data-expert-feedback]")?"the unsubmitted Expert Log review":field.matches("[data-quick-assignment]")?"the unapplied grader assignment":field.form?.hasAttribute("data-industry-test-form")?"the unsubmitted industry case answer":volatileForms[field.form?.id || ""];
     if(reason)reasons.add(reason);
   }
   return [...reasons].join(" and ");

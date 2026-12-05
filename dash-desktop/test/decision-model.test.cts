@@ -4,6 +4,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { z } from "opik";
 import { DecisionDispatchError, decisionConfig, evaluateDecision, listLocalDecisionModels, type DecisionConfig } from "../lib/decision-model.cjs";
 
+import {DatabaseSync} from "node:sqlite";
+import {randomUUID} from "node:crypto";
+import {PlatformTraces} from "../lib/platform-traces.cjs";
 import { Bench } from "../lib/bench.cjs";
 import { designGraderPlan, confirmGraderPlan } from "../lib/grader-designer.cjs";
 import {opikJudgeRequest} from "./opik-judge-fixture.cjs";
@@ -62,6 +65,9 @@ function withKey(t: TestContext, key: string | undefined) {
 }
 
 test("native decision score preserves measured probabilities, thresholds and returned token counts across three outcomes", async t => {
+  const db=new DatabaseSync(":memory:");t.after(()=>db.close());
+  const store=new PlatformTraces(db);
+  const trace={store,requestId:randomUUID(),actor:{id:"unit-presence",version:"1"}};
   const probabilities = [.75, .25, .51];
   const requests: {path: string|undefined; auth: string|undefined; payload:unknown}[] = [];
   const endpoint = await listen(t, async (req,res) => {
@@ -74,7 +80,7 @@ test("native decision score preserves measured probabilities, thresholds and ret
   });
   const input = {...evidence, privateKey:"do-not-forward", evaluationBrief:{...evidence.evaluationBrief, spare:"do-not-forward"}};
   for (const [p,value,pass] of [[.75,1,true],[.25,0,false],[.51,null,null]] as const) {
-    const scored = await evaluateDecision(local(endpoint + "/v1"),.75,criterion,input,signal());
+    const scored = await evaluateDecision(local(endpoint + "/v1"),.75,criterion,input,signal(),"case",trace);
     assert.equal(scored.value,value);
     assert.equal(scored.pass,pass);
     assert.equal(scored.decision.probabilityYes,p);
@@ -84,6 +90,10 @@ test("native decision score preserves measured probabilities, thresholds and ret
     assert.deepEqual(scored.decision.usage,{inputTokens:26,outputTokens:0});
     assert.match(scored.reason,/P\(criterion met\)/);
   }
+  const steps=store.detail(trace.requestId)?.steps;
+  assert.deepEqual(steps?.map(row=>[row.status,row.model,row.inputTokens,row.outputTokens,row.reasoning]),Array(3).fill(["succeeded",model,26,0,"not-recorded"]));
+  assert.match(steps?.[2].outputSummary??"",/0\.51/);
+  assert.doesNotMatch(JSON.stringify(steps),/fictional part|do-not-forward|Check units/);
   assert.equal(requests.length,6);
   for (const req of requests) {
     assert.equal(req.auth,undefined);
