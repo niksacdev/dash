@@ -53,6 +53,33 @@ async function finish(bench:Bench,request:StartRun){
   return run;
 }
 
+test("a stored visual source permits a concrete Quick question without scene authorship or score generation",async t=>{
+  const {models,adapters}=runtime(),calls:string[]=[];
+  models[0]={...models[0],id:"lmstudio/lfm3-test",model:"lfm3-test"};
+  adapters.invoke=async(_model,messages)=>{
+    calls.push(JSON.stringify(messages));
+    return reply(JSON.stringify({status:"needs-detail",missing:"decision",subject:"",workContext:"",deliverable:""}));
+  };
+  const bench=new Bench(":memory:",adapters,withoutPower);t.after(()=>bench.db.close());await bench.refresh();
+  const receipt=await save(bench,["blue"]);
+  const input={mode:"quick",workflowVersion:2,domain:"Manufacturing",
+    objective:"Which lane contains the orange traffic cone in the supplied image? Reply with one word: left, right, none, or unknown."};
+  const visual={...input,visualEvidenceId:receipt.evidenceId};
+  assert.throws(()=>bench.generateQuickPrompt({...input,visualEvidenceId:"f".repeat(64)}),/missing or has changed/);
+  const prompt=await bench.generateQuickPrompt(visual);
+  assert.ok("draftId" in prompt);
+  assert.equal(prompt.prompt,input.objective);assert.equal(prompt.promptRationale?.kind,"retained");
+  assert.equal(prompt.designer,null);assert.equal(prompt.criteriaStage,"pending");assert.deepEqual(prompt.metrics,[]);
+  const vague=await bench.generateQuickPrompt({...visual,objective:"Test our robot"});
+  assert.ok("missing" in vague);
+  assert.equal(calls.length,0,"Pinned-domain plain generation and early clarification have no planner or scorer calls");
+  for(const request of [{...input,hasVerifiedVisualEvidence:true},{...visual,difficulties:["ambiguity"]}]){
+    const result=await bench.generateQuickPrompt(request);assert.ok("missing" in result);
+  }
+  assert.equal(calls.length,2,"Absent evidence or an explicit variation still needs the scene planner");
+  assert.ok(calls.every(call=>!call.includes(receipt.evidenceId) && !call.includes("data:image")));
+});
+
 test("both dataset lanes receive the same ordered pixels, mixed text cases use the text tokenizer, and saved case reruns survive restart",async t=>{
   const directory=mkdtempSync(join(tmpdir(),"dash-visual-run-"));t.after(()=>rmSync(directory,{recursive:true,force:true}));
   const file=join(directory,"test.db"),{models,adapters,calls,counts}=runtime();

@@ -190,7 +190,7 @@ function invalidateSuggestions(w:UiWorkflow) {
 }
 const clarificationInputs=new WeakMap<UiWorkflow,string>();
 function currentClarificationInput(w:UiWorkflow) {
-  return JSON.stringify([w.objective.trim(),w.domain,selectedChallenges(w)]);
+  return JSON.stringify([w.objective.trim(),w.domain,selectedChallenges(w),w.visualEvidence?.[0]?.evidenceId]);
 }
 function awaitingObjectiveDetail(w:UiWorkflow) {
   return !!w.clarification && clarificationInputs.get(w)===currentClarificationInput(w);
@@ -937,7 +937,10 @@ document.addEventListener("submit", async e=>{
         if(losses.length && (!await confirmNavigationLoss(losses.join(" and "),"Generate a new prompt") || !stillCurrent()))return;
       }
       const contract=reuseContract && prior.outputSchema?quickStructuredApproval(w):{};
+      const visualEvidenceId=sequential?w.visualEvidence?.find(ref=>ref.caseId==="prompt")?.evidenceId:undefined;
+      if(sequential && visualEditorState(w).operation)throw Error("Wait for the attachment before generating the prompt.");
       const reply=sequential ? await api.generatePrompt({...request,workflowVersion:2,difficulties:selectedChallenges(w),
+        ...(visualEvidenceId && {visualEvidenceId}),
         ...(reuseContract && {priorDraftId:prior.draftId}),
         ...(reuseContract && prior.criteriaStage==="review" && {reviewedSuccessCriteria:quickBusinessRows(w).map(({metric,criterion})=>({metric,criterion}))}),...(contract.input && contract.outputSchema && {reviewedContract:{input:contract.input,outputSchema:contract.outputSchema}})}) : await api.designPrompt(request);
       if(!stillCurrent())return;

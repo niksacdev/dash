@@ -11,6 +11,7 @@ A quality engineer wants to know which local model can review a still or a short
 
 ## Acceptance
 
+- With a real attachment and no simulation modifiers, a direct visual question reaches prompt review without a second request for workplace context. A named but missing attachment must be recovered before continuing. Pixels and private references stay outside the text planner and expert calls.
 - Quick compare binds evidence to its single case. Dataset run binds it by immutable case ID. A text-only row stays text-only. Back, discard, draft resume and reopening a saved result preserve the correct association.
 - A video provides ordered still frames with sample times. Frame order, labels and time are identical across candidates. Neither continuous motion nor audio can be inferred from unsampled data.
 - Unsupported media or a missing, incompatible or unavailable model is explained before spending inference tokens. A device or endpoint outside the approved local visual path never receives pixels.
@@ -34,5 +35,7 @@ A saved Dataset run sent the same question and the same 24 ordered frames per ca
 | Alpamayo 2 Edge MLX Q4 | `Red`, `Green` | 0 of 2 | 2 of 2 |
 
 The second measure was computed from the saved outputs and held-out references with Opik ExactMatch after accepting one standalone color and normalizing case. It rejects wrong and ambiguous answers. Both models identified the observed colors. Only Liquid followed casing exactly. These two positive controls verify grounded dispatch and expose the effect of the chosen grader. They do not estimate real-world driving performance. Liquid reported 2,172 input tokens and 3 output tokens per case. The synchronized native Alpamayo route returned no token counts. Its missing counts remain visible as unavailable.
+
+A separate live Quick compare used [the first published camera view](../reader/src/scene-review/view-1.png), independent of the color controls. The question asked which lane contained the orange cone. Both candidates received the same normalized still. Liquid answered `right` and earned 1 on the saved cone-location grader. Alpamayo answered `none` and earned 0. The expected label was private to the grader. Prompt generation, success-measure review, approval and inference were separate operations.
 
 The Electron tests use real still decoding, a real two-second WebM clip, and simulated model endpoints for reproducible workflow coverage. The optional bridge has separate live native checks. See the [operator example](../reader/src/visual-evaluation.md) and [bridge setup](../../examples/alpamayo/README.md).

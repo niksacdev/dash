@@ -5,6 +5,7 @@ A scene-review team wants to know whether two models can tell a clear road from 
 ## Compare one view
 
 1. Open **New run → Quick compare**. In the objective, ask which lane contains the cone and whether the scene is clear. Attach [the first camera view](scene-review/view-1.png) under **Visual evidence**.
+   With a view attached, you can write a direct question such as “Which lane contains the orange traffic cone?” Leave the real-world modifiers off to use that question as written. Generate success measures separately, using descriptions of what a correct observation would establish.
 2. Expand the evidence preview and select a frame. Review the exact normalized image that DASH will send. For a short MP4 or WebM clip, review the sampled stills and their timestamps. Audio and events between samples are outside this evaluation.
 3. Review the candidate prompt, approve the measures, and choose compatible loaded models in the roster. Check the reason shown for a disabled candidate. A visual model can still participate in text comparisons when its runtime supports text.
 4. Keep the expected observations in the private case answer key. For this view, the road is clear and the cone is on the right. One check for visibility and another for cone location preserve partial credit. The report lets you inspect the evidence alongside the answers.

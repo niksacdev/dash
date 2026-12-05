@@ -22,6 +22,7 @@ export interface ScenarioContract {
 }
 export interface EvidenceCoverage {cases:number;referenceCases:number;rubricCases:number}
 export interface DesignContext {
+  hasVerifiedVisualEvidence?:true;
   planningRoute?:import("./planner-routing.cjs").PlanningRoute;
   groundSimulationMetrics?:boolean;
   originalBusinessCriteria?:boolean;

@@ -122,7 +122,13 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   const input="input[data-visual-files]",review="[data-visual-review]",picture="img[data-visual-image]";
   const card=(id:string)=>'[data-model="lmstudio/'+id+'"]';
   const waitFor=(selector:string)=>wait(()=>exists(selector),"Expected "+selector);
-  const objective="Review the receiving lane photograph and identify any visible obstruction.";
+  const objective="Which lane contains the orange traffic cone in the supplied image? Reply with one word: left, right, none, or unknown.";
+  async function approveVisualQuestion(){
+    await click("#wf-design");await waitFor("#wf-prompt");
+    assert.equal(await text("document.querySelector('#wf-prompt').value"),objective,"The candidate keeps the operator's question and allowed answers");
+    assert.equal(await js("document.querySelector('#wf-generate-criteria').disabled"),false);
+    await ui.generateCriteria();await click("#wf-approve");
+  }
   async function attach(files:string){
     await waitFor(input);
     await js(`(async()=>{const dt=new DataTransfer();for(const file of await (${files}))dt.items.add(file);
@@ -179,7 +185,7 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   await click(".visual-label-dialog [data-cancel]");
   await click("[data-visual-remove]");await wait(async()=>!await exists("[data-visual-remove]"),"Remove detaches only the current edit");
   await click('#work a[href="#drafts"]');await click('dialog button[value=leave]');await restoreSaved();
-  await click("#wf-design");await fill("#wf-prompt",objective);await ui.generateCriteria();await click("#wf-approve");
+  await approveVisualQuestion();
   await waitFor("#setup");await waitFor(review);
   await click('.wf-steps [data-wf-step="0"]');await click('.wf-steps [data-wf-step="3"]');await waitFor(review);
   await verifyRoster();await wait(()=>js("document.querySelector("+q(alpa)+")?.disabled===true"),"An unmatched two-camera sequence cannot select Alpamayo");
@@ -187,6 +193,7 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   await waitFor(mapped+' option[value="saved:'+grader+'"]');await fill(mapped,"saved:"+grader);
   assert.equal(wire.received.length,0,"Preparation and changing lanes cannot run a candidate");
   await click("[data-picker-submit=quick]");const baseline=await ui.completedRun(1);
+  assert.equal(baseline.approvedPrompt?.prompt,objective);
   assert.deepEqual(wire.errors,[]);assert.equal(wire.received.length,2);
   const quick=wire.received.slice();
   assert.deepEqual(quick.map(r=>r.model).sort(),[...models].sort());
@@ -258,7 +265,7 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   }
   await click("#new-run-trigger");await click('[data-new-run="quick"]');
   await fill("#wf-objective",objective);await attach('Promise.all(["#e86a19"].map('+imageFile+'))');
-  await click("#wf-design");await fill("#wf-prompt",objective);await ui.generateCriteria();await click("#wf-approve");
+  await approveVisualQuestion();
   await waitFor("#setup");await click(card(models[0]));await click(alpa);
   await fill(mapped,"saved:"+grader);await click("[data-picker-submit=quick]");
   const scene=await ui.completedRun(4),bridge=wire.received.slice(11);

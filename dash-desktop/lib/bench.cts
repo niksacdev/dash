@@ -41,7 +41,7 @@ import {assessCase,confirmedInputFitsBudget,lengthFailure,reasoningPolicy,autoOu
 import {calibrationTarget} from "./grader-types.cjs";
 import {pinScorecard} from "./scorecard.cjs";
 import {decodeManifest,decodeResult,decodeRunSummary,decodeDatasetSummary} from "./run-decode.cjs";
-import {errorMessage,isCaseRow,jsonText,stringValue,statusValue} from "./run-types.cjs";
+import {errorMessage,isCaseRow,isRecord,jsonText,stringValue,statusValue} from "./run-types.cjs";
 import type {CaseRow,DatasetCase,DatasetSnapshot,PackBundle,ScoredPack,RunPartial,RunCandidatePartial,RunLaneCursor,RunLaneProgress,RunData,RunDetail,RunManifest,CurrentManifest,StartRun,RunResult,RunStatus,ScenarioPack} from "./run-types.cjs";
 import {visualCandidateIssue,scenarioCacheSupport,cachedInputTokenCount,ConfirmedInputMismatch, ProviderFailure, ProviderPreflightError, ProviderRejectedError} from "./runtime-types.cjs";
 import type {Candidate,RuntimeAdapters,RuntimeInventory,FixtureCandidate,ModelLoadReceipt} from "./runtime-types.cjs";
@@ -237,7 +237,10 @@ export class Bench {
   }
   generateQuickPrompt(raw:unknown,onStage?:DesignContext["onStage"]) {
     const request=decodeRequest(raw,"simulate");
-    return this.withPromptPlanning(()=>this.workflow.prepareQuickPrompt(raw,{onStage,
+    const {visualEvidenceId,...prompt}=isRecord(raw)?raw:{};
+    if(visualEvidenceId!==undefined)this.visualEvidence.describe(visualEvidenceId);
+    return this.withPromptPlanning(()=>this.workflow.prepareQuickPrompt(prompt,{onStage,
+      ...(visualEvidenceId!==undefined && {hasVerifiedVisualEvidence:true}),
       ...(request.sourceRunId && {priorRun:this.refinementEvidence(request.sourceRunId,request.parentId)})}));
   }
   generateSuccessCriteria(raw:unknown,onStage?:DesignContext["onStage"]) {
