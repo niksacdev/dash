@@ -1,6 +1,8 @@
 # 0091. Distribute DASH platform defaults in a public bootstrap catalogue
 
-**Status** Proposed
+**Status** Accepted
+
+Adopted on main at `089b1993` through [PR #107](https://github.com/niksacdev/dash/pull/107).
 
 Extends [GDPval samples](0089-gdpval-industry-samples.md) and [versioned occupational experts](0090-occupational-experts.md).
 
