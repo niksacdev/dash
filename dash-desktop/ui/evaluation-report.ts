@@ -20,7 +20,9 @@ function missingGradeLabel(reason?:string):string {
   return "Unscored";
 }
 function reportCandidateLabel(c: UiReportCandidate, candidates: UiReportCandidate[]) {
-  return candidates.some(other=>other.id!==c.id && other.label===c.label)?c.id:c.label;
+  const provider=agentIdProvider(c.id);
+  const repeated=candidates.some(other=>other.id!==c.id && other.label===c.label && agentIdProvider(other.id)===provider);
+  return repeated?c.id:qualifiedAgentName(c.label,provider);
 }
 function metricComparisons(metric: UiReportMetric, candidates: UiReportCandidate[]) {
   const scores = candidates.map(candidate => metric.values.find(value => value.candidateId === candidate.id));
@@ -138,7 +140,7 @@ function responseTimings(t:UiTelemetry|undefined|null) {
 function racerHeader(run:UiRunDetail,c:UiReportCandidate,candidates:UiReportCandidate[],caseId:string,result:UiResult|undefined) {
   const lane=run.manifest.candidates.findIndex(model=>model.id===c.id);
   const model=run.manifest.candidates[lane];
-  const runtime=model?.provider==="lmstudio"?"LM Studio":model?.provider==="ollama"?"Ollama":model?.section ?? model?.provider;
+  const runtime=isAgentLane(model)?agentProviderName(model?.provider):model?.provider==="lmstudio"?"LM Studio":model?.provider==="ollama"?"Ollama":model?.section ?? model?.provider;
   const report=run.report;
   const score=report?.scorecard?.lanes.find(l=>l.candidateId===c.id)?.cases.find(row=>row.caseId===caseId)?.score;
   const gateFailed=report?.scorecard?.lanes.find(l=>l.candidateId===c.id)?.failed.some(g=>g.caseId===caseId);

@@ -6,7 +6,7 @@ import {policySchema} from "./scorecard.cjs";
 import {pinnedMeasure} from "./measure-graders.cjs";
 import {jsonText,isScenarioPack} from "./run-types.cjs";
 import type {RunManifest,RunResult,ScenarioPack} from "./run-types.cjs";
-import {agentRunReceiptSchema,startEvidenceValues,cachedInputTokenCount,isCandidate,type Candidate} from "./runtime-types.cjs";
+import {bindPublicRationale,agentRunReceiptSchema,startEvidenceValues,cachedInputTokenCount,isCandidate,type Candidate} from "./runtime-types.cjs";
 import {decodeGraderSpec} from "./graders.cjs";
 import {decodeApprovedPrompt} from "./outcome-workflow.cjs";
 
@@ -78,4 +78,8 @@ export function decodeManifest(raw:unknown):RunManifest {
   const saved=manifest.parse(jsonText(raw));
   return {...saved,candidateScope:saved.candidateScope ?? scopeForKinds(saved.candidates.map(c=>c.kind))};
 }
-export function decodeResult(raw:unknown):RunResult {return result.parse(jsonText(raw));}
+export function decodeResult(raw:unknown):RunResult {
+  const row=result.parse(jsonText(raw));
+  if(row.agent)bindPublicRationale(row.agent,row.output);
+  return row;
+}

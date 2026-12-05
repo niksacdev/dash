@@ -14,6 +14,8 @@ With Docker running and Compose 2.24.4 or later available, run `npm run setup:lo
 2. **Sync saved run to Opik** sends the **full saved dataset snapshot**, including references and SME guidance, plus inputs, outputs, timing, usage and scores for evaluated cases. When the run has an approved candidate-facing prompt, sync also versions that prompt in Opik’s prompt registry and links it to the experiments. A one-case rerun still sends the full snapshot. Sync uses recorded results and does not repeat candidate inference.
 3. Choose **Open Opik dashboard** to see a candidate experiment for each model on the pinned dataset version. After an interrupted sync, use **Resume saved run sync** for that same run and destination.
 
+For a Pi case, the experiment trace can contain a child LLM span for each model turn with a recorded start and finish. Inspect its duration, serving model, reported usage, stop reason and any reported thinking-token count alongside observed tool spans. Reasoning tokens are part of the model output usage when reported and are displayed as a measurement. Local agent notes and register records stay in DASH. The public final answer is included in the case output.
+
 To show a metric in the DASH report, [attach its grader revision before starting the run](graders.md#add-an-opik-score-to-a-dataset-run). A score added independently in Opik does not flow back into the saved DASH report.
 
 ## Which engine grades a response?

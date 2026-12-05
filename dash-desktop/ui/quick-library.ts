@@ -79,7 +79,7 @@ function recoverQuickLineup(prompt:UiApproved) {
     modelSelections.quick=emptySelection();persistQuickSession();return;
   }
   pendingQuickLineup=null;
-  const lanes=(remembered?.lanes || [null,null]).map(id=>id && (id.startsWith("hermes/") || known.some(m=>m.id===id && !m.needsKey))?id:null);
+  const lanes=(remembered?.lanes || [null,null]).map(id=>id && (isAgentId(id) || known.some(m=>m.id===id && !m.needsKey))?id:null);
   if(remembered && remembered.lanes.some((id,i)=>id && !lanes[i]))
     workflows.quick.error="A saved model is unavailable or needs a session key. Reconnect it or choose a replacement for the open lane.";
   modelSelections.quick={...emptySelection(),lanes};

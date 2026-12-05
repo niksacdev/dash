@@ -38,3 +38,16 @@
 .agent-case-card .racer-header h3 {font-size:1.32rem;margin:.3rem 0}
 .agent-case-card .racer-lane {color:var(--accent)}
 @media(max-width:540px){body:has(.agent-case-card) header {height:auto;min-height:unset}body:has(.agent-case-card) .app-version{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+
+.agent-trace h4,.agent-turns h5 {margin:.8rem 0 .35rem}
+.agent-turns>ol>li,.agent-rationale {padding:.6rem .8rem;margin:.5rem 0;border-inline-start:3px solid var(--accent);background:var(--surface-soft);overflow-wrap:anywhere}
+.agent-turns h5 {margin:0;color:var(--accent);font-size:.9rem}
+.agent-turn-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.45rem .8rem;margin:.55rem 0}
+.agent-turn-metrics dt,.agent-rationale small {font-size:.78rem;color:var(--muted)}
+.agent-turn-metrics dd {margin:.12rem 0 0;font-variant-numeric:tabular-nums}
+.agent-retries ul {padding-inline-start:1.2rem}
+.agent-rationale p {white-space:pre-wrap}
+.agent-turn-note {border-inline-start:2px solid var(--border);padding-inline-start:.65rem}
+.agent-turn-note h6 {font-size:.875rem;margin:.5rem 0 0}
+.agent-turn-note small {color:var(--muted)}
+.agent-turn-note p {white-space:pre-wrap}

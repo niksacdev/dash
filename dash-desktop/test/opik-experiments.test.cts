@@ -794,6 +794,30 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   assert.match(String(fileTrace.metadata.agent_runtime_model),/^local-file-/);
   assert.equal(fileTrace.metadata.agent_runtime_provider,"lmstudio");
   assert.doesNotMatch(JSON.stringify([experiment,fileTrace,[...spans.values()].filter(span=>span.trace_id===fileTrace.id)]),/synthetic-owner/);
+  const piRun=familyRun("pi-turns");
+  const piCandidate={...candidate,id:"pi/docs",provider:"pi" as const};
+  const piCase=present(piRun.results[0]);
+  piRun.manifest={...piRun.manifest,candidates:[piCandidate]};
+  piRun.results=[{...piCase,candidateId:piCandidate.id,trace:{...piCase.trace,candidateId:piCandidate.id,runId:piRun.manifest.id},
+    agent:{provider:"pi",sessionKey:"pi-case",status:"completed",traceCoverage:"complete",actions:[],
+      turns:[{turn:1,startedAt:"2026-01-01T00:00:00.010Z",finishedAt:"2026-01-01T00:00:00.040Z",
+        publicNote:{source:"assistant-commentary",text:"local-only-evidence-plan"},stopReason:"toolUse",thinking:{tokens:0},
+        runtime:{provider:"local",model:"/private/synthetic-turn-only-model"},usage:{inputTokens:12,outputTokens:3,cacheReadTokens:2}},
+        {turn:2,startedAt:"2026-01-01T00:00:00.050Z"}]}}];
+  assert.doesNotMatch(JSON.stringify(exportDiagnostics(piRun)),/local-only-evidence-plan/);
+  const syncedPi=await new OpikExperiments(bench(db,piRun),{env}).sync(piRun.manifest.id);
+  const piLink=present([...links.values()].find(link=>link.experiment_id===syncedPi.experiments[0].id));
+  const piSpans=[...spans.values()].filter(span=>span.trace_id===piLink.trace_id);
+  const turnSpan=present(piSpans.find(span=>span.type==="llm"));
+  const agentRoot=present(piSpans.find(span=>span.type==="general"));
+  assert.equal(piSpans.length,2);
+  assert.equal(turnSpan.parent_span_id,agentRoot.id);
+  assert.equal(turnSpan.name,"Model turn 1");
+  assert.deepEqual(turnSpan.metadata,{turn:1,stop_reason:"toolUse",reasoning_tokens:0});
+  assert.equal(turnSpan.usage?.total_tokens,15);
+  assert.equal(turnSpan.usage?.cache_read_input_tokens,2);
+  assert.equal(agentRoot.usage,undefined);
+  assert.doesNotMatch(JSON.stringify([piSpans,traces.get(piLink.trace_id)]),/synthetic-turn-only-model|local-only-evidence-plan/);
   // Changing only the pictures creates a version in the same native dataset family.
   const visualRun=(id:string, evidenceId:string):TestRun=>({
     ...second,manifest:{...second.manifest,id,visualEvidence:[{caseId:"lot",evidenceId,kind:"images",

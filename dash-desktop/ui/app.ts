@@ -460,7 +460,7 @@ function providersPage() {
     heading(
       "Workspace",
       "Local runtimes",
-      "Load a local model, inspect your runtimes, or connect an externally managed Hermes agent.",
+      "Load a local model, inspect your runtimes, or connect a Pi or Hermes agent.",
     ) +
     '<div class="bar"><h2>Connections</h2>' +
     btn("Refresh models", "refresh") +
@@ -615,7 +615,10 @@ function executionProgress(run:UiRunDetail) {
     manifest.candidates.some(item=>item.kind==="agent")?"Checking candidate readiness":"Checking model token budgets";
   if (manifest.fixture && !part) activity="Preparing recorded answers";
   if (run.partial?.stage) activity="Preparing the evaluation report · "+run.partial.stage;
-  else if (waiting) activity=candidateName(manifest.candidates.find(c=>c.id===waiting.candidateId),waiting.candidateId)+" · "+agentWaitingAction(waiting.agentProgress?.status);
+  else if (waiting) {
+    const lane=manifest.candidates.find(c=>c.id===waiting.candidateId);
+    activity=candidateName(lane,waiting.candidateId)+" · "+agentWaitingAction(waiting.agentProgress?.status,agentProviderName(lane?.provider));
+  }
   else if (active.length>1) activity=active.length+" candidate lanes active";
   else if (candidate && part?.grading) activity="Scoring "+candidateName(candidate)+" · "+part.grading.name+" v"+part.grading.version;
   else if (candidate) activity=saved.some(r=>r.candidateId===candidate.id && r.caseId===part?.caseId)

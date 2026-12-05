@@ -54,8 +54,8 @@ function showGenerating(candidateId:string) {
     signal.animate([{translate:"0"}, {translate:"16px",offset:.8}, {translate:"16px",opacity:0}], {duration:280,easing:"ease-out"});
   }
 }
-function agentWaitingAction(status:string|undefined) {
-  return status==="waiting-for-approval"?"Review the approval request in Hermes":status==="waiting-for-input"?"Answer the question in Hermes":"";
+function agentWaitingAction(status:string|undefined,provider="the agent host") {
+  return status==="waiting-for-approval"?"Review the approval request in "+provider:status==="waiting-for-input"?"Answer the question in "+provider:"";
 }
 function candidateRace(run:UiRunDetail) {
   const {manifest}=run;
@@ -71,7 +71,8 @@ function candidateRace(run:UiRunDetail) {
     const recorded=active && saved.some(row=>row.caseId===partial?.caseId);
     const receivedText=receivedCandidateOutput(partial?.text,partial?.usage);
     const host=active?partial.agentProgress:undefined;
-    const requiredAction=agentWaitingAction(host?.status);
+    const provider=agentProviderName(candidate.provider);
+    const requiredAction=agentWaitingAction(host?.status,provider);
     let state:RaceState="queued";
     let status="Queued";
     if (active && partial.grading) {
@@ -79,7 +80,7 @@ function candidateRace(run:UiRunDetail) {
     } else if (host && !recorded) {
       state=requiredAction?"waiting":"active";
       status=requiredAction || (host.lastTool && host.lastPhase?host.lastTool+" · "+host.lastPhase:
-        host.status==="accepted" || host.status==="running"?"Agent running in Hermes":"Connecting to Hermes");
+        host.status==="accepted" || host.status==="running"?"Agent running in "+provider:"Connecting to "+provider);
     } else if (active && !recorded) {
       state="active"; status=manifest.fixture ? "Reading saved answer" : receivedText ? "Generating" : "Waiting for response";
     } else if (errors) {
@@ -104,7 +105,7 @@ function candidateRace(run:UiRunDetail) {
       raceCourse(name+" · "+status,{state,reading,color:colors[index%colors.length],kind:!live ? "measurement" : undefined,valueText:reading ? count : status})+
       '<div class="candidate-race-state"><span>'+esc(status)+'</span>'+
       (clock?'<small>'+esc(partial?.grading?"Grading":"Request")+' · '+clock+'</small>':'')+
-      (requiredAction && host?.remoteRunId?'<small data-agent-wait>Hermes run <code>'+esc(host.remoteRunId)+'</code></small>':'')+
+      (requiredAction && host?.remoteRunId?'<small data-agent-wait>'+esc(provider)+' run <code>'+esc(host.remoteRunId)+'</code></small>':'')+
       (manifest.mode==="dataset" && count ? '<small>'+esc(count)+'</small>' : '')+'</div></div>';
   }).join("")+'</div>';
 }

@@ -4,7 +4,7 @@ const activeScopes:Record<UiMode,UiCandidateScope>={quick:"models",dataset:"mode
 function inferredScope(ids:readonly (string|null)[],explicit?:UiCandidateScope):UiCandidateScope {
   if(explicit)return explicit;
   const chosen=ids.filter((id):id is string=>!!id);
-  const agents=chosen.filter(id=>id.startsWith("hermes/")).length;
+  const agents=chosen.filter(id=>isAgentId(id)).length;
   return !agents?"models":agents===chosen.length?"agents":"legacy-mixed";
 }
 function manifestScope(m:UiManifest) {return inferredScope(m.candidates.map(c=>c.id),m.candidateScope);}

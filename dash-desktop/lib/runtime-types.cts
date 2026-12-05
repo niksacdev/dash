@@ -1,5 +1,7 @@
-import {agentDigest,matchesAgentVersion,savedAgentFlow,type AgentFlow} from "./agent-versions.cjs";
+import {agentDigest,matchesSavedAgentVersion,savedAgentFlow,type AgentFlow} from "./agent-versions.cjs";
 import {z} from "zod";
+import {hasPrivateAgentChannel,publicAgentMetadata} from "./agent-public-text.cjs";
+import {agentProvider,agentProviderNames,isAgentProvider,type AgentProvider,type AgentProviderRegistry,type AgentDeploymentLimits} from "./agent-providers.cjs";
 import {d1Panel,type PanelDecisionReceipt} from "./automotive-visual-contract.cjs";
 import {alpamayoFrameIssue,alpamayoVqa} from "./alpamayo-contract.cjs";
 import type {VisualFrameDescriptor,VisualWireFrame} from "./visual-evidence.cjs";
@@ -12,10 +14,19 @@ export class ProviderPreflightError extends ProviderFailure {}
 /** An explicit provider rejection with a known outcome. Other dispatch errors may follow an accepted request. */
 export class ProviderRejectedError extends ProviderFailure {}
 /** Safe to surface even when the final host output itself must be withheld. */
-export class AgentCredentialExposure extends ProviderFailure {
-  constructor(){super("The agent response contained the profile credential. DASH withheld that answer from grading and history. Rotate the credential in Hermes and use a long, unique bearer key.");}
+export class AgentWithheldAnswer extends ProviderFailure {}
+export class AgentPrivateChannelExposure extends AgentWithheldAnswer {
+  constructor(){super("The Pi response contained private reasoning markers. DASH withheld the answer. Check the owner’s output projection before running again.");}
+}
+export class AgentCredentialExposure extends AgentWithheldAnswer {
+  constructor(provider:AgentProvider="hermes"){super("The agent response contained the profile credential. DASH withheld that answer from grading and history. Rotate the credential in "+agentProviderNames[provider]+" and use a long, unique bearer key.");}
 }
 
+export function agentAnswerExposure(provider:AgentProvider,answer:string,key?:string):AgentWithheldAnswer|undefined {
+  if(key && answer.includes(key))return new AgentCredentialExposure(provider);
+  if(provider==="pi" && hasPrivateAgentChannel(answer))return new AgentPrivateChannelExposure();
+  return undefined;
+}
 export type LocalProvider = "lmstudio" | "ollama";
 export type EndpointSection = "Frontier Labs" | "Fine-tuned" | "Hosted";
 export interface ChatTurn { role: "system" | "user" | "assistant"; content: string }
@@ -56,7 +67,7 @@ export interface CompatibleCandidate extends CandidateIdentity {
 /** The deployment owns its model, tools, memory and prompt. */
 export interface AgentCandidate extends CandidateIdentity {
   kind:"agent";
-  provider:"hermes";
+  provider:AgentProvider;
   endpoint:string;
   keyRequired:boolean;
   needsKey?:boolean;
@@ -64,7 +75,7 @@ export interface AgentCandidate extends CandidateIdentity {
   flow?:AgentFlow;
 }
 const agentIdentifier=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
-const hostModel=z.string().min(1).max(240).regex(/^[^\u0000-\u001f\u007f]+$/);
+const hostModel=z.string().min(1).max(240).refine(publicAgentMetadata);
 const signedRevision=z.string().regex(/^[A-Z]$/);
 export const packetToolEvidence=z.discriminatedUnion("status",[
   z.strictObject({kind:z.literal("commissioning-packet"),status:z.literal("not_found")}),
@@ -73,27 +84,57 @@ export const packetToolEvidence=z.discriminatedUnion("status",[
 ]);
 export const agentEvidenceEnvelope=z.strictObject({schema:z.literal(1),digest:agentDigest,runId:agentIdentifier,sessionId:agentIdentifier,
   actions:z.array(z.strictObject({callId:agentIdentifier,tool:z.literal("lookup_packet"),evidence:packetToolEvidence})).max(32)});
+const turnNumber=z.int().min(1).max(1024);
+const tokenCount=z.int().nonnegative();
+const turnThinking=z.strictObject({observed:z.literal(true).optional(),tokens:tokenCount.optional()})
+  .refine(value=>value.observed===true || value.tokens!==undefined,"A reasoning measurement requires a block observation or a reported token count.");
+const agentModelIdentity=z.strictObject({provider:hostModel,model:hostModel});
+const turnUsage=z.strictObject({inputTokens:tokenCount.optional(),outputTokens:tokenCount.optional(),cacheReadTokens:tokenCount.optional(),cacheWriteTokens:tokenCount.optional()});
 export const agentRunReceiptSchema=z.strictObject({
-  provider:z.literal("hermes"),
+  provider:agentProvider,
   servedRevision:agentDigest.optional(),
   sessionKey:agentIdentifier,remoteRunId:agentIdentifier.optional(),
   status:z.enum(["accepted","running","completed","failed","cancelled","interrupted","unknown","waiting-for-approval","waiting-for-input"]),
   traceCoverage:z.enum(["complete","partial","unavailable"]),
   actions:z.array(z.strictObject({
-    seq:z.number().int().nonnegative(),tool:agentIdentifier,
+    seq:z.number().int().nonnegative(),tool:agentIdentifier,turn:turnNumber.optional(),
     phase:z.enum(["started","completed","failed"]),
     at:z.iso.datetime().optional(),durationMs:z.number().nonnegative().finite().optional(),callId:agentIdentifier.optional(),
     durationSource:z.enum(["native","event-interval"]).optional(),evidence:packetToolEvidence.optional(),
   })).max(256),
-  runtime:z.strictObject({provider:hostModel,model:hostModel}).optional(),
+  runtime:agentModelIdentity.optional().catch(undefined),
+  turns:z.array(z.strictObject({turn:turnNumber,startedAt:z.iso.datetime().optional(),finishedAt:z.iso.datetime().optional(),
+    durationMs:z.number().nonnegative().max(86400000).optional(),runtime:agentModelIdentity.optional().catch(undefined),usage:turnUsage.optional(),
+    stopReason:z.enum(["stop","length","toolUse","error","aborted"]).optional(),
+    thinking:turnThinking.optional(),
+    publicNote:z.strictObject({source:z.literal("assistant-commentary"),text:z.string().min(1).max(600).refine(publicAgentMetadata)}).optional().catch(undefined)})).max(64).optional(),
+  retries:z.array(z.strictObject({attempt:turnNumber,phase:z.enum(["started","completed"]),at:z.iso.datetime().optional(),success:z.boolean().optional()})).max(64).optional(),
+  publicRationale:z.strictObject({source:z.literal("final-answer"),field:z.enum(["rationale","handoff"]),text:z.string().min(1).max(1200)}).optional(),
 }).refine(receipt=>receipt.actions.every(action=>{
   if(!action.evidence)return true;
   const pair=receipt.actions.filter(row=>row.callId===action.callId);
   return !!receipt.remoteRunId && !!receipt.servedRevision && receipt.traceCoverage==="complete" && receipt.status==="completed" &&
     !!action.callId && action.phase==="completed" && action.tool==="lookup_packet" && pair.length===2 && pair[0].phase==="started" &&
     pair[0].tool===action.tool && pair[0].seq<action.seq;
-}),"Public tool evidence requires an attributable, successful pinned lookup.");
+}),"Public tool evidence requires an attributable, successful pinned lookup.").refine(receipt=>!receipt.turns?.some(turn=>turn.publicNote &&
+  (receipt.provider!=="pi" || !receipt.remoteRunId || !receipt.actions.some(action=>action.phase==="started" && action.callId && action.turn===turn.turn))),
+"Public assistant commentary requires a matching observed tool call on the same turn.");
 export type AgentRunReceipt=z.infer<typeof agentRunReceiptSchema>;
+export function publicAnswerField(output:string|null,field:"rationale"|"handoff"):string|undefined {
+  if(!output)return;
+  try{
+    const answer:unknown=JSON.parse(output);
+    if(!isRecord(answer))return;
+    const text=answer[field];
+    if(typeof text==="string" && text.trim() && text.length<=1200 && !hasPrivateAgentChannel(text) && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text))return text;
+  }catch{/* A plain-text answer does not expose a named field. */}
+  return undefined;
+}
+export function bindPublicRationale(receipt:AgentRunReceipt,output:string|null):void {
+  const note=receipt.publicRationale;
+  if(note && (receipt.provider!=="pi" || receipt.status!=="completed" || publicAnswerField(output,note.field)!==note.text))
+    delete receipt.publicRationale;
+}
 export interface AgentInvokeOptions {
   signal:AbortSignal;
   apiKey?:string;
@@ -228,7 +269,8 @@ export class ConfirmedInputMismatch extends Error {
 }
 export type ModelLoadReceipt = {status:"already-loaded"|"loaded";instanceId:string}|{status:"unconfirmed"};
 export interface RuntimeAdapters {
-  checkAgent?(candidate:AgentCandidate,apiKey:string|undefined,signal:AbortSignal):Promise<void>;
+  agentProviderAdapters?:AgentProviderRegistry;
+  checkAgent?(candidate:AgentCandidate,apiKey:string|undefined,signal:AbortSignal):Promise<AgentDeploymentLimits|void>;
   invokeAgent?(candidate:AgentCandidate,input:string,options:AgentInvokeOptions):Promise<AgentInferenceResult>;
   probeChatJudge?(judge:LocalCandidate,signal:AbortSignal):Promise<void>;
   loadLocalModel?(nativeKey:string):Promise<ModelLoadReceipt>;
@@ -292,12 +334,12 @@ export function isCandidate(value: unknown): value is Candidate {
     if (value[field] != null && !isPositiveInteger(value[field])) return false;
   }
   if(value.samplingControls!==undefined && (!Array.isArray(value.samplingControls) || !value.samplingControls.every(k=>samplingKeys.some(key=>key===k))))return false;
-  if(value.provider==="hermes"){
+  if(isAgentProvider(value.provider)){
     if(value.kind!=="agent" || typeof value.endpoint!=="string" || typeof value.keyRequired!=="boolean" ||
         typeof value.toolEvents!=="boolean" || (value.needsKey!==undefined && typeof value.needsKey!=="boolean"))return false;
     if(value.flow===undefined)return true;
     const flow=savedAgentFlow.safeParse(value.flow);
-    return flow.success && matchesAgentVersion(flow.data,value.endpoint,value.revision);
+    return flow.success && matchesSavedAgentVersion(flow.data,value.endpoint,value.revision);
   }
   if (value.provider === "fixture") return value.kind === "fixture";
   if (value.kind !== "model") return false;

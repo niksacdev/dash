@@ -1,5 +1,5 @@
 import {randomUUID} from "node:crypto";
-import {AgentCredentialExposure,agentRunReceiptSchema,ProviderPreflightError,ProviderRejectedError,type AgentCandidate,type ChatTurn,type RuntimeAdapters} from "./runtime-types.cjs";
+import {AgentCredentialExposure,AgentPrivateChannelExposure,AgentWithheldAnswer,agentAnswerExposure,agentRunReceiptSchema,bindPublicRationale,ProviderPreflightError,ProviderRejectedError,type AgentCandidate,type AgentRunReceipt,type ChatTurn,type RuntimeAdapters} from "./runtime-types.cjs";
 import type {RunResult} from "./run-types.cjs";
 
 // The endpoint owns its system message and conversation. Submit the scenario and
@@ -20,7 +20,7 @@ export async function executeAgentCase(
   const idempotencyKey=result.trace.id;
   result.dispatchedMessages=[{role:"user",content:input}];
   result.dispatchState="pending";
-  result.agent={provider:"hermes",sessionKey,status:"unknown",traceCoverage:"unavailable",actions:[]};
+  result.agent={provider:candidate.provider,sessionKey,status:"unknown",traceCoverage:"unavailable",actions:[]};
   save();
   let observing=true,confirmed=false;
   let checkpointFailure:unknown;
@@ -28,15 +28,24 @@ export async function executeAgentCase(
     try{save();}
     catch(error){checkpointFailure=error;throw error;}
   };
-  const matchedReceipt=(raw:unknown)=>{
+  const matchedReceipt=(raw:unknown,answer:string|null=result.output)=>{
     const receipt=agentRunReceiptSchema.parse(raw);
-    if(receipt.sessionKey!==sessionKey || (result.agent?.remoteRunId && receipt.remoteRunId!==result.agent.remoteRunId))
+    if(receipt.provider!==candidate.provider || receipt.sessionKey!==sessionKey || (result.agent?.remoteRunId && receipt.remoteRunId!==result.agent.remoteRunId))
       throw Error("The agent receipt does not identify this case attempt.");
     // An uncertain admission may have only a run ID. Once attested, every later
     // checkpoint must retain that identity, including optional trace enrichment.
     if((receipt.servedRevision!==undefined && receipt.servedRevision!==candidate.flow?.digest) ||
         (candidate.flow && (result.agent?.servedRevision || receipt.status==="completed") && receipt.servedRevision!==candidate.flow.digest))
       throw Error("The agent receipt did not confirm the selected revision.");
+    if(apiKey){
+      const containsKey=(runtime:AgentRunReceipt["runtime"])=>runtime && (runtime.model.includes(apiKey) || runtime.provider.includes(apiKey));
+      if(containsKey(receipt.runtime))delete receipt.runtime;
+      for(const turn of receipt.turns ?? []){
+        if(containsKey(turn.runtime))delete turn.runtime;
+        if(turn.publicNote?.text.includes(apiKey))delete turn.publicNote;
+      }
+    }
+    bindPublicRationale(receipt,answer);
     return receipt;
   };
   const onReceipt=(raw:unknown)=>{
@@ -48,10 +57,11 @@ export async function executeAgentCase(
   };
   const onConfirmedAnswer=(answer:string,raw:unknown)=>{
     if(!observing || confirmed)return;
-    const receipt=matchedReceipt(raw);
+    const receipt=matchedReceipt(raw,answer);
     if(receipt.status!=="completed" || !receipt.remoteRunId || typeof answer!=="string" || !answer.trim())
       throw Error("The agent has no confirmed completed answer.");
-    if(apiKey && answer.includes(apiKey))throw new AgentCredentialExposure();
+    const exposure=agentAnswerExposure(candidate.provider,answer,apiKey);
+    if(exposure)throw exposure;
     result.agent=receipt;
     result.output=answer;
     result.finishReason="completed";
@@ -76,11 +86,11 @@ export async function executeAgentCase(
     if(checkpointFailure)throw checkpointFailure;
     // Optional status reads cannot revoke a persistently confirmed public answer.
     if(confirmed)return;
-    if(error instanceof AgentCredentialExposure){
+    if(error instanceof AgentWithheldAnswer){
       // The host confirmed completion, but its final answer must never be
       // persisted or sent for grading. Use a static, operator-safe explanation.
       delete result.dispatchState;
-      result.output=null;result.error=new AgentCredentialExposure().message;
+      result.output=null;result.error=error instanceof AgentPrivateChannelExposure?new AgentPrivateChannelExposure().message:new AgentCredentialExposure(candidate.provider).message;
     }else if(error instanceof ProviderPreflightError && !result.agent?.remoteRunId){
       delete result.agent;
       delete result.dispatchedMessages;

@@ -1,0 +1,11 @@
+**
+!hermes/
+!hermes/packet-register/
+!hermes/packet-register/__init__.py
+!pi/
+!pi/package.json
+!pi/package-lock.json
+!pi/*.ts
+!pi/packet-review-*.md
+!pi/Dockerfile
+!pi/tsconfig.json

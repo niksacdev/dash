@@ -21,7 +21,7 @@ function modelCapacityNote(c:UiModel) {
     max && max!==active ? max.toLocaleString()+" model maximum" : "", output ? output.toLocaleString()+" max output" : ""].filter(Boolean).join(" · ");
 }
 function capacityIssue(c:UiModel, approved:UiApproved|null) {
-  if (isAgentLane(c) && (approved?.inputCap || approved?.outputCap)) return "Hermes manages this agent’s token limits. Revise the approved limits or choose a model.";
+  if (isAgentLane(c) && (approved?.inputCap || approved?.outputCap)) return agentProviderName(c.provider)+" manages this agent’s token limits. Revise the approved limits or choose a model.";
   if (approved?.inputCap && (c.provider!=="lmstudio" || c.loaded!==true))
     return "This strict input limit requires a loaded LM Studio model. Choose one or revise the input limit.";
   if (approved?.outputCap && c.maxOutputTokens && approved.outputCap>c.maxOutputTokens)
@@ -158,11 +158,11 @@ function lineSlots(mode:UiMode){
   const sampleLanes=example?panelLineup(roster):undefined;
   return [0,1].map(i=>{
     const id=lanes[i],model=roster.find(c=>c.id===id);
-    if(id && (!model || model.needsKey || model.flow?.available===false))return '<div class="grid-slot occupied"><div><small>Lane '+(i+1)+'</small><strong>'+esc(candidateName(model,id))+'</strong><small>Unavailable · reconnect or replace this candidate</small></div><button type="button" class="remove-model" '+(activeScopes[mode]==="legacy-mixed"?"disabled ":"")+'data-remove="'+esc(id)+'" aria-label="'+esc("Remove "+id)+'">×</button></div>';
+    if(id && (!model || model.needsKey || model.flow?.available===false))return '<div class="grid-slot occupied"><div><small>Lane '+(i+1)+'</small><strong>'+esc(qualifiedAgentName(candidateName(model,id),model?.provider))+'</strong><small>Unavailable · reconnect or replace this candidate</small></div><button type="button" class="remove-model" '+(activeScopes[mode]==="legacy-mixed"?"disabled ":"")+'data-remove="'+esc(id)+'" aria-label="'+esc("Remove "+id)+'">×</button></div>';
     const hint=sampleLanes?i===0?(sampleLanes[0]?"Example lane · D1 Omni":"Connect the native D1 Omni panel service, or choose another compatible candidate.") :
       (sampleLanes[1]?"Example lane · LFM3 Omni 2B":"Load LFM3 Omni 2B with image input in LM Studio, or choose another compatible candidate."):"";
     return '<div class="grid-slot '+(model?'occupied':'')+'"><div><small>Lane '+(i+1)+'</small>'+
-      (model?'<strong>'+esc(candidateName(model))+'</strong>':'<button class="choose-slot" type="button" data-choose-slot="'+i+'">Choose a candidate <span aria-hidden="true">↗</span></button>')+(model?'<small>'+esc((isAgentLane(model)?model.flow?.endpoint ?? model.endpoint:model.endpoint) || (model.provider==="lmstudio"?"LM Studio":model.provider==="ollama"?"Ollama":model.provider))+'</small>' + (mode==="quick" ? laneBudgetMarkup(model,workflows.quick.approved) : '<small>'+esc(isAgentLane(model)?"Agent-managed inference settings":modelCapacityNote(model))+'</small>'):hint?'<small>'+esc(hint)+'</small>':'')+'</div>'+
+      (model?'<strong>'+esc(qualifiedAgentName(candidateName(model),model.provider))+'</strong>':'<button class="choose-slot" type="button" data-choose-slot="'+i+'">Choose a candidate <span aria-hidden="true">↗</span></button>')+(model?'<small>'+esc((isAgentLane(model)?model.flow?.endpoint ?? model.endpoint:model.endpoint) || (model.provider==="lmstudio"?"LM Studio":model.provider==="ollama"?"Ollama":model.provider))+'</small>' + (mode==="quick" ? laneBudgetMarkup(model,workflows.quick.approved) : '<small>'+esc(isAgentLane(model)?"Agent-managed inference settings":modelCapacityNote(model))+'</small>'):hint?'<small>'+esc(hint)+'</small>':'')+'</div>'+
       (model && activeScopes[mode]!=="legacy-mixed"?'<button type="button" class="remove-model" data-remove="'+esc(model.id)+'" aria-label="Remove '+esc(model.model)+'">×</button>':'')+'</div>';
   }).join("");
 }
@@ -170,7 +170,7 @@ function selectedCandidateUnavailable(mode:UiMode) {
   const inventory=rosterModels(),scope=activeScopes[mode],ids=selectedModels(mode);
   if(scope==="legacy-mixed" && !workflows[mode].repeat && !workflows[mode].lineageParentId && !mountedDrafts.get(mode)?.info)
     return "Open the original mixed run or its saved draft to continue this comparison.";
-  if(ids.some(id=>scope==="agents"? !id.startsWith("hermes/"):scope==="models" && id.startsWith("hermes/")))
+  if(ids.some(id=>scope==="agents"? !isAgentId(id):scope==="models" && isAgentId(id)))
     return "This selection belongs to another workbench. Open its saved draft or start a new evaluation.";
   for(const id of selectedModels(mode)){
     const candidate=inventory.find(m=>m.id===id);
@@ -207,7 +207,7 @@ function rosterGroups(mode:UiMode){
 function canStartDataset() {return !datasetLaunchIssue();}
 function modelPicker(mode:UiMode) {
   const selection=modelSelections[mode],available=rosterModels();
-  if(mode==="quick" && activeScopes.quick==="models" && !workflows.quick.repeat)selection.lanes=selection.lanes.map(id=>id && (id.startsWith("hermes/") || available.some(c=>c.id===id && !c.needsKey))?id:null);
+  if(mode==="quick" && activeScopes.quick==="models" && !workflows.quick.repeat)selection.lanes=selection.lanes.map(id=>id && (isAgentId(id) || available.some(c=>c.id===id && !c.needsKey))?id:null);
   const scope=activeScopes[mode],agents=scope==="agents",mixed=scope==="legacy-mixed";
   const noun=agents?"agent versions":mixed?"models and agents":"models";
   const hint=agents?"Choose one version for a baseline or two for a comparison.":mixed?"This historical comparison retains its original model and agent lanes.":mode==="quick"?"Choose two models to compare.":"Choose one or two models for the dataset.";

@@ -32,6 +32,9 @@ function runtimePrivacy(saved:SavedRun) {
   }
   for(const result of saved.results){
     remember(result.agent?.runtime?.provider);remember(result.agent?.runtime?.model);
+    for (const turn of result.agent?.turns ?? []) {
+      remember(turn.runtime?.provider);remember(turn.runtime?.model);
+    }
   }
   for (const grader of saved.manifest.graders || []) if (grader.type==="decision" && grader.decision.provider==="local") {
     remember(grader.decision.model);remember(grader.decision.fallbackModel);
@@ -378,6 +381,11 @@ export class OpikExperiments {
         if(!data)throw problem("A saved response has no matching source case.");
         const key=prefix+"/case/"+result.caseId, traceId=this.stableId(key+"/trace");
         const tel=result.telemetry || {};
+        const timedTurns=(result.agent?.turns ?? []).flatMap(turn=>{
+          if (!turn.startedAt || !turn.finishedAt) return [];
+          const start=new Date(turn.startedAt),end=new Date(turn.finishedAt);
+          return Number.isFinite(start.getTime()) && Number.isFinite(end.getTime()) && start<=end ? [{turn,start,end}] : [];
+        });
         let messages, provenance;
         if(!m.fixture && Array.isArray(result.dispatchedMessages)) {
           messages=result.dispatchedMessages;
@@ -414,6 +422,7 @@ export class OpikExperiments {
               ...(result.agent.servedRevision && {agent_served_revision:result.agent.servedRevision}),
               ...(result.agent.runtime && {agent_runtime_provider:result.agent.runtime.provider,agent_runtime_model:result.agent.runtime.model}),
               ...(result.agent.remoteRunId && {agent_run_fingerprint:digest([candidate.id,result.agent.remoteRunId])}),
+              ...(result.agent.retries && {agent_retries:result.agent.retries.map(({attempt,phase,at,success})=>({attempt,phase,at,success}))}),
               agent_tool_events:result.agent.actions.map(({seq,tool,phase,at,durationMs})=>({seq,tool,phase,at,duration_ms:durationMs}))}),
             dash_steps:result.trace?.steps,case_id:result.caseId,candidate_id:candidate.id,
             actual_usage:tel,guardrail:result.guardrail,finish_reason:result.finishReason,fixture:m.fixture,
@@ -423,7 +432,7 @@ export class OpikExperiments {
             ...(decisionGraders.length && {dash_decision_graders:decisionGraders})})};
         if(typeof tel.first_token_ms==="number" && Number.isFinite(tel.first_token_ms))trace.ttft=tel.first_token_ms;
         traces.push(trace);
-        if(!m.fixture && (!result.error || Array.isArray(result.dispatchedMessages) || result.telemetry?.input_tokens!=null)){
+        if(!m.fixture && (result.agent || !result.error || Array.isArray(result.dispatchedMessages) || result.telemetry?.input_tokens!=null)){
           const usage:Record<string,number>={};
           if(typeof tel.input_tokens==="number" && Number.isFinite(tel.input_tokens))usage.prompt_tokens=tel.input_tokens;
           if(typeof tel.output_tokens==="number" && Number.isFinite(tel.output_tokens))usage.completion_tokens=tel.output_tokens;
@@ -431,10 +440,26 @@ export class OpikExperiments {
           if(reads!==null)usage.cache_read_input_tokens=reads;
           if(usage.prompt_tokens!=null && usage.completion_tokens!=null)usage.total_tokens=usage.prompt_tokens+usage.completion_tokens;
           spans.push({id:this.stableId(key+"/span"),traceId,projectName,name:privacy.label(candidate.model),...(candidate.kind==="agent" ? {type:"general" as const} : {type:"llm" as const,model:privacy.label(candidate.model)}),
-            provider:candidate.provider,startTime,endTime,input,output,source:"experiment",...(Object.keys(usage).length && {usage}),
-            ...("cost_usd" in tel && typeof tel.cost_usd==="number" && Number.isFinite(tel.cost_usd) && {totalEstimatedCost:tel.cost_usd})});
+            provider:candidate.provider,startTime,endTime,input,output,source:"experiment",...(!timedTurns.length && Object.keys(usage).length && {usage}),
+            ...(!timedTurns.length && "cost_usd" in tel && typeof tel.cost_usd==="number" && Number.isFinite(tel.cost_usd) && {totalEstimatedCost:tel.cost_usd})});
         }
         if(result.agent) {
+          // The trace retains aggregate usage. Count measured turns only once in billable LLM spans.
+          for (const {turn,start,end} of timedTurns) {
+            const u=turn.usage;
+            const usage:Record<string,number>={};
+            if (u?.inputTokens!=null) usage.prompt_tokens=u.inputTokens;
+            if (u?.outputTokens!=null) usage.completion_tokens=u.outputTokens;
+            if (u?.cacheReadTokens!=null) usage.cache_read_input_tokens=u.cacheReadTokens;
+            if (u?.cacheWriteTokens!=null) usage.cache_creation_input_tokens=u.cacheWriteTokens;
+            if (u?.inputTokens!=null && u.outputTokens!=null) usage.total_tokens=u.inputTokens+u.outputTokens;
+            spans.push({id:this.stableId(key+"/agent-turn/"+turn.turn),parentSpanId:this.stableId(key+"/span"),traceId,projectName,
+              name:"Model turn "+turn.turn,type:"llm",startTime:start,endTime:end,source:"experiment",
+              ...(turn.runtime && {model:privacy.label(turn.runtime.model),provider:privacy.label(turn.runtime.provider)}),
+              ...(Object.keys(usage).length && {usage}),metadata:{turn:turn.turn,
+                ...(turn.stopReason && {stop_reason:turn.stopReason}),...(turn.thinking?.observed && {thinking_observed:true}),
+                ...(turn.thinking?.tokens!=null && {reasoning_tokens:turn.thinking.tokens})}});
+          }
           for(const event of result.agent.actions){
             // A completion timestamp plus an observed duration defines a tool span.
             // Started, truncated and untimed events remain visible on the trace.
@@ -444,7 +469,7 @@ export class OpikExperiments {
             if(!Number.isFinite(end.getTime()) || !Number.isFinite(start.getTime()))continue;
             spans.push({id:this.stableId(key+"/agent-tool/"+event.seq),parentSpanId:this.stableId(key+"/span"),traceId,projectName,
               name:privacy.label(event.tool),type:"tool",provider:result.agent.provider,startTime:start,
-              endTime:end,source:"experiment",metadata:{event_sequence:event.seq,outcome:event.phase}});
+              endTime:end,source:"experiment",metadata:{event_sequence:event.seq,outcome:event.phase,...(event.turn!=null && {turn:event.turn})}});
           }
         }
         links.push({id:this.stableId(key+"/item"),experimentId:eid,datasetItemId:version.caseIds[result.caseId],traceId,projectName});

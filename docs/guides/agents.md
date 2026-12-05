@@ -2,7 +2,7 @@
 
 The checked-in [agent manifest](../../dash-desktop/agents/manifest.json) maps stable IDs and release numbers to [Markdown prompts](../../dash-desktop/agents/prompts/). These files supply the instructions DASH actually sends when it designs prompts, suggests a check, designs graders or explains a run. An agent definition can reference source material. DASH configures tool access separately from these references.
 
-These definitions run inside DASH’s existing planning, grading and reporting stages. Changing a prompt changes the instructions for that stage on the next deployment. To evaluate an externally deployed Hermes agent, register its profile and select it in a run. The host owns the deployed agent’s instructions and tools. The grader workspace can also assess previously recorded outputs and tool steps. [External agent guide](../reader/src/agents.md) · [Provider design](../reviews/agent-runs-feasibility.md)
+These definitions run inside DASH’s existing planning, grading and reporting stages. Changing a prompt changes the instructions for that stage on the next deployment. To evaluate a deployed Pi or Hermes agent, register its provider and select its release in Agent EvalBench. The host owns the deployed agent’s instructions and tools. The grader workspace can also assess previously recorded outputs and tool steps. [External agent guide](../reader/src/agents.md) · [Provider design](../reviews/agent-runs-feasibility.md)
 
 ## Where to edit
 
@@ -37,3 +37,13 @@ Planning fallback, a hosted candidate selected for inference, and uploading a co
 Editing a domain agent in the desktop workspace writes a new role revision to that workspace's SQLite database. On startup a newer bundled version appends a role revision for an untouched default. An administrator's local override remains active, with its local instructions and previous provenance. To adopt updated wording for that workstation, review the bundled Markdown and save the desired instructions in the workspace as a new local revision.
 
 Historical role rows, approved prompts, and run records keep their original identifiers. Existing workspaces identify original defaults by their content hashes. DASH preserves older customized roles even when their records predate explicit origin metadata. A changed domain definition with an already applied release number stops startup with a request to increment its version.
+
+## Add an external evaluation provider
+
+A provider connects DASH to an agent the owner already deployed. The backing model, tools, retrieval and credentials belong to that deployment. A lane can use a different provider from its peer. Both receive the same public case and are graded against the same pinned checks.
+
+Start with the [adapter contract](../../dash-desktop/lib/agent-providers.cts) and [production registry](../../dash-desktop/lib/agent-provider-registry.cts). The [shared Runs client](../../dash-desktop/lib/agent-provider.cts) implements the transport Pi and Hermes currently share. Implement the owner-facing operations for discovery, availability checks and one inference attempt. Adapt the native service to the DASH case receipt. Record which provider issued the remote run ID, which release answered and which tool or model events were actually observed. Keep cancellation, retries and credential routing specific to the native transport. Validate receipt, release and case identity before recording a result.
+
+Test one candidate alone and alongside an existing provider with matching display names and distinct credentials. Verify identical public input, isolated sessions, comparable grades, and independent timing and evidence. Reopen the saved results offline. For a hosted agent backed by OpenAI, identify the deployed agent and its authorized trace interface before advertising support. A connection to a model alone does not identify a deployed agent.
+
+[Provider decision](../adr/0080-pi-agent-provider.md) · [Commissioning comparison](../reader/src/agent-fixtures.md#compare-a-pi-agent-with-a-hermes-agent)

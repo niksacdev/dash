@@ -7,7 +7,7 @@ import {httpGuidance,operatorProviderMessage,templateAdvice,visualIdentityChange
 
 const opaqueProviderError="Model endpoint did not return a confirmed successful response.";
 const knownMessages=new Set([
-  templateAdvice,visualIdentityChanged,visualIdentityMissing,new AgentCredentialExposure().message,
+  templateAdvice,visualIdentityChanged,visualIdentityMissing,new AgentCredentialExposure().message,new AgentCredentialExposure("pi").message,
   "Preparation canceled before candidate inference was sent.",
   "Observation canceled after dispatch. The final candidate response is unknown.",
   "Observation interrupted after dispatch. The final candidate response is unknown.",
@@ -22,6 +22,16 @@ const knownMessages=new Set([
   "The Hermes profile or its tool-event capability changed. Refresh its registration before running.",
   "The Hermes gateway could not be reached. Check its address and profile key.",
   "Enter this Hermes profile’s bearer key before connecting.",
+  "The agent gateway refused this profile key. Check the registered profile address and its key.",
+  "The agent gateway is at its concurrent-run limit. Wait for a lane to finish before starting another evaluation.",
+  "The Pi gateway did not confirm the selected provider and case session. Inspect the gateway before retrying.",
+  "The Pi response contained private reasoning markers. DASH withheld the answer. Check the owner’s output projection before running again.",
+  "Enter this agent profile’s bearer key before connecting.",
+  "This agent revision is unavailable. Refresh its versions and select an available deployment.",
+  "The owner no longer advertises the selected agent revision. Refresh its versions before running.",
+  "The agent profile or its tool-event capability changed. Refresh its registration before running.",
+  "The agent needs a fresh case session and a public task within 1 MiB.",
+  "The agent gateway could not be reached. Check its address and profile key.",
   "Provider completed without visible response content.",
   "The runtime reported input usage above the approved cap.",
   "The local runtime could not verify the input token count. Check its connection and model template.",
@@ -135,7 +145,12 @@ export function exportDiagnostics(run:Pick<RunDetail,"manifest"|"results"|"repor
   const key=(candidate:string,caseId:string,grader:string|null,reason:string)=>JSON.stringify([candidate,caseId,grader,reason]);
   const results=run.results.map(source=>{
     // The owner authorizes the typed tool projection for local trace inspection.
-    const result=source.agent ? {...source,agent:{...source.agent,actions:source.agent.actions.map(({evidence:_evidence,...action})=>action)}} : source;
+    let result=source;
+    if(source.agent){
+      const {publicRationale:_localExplanation,actions,turns,...receipt}=source.agent;
+      result={...source,agent:{...receipt,actions:actions.map(({evidence:_evidence,...action})=>action),
+        ...(turns && {turns:turns.map(({publicNote:_localNote,...turn})=>turn)})}};
+    }
     if (!result.error || fixtures.has(result.candidateId)) return result;
     const error=publicProviderError(result.error);
     if(error===result.error) return result;

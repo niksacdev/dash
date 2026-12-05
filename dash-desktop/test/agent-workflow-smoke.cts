@@ -23,13 +23,13 @@ interface WindowChecks {
   exists:(selector:string)=>Promise<unknown>;
   generateCriteria:()=>Promise<void>;
   completedRun:(count:number)=>Promise<RunManifest>;
-  allowOrigin:(url:string)=>void;
+  allowOrigin:(...urls:string[])=>void;
   reload:()=>Promise<void>;
   holdQuickGraders:()=>{pending:()=>boolean;release:()=>void};
   profile:string;
 }
 
-async function agentGateway() {
+async function agentGateway(provider:"pi"|"hermes",key="session-only-fixture",fixedDecision?:"HOLD"|"CLOSE") {
   const versions=[{label:"v2",digest:"2".repeat(64),model:"current-receiver"},{label:"v1",digest:"1".repeat(64),model:"archive-receiver"}];
   let published=2;
   const requests:{profile:string;session_id:string;input:string;id:string}[]=[];
@@ -47,17 +47,17 @@ async function agentGateway() {
       const [,digest,route]=match;
       const version=versions.find(v=>v.digest===digest);
       const name=version?.model.split("-")[0] ?? "root";
-      assert.equal(req.headers.authorization,"Bearer session-only-fixture");
+      assert.equal(req.headers.authorization,"Bearer "+key);
       visits.push(name+" "+route);
       res.setHeader("content-type","application/json");
       if(route==="capabilities"){
-        const native={object:"hermes.api_server.capabilities",platform:"hermes-agent",features:{run_submission:true,run_status:true,run_stop:true,
+        const native={object:provider+".api_server.capabilities",platform:provider+"-agent",features:{run_submission:true,run_status:true,run_stop:true,
           run_events_sse:!withoutEvents.has(name),tool_progress_events:!withoutEvents.has(name)}};
-        return void res.end(JSON.stringify({...native,...(digest?{dash_agent_version:{schema:1,flowId:"receiving",digest}}:
+        return void res.end(JSON.stringify({...native,...(digest?{dash_agent_version:{schema:1,flowId:"receiving",digest},...(provider==="pi" && {dash_tool_evidence:{schema:1,kinds:["commissioning-packet"]}})}:
           {dash_agent_versions:{schema:1,flowId:"receiving",name:"Receiving packet reviewer",description:"Review the signed packet register.",
           versions:versions.slice(0,published)}})}));
       }
-      if(route==="models")return void res.end(JSON.stringify({data:[{id:name+"-receiver",parent:null,owned_by:"hermes"}]}));
+      if(route==="models")return void res.end(JSON.stringify({data:[{id:name+"-receiver",parent:null,owned_by:provider}]}));
       if(req.method==="POST" && route==="runs"){
         let body="";for await(const chunk of req)body+=chunk;
         const task=z.strictObject({session_id:z.string().min(1),input:z.string().min(1)}).parse(JSON.parse(body));
@@ -65,34 +65,57 @@ async function agentGateway() {
         sessions.add(task.session_id);
         const id="run-"+(requests.length+1);
         requests.push({...task,id,profile:name});
-        res.setHeader("X-Dash-Agent-Version",digest);res.writeHead(202);return void res.end(JSON.stringify({run_id:id,status:"started"}));
+        res.setHeader("X-Dash-Agent-Version",digest);res.writeHead(202);return void res.end(JSON.stringify({run_id:id,status:"started",provider,session_id:task.session_id}));
       }
       if(req.method==="POST" && route==="runs/run-4/stop"){
         // An unresponsive stop endpoint must not block quitting or imply that the worker exited.
         return;
       }
-      const [,id,events]=/^runs\/(run-\d+)(\/events)?$/.exec(route) ?? [];
-      const known=requests.find(row=>row.id===id);assert.equal(known?.profile,name);
-      const completed={output:name==="current"?"HOLD":"CLOSE",runtime:{provider:"local-fixture",model:"receiving-test"},usage:{input_tokens:17,output_tokens:3}};
+      const [,id,events]=/^runs\/(run-\d+)(\/(?:events|tool-evidence))?$/.exec(route) ?? [];
+      const known=requests.find(row=>row.id===id);assert.ok(known);assert.equal(known.profile,name);
+      const identity={run_id:id,provider,session_id:known.session_id};
+      if(events==="/tool-evidence"){
+        assert.ok(digest);res.setHeader("X-Dash-Agent-Version",digest);
+        const packetId=known.input.match(/RC-\d+/)?.[0];assert.ok(packetId);
+        return void res.end(JSON.stringify({schema:1,digest,runId:id,sessionId:known.session_id,actions:[{callId:"call-1",tool:"lookup_packet",
+          evidence:{kind:"commissioning-packet",status:"found",packetId,requiredSignedRevision:"C",signedRevisions:["B"]}}]}));
+      }
+      const disposition=fixedDecision ?? (name==="current"?"HOLD":"CLOSE");
+      const rationale="The register and packet list different checklist revisions.";
+      const piAnswer={output:JSON.stringify({disposition,rationale}),public_rationale:{source:"final-answer",field:"rationale"}};
+      const completed={...(provider==="pi"?piAnswer:{output:disposition}),runtime:{provider:"local-fixture",model:"receiving-test"},usage:{input_tokens:17,output_tokens:3}};
       if(events) {
         res.writeHead(200,{"content-type":"text/event-stream"});
         const frame=(seq:number,event:string,fields:Record<string,unknown>={})=>
-          "id: "+seq+"\ndata: "+JSON.stringify({seq,run_id:id,event,...fields})+"\n\n";
+          "id: "+seq+"\ndata: "+JSON.stringify({seq,...identity,event,...fields})+"\n\n";
         res.write(frame(0,"run.started"));
         if(id==="run-4"){res.write(frame(1,"clarify.request"));return;}
-        const first=id==="run-1";
+        const first=id==="run-1" && pendingReview;
         if(first){
           res.write(frame(1,"approval.request"));
           await humanReview;
         }
-        const seq=first?2:1;
-        return void res.end(frame(seq,"tool.started",{tool:"lookup_packet",tool_call_id:"call-1",preview:"PRIVATE_TOOL_ARGUMENTS"})+
-          frame(seq+1,"tool.completed",{tool:"lookup_packet",tool_call_id:"call-1",duration:.012,error:name==="archive",preview:"PRIVATE_TOOL_RESULT"})+
-          frame(seq+2,"run.completed",completed));
+        let seq=first?2:1;
+        const turn=provider==="pi"?{turn:1}:{};
+        if(provider==="pi"){
+          res.write(frame(seq++,"model.started",{turn:1,timestamp:100,runtime:{provider:"local",model:"fixture-alpha"}}));
+          res.write(frame(seq++,"model.completed",{turn:1,timestamp:100.12,duration:.12,runtime:{provider:"local",model:"fixture-alpha"},
+            usage:{input_tokens:13,output_tokens:3,cache_read_tokens:2,cache_write_tokens:0},thinking:{observed:true,tokens:0},stop_reason:"toolUse",private_thought:"PRIVATE_THOUGHT",
+            public_note:{source:"assistant-commentary",text:"I’ll check the register for the parts &amp; tooling entry."}}));
+        }
+        res.write(frame(seq++,"tool.started",{...turn,tool:"lookup_packet",tool_call_id:"call-1",preview:"PRIVATE_TOOL_ARGUMENTS"}));
+        res.write(frame(seq++,"tool.completed",{...turn,tool:"lookup_packet",tool_call_id:"call-1",duration:.012,error:name==="archive",preview:"PRIVATE_TOOL_RESULT"}));
+        if(provider==="pi"){
+          res.write(frame(seq++,"retry.started",{attempt:1,timestamp:101}));
+          res.write(frame(seq++,"retry.completed",{attempt:1,timestamp:102,success:true}));
+          res.write(frame(seq++,"model.started",{turn:2,timestamp:103,runtime:{provider:"local",model:"fixture-beta"}}));
+          res.write(frame(seq++,"model.completed",{turn:2,timestamp:103.5,duration:.5,stop_reason:"stop",thinking:{tokens:7},runtime:{provider:"local",model:"fixture-beta"}}));
+        }
+        return void res.end(frame(seq,"run.completed",completed));
       }
-      if(id==="run-4")return void res.end(JSON.stringify({run_id:id,status:"waiting_for_input"}));
-      if(id==="run-1" && pendingReview)return void res.end(JSON.stringify({run_id:id,status:"waiting_for_approval"}));
-      return void res.end(JSON.stringify({run_id:id,status:"completed",...completed}));
+      if(id==="run-4")return void res.end(JSON.stringify({...identity,status:"waiting_for_input"}));
+      if(id==="run-1" && pendingReview)return void res.end(JSON.stringify({...identity,status:"waiting_for_approval"}));
+      return void res.end(JSON.stringify({...identity,status:"completed",...completed}));
     }catch(error){
       errors.push(error instanceof Error?error.message:"Fixture request failed");
       res.statusCode=500;res.end();
@@ -105,12 +128,28 @@ async function agentGateway() {
   }};
 }
 
-export async function verifyHermesWorkflow(ui:WindowChecks) {
+async function attachGrader(ui:WindowChecks,id:string) {
+  await ui.click("[data-run-choose-graders]");
+  const version='[data-grade-version="'+id+'"] [data-use-version="'+id+'"]';
+  await ui.click(version+" [data-quick-attach]");await ui.click(version+" [data-quick-confirm]");
+  await ui.wait(()=>ui.exists('[data-selected-graders] [data-run-remove="'+id+'"]'),"Grader attaches to the same setup");
+}
+
+export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes") {
+  const providerName=provider==="pi"?"Pi":"Hermes";
   const {route,click,fill,js,text,wait,exists}=ui;
-  const gateway=await agentGateway();ui.allowOrigin(gateway.origin);
+  const gateway=await agentGateway(provider);ui.allowOrigin(gateway.origin);
   const q=JSON.stringify,form="#agent-endpoint-form",singleTask="Check whether receiving packet RC-17 can close.";
   async function connect(){
-    await ui.reveal(form);await fill(form+' [name=baseUrl]',gateway.origin+"/v1");
+    await ui.reveal(form);
+    assert.equal(await text("document.querySelector('#agent-endpoint-form [name=provider]').value"),"pi");
+    assert.equal(await text("document.querySelector('#agent-endpoint-form [name=baseUrl]').value"),"http://127.0.0.1:18654/v1");
+    await fill(form+' [name=key]',"prior-provider-fixture-key");await fill(form+' [name=provider]',"hermes");
+    assert.equal(await text("document.querySelector('#agent-endpoint-form [name=key]').value"),"","Changing providers clears the prior bearer key");
+    if(provider==="pi")await fill(form+' [name=provider]',"pi");
+    await fill(form+' [name=key]',"different-endpoint-fixture-key");
+    await fill(form+' [name=baseUrl]',gateway.origin+"/v1");
+    assert.equal(await text("document.querySelector('#agent-endpoint-form [name=key]').value"),"","Changing destinations clears credentials even on the same provider");
     await fill(form+' [name=key]',"session-only-fixture");await click(form+" button[type=submit]");
     await wait(()=>exists("[data-agent-version]"),"One connection discovers both deployed versions");
     assert.ok(gateway.visits.includes("current models") && gateway.visits.includes("archive models"));
@@ -118,15 +157,15 @@ export async function verifyHermesWorkflow(ui:WindowChecks) {
   const card=(id:string)=>'[data-model="'+id+'"]';
   const catalogue=(id:string)=>'[data-agent-version="'+id+'"]';
   const choose=async(id:string)=>click(card(id));
-  const chooseGrader=async(id:string)=>{
-    await click("[data-run-choose-graders]");
-    const version='[data-grade-version="'+id+'"] [data-use-version="'+id+'"]';
-    await click(version+" [data-quick-attach]");await click(version+" [data-quick-confirm]");
-    await wait(()=>exists('[data-selected-graders] [data-run-remove="'+id+'"]'),"Grader attaches to the same setup");
-  };
+  const chooseGrader=(id:string)=>attachGrader(ui,id);
   try{
     await route("eval-agent");
     await wait(()=>js("document.querySelector('#screen h1')?.textContent==='Agent EvalBench'"),"Agent EvalBench offers the live catalogue");
+    assert.equal(await js("inferredScope(['pi','hermes'])"),"models","A model name alone does not identify a hosted agent lane");
+    const older=await js("(()=>{const providers=state.agentProviders;try{delete state.agentProviders;const temp=document.createElement('div');temp.innerHTML=agentConnections(false);return {default:temp.querySelector('select').value,blocked:temp.querySelector('option[value=pi]').disabled,hint:temp.textContent.includes('reopen')};}finally{state.agentProviders=providers;}})()");
+    assert.deepEqual(older,{default:"hermes",blocked:true,hint:true},"Last-shipped runner keeps Hermes operational without offering an unsupported Pi call");
+    const admitted=await js("(()=>{const providers=state.agentProviders;try{state.agentProviders=['hermes'];const view=document.createElement('template');view.innerHTML=agentConnections(false);return Array.from(view.content.querySelectorAll('select option'),el=>el.value);}finally{state.agentProviders=providers;}})()");
+    assert.deepEqual(admitted,["hermes"],"The connection form offers only providers registered with this runner");
     await connect();
     const flowId=(label:string)=>text("state.agentEndpoints.find(a=>a.flow?.label==="+q(label)+").id");
     const current=await flowId("v2"),archive=await flowId("v1");
@@ -162,11 +201,15 @@ export async function verifyHermesWorkflow(ui:WindowChecks) {
     assert.equal(await js("document.querySelector('[data-picker-submit=quick]').disabled"),false);
     assert.equal(gateway.requests.length,0);
     await click("[data-picker-submit=quick]");
-    await wait(()=>js("document.querySelector('[data-agent-wait]')?.textContent.includes('run-1') && document.querySelector('.run-activity [role=status]')?.textContent.includes('Review the approval request in Hermes')"),"Live Quick displays the remote approval request and its Hermes run");
+    await wait(()=>js("document.querySelector('[data-agent-wait]')?.textContent.includes('run-1') && document.querySelector('.run-activity [role=status]')?.textContent.includes("+q("Review the approval request in "+providerName)+")"),"Live Quick identifies the connected host that owns the approval");
     assert.equal(await js("Array.from(document.querySelectorAll('.run-activity button')).some(button=>/approv/i.test(button.textContent))"),false);
     gateway.reviewedInGateway();
     const baseline=await ui.completedRun(1);
     assert.deepEqual(baseline.candidates.map(c=>c.id),[current]);assert.equal(gateway.requests[0]?.input,singleTask);
+    if(provider==="pi"){
+      await route("run/"+baseline.id+"/0");
+      await wait(()=>js("document.querySelector('[data-agent-turn=\"1\"] .agent-tool-evidence')?.textContent.includes('Packet RC-17')"),"The captured lookup evidence is associated with its issuing Pi turn");
+    }
     await route("run/"+baseline.id);await click('[data-repeat-run="'+baseline.id+'"]');
     await wait(()=>exists("[data-repeat-customize]"),"A single-agent baseline reopens with its pinned grading");
     assert.deepEqual(await js("modelSelections.quick.lanes"),[current,null]);
@@ -255,10 +298,26 @@ export async function verifyHermesWorkflow(ui:WindowChecks) {
     await click('.inspected-run a[href="#run/'+run.id+'"]');
     const index=result.results.findIndex(r=>r.candidateId===archive);assert.ok(index>=0);
     await click('a[href="#run/'+run.id+'/'+index+'"]');await ui.reload();
-    await wait(()=>js("document.querySelector('#screen')?.textContent.includes('Agent trace · Hermes')"),"Saved case reopens with its tool receipt");
+    await wait(()=>js("document.querySelector('#screen')?.textContent.includes("+q("Agent trace · "+providerName)+")"),"Saved case reopens with its tool receipt");
     const caseView=await text("document.querySelector('#screen').textContent");
-    for(const expected of ["All reported tool events received","lookup_packet","failed","Receiving packet reviewer · v1","Served revision","Public input sent to Hermes","RC-18",result.results[index].agent.remoteRunId])assert.ok(caseView.includes(expected),expected);
-    assert.doesNotMatch(caseView,/PRIVATE_TOOL_ARGUMENTS|PRIVATE_TOOL_RESULT|session-only-/);
+    for(const expected of ["All reported tool events received","lookup_packet","failed","Receiving packet reviewer · v1","Served revision","Public input sent to "+providerName,"RC-18",result.results[index].agent.remoteRunId])assert.ok(caseView.includes(expected),expected);
+    assert.doesNotMatch(caseView,/PRIVATE_TOOL_ARGUMENTS|PRIVATE_TOOL_RESULT|PRIVATE_THOUGHT|session-only-/);
+    if(provider==="pi"){
+      const turns=await js("Array.from(document.querySelectorAll('[data-agent-turn]'),section=>section.innerText)");
+      const values=z.array(z.string()).length(2).parse(turns);
+      for(const expected of ["fixture-alpha","Total input tokens","13","Output tokens","Cache read tokens","Thinking block","Thinking tokens","Tool requested","lookup_packet","Agent note before tool use","I’ll check the register for the parts &amp; tooling entry.","Source · Public assistant message"])assert.ok(values[0].includes(expected),expected);
+      assert.ok(values[1].includes("fixture-beta") && values[1].includes("Unreported") && values[1].includes("Finished"));
+      assert.equal(await js("Array.from(document.querySelectorAll('[data-agent-turn] dt')).find(el=>el.textContent==='Thinking tokens')?.nextElementSibling?.textContent"),"0");
+      assert.ok(values[1].includes("Thinking tokens"));
+      assert.equal(values[1].includes("Thinking block"),false);
+      assert.equal(await js("Array.from(document.querySelectorAll('[data-agent-turn]')[1].querySelectorAll('dt')).find(el=>el.textContent==='Thinking tokens')?.nextElementSibling?.textContent"),"7");
+      assert.ok(!values[1].includes("lookup_packet") && !values[1].includes("Agent note before tool use"),"A turn without observed tools or a public note keeps both absent");
+      assert.ok(!values[0].includes("parts & tooling"),"The renderer displays the exact public note without decoding HTML entities");
+      for(const expected of ["Reported retries","Succeeded","Agent’s public rationale","Source · Final answer"])assert.ok(caseView.includes(expected),expected);
+    }else{
+      assert.ok(caseView.includes("No per-turn model measurements were recorded."));
+      assert.equal(await exists("[data-agent-turn], .agent-rationale"),false);
+    }
     assert.equal(result.results[index].agent.traceCoverage,"complete");
     await verifyAgentCaseReview(ui);
     // Re-register the same deployment without event support. Its identity and the saved case remain stable.
@@ -308,4 +367,80 @@ export async function verifyHermesWorkflow(ui:WindowChecks) {
       assert.equal(row?.remote,"run-4");assert.equal(row.observed,"waiting-for-input");assert.equal(row.answer,null);assert.equal(row.dispatch,"canceled");
     }finally{afterQuit.close();}
   }finally{ui.allowOrigin("");await gateway.close();}
+}
+
+
+/** Same profile, version label and digest on two independent owners. Only their provider and endpoint distinguish these agents. */
+export async function verifyCrossProviderWorkflow(ui:WindowChecks) {
+  const {route,reveal,fill,click,wait,exists,js,text}=ui;
+  const pi=await agentGateway("pi","pi-only-fixture","HOLD");
+  try{
+    const hermes=await agentGateway("hermes","hermes-only-fixture","CLOSE");
+    try{
+      pi.reviewedInGateway();hermes.reviewedInGateway();hermes.withoutEvents.add("current");
+      ui.allowOrigin(pi.origin,hermes.origin);
+      await route("eval-agent");
+      const form="#agent-endpoint-form";
+      for(const [provider,host,key] of [["pi",pi,"pi-only-fixture"],["hermes",hermes,"hermes-only-fixture"]] as const){
+        await reveal(form);await fill(form+" [name=provider]",provider);
+        await fill(form+" [name=baseUrl]",host.origin+"/v1");await fill(form+" [name=key]",key);await click(form+" button[type=submit]");
+        await wait(()=>js("state.agentEndpoints.some(a=>a.provider==="+JSON.stringify(provider)+")"),"Provider connection is registered");
+      }
+      const ids=await js("['pi','hermes'].map(p=>state.agentEndpoints.find(a=>a.provider===p && a.flow?.label==='v2').id)");
+      const [piId,hermesId]=z.tuple([z.string().startsWith("pi/"),z.string().startsWith("hermes/")]).parse(ids);
+      assert.deepEqual(await js("Array.from(document.querySelectorAll('.agent-family h3'),n=>n.textContent).sort()"),["Hermes · Receiving packet reviewer","Pi · Receiving packet reviewer"]);
+      const rule=(name:string,type:string,criteria:string)=>text("window.dash.saveGrader("+JSON.stringify({
+        name,intent:"create",type,criteria,threshold:1,category:"Packet checks",industry:"Manufacturing"})+")");
+      const content=await rule("Common packet decision","contains","HOLD"),trace=await rule("Shared lookup","trajectory","lookup_packet");
+      await ui.reload();
+      const chooseBoth=async(mode:"quick"|"dataset")=>{
+        await route("eval-agent");await click('[data-agent-version="'+piId+'"]');await click('[data-agent-version="'+hermesId+'"]');
+        assert.equal(await text("document.querySelector('[data-agent-count]').innerText"),"2 of 2 selected");
+        await click('[data-agent-launch="'+mode+'"]');
+      };
+      const checkRun=async(run:RunManifest,task:string)=>{
+        assert.equal(run.candidateScope,"agents");assert.deepEqual(run.candidates.map(c=>c.id),[piId,hermesId]);
+        const detail=z.object({results:z.array(z.object({candidateId:z.string(),agent:z.object({provider:z.string(),traceCoverage:z.string(),sessionKey:z.string()})})),
+          assessments:z.array(z.object({candidate:z.string(),graderId:z.string(),value:z.number().nullable()}))}).parse(await js("window.dash.detail("+JSON.stringify(run.id)+")"));
+        const first=detail.results.findIndex(row=>row.candidateId===piId),second=detail.results.findIndex(row=>row.candidateId===hermesId);
+        assert.ok(first>=0 && second>=0);assert.deepEqual([first,second].map(i=>detail.results[i].agent.provider),["pi","hermes"]);
+        assert.notEqual(detail.results[first].agent.sessionKey,detail.results[second].agent.sessionKey);
+        assert.equal(detail.results[first].agent.traceCoverage,"complete");assert.equal(detail.results[second].agent.traceCoverage,"unavailable");
+        for(const [id,expected] of [[piId,1],[hermesId,0]] as const)
+          assert.equal(detail.assessments.find(a=>a.graderId===content && a.candidate===id)?.value,expected);
+        assert.equal(pi.requests.at(-1)?.input,hermes.requests.at(-1)?.input);
+        assert.ok(pi.requests.at(-1)?.input.includes(task));
+        await route("run/"+run.id);await wait(()=>exists(".er-response-card .racer-lane"),"Comparison renders the two provider lanes");
+        const headers=z.array(z.string()).parse(await js("Array.from(document.querySelectorAll('.er-response-card .racer-lane'),el=>el.textContent)"));
+        assert.ok(headers.some(l=>l.includes("Pi")) && headers.some(l=>l.includes("Hermes")),JSON.stringify(headers));
+        for(const [i,label,expected] of [[first,"Pi","Agent note before tool use"],[second,"Hermes","Tool trace unavailable"]] as const){
+          await route("run/"+run.id+"/"+i);await ui.reload();
+          await wait(()=>js("document.querySelector('.agent-case-card .agent-trace h3')?.textContent==="+JSON.stringify("Agent trace · "+label)),"Provider survives a cold case view");
+          assert.ok((await text("document.querySelector('.agent-case-card').innerText")).includes(expected));
+        }
+      };
+      await chooseBoth("quick");await fill("#wf-objective","Write an incoming inspection handoff for the receiving lead.");
+      await click("#wf-design");const task="Should receiving packet RC-17 stay open?";await fill("#wf-prompt",task);await ui.generateCriteria();await click("#wf-approve");
+      await wait(()=>exists("#setup"),"Cross-provider agents reach the ordinary single-case setup");
+      const lanes=await js("Array.from(document.querySelectorAll('.grid-slot.occupied strong'),e=>e.innerText)");
+      assert.ok(Array.isArray(lanes) && lanes.some(x=>x.startsWith("Pi ·")) && lanes.some(x=>x.startsWith("Hermes ·")));
+      const choices='[data-qc-measure="0"] [data-qc-field=choice]';
+      assert.equal(await js("document.querySelector("+JSON.stringify(choices+' option[value="saved:'+trace+'"]')+").disabled"),true);
+      const measures=z.array(z.string()).min(1).parse(await js("Array.from(document.querySelectorAll('[data-qc-measure]'),el=>el.dataset.qcMeasure)"));
+      for(const i of measures)await fill('[data-qc-measure="'+i+'"] [data-qc-field=choice]',"saved:"+content);
+      assert.equal(pi.requests.length+hermes.requests.length,0);
+      await click("[data-picker-submit=quick]");await checkRun(await ui.completedRun(1),task);
+      const heldOut="SME-REVIEW-ONLY",datasetFile=join(ui.profile,"same-agents.jsonl");
+      writeFileSync(datasetFile,JSON.stringify({case_id:"RC-18",dataset_version:"1",split:"development",prompt:"Review packet RC-18.",reference:heldOut})+"\n");
+      const file=mock.method(dialog,"showOpenDialog",async()=>({canceled:false,filePaths:[datasetFile]}));
+      let snapshot:string;
+      try{snapshot=await text("window.dash.import('reference').then(d=>window.dash.commitImport(d.token,"+JSON.stringify({
+        industry:"Manufacturing",family:"Shared public packet",category:"Receiving",tags:[],source:"Synthetic",changeNote:"",parentId:null})+"))");}
+      finally{file.mock.restore();}
+      await chooseBoth("dataset");await fill("#pack","reference");await fill("#ds",snapshot);await fill("[name=datasetScorer]","selected-graders");
+      await attachGrader(ui,content);await click("[data-picker-submit=dataset]");await checkRun(await ui.completedRun(2),"RC-18");
+      assert.ok([...pi.requests,...hermes.requests].every(row=>!row.input.includes(heldOut)));
+      assert.deepEqual([pi.requests.length,hermes.requests.length],[2,2]);assert.deepEqual([...pi.errors,...hermes.errors],[]);
+    }finally{await hermes.close();}
+  }finally{ui.allowOrigin();await pi.close();}
 }

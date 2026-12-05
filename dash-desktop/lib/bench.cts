@@ -1,3 +1,4 @@
+import {agentProviders} from "./agent-providers.cjs";
 import {exampleBindings,setupExampleBindings,verifyExampleBindings} from "./automotive-example.cjs";
 import {automotivePanelTask,panelTaskIssue,d1Panel,d1ChatLoadIssue} from "./automotive-visual-contract.cjs";
 import {alpamayoChatIssue} from "./alpamayo-contract.cjs";
@@ -35,7 +36,7 @@ import {isInformationalRule} from "./grader-catalog.cjs";
 import {getOpikTemplate,opikLibraryTemplates,hasEvidence} from "./opik-library.cjs";
 import type {GraderSpec} from "./graders.cjs";
 import {Graders,generalDefaultKey,sdkEnabled} from "./graders.cjs";
-import {executeAgentCase} from "./agent-case.cjs";
+import {agentCaseInput,executeAgentCase} from "./agent-case.cjs";
 import {AgentEndpoints} from "./agent-endpoints.cjs";
 import {Endpoints} from "./endpoints.cjs";
 import {PlannerSettings} from "./planner-settings.cjs";
@@ -43,7 +44,7 @@ import {startPower} from "./power.cjs";
 import {assessCase,confirmedInputFitsBudget,lengthFailure,reasoningPolicy,autoOutputTarget,GuardrailError,type GuardrailDecision} from "./guardrail.cjs";
 import {calibrationTarget} from "./grader-types.cjs";
 import {pinScorecard} from "./scorecard.cjs";
-import {candidateScope as scopeSchema,runLineup,sameLineup,scopeForKinds,type CandidateScope} from "./candidate-scope.cjs";
+import {isAgentLaneId,candidateScope as scopeSchema,runLineup,sameLineup,scopeForKinds,type CandidateScope} from "./candidate-scope.cjs";
 import {decodeManifest,decodeResult,decodeRunSummary,decodeDatasetSummary} from "./run-decode.cjs";
 import {errorMessage,isCaseRow,isRecord,jsonText,stringValue,statusValue} from "./run-types.cjs";
 import type {CaseRow,DatasetCase,DatasetSnapshot,PackBundle,ScoredPack,RunPartial,RunCandidatePartial,RunLaneCursor,RunLaneProgress,RunData,RunDetail,RunManifest,CurrentManifest,StartRun,RunResult,RunStatus,ScenarioPack} from "./run-types.cjs";
@@ -116,6 +117,12 @@ function evidenceCoverage(rows:readonly CaseRow[],matches:(row:CaseRow)=>boolean
   }
   return {count,missing};
 }
+interface AgentCaseSize {caseId:string;bytes:number}
+type LaunchPreview=CurrentManifest & {agentInputs:AgentCaseSize[]};
+function agentCaseSizes(manifest:CurrentManifest,rows:CaseRow[]):AgentCaseSize[]{
+  if(!manifest.candidates.some(c=>c.kind==="agent"))return [];
+  return rows.map(row=>({caseId:row.case_id,bytes:Buffer.byteLength(agentCaseInput(candidateMessages(manifest,row)))}));
+}
 export class Bench {
   readonly db:DatabaseSync;
   readonly reports:RunReports;
@@ -167,7 +174,7 @@ export class Bench {
     this.graders = new Graders(this.db);
     this.db.exec("CREATE TABLE IF NOT EXISTS general_grader_defaults(metric TEXT PRIMARY KEY, grader_id TEXT NOT NULL REFERENCES graders(id))");
     this.endpoints = new Endpoints(this.db);
-    this.agentEndpoints = new AgentEndpoints(this.db);
+    this.agentEndpoints = new AgentEndpoints(this.db,adapters.agentProviderAdapters);
     this.catalog = new Catalog(this.db, this.packs);
     this.plannerSettings = new PlannerSettings(this.db,this.endpoints);
     this.workflow = new OutcomeWorkflow(this.db, adapters, {powerSampler:this.powerSampler,openaiFallback:()=>this.plannerSettings.fallback(),scopeReviewer:()=>this.plannerSettings.scopeReviewer()});
@@ -514,6 +521,7 @@ export class Bench {
       plannerFallback: this.plannerSettings.status(),
       servers: this.servers,
       endpoints: this.endpoints.list(),
+      agentProviders:[...agentProviders],
       agentEndpoints: this.agentEndpoints.list(),
       scenarioCacheSupport,
       graders: this.graders.list().map(grader=>({...grader,generalDefaultKey:generalDefaultKey(grader)})),
@@ -531,14 +539,19 @@ export class Bench {
       fixtureId: replayCandidate.id,
     };
   }
-  private async checkAgentDeployments(candidates:Candidate[],signal:AbortSignal) {
+  private async checkAgentDeployments(candidates:Candidate[],signal:AbortSignal,inputs:AgentCaseSize[]) {
     const probe=this.adapters.checkAgent;
     if(!probe)return;
     const checks=await Promise.allSettled(candidates.filter(c=>c.kind==="agent").map(async agent=>{
-      try {await probe(agent,this.agentEndpoints.keys.get(agent.id),signal);}
+      let limits;
+      try {limits=await probe(agent,this.agentEndpoints.keys.get(agent.id),signal);}
       catch(error) {
         const reason=error instanceof ProviderFailure?publicProviderError(error.message):"Check the connection and profile key.";
         throw Error(agent.model+" could not be verified. "+reason+" No candidate requests were sent.");
+      }
+      if(limits){
+        const oversized=inputs.find(row=>row.bytes>limits.maxInputBytes);
+        if(oversized)throw Error(agent.model+" · case "+oversized.caseId+" needs "+oversized.bytes+" UTF-8 bytes. The deployment accepts up to "+limits.maxInputBytes+" bytes. Shorten that case before running. No candidate requests were sent.");
       }
     }));
     for(const result of checks)if(result.status==="rejected")throw result.reason;
@@ -560,7 +573,7 @@ export class Bench {
       const preview=this.prepareLaunch(request,true);
       if(typeof preview==="string")return preview;
       return await this.withRuntimeUse(async()=>{
-        await this.checkAgentDeployments(preview.candidates,AbortSignal.any([this.exitSignal.signal,AbortSignal.timeout(30000)]));
+        await this.checkAgentDeployments(preview.candidates,AbortSignal.any([this.exitSignal.signal,AbortSignal.timeout(30000)]),preview.agentInputs);
         const checked=await checkRunJudges(preview.graders,this.adapters,AbortSignal.timeout(30000),preview.candidates);
         if(checked.warnings.length){
           if(!await decide(checked.warnings))throw Error("No evaluation started. Your setup is open. Load or replace the unavailable judge, refresh the models, then run again.");
@@ -607,7 +620,7 @@ export class Bench {
       }
     }
   }
-  private prepareLaunch(request:StartRun,preview:true):CurrentManifest|string;
+  private prepareLaunch(request:StartRun,preview:true):LaunchPreview|string;
   private prepareLaunch(request:StartRun,preview:false,checked?:CheckedJudges):string;
   private prepareLaunch({
     mode,
@@ -637,7 +650,7 @@ export class Bench {
     visualEvidence,
     sampling,
     animation = true,
-  }:StartRun,preview:boolean,checked?:CheckedJudges):CurrentManifest|string {
+  }:StartRun,preview:boolean,checked?:CheckedJudges):LaunchPreview|string {
     if(this.exitSignal.signal.aborted)throw Error("DASH is closing. Reopen the app to start an evaluation.");
     if((repeatOf!==undefined || repeatRequestId!==undefined) && (!repeatOf || !z.uuid().safeParse(repeatRequestId).success))
       throw Error("A repeat request needs its saved Quick compare and a valid request ID.");
@@ -720,7 +733,7 @@ export class Bench {
     const candidates = candidateIds.map((id) => {
       const c = all.find((x) => x.id === id);
       if (!c)
-        throw Error(id.startsWith("hermes/") ? "This agent registration is no longer available. Choose an available deployment from Agents." : "Refresh local runtimes and select an available model.");
+        throw Error(isAgentLaneId(id) ? "This agent registration is no longer available. Choose an available deployment from Agents." : "Refresh local runtimes and select an available model.");
       return c;
     });
     const scope=scopeForKinds(candidates.map(c=>c.kind));
@@ -1069,7 +1082,7 @@ export class Bench {
         if((key?.facts || (verifiedAnswer && !needsInspection)) && !references.length)
           throw Error("The selected graders do not use an expected answer in the verified facts section. Refresh the grading setup before GO.");
         insertRun();
-        if(needsReview){this.db.exec("ROLLBACK");return manifest;}
+        if(needsReview){this.db.exec("ROLLBACK");return {...manifest,agentInputs:agentCaseSizes(manifest,rows)};}
         if(repeat && manifest.repeatSeriesId){
           // Preserve the historical key format because series receipts fingerprint its exact representation.
           this.db.prepare("INSERT INTO quick_expected_answers SELECT ?,answer FROM quick_expected_answers WHERE run=?").run(id,repeat.manifest.id);
@@ -1090,7 +1103,7 @@ export class Bench {
           if(previous){this.db.exec("COMMIT");return previous;}
         }
         insertRun();
-        if(needsReview){this.db.exec("ROLLBACK");return manifest;}
+        if(needsReview){this.db.exec("ROLLBACK");return {...manifest,agentInputs:agentCaseSizes(manifest,rows)};}
         this.db.exec("COMMIT");
       }catch(error){this.db.exec("ROLLBACK");throw error;}
     }
@@ -1145,7 +1158,7 @@ export class Bench {
         await this.verifyVisualFrames(m.visualEvidence,signal);
       }
       if(!judgesChecked){
-        await this.checkAgentDeployments(m.candidates,signal);
+        await this.checkAgentDeployments(m.candidates,signal,agentCaseSizes(m,rows));
         const checks=await checkRunJudges(m.graders,this.adapters,signal,m.candidates);
         const issue=checks.warnings[0];
         if(issue)throw Error(issue.graders.join(", ")+" · "+(issue.issue==="native"?"Could not verify the local decision model. ":"")+judgeReadinessReasons[issue.issue]+" No candidate requests were sent.");
@@ -1413,7 +1426,11 @@ export class Bench {
       // other lane answered. Gather all confirmed identities before any judge call.
       const deferred=m.graders.filter(needsRuntimeIdentity);
       if(deferred.length && !signal.aborted){
-        const observations=this.db.prepare("SELECT DISTINCT json_extract(record,'$.agent.runtime.provider') provider,json_extract(record,'$.agent.runtime.model') model FROM results WHERE run=? AND json_type(record,'$.agent.runtime')='object'").all(m.id);
+        const observations=this.db.prepare(`WITH cases AS (SELECT record FROM results WHERE run=?)
+          SELECT json_extract(record,'$.agent.runtime.provider') AS provider,json_extract(record,'$.agent.runtime.model') AS model
+          FROM cases WHERE json_type(record,'$.agent.runtime')='object'
+          UNION SELECT json_extract(turn.value,'$.runtime.provider'),json_extract(turn.value,'$.runtime.model')
+          FROM cases,json_each(record,'$.agent.turns') AS turn WHERE json_type(turn.value,'$.runtime')='object'`).all(m.id);
         comparison.agentRuntimes=observations.flatMap(({provider,model})=>typeof provider==="string" && typeof model==="string"?[{provider,model}]:[]);
         const read=this.db.prepare("SELECT record FROM results WHERE run=? AND candidate=? AND case_id=?");
         for(const c of m.candidates){

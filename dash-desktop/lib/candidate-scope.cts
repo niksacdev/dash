@@ -1,17 +1,21 @@
 import type {DatabaseSync} from "node:sqlite";
+import {isAgentProvider} from "./agent-providers.cjs";
 import {z} from "zod";
 
 export const candidateScope=z.enum(["models","agents","legacy-mixed"]);
 export type CandidateScope=z.infer<typeof candidateScope>;
 
 export function scopeForKinds(kinds:readonly string[]):CandidateScope {
-  const agent=kinds.some(k=>k==="agent" || k==="hermes");
-  return agent && kinds.some(k=>k!=="agent" && k!=="hermes") ? "legacy-mixed" : agent ? "agents" : "models";
+  const isAgent=(kind:string)=>kind==="agent" || isAgentProvider(kind);
+  const agent=kinds.some(isAgent);
+  return agent && kinds.some(k=>!isAgent(k)) ? "legacy-mixed" : agent ? "agents" : "models";
 }
 
-/** Old drafts stored only roster IDs. Hermes owned a dedicated ID prefix at their creation. */
+export const isAgentLaneId=(id:string)=>id.includes("/") && isAgentProvider(id.slice(0,id.indexOf("/")));
+
+/** Old drafts stored only roster IDs. */
 export function scopeForLanes(lanes:readonly (string|null)[]):CandidateScope {
-  return scopeForKinds(lanes.flatMap(id=>id ? [id.startsWith("hermes/")?"agent":"model"] : []));
+  return scopeForKinds(lanes.flatMap(id=>id ? [isAgentLaneId(id)?"agent":"model"] : []));
 }
 
 export interface SavedLineup {mode:string;datasetId?:string|null;lanes:(string|null)[];candidateScope?:CandidateScope}
