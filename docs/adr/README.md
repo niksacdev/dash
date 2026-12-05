@@ -170,6 +170,7 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0090 · Occupational experts](0090-occupational-experts.md) | Proposed | Create separately versioned platform experts with reviewed occupational knowledge, read-only evidence lookup and local execution traces. | [Operator scenarios](../reviews/outcome-workflow.md#create-and-improve-a-platform-occupational-expert) |
 | 2026-12-05 | [0090 · Occupational experts](0090-occupational-experts.md) | Accepted | Confirmed independent occupational versions and the shared Developer trace inspector in the merged build on main. | [#106](https://github.com/niksacdev/dash/pull/106) |
 | 2026-12-05 | [0091 · Public bootstrap catalogue](0091-public-bootstrap.md) | Proposed | Distribute repository-authored platform defaults in a reproducible SQLite store with source-grounded occupational guidance. | [Operator scenarios](../reviews/outcome-workflow.md#install-and-inspect-shipped-agent-data) |
+| 2026-12-05 | [0091 · Public bootstrap catalogue](0091-public-bootstrap.md) | Accepted | Confirmed the repository-built SQLite catalogue and verified GDPval prefetch on main at `089b1993`. | [Merged PR #107](https://github.com/niksacdev/dash/pull/107) |
 
 ## Maintaining the history
 
