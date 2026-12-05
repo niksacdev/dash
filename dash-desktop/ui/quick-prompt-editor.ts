@@ -107,7 +107,7 @@ function quickLegend(w:UiWorkflow) {
     const simulation=w.draft?.simulation;
     const origin=k==="ambiguity" ? simulation?.questionSource : k==="noise" ? simulation?.backgroundSource : simulation?.beliefSource;
     const attribution=origin==="generated" ? " · model-written" : origin==="selected" ? " · model-selected detail" :
-      origin==="source-choice" ? " · model-selected claim" : "";
+      origin==="composed" ? " · DASH wording from a planner selection" : origin==="source-choice" ? " · model-selected claim" : "";
     return '<li class="sim-kind-'+k+'" data-legend-kind="'+k+'"><i aria-hidden="true"></i>'+esc(difficultyNames[k])+attribution+'<span class="visually-hidden"> · '+esc(excerpts.join(" … "))+'</span></li>';
   }).join("")+'</ul>';
 }
@@ -126,12 +126,15 @@ function simulationPlanSummary(simulation:UiPrompt["simulation"]) {
   if(!simulation?.scene)return "";
   const scene=simulation.scene,perspective=simulation.perspective && perspectiveLabels[simulation.perspective];
   return '<details class="wf-options" data-simulation-plan><summary>What this variation tests</summary><dl class="wf-options-body">'+
-    '<dt>Requested decision or deliverable</dt><dd>'+esc(scene.deliverable)+'</dd><dt>Work context</dt><dd>'+esc(scene.workContext)+'</dd>'+
+    '<dt>Wording from your task</dt><dd>'+esc(scene.deliverable)+'</dd><dt>Work context</dt><dd>'+esc(scene.workContext)+'</dd>'+
     (perspective?'<dt>Planned distraction</dt><dd>'+esc(perspective)+'</dd>':'')+'</dl></details>';
 }
 function quickPromptStage(w:UiWorkflow) {
   const legend=quickLegend(w);
-  return '<h2>Review your prompt</h2><label for="wf-prompt">Prompt sent to each candidate</label>'+
+  const draft=w.draft;
+  const focus=draft?.simulation?.scene?.inferred?draft.prompt.split("?")[0]+"?":"";
+  return '<h2>Review your prompt</h2>'+(focus?'<p id="wf-draft-assumption"><strong>Suggested focus</strong> · '+esc(focus)+' DASH phrased this question from the planner’s selection. You can edit it below.</p>':'')+
+    '<label for="wf-prompt">Prompt sent to each candidate</label>'+
     '<div class="quick-prompt-editor"><div id="wf-prompt-highlights" aria-hidden="true">'+highlightedPrompt(w)+'</div><textarea id="wf-prompt" rows="9" maxlength="24000" required spellcheck="false"'+(legend?' aria-describedby="wf-prompt-legend"':'')+'>'+esc(w.reviewPrompt)+'</textarea></div>'+
     legend+quickSourceWarning(w)+simulationPlanSummary(w.draft?.simulation)+quickStructuredFields(w)+'<div class="wf-actions"><button type="button" data-wf-step="0">Back to objective</button>'+
     (selectedChallenges(w).length ? '<button class="quiet" type="submit" value="another-variation" id="wf-another-variation">Generate another variation</button>' : '')+

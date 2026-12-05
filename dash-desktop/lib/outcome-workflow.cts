@@ -1,6 +1,6 @@
 import {approvedBusiness,criteriaBasis,criteriaRequest,inheritedBusiness,retainsSource,withinPublishedBasis} from "./objective-criteria.cjs";
 import {evidencedAudit,scenarioBusiness,simulationAuditSchema,scorableSuggestion,businessRows,challengeRows,combineMeasures,fallbackBusiness,reviewedPairs,simulationMeasures,validateReviewedMeasures,type SimulationMeasure,type SimulationResult} from "./simulation-measures.cjs";
-import {applyPlanningAnswers,planningAnswers,SceneVariations,clarification,obviousClarification,explicitVisualRequest,planPublicScene,sceneBelongsToCase,type Scene,type SimulationClarification} from "./simulation-scene.cjs";
+import {applyPlanningAnswers,planningAnswers,SceneVariations,clarification,obviousClarification,publicSceneSpans,explicitVisualRequest,planPublicScene,sceneBelongsToCase,type Scene,type SimulationClarification} from "./simulation-scene.cjs";
 import {writeSimulation,conflictingFacts,difficulties,exactSimulation,requireSimulationSource,simulationSource,type SimulationProposal} from "./quick-simulation.cjs";
 import {asksForDecision,decisionField,proposeDecisionField,withDecisionEvidence} from "./quick-decision.cjs";
 import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
@@ -511,6 +511,8 @@ export class OutcomeWorkflow {
   async generateSimulation(raw:unknown,context:DesignContext={},promptOnly=false):Promise<SimulationResult> {
     if(!isRecord(raw) || raw.mode!=="quick")throw Error("Create simulated requests in Quick compare.");
     const request=decodeRequest(raw,"simulate"),selected=difficulties.parse(raw.difficulties);
+    const useAvailable=raw.useAvailable===true && promptOnly;
+    if(raw.useAvailable!==undefined && (typeof raw.useAvailable!=="boolean" || !promptOnly))throw Error("Continue from the current Quick objective.");
     if(request.datasetId)throw Error("A simulated Quick request cannot use a dataset snapshot.");
     const priorId=optional(raw.priorDraftId,"Previous Quick draft",128);
     const previous=priorId?this.preparedForSave(priorId):null;
@@ -544,7 +546,7 @@ export class OutcomeWorkflow {
         new Set(edits.data.map(row=>row.metric.trim().toLowerCase())).size!==edits.data.length))
       throw Error("Complete each reviewed measure and pass condition before generating another variation. Your current draft and edits are available in the criteria review.");
     const source=simulationSource(task,request.objective,structured);
-    const thin=obviousClarification(request.objective) ?? (selected.includes("false-premise") &&
+    const thin=(useAvailable?undefined:obviousClarification(request.objective)) ?? (selected.includes("false-premise") &&
       !conflictingFacts(source.verifiedSource ?? source.source).length?clarification("public-record"):undefined);
     const {brief}=splitQuickObjective(request.objective);
     const entered=request.metrics?.split(/\r?\n/).map(line=>line.trim()).filter(Boolean) ?? [];
@@ -583,7 +585,7 @@ export class OutcomeWorkflow {
       let domain=previous?.domain ?? (isDomain(manualDomain)?manualDomain:starter?.domain);
       const domainSource=previous?.domainSource ?? (manualDomain?"user":starter?"starter":"inferred");
       if(!domain)try{domain=await route.ask("Domain routing",this.registry.get("workflow-router").instructions,
-        {objective:brief},routeSchema,48,result=>{
+        {objective:brief || source.source},routeSchema,48,result=>{
           const selected=typeof result.check==="string"?routingChecks.get(result.check):undefined;
           if(!selected)throw Error("The router returned an unknown verification task");return selected;
         });}
@@ -598,10 +600,12 @@ export class OutcomeWorkflow {
       const prior=previous?.simulation;
       const matchedScene=prior?.scene && sceneBelongsToCase(prior.scene,publicCase,starter?.simulationSubject) &&
         prior.sceneBasisHash===hash([domain,publicCase,editor.hash,implementer?.hash,prior.scene])?prior.scene:undefined;
+      const originalOnly=useAvailable && !publicSceneSpans(publicCase).subjects.length;
+      if(originalOnly && selected.length)return needsDetail(clarification("work-context"));
       const directVisual=promptOnly && !structured && !selected.length && !preference &&
         context.hasVerifiedVisualEvidence && explicitVisualRequest({objective:request.objective,record:""});
-      const plan=directVisual?undefined:matchedScene?{kind:"ready" as const,scene:matchedScene}:selected.length || !starter?
-        await planPublicScene(route,domain,publicCase,this.sceneInstructions(),starter?.simulationSubject):undefined;
+      const plan=directVisual || originalOnly?undefined:matchedScene?{kind:"ready" as const,scene:matchedScene}:selected.length || !starter?
+        await planPublicScene(route,domain,publicCase,this.sceneInstructions(),starter?.simulationSubject,promptOnly):undefined;
       if(plan?.kind==="needs-detail")return needsDetail(plan);
       const preparedContext={...context,planningRoute:route,groundSimulationMetrics:true,resolvedDomain:{domain,source:domainSource}};
       const prepare=async()=>{
@@ -617,15 +621,20 @@ export class OutcomeWorkflow {
           base=await this.design({...request,requestId,measures},preparedContext,"generate");
         }
         if(!base){
-          base={draftId:randomUUID(),parentId:parent?.id ?? null,mode:"quick",domain,domainSource,title:titleFor(null,source.brief),
+          base={draftId:randomUUID(),parentId:parent?.id ?? null,mode:"quick",domain,domainSource,title:titleFor(null,source.brief || source.source),
             objective:request.objective,prompt:task,metrics:[],requirements:[],requestedMetrics:request.metrics ?? "",
             agents:!directVisual && implementer?[{domain,role:implementer.role,hash:implementer.hash,version:implementer.version,sources:implementer.sources,origin:implementer.origin,bundle:implementer.bundle}]:[],
             sourceRunId:context.priorRun?.id ?? null,datasetId:null,packId:null,contractHash:null,inputCap:request.inputCap ?? null,outputCap:request.outputCap ?? null,designer:null};
-          if(directVisual){
-            const reason="Your request supplies the question. The selected candidates will receive it with the attached frames.";
-            return {draft:{...base,promptRationale:{kind:"retained" as const,original:task,addition:"",reason},createdAt:new Date().toISOString()},reason};
-          }
           this.drafts.set(base.draftId,base);
+        }
+        if(directVisual || originalOnly){
+          const reason=originalOnly?"Your words are the starting point. Edit the request to describe what someone should check.":"Your request supplies the question. The selected candidates will receive it with the attached frames.";
+          const contract=reviewedContract ?? (base.input && base.outputSchema?{input:base.input,outputSchema:base.outputSchema}:undefined);
+          const retained={...base,draftId:randomUUID(),prompt:task,simulation:undefined,
+            ...(contract && {input:decodeQuickTaskInput({task,inputs:contract.input.inputs},task),outputSchema:contract.outputSchema}),
+            promptRationale:{kind:"retained" as const,original:task,addition:"",reason},createdAt:new Date().toISOString()};
+          if(base.draftId!==previous?.draftId)this.drafts.delete(base.draftId);
+          return {draft:retained,reason};
         }
         controller.signal.throwIfAborted();
         try{

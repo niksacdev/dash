@@ -152,6 +152,9 @@ function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
     const simulation=z.object({domain:z.string(),businessTask:z.string(),difficulties:z.array(z.string())}).safeParse(raw);
     if(simulation.success){
       const {domain,difficulties,businessTask}=simulation.data;
+      if(businessTask.includes("museum loan manifest"))return {colleagueQuestion:"How do the museum loan manifest and packing slip compare?"};
+      if(businessTask.includes("commissioning packet"))return {colleagueQuestion:"What can we establish about the commissioning packet?"};
+      if(businessTask.includes("Test our robot"))return {colleagueQuestion:"What can we check about our robot with the available information?"};
       if(businessTask.includes("Nacre wrist"))return {colleagueQuestion:"Can the Nacre wrist at Kestrel station go back into service?"};
       return {colleagueQuestion:domain==="Financial Services"?"Which reported financial facts should the analyst verify in this release?":
         difficulties.includes("ambiguity")?"Could you take another look at this shaft sample before handover?":"Which inspection decision should the receiving lead record for this part?"};
@@ -920,6 +923,53 @@ async function smoke() {
     await click('#work a[href="#home"]');await click("dialog button[value=leave]");
     await wait(()=>exists(".hero"),"Leave the separate task");
 
+    await chooseNewRun("quick");
+    await fill("#wf-objective","Test our robot");await click("#wf-design");
+    await wait(()=>exists("#wf-use-available"),"The optional follow-up offers a direct draft");
+    await click("#wf-use-available");await wait(()=>exists("#wf-prompt"),"A vague request can proceed without typing an answer");
+    assert.match(await value("#wf-prompt"),/robot/);assert.ok(await exists("#wf-draft-assumption"));
+    assert.equal(roleCount(),initialRuns);assert.equal(records().length,initialPrompts);
+    await click('#work a[href="#home"]');await click('dialog button[value=leave]');await wait(()=>exists(".hero"),"Leave the editable task");
+    await chooseNewRun("quick");await fill("#wf-objective","Help");await click('[data-difficulty="ambiguity"]');await click('[data-difficulty="noise"]');
+    await click("#wf-design");await wait(()=>exists("#wf-use-available"),"An empty subject offers a named opt-out");
+    assert.match(await text("document.querySelector('#wf-use-available').textContent"),/without Ambiguity and Noise/);
+    await click("#wf-use-available");await wait(()=>exists("#wf-prompt"),"Open original wording without the named conditions");
+    assert.equal(await value("#wf-prompt"),"Help");assert.deepEqual(await js("workflows.quick.difficulties"),[]);
+    await click('#work a[href="#home"]');await click('dialog button[value=leave]');await wait(()=>exists(".hero"),"Leave the original wording");
+    for(const example of [
+      {objective:"We are putting together the commissioning packet for a robot cell.",record:"Record: The packet index lists a signed acceptance checklist. The folder inventory lists a wiring drawing."},
+      {objective:"We are reconciling a museum loan manifest.",record:"Record: The crate list includes the bronze bird. The packing slip lists the bronze bird and a stone fox."},
+    ]){
+      await chooseNewRun("quick");
+      const objective=example.objective+"\n\n"+example.record,start=calls.length;
+      await fill("#wf-objective",objective);await click("#wf-design");
+      await wait(()=>exists("#wf-prompt"),"A public workflow description produces a directly editable request");
+      assert.ok(await exists("#wf-draft-assumption"));
+      assert.equal(await exists("#wf-clarification"),false);
+      const draft=await value("#wf-prompt");assert.ok(draft.endsWith(example.record));
+      const request=draft.split("\n")[0];
+      if(example.objective.includes("museum"))assert.match(request,/museum loan manifest.*crate list|crate list.*museum loan manifest/i);
+      else assert.match(request,/commissioning packet.*folder inventory|folder inventory.*commissioning packet/i);
+      assert.doesNotMatch(request,/signed acceptance checklist|wiring drawing|bronze bird|stone fox/i);
+      assert.deepEqual(calls.slice(start).map(call=>call.stage).filter(stage=>stage!=="route"),["scene-plan"]);
+      assert.equal(await text("workflows.quick.draft.simulation.questionSource"),"composed");
+      const author=z.object({publicCase:z.object({record:z.string()})}).parse(modelCalls(start,"scene-plan")[0].brief);
+      assert.ok(author.publicCase.record.endsWith(example.record));assert.ok(!JSON.stringify(author).includes("PRIVATE"));
+      await fill("#wf-prompt",draft.replace(/^[^?]+\?/,"Which details in the record need a second look?"));
+      assert.ok(await exists("#wf-generate-criteria:enabled"));
+      assert.equal(roleCount(),initialRuns);assert.equal(records().length,initialPrompts);
+      await click('#work a[href="#home"]');await click('dialog button[value=leave]');await wait(()=>exists(".hero"),"Leave the editable draft");
+    }
+    await chooseNewRun("quick");
+    await fill("#wf-objective","Review the commissioning packet.");await click('[data-difficulty="false-premise"]');await click("#wf-design");
+    await wait(()=>exists("#wf-use-available"),"Missing counterevidence has a concrete alternative");
+    assert.match(await text("document.querySelector('#wf-use-available').textContent"),/without False premise/i);
+    await fill("#wf-clarification-reply","PRIVATE_UNSUBMITTED");const skipStart=calls.length;
+    await click("#wf-use-available");await wait(()=>exists("#wf-prompt"),"Continue without entering a source fact");
+    assert.ok(!JSON.stringify(calls.slice(skipStart)).includes("PRIVATE_UNSUBMITTED"));assert.deepEqual(await js("workflows.quick.difficulties"),[]);
+    assert.equal(roleCount(),initialRuns);assert.equal(records().length,initialPrompts);
+    await click('#work a[href="#home"]');await click('dialog button[value=leave]');await wait(()=>exists(".hero"),"Leave the unapproved draft");
+
     for(const modifiers of [[],kinds]){
       await chooseNewRun("quick");
       if(await exists("dialog.navigation-decision"))await click("dialog button[value=leave]");
@@ -1034,7 +1084,7 @@ async function smoke() {
       await click("#wf-approve");await wait(()=>exists("#setup"),"Approve the reviewed prompt and checks before dispatch");
       const latest=records().at(-1);assert.ok(latest);
       assert.equal(latest.objective,objective);assert.equal(latest.prompt,submitted);
-      assert.ok(latest.workflowAgents?.some(asset=>asset.id==="quick-real-world-simulator" && asset.version===5));
+      assert.ok(latest.workflowAgents?.some(asset=>asset.id==="quick-real-world-simulator" && asset.version===6));
       if(modifiers.length){
         const receipt=latest.authorReceipt;
         assert.equal(receipt?.prompt,edited);

@@ -13,18 +13,19 @@ export const earningsRecollection = "I think this excerpt includes a reconciliat
 export const sceneFields=["deliverable","missing","status","subject","workContext"];
 export function fixtureScene(raw:unknown,preferred?:{subject:string;workContext:string}){
   const span=z.object({id:z.string(),text:z.string()});
-  const {publicSpans}=z.object({publicSpans:z.object({subjects:z.array(span).nonempty(),deliverables:z.array(span).nonempty()})}).parse(raw);
-  const choose=(terms:string[])=>{
+  const {publicSpans,choices}=z.object({choices:z.object({subject:z.array(z.string()),workContext:z.array(z.string()),status:z.array(z.string())}).optional(),
+    publicSpans:z.object({subjects:z.array(span).nonempty(),deliverables:z.array(span).nonempty()})}).parse(raw);
+  const choose=(terms:string[],ids:string[]|undefined)=>{
+    const spans=publicSpans.subjects.filter(s=>!ids || ids.includes(s.id));
     for(const needle of terms){
-      const match=publicSpans.subjects.find(s=>s.text.toLowerCase()===needle.toLowerCase()) ??
-        publicSpans.subjects.find(s=>s.text.toLowerCase().includes(needle.toLowerCase()));
+      const match=spans.find(s=>s.text.toLowerCase()===needle.toLowerCase()) ?? spans.find(s=>s.text.toLowerCase().includes(needle.toLowerCase()));
       if(match)return match.id;
     }
-    return publicSpans.subjects[0].id;
+    return spans[0].id;
   };
-  return {status:"ready",missing:"none",deliverable:publicSpans.deliverables[0].id,
-    subject:choose(preferred?[preferred.subject]:["Nacre wrist","shaft sample S1","earnings figures","the bearing","buyer invoice","reported financial facts","nonconforming parts","receiving decision","receiving inspection","inspection handoff"]),
-    workContext:choose(preferred?[preferred.workContext]:["Kestrel station","receiving inspection","shift lead","analyst","Twelve crates","inspection staff","lot R","handoff","receiving lead"])};
+  return {status:choices?.status[0] ?? "ready",missing:"none",deliverable:publicSpans.deliverables[0].id,
+    subject:choose(preferred?[preferred.subject]:["Nacre wrist","museum loan manifest","commissioning packet","robot","shaft sample S1","earnings figures","the bearing","buyer invoice","reported financial facts","nonconforming parts","receiving decision","receiving inspection","inspection handoff"],choices?.subject),
+    workContext:choose(preferred?[preferred.workContext]:["Kestrel station","receiving inspection","shift lead","analyst","Twelve crates","inspection staff","lot R","handoff","receiving lead"],choices?.workContext)};
 }
 
 export function inspectionBackground(raw:unknown){

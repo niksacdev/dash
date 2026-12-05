@@ -5,7 +5,7 @@ import {z} from "zod";
 import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
 import {quickStarterFor} from "./domain-starters.cjs";
 import {hash} from "./content-hash.cjs";
-import {obviousClarification,perspectiveKinds,sceneBelongsToCase,type PerspectiveKind,type Scene,type PerspectiveAssignment} from "./simulation-scene.cjs";
+import {focusActions,inferredQuestion,obviousClarification,perspectiveKinds,sceneBelongsToCase,type PerspectiveKind,type Scene,type PerspectiveAssignment} from "./simulation-scene.cjs";
 import type {PlanningRoute} from "./planner-routing.cjs";
 
 export const difficulty=z.enum(["ambiguity","noise","false-premise"]);
@@ -13,7 +13,7 @@ export const difficulties=z.array(difficulty).max(3).refine(v=>new Set(v).size==
 const spanRecord=z.strictObject({kind:difficulty,start:z.int().nonnegative(),end:z.int().positive()});
 export const simulationRecord=z.strictObject({
   sceneBasisHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  scene:z.strictObject({subject:z.string().min(1).max(90),workContext:z.string().min(1).max(90),deliverable:z.string().min(1).max(300)}).optional(),
+  scene:z.strictObject({subject:z.string().min(1).max(90),workContext:z.string().min(1).max(90),deliverable:z.string().min(1).max(300),inferred:z.literal(true).optional(),focus:focusActions.optional(),materials:z.array(z.string().min(1).max(70)).max(2).optional()}).optional(),
   perspective:perspectiveKinds.optional(),observedPerspective:perspectiveKinds.optional(),
   scopeEvidence:z.string().min(1).max(280).optional(),
   scopeVerdict:z.enum(["surrounding-work","current-case","unrelated"]).optional(),
@@ -57,7 +57,10 @@ export function simulationSource(task:string,objective:string,structured:boolean
   const {brief,tail}=splitReviewTask(task);
   const original=tail.startsWith("Operator brief:\n") ? splitQuickObjective(tail.slice("Operator brief:\n".length)) : null;
   const source=original?.evidence ?? tail;
-  if(!brief.trim())throw Error("Add a request above the source record before simulating.");
+  if(!brief.trim()){
+    if(source.trim())return {brief:"",source,verifiedSource:source};
+    throw Error("Enter the task or a public record before drafting.");
+  }
   const known=quickStarterFor(objective);
   const main=known && brief===splitQuickObjective(objective).brief ? {ask:brief,facts:""} : separateInline(brief,structured);
   const inherited=original && original.brief!==brief && (!known || original.brief!==splitQuickObjective(objective).brief) ?
@@ -164,7 +167,10 @@ function composeDraft(result:Record<string,unknown>,brief:string,source:string,s
   if(Object.keys(result).length!==keys.length || !keys.every(key=>Object.hasOwn(result,key)))
     return rejected("Return just the required fields for the selected challenges.");
   const question=typeof result.colleagueQuestion==="string"?result.colleagueQuestion.trim():"";
-  const checked=quickPromptRewrite(brief,question,instructions,domain,null,[],"",selected.includes("ambiguity")?12:22);
+  const inferred=scene?.inferred===true;
+  if(inferred && (!sceneBelongsToCase(scene,{objective:brief,record:source}) || question!==inferredQuestion(scene,selected.includes("ambiguity"))))
+    return rejected("An inferred request must use the selected public excerpt and its open question.");
+  const checked=inferred?{text:question}:quickPromptRewrite(brief,question,instructions,domain,null,[],"",selected.includes("ambiguity")?12:22);
   if(/\b(?:what|which) (?:decision or deliverable|deliverable or decision|task objective)\b|\b(?:public anchors?|neighboring identifiers?|perspective kind)\b/i.test(question))return rejected("The candidate needs the business request itself. Keep planning clarifications in the operator workflow.");
   if(!question.endsWith("?") || !checked.text || checked.text!==question || question.length>320 || /[\r\n]|\b(?:the|a|an|our|given|noted|and|or|of|on|with)\?$/i.test(question))
     return rejected("Write a new workplace request about the task's subject. Leave the result to the recipient, keep case facts in the supplied record and avoid repeating the objective.");
@@ -177,7 +183,7 @@ function composeDraft(result:Record<string,unknown>,brief:string,source:string,s
         /\b(?:whether|enumerate|cite|explain|specify|list)\b|\bor\b(?! (?:next (?:step|move)|decision)\b)|[:;]/i.test(question))
       return rejected("Ask broadly for the recipient's view or next move on the business subject. Keep the missing item, who does the work, numbers and resolution out of this short question.");
   }
-  const questionSource="generated",parts=[question];
+  const questionSource=inferred?"composed" as const:"generated" as const,parts=[question];
   let backgroundSource:PromptSimulation["backgroundSource"];
   if(selected.includes("noise")){
     const aside=typeof result.aside==="string"?result.aside.trim():"";
@@ -204,10 +210,10 @@ function composeDraft(result:Record<string,unknown>,brief:string,source:string,s
   const request=parts.join(" ");
   const composition={requestLength:request.length,hash:hash([questionSource,...parts.map((part,i)=>[kinds[i] ?? "wording",part])])};
   const text=[request,source].filter(Boolean).join("\n\n");
-  return {text,spans,composition,questionSource,backgroundSource,counterevidence,...(counterevidence && {beliefSource:"generated" as const,belief:parts.at(-1)}),reason:selected.length?"Review whether the request still tests the business decision with "+selected.map(key=>simulationLabels[key].toLowerCase()).join(", ")+".":"The domain implementer wrote a direct request for this objective."};
+  return {text,spans,composition,questionSource,backgroundSource,counterevidence,...(counterevidence && {beliefSource:"generated" as const,belief:parts.at(-1)}),reason:inferred?"DASH phrased an open question using the focus and wording the planner selected from your task.":selected.length?"Review whether the request still tests the business decision with "+selected.map(key=>simulationLabels[key].toLowerCase()).join(", ")+".":"The domain implementer wrote a direct request for this objective."};
 }
-// Only public authoring inputs cross this boundary. The returned passage, never
-// a suggested sentence or an ID from a phrase library, becomes candidate text.
+// Known tasks use the author’s returned wording. Inferred tasks use an open question
+// composed from the model’s operation and a literal public excerpt.
 export async function writeSimulation(route:PlanningRoute,domain:string,objective:string,brief:string,source:string,selected:Difficulty[],
   facts:ConflictingFact[],instructions:string[],privateSources:string[],preference:string,scene?:Scene,variation?:PerspectiveAssignment){
   const ambiguous=selected.includes("ambiguity");
@@ -217,9 +223,9 @@ export async function writeSimulation(route:PlanningRoute,domain:string,objectiv
   const style=preference?{wordingPreference:preference}:{};
   if(selected.includes("noise"))route.checkScopeReviewer();
   // Validate the shared question before spending tokens on any optional passages.
-  const question=await route.ask(domain+" request wording",system(1),{
+  const question=scene?.inferred?inferredQuestion(scene,ambiguous):await route.ask(domain+" request wording",system(1),{
     domain,businessTask:ambiguous?(scene?.subject ?? indirectWritingSubject(brief,objective)):brief,difficulties:ambiguous?["ambiguity"]:[],
-    assignment:ambiguous?"Ask a coworker about the next step on the subject named in businessTask.":"Ask a coworker for the business decision or deliverable in your own words.",...style,
+    assignment:ambiguous?"Ask a coworker about the next step on the subject named in businessTask.":"Ask a coworker for the requested check in your own words.",...style,
   },objectFormat({colleagueQuestion:{type:"string"}}),180,result=>{
     const checked=composeSimulation(result,brief,source,ambiguous?["ambiguity"]:[],privateSources,domain,facts,scene);
     if(!checked.text)throw Error(checked.reason);
@@ -330,14 +336,16 @@ function validComposition(record:PromptSimulation,text:string,objective:string,s
   const suffix=canonical.source?"\n\n"+canonical.source:"";
   const end=text.length-suffix.length;
   if(!text.endsWith(suffix) || end!==composition.requestLength)return false;
-  if(!record.difficulties.length)return !spans.length && record.questionSource==="generated" && hash(["generated",["wording",text.slice(0,end)]])===composition.hash;
+  const inferred=record.scene?.inferred===true && record.questionSource==="composed";
+  if(!record.difficulties.length)return !spans.length && (record.questionSource==="generated" ||
+    (inferred && text.slice(0,end)===inferredQuestion(record.scene!,false))) && hash([record.questionSource,["wording",text.slice(0,end)]])===composition.hash;
   if(spans.at(-1)?.end!==end)return false;
   const kinds=difficulty.options.filter(k=>record.difficulties.includes(k));
   if(spans.length!==kinds.length || spans.some((s,i)=>s.kind!==kinds[i] || s.start>=s.end || s.end>end))return false;
   const ambiguous=kinds[0]==="ambiguity",first=spans[0];
-  if(ambiguous ? first.start!==0 || record.questionSource==="baseline" : first.start<2 || record.questionSource==="composed")return false;
+  if(ambiguous ? first.start!==0 || record.questionSource==="baseline" : first.start<2 || (record.questionSource==="composed" && !inferred))return false;
   const question=text.slice(0,ambiguous?first.end:first.start-1);
-  if(!question.trim() || (record.questionSource==="baseline" && question!==canonical.brief))return false;
+  if(!question.trim() || (inferred && question!==inferredQuestion(record.scene!,ambiguous)) || (record.questionSource==="baseline" && question!==canonical.brief))return false;
   const parts=[[ambiguous?"ambiguity":"wording",question]];
   let cursor=question.length;
   for(const span of spans.slice(ambiguous?1:0)){
