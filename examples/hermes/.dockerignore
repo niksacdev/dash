@@ -2,8 +2,9 @@
 !Dockerfile
 !serve.ts
 !tool-scope.ts
-!packet-review-v1.md
-!packet-review-v2.md
+!release.ts
+!owner.ts
+!packet-review-v*.md
 !packet-register
 packet-register/*
 !packet-register/__init__.py

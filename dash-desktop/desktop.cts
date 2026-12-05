@@ -170,6 +170,7 @@ function initialize(prepared?:Bench):void {
   bind("saveDomainRole",value=>bench.workflow.saveRole(value));
   bind("savePlannerFallback",value=>bench.plannerSettings.save(value));
   bind("connectAgent", value=>bench.agentEndpoints.connect(value));
+  bind("refreshAgentVersions", value=>bench.agentEndpoints.refresh(value));
   bind("saveEndpoint",value=>bench.endpoints.save(value));
   bind("openRepository",async()=>{
     try { await shell.openExternal("https://github.com/niksacdev/dash"); }

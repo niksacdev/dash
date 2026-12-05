@@ -1,3 +1,4 @@
+import {agentVersionCatalog,agentVersionIdentity,matchesAgentVersion,pinnedAgentEndpoint,type AgentVersionCatalog} from "./agent-versions.cjs";
 import {setTimeout as delay} from "node:timers/promises";
 import {performance} from "node:perf_hooks";
 import {
@@ -71,7 +72,15 @@ async function jsonBody(response:Response,limit:number):Promise<Record<string,un
   }
 }
 
-export async function discoverHermes(endpoint:string,key:string,signal:AbortSignal):Promise<{model:string;toolEvents:boolean;keyRequired:boolean}>{
+interface HermesDiscovery {
+  model:string;
+  toolEvents:boolean;
+  keyRequired:boolean;
+  catalog?:AgentVersionCatalog;
+  version?:{flowId:string;digest:string};
+}
+
+export async function discoverHermes(endpoint:string,key:string,signal:AbortSignal):Promise<HermesDiscovery>{
   const base=hermesEndpoint(endpoint);
   credential(key,base);
   const bounded=AbortSignal.any([signal,AbortSignal.timeout(8000)]);
@@ -83,13 +92,26 @@ export async function discoverHermes(endpoint:string,key:string,signal:AbortSign
     if(capabilities.object!=="hermes.api_server.capabilities" || capabilities.platform!=="hermes-agent" ||
        !isRecord(features) || features.run_submission!==true || features.run_status!==true || features.run_stop!==true)
       throw new ProviderPreflightError("This endpoint must expose the Hermes Runs API with status and stop support.");
+    const availability={keyRequired:keyRequired || !!key,toolEvents:features.run_events_sse===true && features.tool_progress_events===true};
+    if("dash_agent_versions" in capabilities){
+      const catalog=agentVersionCatalog.safeParse(capabilities.dash_agent_versions);
+      if(!catalog.success || "dash_agent_version" in capabilities || new URL(base).pathname!=="/v1" ||
+          [catalog.data.name,catalog.data.flowId,catalog.data.description,...catalog.data.versions.flatMap(v=>[v.model,v.digest,v.label,v.description ?? ""])]
+            .some(field=>containsCredential(field,key)))
+        throw new ProviderPreflightError("Hermes returned an invalid agent version catalogue. Ask the owner to check its published revisions.");
+      return {model:catalog.data.name,...availability,catalog:catalog.data};
+    }
+    const marker=agentVersionIdentity.optional().safeParse(capabilities.dash_agent_version);
+    if(!marker.success || (marker.data && (containsCredential(marker.data.flowId,key) ||
+        base!==pinnedAgentEndpoint(new URL(base).origin+"/v1",marker.data.digest))))
+      throw new ProviderPreflightError("Hermes returned a revision identity that does not match this pinned deployment.");
     const inventory=await jsonBody(await request(base+"/models",key,bounded),256*1024);
     // A profile can advertise additional routing aliases; only the primary row names the agent.
     const primary=Array.isArray(inventory.data)?inventory.data.filter((row:unknown)=>isRecord(row) &&
       row.parent==null && (row.root===undefined || row.root===row.id) && (row.owned_by===undefined || row.owned_by==="hermes")):[];
     if(primary.length!==1 || !isRecord(primary[0]) || !safeLabel(primary[0].id,key))
       throw new ProviderPreflightError("Hermes did not identify one primary agent for this profile. Check its /v1/models catalogue.");
-    return {model:primary[0].id,keyRequired:keyRequired || !!key,toolEvents:features.run_events_sse===true && features.tool_progress_events===true};
+    return {model:primary[0].id,...availability,...(marker.data && {version:marker.data})};
   }catch(error){
     signal.throwIfAborted();
     throw new ProviderPreflightError(error instanceof ProviderFailure?error.message:"The Hermes gateway could not be reached. Check its address and profile key.");
@@ -347,8 +369,16 @@ async function completeSnapshot(url:string,key:string,signal:AbortSignal,observa
 async function verifiedProfile(candidate:AgentCandidate,apiKey:string|undefined,signal:AbortSignal){
   const base=hermesEndpoint(candidate.endpoint);
   const key=credential(apiKey,base,candidate.keyRequired);
+  const flow=candidate.flow;
+  if(flow){
+    if(!flow.available || !matchesAgentVersion(flow,base,candidate.revision))
+      throw new ProviderPreflightError("This agent revision is unavailable. Refresh its versions and select an available deployment.");
+    const root=await discoverHermes(flow.endpoint,key,signal);
+    if(root.catalog?.flowId!==flow.id || !root.catalog.versions.some(v=>v.digest===flow.digest && v.model===candidate.model))
+      throw new ProviderPreflightError("The owner no longer advertises the selected agent revision. Refresh its versions before running.");
+  }
   const live=await discoverHermes(base,key,signal);
-  if(live.model!==candidate.model || (candidate.toolEvents && !live.toolEvents))
+  if(live.catalog || (flow ? live.version?.digest!==flow.digest || live.version.flowId!==flow.id : !!live.version) || live.model!==candidate.model || (candidate.toolEvents && !live.toolEvents))
     throw new ProviderPreflightError("The Hermes profile or its tool-event capability changed. Refresh its registration before running.");
   return {base,key,toolEvents:live.toolEvents};
 }
@@ -366,13 +396,22 @@ export async function invokeHermes(candidate:AgentCandidate,input:string,options
   signal.throwIfAborted();
   let observation:AgentObservation|undefined;
   try{
-    const admitted=await jsonBody(await request(base+"/runs",key,signal,{method:"POST",
+    const admission=await request(base+"/runs",key,signal,{method:"POST",
       headers:{"Content-Type":"application/json","Idempotency-Key":options.idempotencyKey},
-      body:JSON.stringify({input,session_id:options.sessionKey})}),32768);
+      body:JSON.stringify({input,session_id:options.sessionKey})});
+    const admitted=await jsonBody(admission,32768);
     if(admitted.session_id!=null && admitted.session_id!==options.sessionKey)
       throw new ProviderFailure("Hermes acknowledged a different case session. Inspect the gateway before another attempt.");
     if(!safeId(admitted.run_id,key))throw new ProviderFailure("Hermes returned no usable run ID. Inspect the gateway before retrying.");
     observation=new AgentObservation(admitted.run_id,options.sessionKey,key,options.onReceipt,options.onConfirmedAnswer);
+    if(candidate.flow){
+      if(admission.headers.get("x-dash-agent-version")!==candidate.flow.digest){
+        observation.receipt.status="unknown";
+        observation.checkpoint();
+        throw new ReceiptFailure("Hermes accepted the case without confirming the selected revision. Inspect its run ID before retrying.");
+      }
+      observation.receipt.servedRevision=candidate.flow.digest;
+    }
     observation.checkpoint();
     const path=base+"/runs/"+encodeURIComponent(admitted.run_id);
     const observed=await waitForTerminal(path,key,signal,observation,toolEvents);

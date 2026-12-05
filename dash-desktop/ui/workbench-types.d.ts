@@ -5,7 +5,12 @@ type UiSamplingKey="temperature"|"topP"|"topK";
 type UiSampling=Partial<Record<UiSamplingKey,number>>;
 type UiSamplingForm=Partial<Record<UiSamplingKey,string>>;
 interface UiModelIdentity { model:string; provider:string; revision?:string|null }
+interface UiAgentFlowRevision {
+  id:string; name:string; description:string; endpoint:string; digest:string;
+  label:string; current:boolean; available:boolean; versionDescription?:string;
+}
 interface UiModel extends UiModelIdentity {
+  flow?:UiAgentFlowRevision;
   loadIssue?:string;
   vision?:boolean;
   kind?:"model"|"agent"|"fixture"; toolEvents?:boolean;
@@ -132,7 +137,7 @@ interface UiTelemetry {
   start_evidence?:UiStartEvidence; guardrail_ms?:number; residency_check_ms?:number; template_check_ms?:number;
   provider_first_token_ms?:number|null; load_ms?:number|null; load_ns?:number|null; prompt_ns?:number|null; generation_ns?:number|null;
   latency_ms?:number|null;first_token_ms?:number|null;input_tokens?:number|null;cached_input_tokens?:number|null;output_tokens?:number|null;device_power?:(UiDeviceEnergy & {average_w?:number|null})|null}
-interface UiAgentReceipt {
+interface UiAgentReceipt { servedRevision?:string;
   provider:"hermes";sessionKey:string;remoteRunId?:string;status:string;traceCoverage:"complete"|"partial"|"unavailable";
   actions:{seq:number;tool:string;phase:"started"|"completed"|"failed";durationMs?:number}[];
   runtime?:{provider?:string;model?:string};
@@ -235,6 +240,7 @@ interface DashBridge {
  saveDomainRole(request:{domain:string;role:string;instructions:string;expectedVersion:number}):Promise<UiRole>;
  savePlannerFallback(request:{model:string;enabled:boolean;key:string;scopeReviewer?:string}):Promise<UiPlannerFallback>;
  guidePrompt(draft:string):Promise<UiGuideResult>;cancelGuide():Promise<void>;power(detailed?:boolean):Promise<UiPower>;
+ refreshAgentVersions(endpoint:string):Promise<string|null>;
  connectAgent(request:{baseUrl:string;key:string;revision?:string}):Promise<string>;
  saveEndpoint(request:{section:string;model:string;baseUrl:string;key:string;cacheScenarioInstructions?:boolean}):Promise<string>;openCacheGuide():Promise<void>;
  openRepository():Promise<void>;

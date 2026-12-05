@@ -140,6 +140,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0075 · Containerized commissioning agent](0075-containerized-commissioning-agent.md) | Proposed | Package the owner-operated Hermes profile and verify independent decision and lookup grades on contrasting packet records. | [Acceptance scenarios](../reviews/agent-runs-feasibility.md#containerized-commissioning-reviewer) |
 | 2026-12-05 | [0075 · Containerized commissioning agent](0075-containerized-commissioning-agent.md) | Accepted | The Docker example, sample grades, and versioned instructions were verified on main. | [PR #90](https://github.com/niksacdev/dash/pull/90) |
 | 2026-12-05 | [0076 · Infer a Quick task from its public evidence](0076-infer-quick-task.md) | Accepted | The Quick planner and optional clarification reached main with the grounded selection checks. | [PR #91](https://github.com/niksacdev/dash/pull/91) |
+| 2026-12-05 | [0077 · Owner-published agent versions](0077-owner-published-agent-versions.md) | Proposed | Discover one owner flow and verify each selected deployment on dispatch. | [Acceptance cases](../reviews/agent-runs-feasibility.md#select-and-compare-published-versions-of-one-agent) |
+| 2026-12-05 | [0077 · Owner-published agent versions](0077-owner-published-agent-versions.md) | Accepted | The maintainer requested a selectable catalogue and same-case comparison of externally managed agent versions in both run workflows. | [Decision](0077-owner-published-agent-versions.md) |
 
 ## Maintaining the history
 

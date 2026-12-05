@@ -198,7 +198,7 @@ function clearActiveRun(mode:UiMode) {
     }
   }
 }
-async function startFreshRun(mode:UiMode, targetSetup:"new"|"dataset-instructions"="new") {
+async function startFreshRun(mode:UiMode, targetSetup:"new"|"dataset-instructions"="new",agentIds:string[]=[]) {
   if(!state){message("The workspace is loading. Choose New run again when it opens.");return;}
   navigationAttempts++;
   const origin=currentDraftMode();
@@ -220,7 +220,14 @@ async function startFreshRun(mode:UiMode, targetSetup:"new"|"dataset-instruction
   // The menu can replace the current route, where no hashchange guard would run.
   if(mode!==origin && hasDepartureChanges(mode) &&
       (!await confirmNavigationLoss("","Start a new run",mode) || !stillHere()))return;
+  if(agentIds.some(id=>!state.agentEndpoints?.some(agent=>agent.id===id && !agentUnavailable(agent)))){
+    message("A chosen agent version is unavailable. Refresh the connected agent and choose an available version.");return;
+  }
   clearActiveRun(mode);
+  if(agentIds.length){
+    selectAgentVersions(mode,agentIds);
+    if(mode==="dataset")rememberDatasetSetup();
+  }
   if(parentRun){workflows.dataset.lineageParentId=parentRun;workflows.dataset.sampling=sampling;rememberDatasetSetup();}
   const target=modeRoute(mode);
   if(visibleHash==="#"+target){

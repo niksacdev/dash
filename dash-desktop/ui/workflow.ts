@@ -687,7 +687,7 @@ function useWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:string|null
     leaveQuickSetup();
     w.sampling=samplingFromRun(source.manifest.parameters);
     w.repeat={sourceId:source.manifest.id,requestId:crypto.randomUUID(),pins:repeatPins(source)};
-    modelSelections.quick={...emptySelection(),lanes:source.manifest.candidates.map(c=>c.id)};
+    modelSelections.quick={...emptySelection(),lanes:[source.manifest.candidates[0]?.id ?? null,source.manifest.candidates[1]?.id ?? null]};
   } else if(p.mode==="quick" && !revise) recoverQuickLineup(p);
   else {resetModelSelection(p.mode);if(p.mode==="quick")leaveQuickSetup();}
   return true;
@@ -751,7 +751,7 @@ function structuredOutputSummary(run:UiRunDetail) {
     const check=result?.structuredOutputCheck;
     const label=check ? check.valid ? "Conforms" : "Does not conform" : "Not checked";
     const response=index>=0 ? link("View response","run/"+encodeURIComponent(run.manifest.id)+"/"+index,"link") : "";
-    return [esc(candidate.model || candidate.id),esc(label),esc(check?.message ?? (result?.error ? "The candidate request failed." : "No validation result was recorded.")),response];
+    return [esc(candidateName(candidate,candidate.id)),esc(label),esc(check?.message ?? (result?.error ? "The candidate request failed." : "No validation result was recorded.")),response];
   });
   return '<section class="wf-panel wf-structure-result" aria-label="JSON output validation"><h2>JSON output validation</h2>'+
     '<p>Each response is checked against the approved field names and types. Your graders assess the content.</p>'+
@@ -1127,7 +1127,7 @@ document.addEventListener("submit", async e=>{
         if(!state.prompts.some(p=>p.id===w.approved?.id))state.prompts=[w.approved,...state.prompts];
         await proposeReviewedGraders(grader);
       } else if (workflows[w.mode]===w) {
-        if(w.lineageParentId && selectedModels(w.mode).length) {
+        if((w.lineageParentId || selectedAgentLanes(w.mode).length) && selectedModels(w.mode).length) {
           if(w.mode==="quick")rememberQuickLineup();else rememberDatasetSetup();
         } else if (w.mode==="quick") recoverQuickLineup(w.approved);
         else resetModelSelection(w.mode);

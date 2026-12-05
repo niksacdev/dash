@@ -61,6 +61,7 @@ const nav = [
   ["expert-log", "Expert Log", "case"],
   ["datasets", "Datasets", "database"],
   ["prompts", "Prompt catalog", "case"],
+  ["agents", "Agents", "candidate"],
   ["roles", "Domain agents", "candidate"],
   ["graders", "Graders", "runs"],
   ["providers", "Local runtimes", "device"],
@@ -609,11 +610,11 @@ function executionProgress(run:UiRunDetail) {
     manifest.candidates.some(item=>item.kind==="agent")?"Checking candidate readiness":"Checking model token budgets";
   if (manifest.fixture && !part) activity="Preparing recorded answers";
   if (run.partial?.stage) activity="Preparing the evaluation report · "+run.partial.stage;
-  else if (waiting) activity=(manifest.candidates.find(c=>c.id===waiting.candidateId)?.model ?? waiting.candidateId)+" · "+agentWaitingAction(waiting.agentProgress?.status);
+  else if (waiting) activity=candidateName(manifest.candidates.find(c=>c.id===waiting.candidateId),waiting.candidateId)+" · "+agentWaitingAction(waiting.agentProgress?.status);
   else if (active.length>1) activity=active.length+" candidate lanes active";
-  else if (candidate && part?.grading) activity="Scoring "+displayModel(candidate.model)+" · "+part.grading.name+" v"+part.grading.version;
+  else if (candidate && part?.grading) activity="Scoring "+candidateName(candidate)+" · "+part.grading.name+" v"+part.grading.version;
   else if (candidate) activity=saved.some(r=>r.candidateId===candidate.id && r.caseId===part?.caseId)
-    ? "Recording the result for "+displayModel(candidate.model) : displayModel(candidate.model)+(manifest.mode==="dataset" && part?.caseId ? " · "+part.caseId : " · Candidate response");
+    ? "Recording the result for "+candidateName(candidate) : candidateName(candidate)+(manifest.mode==="dataset" && part?.caseId ? " · "+part.caseId : " · Candidate response");
   return '<section class="run-activity" aria-label="Evaluation progress"><h2>Evaluation in progress</h2><p role="status">'+esc(activity)+'</p>'+
     candidateRace(run)+'<div class="run-activity-counts"><div><strong>'+esc(answers)+' / '+esc(total)+'</strong><span>Answers received</span>'+
     (issues ? '<small>'+esc(issues)+' interrupted or failed</small>' : '')+'</div>'+
@@ -642,7 +643,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
     return (
       '<div class="row trace-navigation">' + link("← Run detail", "run/" + id, "link") +
       (record.startsWith("trace-") ? link("Expert Log for this trace","expert-log/pending/"+encodeURIComponent(record.slice(6)),"link") : "")+ '</div>' +
-      heading("Case detail", r.caseId, r.candidateId) +
+      heading("Case detail", r.caseId, candidateName(m.candidates.find(c=>c.id===r.candidateId),r.candidateId)) +
       '<div class="row">' +
       tag(
         r.error
@@ -702,7 +703,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
     if(part.grading)continue;
     const candidate=m.candidates.find(c=>c.id===part.candidateId);
     const saved=run.results.find(r=>r.candidateId===part.candidateId && r.caseId===part.caseId);
-    if (candidate && (!saved || saved.dispatchState==="pending")) out+='<p class="muted">'+esc(displayModel(candidate.model))+
+    if (candidate && (!saved || saved.dispatchState==="pending")) out+='<p class="muted">'+esc(candidateName(candidate))+
       ' · '+esc(part.caseId)+'</p>'+responseTokenUsage(saved,part,true,candidate.provider,sharedPower);
   }
   if (m.guardrailFailure) out += guardrailDetails(m.guardrailFailure);
@@ -911,13 +912,13 @@ async function render(discardEdits=false) {
     if(editingRun){await recoverNamedDraft(editingRun,()=>seq===token);if(seq!==token)return;}
     recoverDatasetSetup();
     if(pendingQuickLineup && state.servers.length && workflows.quick.approved?.id===pendingQuickLineup) recoverQuickLineup(workflows.quick.approved);
-    if (route==="compare") restoreActiveQuick();
+    if (route==="compare" || runAgentCatalogMode(place)==="quick") restoreActiveQuick();
     $("#machine").textContent = state.device;
     const navRoute = route === "run" ? "history" : route;
     const items = nav.map(
       ([key, label, ico]) =>
         '<a href="#' +
-        (key==="graders" && (route==="compare" || route==="new" || runLibraryRoute())?runLibraryPath(runLibraryRoute()?.mode ?? (route==="new"?"dataset":"quick")):key) +
+        (key==="graders" && (route==="compare" || route==="new" || runLibraryRoute())?runLibraryPath(runLibraryRoute()?.mode ?? (route==="new"?"dataset":"quick")):key==="agents" && editingRun?runAgentCatalogPath(editingRun):key) +
         '" ' +
         (key==="graders"?'data-workspace-graders ':"")+(key === navRoute ? 'aria-current="page"' : "") +
         ">" +
@@ -964,6 +965,7 @@ async function render(discardEdits=false) {
       case "prompts":
         html = promptCatalogPage();
         break;
+      case "agents": html=agentCatalogPage();break;
       case "roles":
         html = domainRolesPage();
         break;
@@ -1028,6 +1030,7 @@ async function render(discardEdits=false) {
       return;
     }
     paintWorkspace(screen,html,renderedLocation===place && !discardEdits);
+    if(route==="agents")syncAgentCatalog();
     if(route==="history" && replacing)revealHistorySelection(screen,Boolean(selectedFromList));
     if(route==="expert-log" && replacing)screen.querySelector<HTMLElement>("[data-expert-title]")?.focus();
     renderedLocation=place;

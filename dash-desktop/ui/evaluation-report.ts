@@ -151,7 +151,7 @@ function racerHeader(run:UiRunDetail,c:UiReportCandidate,candidates:UiReportCand
   else if (!result) resultLabel="No saved response";
   else if (typeof score==="number" && Number.isFinite(score)) resultLabel=scorePercent(score)+" weighted score"+(gateFailed?" · mandatory check failed":"");
   else if (grades.length) resultLabel=grades.filter(g=>g?.pass===true).length+" / "+grades.length+" checks passed"+(missing?" · "+missing+" unscored":"");
-  const name=reportCandidateLabel(c,candidates);
+  const name=model?.flow?candidateName(model):reportCandidateLabel(c,candidates);
   return '<header class="racer-header" data-livery="'+(lane===1?'teal':'scarlet')+'"><div class="racer-identity">'+
     '<span class="racer-lane">'+(lane<0?'Candidate':'Lane '+String(lane+1).padStart(2,"0"))+(runtime?' · '+esc(runtime):'')+'</span>'+
     '<h3>'+esc(name)+'</h3><p>This case · <strong>'+esc(resultLabel)+'</strong></p></div></header>';
@@ -221,7 +221,7 @@ function responseComparison(run:UiRunDetail) {
     }).join("");
     const traced=expertTraceId(result);
     const below=rows.some(({metric,values})=>values?.some(v=>v.candidateId===c.id && v.pass===false && typeof v.score==="number" && v.score<metric.threshold));
-    const actions=(responseIndex>=0?link("Open response and trace","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex,"link"):"")+
+    const actions=(responseIndex>=0?link(run.manifest.candidates.some(m=>m.id===c.id && isAgentLane(m))?"Open agent output and tool trace":"Open response and trace","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex,"link"):"")+
       (traced && result?.output?.trim() && !result.error && !result.dispatchState && !run.manifest.fixture && below?
         link("Review in Expert Log",expertListPath({status:"pending",trace:traced,page:0}),"link"):"");
     return '<article class="er-response-card">'+racerHeader(run,c,candidates,caseId,result)+
