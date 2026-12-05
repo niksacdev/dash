@@ -1,6 +1,6 @@
 # Run Opik on this computer
 
-DASH can show a Financial Services or Manufacturing evaluation in a local Opik dashboard. You can inspect the dataset version, the approved prompt version when present, the candidate experiments, and their trace scores. Setup starts the service. You choose which finished runs to sync from **Run history**.
+DASH can show a Financial Services or Manufacturing evaluation in a local Opik dashboard. You can inspect the dataset version, the approved prompt version when present, the candidate experiments, and their trace scores. Setup starts the service. New live evaluations automatically publish to the configured destination after they finish. Before launching a run, check the destination and dataset disclosure. In **Developer → Run sync and trace review**, clear **Automatically sync new evaluations to Opik** to pause automatic publication and queued deliveries.
 
 ## First start
 
@@ -16,7 +16,7 @@ npm start
 
 Wait for **Local dashboard and API ready**. On subsequent launches, DASH reads the local connection saved by setup. If DASH was open during first setup, reopen it. An explicitly configured `DASH_OPIK_API_URL` takes precedence. For a separate Opik service, use HTTPS for both the API and dashboard URLs. Configure the final API URL exposed by your reverse proxy. A redirect interrupts synchronization and leaves the saved run available for retry. HTTP is supported on `localhost`, `127.0.0.1` and `[::1]`. Keep credentials in `OPIK_API_KEY`. The SDK masks the configured key in its initialization logs even when debug logging is enabled.
 
-Open **Run history**, choose a completed run, and review the destination and data scope in **Opik experiments**. Select **Sync saved run to Opik**, then **Open Opik dashboard**. The local dashboard is at [127.0.0.1:51734](http://127.0.0.1:51734). The workspace is `default` and project is `DASH`.
+Open **Run history**, choose a finished run, and inspect **Trace review and sync**. Once Opik has accepted the run, DASH retrieves its native trace evidence for local review. For an older or paused run, **Opik experiments → Sync saved run to Opik** publishes that run explicitly. **Open Opik dashboard** opens its native experiment view. The local dashboard is at [127.0.0.1:51734](http://127.0.0.1:51734). The workspace is `default` and project is `DASH`.
 
 ## Start, inspect, and stop
 

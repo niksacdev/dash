@@ -244,7 +244,7 @@ function runSetupControls(mode:UiMode) {
   const count=quick ? quickSetupCounts(quickGradeSummary().coverage) : datasetCaseCount();
   return automotiveExampleControl(workflows[mode])+visualEditor(workflows[mode],true)+'<div class="qc-setup-columns">'+picker+'<div class="qc-grader-column">'+
     (quick && workflows.quick.repeat ? repeatGradingPanel(workflows.quick.repeat) : (quick?quickGradePicker():graderPicker())+launchScorecard(mode))+'</div></div>'+
-    '<div class="qc-launch"><div><strong id="qc-launch-state" role="status">'+esc(message)+'</strong>'+
+    launchTraceDisclosure(quick && !workflows.quick.approved?.datasetId?"quick":"dataset")+'<div class="qc-launch"><div><strong id="qc-launch-state" role="status">'+esc(message)+'</strong>'+
     '<p id="qc-setup-counts">'+esc(count)+'</p></div><button type="submit" class="go-button" data-picker-submit="'+mode+'" aria-describedby="qc-launch-state" '+
     (issue?'disabled':'')+'>'+esc(quick?quickLaunchLabel():"Run evaluation")+' <b aria-hidden="true">❯</b></button></div>';
 }

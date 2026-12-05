@@ -10,6 +10,7 @@ import {once} from "node:events";
 import {app,dialog,ipcMain} from "electron";
 import {z} from "zod";
 import {acceptedNoiseReview,earningsAside,inspectionRecollection,earningsRecollection,fixtureScene,inspectionBackground,roboticsBackground,roboticsPublicRecord,roboticsObjective} from "./noise-fixture.cjs";
+import {loadAgent} from "../agents/registry.cjs";
 import {opikJudgeRequest} from "./opik-judge-fixture.cjs";
 import {decodeApprovedPrompt} from "../lib/outcome-contracts.cjs";
 import {decodeManifest} from "../lib/run-decode.cjs";
@@ -42,7 +43,10 @@ function holdReply(channel:string){
 const register=ipcMain.handle.bind(ipcMain);
 mock.method(ipcMain,"handle",(channel:string,handler:Parameters<typeof ipcMain.handle>[1])=>{
   register(channel,async(event,...args)=>{
-    if(channel==="dash:start")dispatchedStarts++;
+    if(channel==="dash:start"){
+      if(dispatchedStarts===0)assert.equal(backgroundReviewCalls.length,0,"Preparing the first evaluation must make zero trace reviewer calls");
+      dispatchedStarts++;
+    }
     if(channel==="dash:generatePrompt"){
       promptGenerationInputs.push(args[0]);
       if(oldPlanningQuestion)return {kind:"needs-detail",missing:"decision",question:"What decision should the person make?"};
@@ -77,13 +81,16 @@ const request = z.looseObject({
   options: z.looseObject({num_predict:z.number().optional()}).optional(),
   max_tokens: z.number().optional(),
 });
-type Stage = "sample-answer" | "noise-review" | "scene-plan" | "grader-plan" | "audit" | "native-relevance" | "expert" | "implementer" | "route" | "analyzer" | "reporter" | "expert-log" | "candidate" | "geval-score" | "geval-steps";
+type Stage = "trace-review" | "sample-answer" | "noise-review" | "scene-plan" | "grader-plan" | "audit" | "native-relevance" | "expert" | "implementer" | "route" | "analyzer" | "reporter" | "expert-log" | "candidate" | "geval-score" | "geval-steps";
 let inlineDesignerFixture=false;
 let graderDesignGate:Promise<void>|undefined;
 let holdDiscovery:(()=>Promise<void>)|undefined;
 let holdRouting: (()=>Promise<void>) | undefined;
 interface TransportCall {stage:Stage; body:z.infer<typeof request>; brief:unknown}
 const calls:TransportCall[] = [];
+const backgroundReviewCalls:TransportCall[]=[];
+const reviewerInstructions=new Set(["trace-grounding-reviewer","trace-performance-reviewer"].flatMap(id=>
+  loadAgent(id).instructions.split(/\n## (?:Draft a finding|Check a scope limit)\n/)));
 const datasetBrief = z.looseObject({dataset:z.looseObject({outputSchema:z.unknown()})});
 const priorRunBrief = z.looseObject({priorRun:z.looseObject({id:z.string(),candidates:z.array(z.looseObject({scored:z.number()}))})});
 const stageStatus = z.object({status:z.string()});
@@ -104,6 +111,8 @@ const guidance = "Cite the inspection record and identify the next review step."
 const roleEdit = "Trace the inspection record to the incoming lot.";
 
 function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
+  if(stage==="trace-review" && z.object({turns:z.array(z.unknown())}).safeParse(raw).success)return {variable:"measure_first_token"};
+  if(stage==="trace-review")return {claim_check:"The answer makes no unsupported claim against the supplied records.",claimScope:"record_limited",classification:"supported"};
   if(stage==="sample-answer"){
     const {publicRecord}=z.object({publicRecord:z.string()}).parse(raw);
     return {status:"draft",text:"The original inspection record calls for a signed recheck.",quotes:[publicRecord.slice(0,90)]};
@@ -266,10 +275,12 @@ globalThis.fetch = async (url, options = {}) => {
   const schema = body.format ?? body.response_format?.json_schema?.schema;
   const props = schema?.properties ?? {};
   const evaluation = opikJudgeRequest(body.messages);
-  const stage = evaluation?.stage ?? (props.quotes && props.status ? "sample-answer" : props.workContext ? "scene-plan" : props.scope ? "noise-review" : props.M1 ? "grader-plan" : props.answer_relevance_score ? "native-relevance" : props.findings ? "expert-log" : props.highlights ? "reporter" : props.evidence?.type === "array" ? "analyzer" :
+  const stage = evaluation?.stage ?? (body.messages[0].role==="system" && reviewerInstructions.has(body.messages[0].content) ? "trace-review" : props.quotes && props.status ? "sample-answer" : props.workContext ? "scene-plan" : props.scope ? "noise-review" : props.M1 ? "grader-plan" : props.answer_relevance_score ? "native-relevance" : props.findings ? "expert-log" : props.highlights ? "reporter" : props.evidence?.type === "array" ? "analyzer" :
     props.audit ? "audit" : props.check ? "route" : props.requirements ? "expert" : (props.prompt || props.colleagueQuestion || props.aside || props.recollection || props.questionStyle) ? "implementer" : "candidate");
   const brief:unknown = evaluation ? evaluation.evidence : stage === "candidate" || stage === "native-relevance" ? null : JSON.parse(body.messages[body.messages.length - 1].content);
-  calls.push({ stage, body, brief });
+  // An earlier run can produce reviewer traffic while the operator edits its next
+  // iteration. Keep all transport calls while attributing them to their origin.
+  (stage==="trace-review"?backgroundReviewCalls:calls).push({stage,body,brief});
   if(rejectPromptGeneration)return new Response(null,{status:503,statusText:"Synthetic local model unavailable"});
   if (stage==="route" && holdRouting) await holdRouting();
   if (stage==="grader-plan" && graderDesignGate) await graderDesignGate;
@@ -316,6 +327,12 @@ mock.method(power, "readPower", readPower);
 mock.method(power, "startPower", startPower);
 
 async function smoke() {
+  // These workflow transports are synthetic. Never discover a developer's real
+  // self-hosted project or credentials when background publication is exercised.
+  process.env.DASH_OPIK_API_URL="http://127.0.0.1:1/api";
+  process.env.OPIK_PROJECT_NAME="Isolated workflow smoke";
+  delete process.env.OPIK_API_KEY;
+  delete process.env.DASH_OPIK_UI_URL;
   const visual=process.argv.includes("--visual-cases") ? await visualGateway() : null;
   if(visual)visualOrigin=visual.origin;
   const win = await (await import("../desktop.cjs")).openWindow();
@@ -1675,6 +1692,7 @@ async function smoke() {
   await click('dialog button[value="leave"]');
   await wait(()=>js("document.querySelector('#wf-objective').value==="+q(inspectionObjective)),"Replace the edited objective with one sample");
   assert.equal(calls.length,sampleCalls,"Choosing examples is a local edit");
+  assert.equal(backgroundReviewCalls.length,0,"Preparing the first run must not invoke a trace reviewer");
   await fill("#wf-objective", quickGoal);
   await fill("#wf-output-cap", "180");
   assert.equal(await exists("#wf-suggest"),false,"The business objective is prepared before scoring criteria");

@@ -197,7 +197,7 @@ interface UiPower {at:string;watts:number|null;source:string|null;
  disk?:{totalBytes:number|null;availableBytes:number|null;usedBytes:number|null};host?:{arch:string;cpu:string;memoryGiB:number;os:string;platform:string}}
 interface UiPlannerFallback {scopeReviewer?:string;model:string;enabled:boolean;hasKey:boolean}
 interface UiCompletenessPreset {id:"dash/semantic-completeness/v1";name:string;criteria:string;category:string;industry:string}
-interface UiState {rubricCheckpointVersion?:1;runLineageVersion?:1;graderInstructionsVersion?:1;quickRepeatVersion?:1;completenessPreset?:UiCompletenessPreset;generalGraderDefaults:string[];opikLibraryTemplates:readonly UiOpikLibraryTemplate[];packs:UiPack[];datasets:UiDataset[];runs:UiRunSummary[];prompts:UiApproved[];domainRoles:UiRole[];plannerFallback:UiPlannerFallback;servers:UiServer[];
+interface UiState {automaticOpik?:UiAutomaticOpik;rubricCheckpointVersion?:1;runLineageVersion?:1;graderInstructionsVersion?:1;quickRepeatVersion?:1;completenessPreset?:UiCompletenessPreset;generalGraderDefaults:string[];opikLibraryTemplates:readonly UiOpikLibraryTemplate[];packs:UiPack[];datasets:UiDataset[];runs:UiRunSummary[];prompts:UiApproved[];domainRoles:UiRole[];plannerFallback:UiPlannerFallback;servers:UiServer[];
   scenarioCacheSupport?:{baseUrl:string;models:readonly string[];guideUrl:string}; agentProviders?:UiAgentProvider[];localPiSampleConnection?:boolean; agentEndpoints?:UiModel[]; endpoints:UiModel[];graders:UiGrader[];scorecardVersion?:1;opikReady:boolean;active:string|null;device:string;fixtureId:string}
 interface UiLaneBudget {candidateId?:string;status:"pending"|"verified"|"blocked"|"unverified"|"not-applicable";message?:string;inputTokens?:number|null;contextTokens?:number|null;outputReserve?:number|null}
 interface UiStartRun extends UiTokenCaps {candidateScope?:UiCandidateScope;
@@ -226,11 +226,12 @@ interface UiPlanningEvent extends UiPlanningAttempt {
   mode:UiMode|"grader"; requestId:string; queryId:string; provider:string; attempt:number;
 }
 interface DashBridge {
- expertReceipt(ref:ExpertReceiptRef):Promise<ExpertReceiptView>;
- saveExpertFeedback(input:ExpertSmeInput):Promise<ExpertReceiptView>;
+ expertRetest(request:ExpertRetestRef):Promise<ExpertRetestView>;
+ expertReceipt(ref:ExpertSourceRef):Promise<ExpertCardView>;
+ saveExpertFeedback(input:ExpertSmeInput):Promise<ExpertCardView>;
  expertLog(filter:ExpertLogFilter):Promise<ExpertLogPage>;
  reviewExpertObservation(request:ExpertLogDecision):Promise<void>;
- copyExpertObservations(filter:{category?:ExpertCategory;trace?:string}):Promise<void>;
+ copyExpertObservations(filter:{category?:ExpertCategory;trace?:string;run?:string}):Promise<void>;
  quickRepeatReadiness(id:string):Promise<UiRepeatReadiness>;
  listWorkbenchDrafts():Promise<WorkbenchDraftInfo[]>;
  openWorkbenchDraft(id:string):Promise<WorkbenchDraftRecord>;
@@ -265,6 +266,9 @@ interface DashBridge {
  reweightScorecard(request:{run:string;weights:UiWeights}):Promise<void>;
  reviewSavedCase(request:{run:string;caseId:string;grader:string;expectedAnswer?:string;allowHostedDecision?:true}):Promise<string>;
  assess(request:UiGradeRequest):Promise<UiAssessment>;diagnostics(id:string):Promise<UiDiagnostic>;
+ setAutomaticOpik(enabled:boolean):Promise<UiAutomaticOpik>;
+ analyzeSavedTrace(id:string):Promise<void>;
+ runTraceProcessing(id:string):Promise<UiTraceProcessing>;
  opikExperimentStatus(id:string):Promise<UiOpikStatus>;syncOpikExperiment(id:string):Promise<UiOpikReceipt>;openOpikDashboard():Promise<void>;
  runSeriesCandidates(id:string):Promise<{id:string;model:string}[]>;
  historyMemberships(ids:string[]):Promise<UiHistoryMembership[]>;

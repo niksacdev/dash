@@ -20,7 +20,7 @@ export function caseData(row:CaseRow, visual?:ReturnType<typeof visualReceipt>) 
 }
 
 export async function nativeVersion(api:NativeOpik,datasetId:string,items:CaseItem[],snapshot:string,meta:Record<string,string>,
-  options:{maxRetries:number;timeoutInSeconds:number},problem:(message:string)=>Error) {
+  options:{maxRetries:number;timeoutInSeconds:number},problem:(message:string,retryable?:boolean)=>Error) {
   const marker="dash-"+snapshot;
   const desired=new Set(items.map(item=>item.data.case_id));
   async function versions() {
@@ -36,7 +36,7 @@ export async function nativeVersion(api:NativeOpik,datasetId:string,items:CaseIt
   async function contents(v:DatasetVersion|undefined) {
     const rows=new Map<string,{id:string;data:Record<string,unknown>}>();
     if(!v)return rows;
-    if(!v.versionHash)throw problem("Opik has not indexed the dataset version hash. Retry after indexing.");
+    if(!v.versionHash)throw problem("Opik has not indexed the dataset version hash. Retry after indexing.",true);
     for(let page=1;;page++){
       const result=await api.datasets.getDatasetItems(datasetId,{page,size:100,version:v.versionHash,truncate:false},options);
       const items=result.content || [];
@@ -51,10 +51,10 @@ export async function nativeVersion(api:NativeOpik,datasetId:string,items:CaseIt
     }
   }
   async function confirmed(v:DatasetVersion) {
-    if(!v?.id || !v.versionHash) throw problem("Opik has not confirmed the native dataset version yet. Retry after indexing.");
+    if(!v?.id || !v.versionHash) throw problem("Opik has not confirmed the native dataset version yet. Retry after indexing.",true);
     const actual=await contents(v);
     if(actual.size!==items.length || items.some(item=>!isDeepStrictEqual(actual.get(item.data.case_id)?.data,item.data)))
-      throw problem("Opik has not confirmed the exact versioned case content. Retry after indexing.");
+      throw problem("Opik has not confirmed the exact versioned case content. Retry after indexing.",true);
     return {id:v.id,hash:v.versionHash,name:v.versionName || v.versionHash,caseIds:Object.fromEntries([...actual].map(([key,r])=>[key,r.id]))};
   }
   for(let attempt=0;attempt<3;attempt++){
@@ -91,6 +91,6 @@ export async function nativeVersion(api:NativeOpik,datasetId:string,items:CaseIt
       if(statusCode(e)!==409)throw e;
     }
   }
-  throw problem("The Opik family changed concurrently. Retry to use its latest version.");
+  throw problem("The Opik family changed concurrently. Retry to use its latest version.",true);
 }
 

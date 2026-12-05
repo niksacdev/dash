@@ -21,3 +21,5 @@ Use native Opik model and tool spans in an operator-initiated sync. Link spans u
 A packet ID on a result cannot prove what the model requested. Timestamps alone cannot prove the next model call included a result. Logging whole model messages would expose system instructions, unrelated messages, tools and private model channels. Recording every HTTP poll would add spans without answering these questions. This bounded projection gives up arbitrary payload inspection in exchange for attributable evidence with a clear disclosure boundary.
 
 [Verification scenarios](../reviews/agent-runs-feasibility.md#follow-an-observed-tool-call) · [Pi SDK events](https://docs.pi.dev/latest/sdk#subscribing-to-events) · [Opik traces and spans](https://www.comet.com/docs/opik/tracing/overview)
+
+[ADR 0084](0084-automatic-sync-and-trace-review.md) extends this decision with automatic delivery and analysis of the recorded tool spans.

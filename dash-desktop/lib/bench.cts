@@ -6,6 +6,7 @@ import {VisualEvidenceStore} from "./visual-evidence.cjs";
 import {pinVisualCases,visualCaseLinks,type PinnedVisualCase} from "./visual-cases.cjs";
 import {samplingSchema, savedSampling, checkSampling} from "./candidate-sampling.cjs";
 import {packStarterCatalog} from "./domain-starters.cjs";
+import {opikAgentTools} from "./opik-agent-tools.cjs";
 import {exportDiagnostics,publicProviderError} from "./export-diagnostics.cjs";
 import {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
@@ -128,6 +129,7 @@ export class Bench {
   readonly reports:RunReports;
   readonly visualEvidence:VisualEvidenceStore;
   readonly expertLog:ExpertLog;
+  postRun?:{admit(id:string):void;wake():void};
   readonly series:RunSeries;
   readonly packs:PackBundle[];
   readonly graders:Graders;
@@ -1040,6 +1042,7 @@ export class Bench {
         if(skipped.length)manifest.skippedJudges=skipped;
       }
       this.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(id, manifest.created, "queued", JSON.stringify(manifest));
+      if(!manifest.fixture)this.postRun?.admit(id);
       const lineage=this.series.lineages.register(manifest,repeatOf || parentId || lineageParentId,dispatchRequest,fingerprint);
       manifest.parentId=lineage.parentRunId;
       if(workbenchDraftId && dispatchRequest)advanceLaunchedDraft(this.db,workbenchDraftId,dispatchRequest,id,mode,!!repeat);
@@ -1118,7 +1121,7 @@ export class Bench {
         // Even the terminal database update can fail. Startup reconciles any still-open record.
         console.error("DASH could not persist the final state or report for run " + id + ".");
       })
-      .finally(() => { this.active = null; });
+      .finally(() => { this.active = null; this.postRun?.wake(); });
     return id;
   }
   async execute(job:Job, m:CurrentManifest, rows:CaseRow[], replay:Record<string,unknown>,judgesChecked=false) {
@@ -1628,8 +1631,14 @@ export class Bench {
     const feedback=terminal && manifest.candidates.some(c=>c.kind==="agent") ? this.expertLog.feedbackTargets(id) : [];
     return {...detail,...(feedback.length && {smeFeedbackTargets:feedback}),...(lineage && {lineage}),...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
   }
-  exportRun(id:string) {
-    const detail=this.detail(id);
+  exportRun(id:string) {return this.exportSnapshot(this.detail(id));}
+  opikRun(id:string,destination:string) {
+    const detail=this.detail(id),snapshot=this.exportSnapshot(detail);
+    // Both arrays follow the original case order; no second read of mutable run state is required.
+    return {...snapshot,results:snapshot.results.map((result,index)=>result.agent ?
+      {...result,opikAgentTools:opikAgentTools(detail.results[index],destination)} : result)};
+  }
+  private exportSnapshot(detail:RunDetail) {
     const {status}=detail;
     const {results,report,manifest,assessments}=exportDiagnostics(detail);
     return {

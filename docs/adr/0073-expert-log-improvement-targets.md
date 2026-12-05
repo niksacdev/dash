@@ -19,3 +19,5 @@ Keep original scores immutable. A human correction records the reviewer as ident
 Replacing original scores would obscure judge calibration history. Automatically adding every pass would bury the failed and contested cases. A single general improvement category would lose the distinction between a model returning a wrong disposition, an agent missing an observed tool step, and a judge awarding unwarranted credit.
 
 Reading local source records on demand makes historical findings inspectable without duplicating case transcripts in another database or syncing them to a remote annotation queue. A receipt cannot establish an internal cause or an unobserved tool action. Reviewers can supply a hypothesis, its evidence and a controlled retest. [Scenario and critique](../reviews/expert-log.md#follow-an-observation-to-the-change-to-test)
+
+[ADR 0084](0084-automatic-sync-and-trace-review.md) extends this decision with local model review of bounded public case evidence.

@@ -120,8 +120,31 @@ export async function verifyAgentCaseReview(ui:CaseWindow) {
   const {route,click,fill,js,wait}=ui;
   const caseRoute="run/"+runId+"/0";
   const judgeLink='.agent-case-card .expert-receipt-link[href$="/'+judgeId+'"]';
+  await route("run/"+runId);
+  const coverageSelector='.agent-grade-coverage';
+  await wait(()=>js("!!document.querySelector('.agent-grade-coverage a')"),"Agent report offers saved-answer review");
+  await click(coverageSelector+" a");
+  await wait(()=>js("document.querySelector('[data-agent-regrade]')?.open && document.activeElement?.name==='grader'"),"Report opens existing grader selector on the selected saved output");
   await route(caseRoute);
   await wait(()=>js("!!document.querySelector("+JSON.stringify(judgeLink)+")"),"Agent detail offers human review of an original passing judge receipt");
+  const semanticCoverage=String(await js("document.querySelector('.agent-grade-coverage').textContent"));
+  for(const term of ["What the graders checked","disposition","lookup_packet","Commissioning handoff","original criteria"])assert.ok(semanticCoverage.includes(term),term);
+  assert.ok(!semanticCoverage.includes("without an original content score"),"A semantic rubric can assess prose without declaring its JSON field");
+  await click(coverageSelector+" button");
+  assert.equal(await js("document.querySelector('[data-agent-regrade]').open && document.activeElement?.name==='grader'"),true);
+  // The frozen RC-18 Pi run scored precisely these two measures and returned this two-field handoff.
+  const piOutput={disposition:"CLOSE",handoff:"No documents are missing. You may proceed with closing the paperwork."};
+  const scopeFor=async(score:number|null,unknownPin=false)=>{
+    const html=await js("(()=>{const rows=current.report.metrics.flatMap(m=>{const pin=current.manifest.graders.find(g=>g.id===m.id);"+
+      "return ['field','trajectory'].includes(pin?.type)?[{metric:m,pin:"+(unknownPin?"undefined":"pin")+
+      ",values:[{candidateId:'agent-v2',score:"+JSON.stringify(score)+"}]}]:[];});return agentGradeCoverage(rows,'agent-v2',"+JSON.stringify(JSON.stringify(piOutput))+",'');})()");
+    return String(html);
+  };
+  const bounded=await scopeFor(1);
+  for(const term of ["disposition","lookup_packet","Answer text without an original content score · <code>handoff</code>"])assert.ok(bounded.includes(term),term);
+  assert.ok(!bounded.includes("No documents are missing"),"Coverage discloses the scope of the score without labeling candidate prose as an error");
+  assert.ok((await scopeFor(null)).includes("No original business grader returned a score"));
+  assert.ok(!(await scopeFor(1,true)).includes("without an original content score"),"An older unknown rule might have evaluated that field");
   const inspect=async(kind:string)=>{
     await click(".agent-trace [data-journey-kind="+kind+"]");
     return String(await js("document.querySelector('.agent-trace [role=tabpanel]:not([hidden])').innerText"));

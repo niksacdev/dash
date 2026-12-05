@@ -190,6 +190,16 @@
       "id": "quick-real-world-simulator",
       "version": 6,
       "path": "prompts/quick-real-world-simulator-v6.md"
+    },
+    {
+      "id": "trace-grounding-reviewer",
+      "version": 1,
+      "path": "prompts/trace-grounding-reviewer-v1.md"
+    },
+    {
+      "id": "trace-performance-reviewer",
+      "version": 1,
+      "path": "prompts/trace-performance-reviewer-v1.md"
     }
   ]
 }

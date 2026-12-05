@@ -1,3 +1,4 @@
+import {ExpertRetests} from "./lib/expert-retests.cjs";
 import {connectLocalPiSample} from "./lib/local-agent-sample.cjs";
 import {candidateScope} from "./lib/candidate-scope.cjs";
 import {judgeReadinessReasons} from "./lib/judge-readiness.cjs";
@@ -23,6 +24,7 @@ import { WorkbenchDrafts } from "./lib/workbench-drafts.cjs";
 import { Bench } from "./lib/bench.cjs";
 import { scenarioCacheSupport } from "./lib/runtime-types.cjs";
 import { PromptGuide } from "./lib/prompt-guide.cjs";
+import { startPostRunServices } from "./lib/post-run.cjs";
 import { OpikExperiments } from "./lib/opik-experiments.cjs";
 import { confirmGraderPlan, designGraderPlan } from "./lib/grader-designer.cjs";
 import { graderEvidence } from "./lib/evaluation-cases.cjs";
@@ -94,14 +96,15 @@ function initialize(prepared?:Bench):void {
   if (cancelPlanning) return;
   const bench = prepared ?? new Bench(path.join(app.getPath("userData"), "dash.sqlite"));
   // Give an admitted host run time to receive its stop request and save its receipt.
+  const opik = new OpikExperiments(bench);
+  const postRun=startPostRunServices(bench,opik);
   let draining=false;
   let drained=false;
   app.on("before-quit",event=>{
     if(drained)return;
-    const done=bench.beginShutdown();
-    if(!done && !draining)return;
+    const done=Promise.allSettled([bench.beginShutdown(),postRun.stop()]);
     event.preventDefault();
-    if(draining || !done)return;
+    if(draining)return;
     draining=true;
     const finish=()=>{
       if(drained)return;
@@ -116,12 +119,11 @@ function initialize(prepared?:Bench):void {
   app.once("will-quit",()=>historyRestore.abort());
   void bench.series.lineages.restore(historyRestore.signal).catch(()=>console.error("Historical run versions will resume on the next workspace launch."));
   const guide = new PromptGuide(bench.adapters);
-  const opik = new OpikExperiments(bench);
   let pendingImport:{token:string;name:string;pack:string;rows:DatasetCase[]}|null=null;
   cancelPlanning=()=>{guide.cancel();bench.workflow.cancel();pendingImport=null;};
   session.defaultSession.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
 
-  bind("list",()=>bench.list());
+  bind("list",()=>({...bench.list(),automaticOpik:postRun.automatic.settings()}));
   bind("refresh",()=>bench.refresh());
   bind("loadLocalModel",raw=>bench.loadLocalModel(z.string().min(1).max(300).parse(raw)));
   const visualReview=(value:VisualDescriptor):UiVisualEvidence=>({...value,alpamayoFrameIssue:alpamayoFrameIssue(value.frames)});
@@ -156,6 +158,8 @@ function initialize(prepared?:Bench):void {
   const drafts=new WorkbenchDrafts(bench.db,bench.workflow);
   try {bench.visualEvidence.pruneUnusedOnStartup();}
   catch {console.warn("Unused visual attachments could not be reclaimed during this startup.");}
+  const retests=new ExpertRetests(bench);
+  bind("expertRetest",request=>retests.open(request));
   bind("expertLog",filter=>bench.expertLog.list(filter,id=>bench.detail(id)));
   bind("expertReceipt",request=>bench.expertReceipt(request));
   bind("saveExpertFeedback",request=>bench.saveExpertFeedback(request));
@@ -252,6 +256,21 @@ function initialize(prepared?:Bench):void {
   bind("openRunSeries",(id,page)=>series.get(id,page),1);
   bind("saveRunSeries",value=>series.save(value));
   bind("performance",value=>performance(bench.db,identifier(value)));
+  bind("setAutomaticOpik",enabled=>{
+    const settings=postRun.automatic.setEnabled(z.boolean().parse(enabled));
+    postRun.native.wake();
+    return settings;
+  });
+  bind("analyzeSavedTrace",value=>postRun.analyze(identifier(value)));
+  bind("runTraceProcessing",value=>{
+    const id=identifier(value);
+    let delivery=postRun.automatic.status(id);
+    if(delivery.state!=="synced"){
+      const published=opik.status(id);
+      if(published.configured && published.state==="synced")delivery={...delivery,state:"synced",nextAttemptAt:null,message:"Opik confirmed delivery of the saved evaluation."};
+    }
+    return {delivery,admitted:postRun.reviewers.admitted(id),reviews:postRun.reviewers.summary(id),native:postRun.native.status(id)};
+  });
   bind("opikExperimentStatus",value=>opik.status(identifier(value)));
   bind("syncOpikExperiment",value=>opik.sync(identifier(value)));
   bind("openOpikDashboard",async ()=>{

@@ -99,13 +99,55 @@ function agentPublicRequest(result:UiResult|undefined, provider:string){
   return '<section class="agent-case-input"><h4>'+esc(label)+'</h4>'+body+'</section>';
 }
 
-function agentCheckedField(pin:UiGrader|undefined) {
-  if(pin?.type!=="field")return "";
+function agentOutputField(pin:UiGrader|undefined):string|undefined {
+  if(pin?.type!=="field")return;
   let rule:unknown;
-  try{rule=JSON.parse(pin.criteria);}catch{return "";}
-  return isRecord(rule) && typeof rule.outputField==="string" ?
-    '<small class="agent-check-kind">Checked output field · '+esc(rule.outputField)+'</small>':"";
+  try{rule=JSON.parse(pin.criteria);}catch{return;}
+  return isRecord(rule) && typeof rule.outputField==="string" && typeof rule.referenceField==="string"?rule.outputField:undefined;
 }
+
+function agentCheckedField(pin:UiGrader|undefined) {
+  const field=agentOutputField(pin);
+  return field?'<small class="agent-check-kind">Checked output field · '+esc(field)+'</small>':"";
+}
+
+function agentGradeCoverage(rows:{pin:UiGrader|undefined;metric:UiReportMetric;values?:UiReportCaseScore[]}[],candidateId:string,output:string,regrade:string) {
+  const fields=new Set<string>(),actions:string[]=[],other:string[]=[];
+  for(const {pin,metric,values} of rows){
+    const receipt=values?.find(value=>value.candidateId===candidateId);
+    if(metric.informational || typeof receipt?.score!=="number" || !Number.isFinite(receipt.score))continue;
+    const field=agentOutputField(pin);
+    if(field)fields.add(field);
+    else if(pin?.type==="trajectory")actions.push(pin.criteria.split("\n").map(s=>s.trim()).filter(Boolean).join(" → "));
+    else other.push(metric.label);
+  }
+  const list=(names:string[])=>names.slice(0,4).map(name=>'<code>'+esc(name)+'</code>').join(", ")+(names.length>4?' and '+(names.length-4)+' more':'');
+  const scope:string[]=[];
+  if(fields.size)scope.push('Output fields compared with the case reference · '+list([...fields]));
+  if(actions.length)scope.push('Tool names and order checked · '+list(actions));
+  if(other.length)scope.push('Additional scored rules · '+list(other)+'. See their original criteria for claim coverage.');
+  else if(fields.size || actions.length){
+    let parsed:unknown;
+    try{parsed=JSON.parse(output);}catch{/* Plain text can still have an action-only score. */}
+    if(isRecord(parsed)){
+      const remaining=Object.entries(parsed).filter(([key,value])=>typeof value==="string" && !fields.has(key)).map(([key])=>key);
+      if(remaining.length)scope.push('Answer text without an original content score · '+list(remaining));
+    }else if(!fields.size)scope.push('The final answer has no content score.');
+  }
+  if(!scope.length)scope.push('No original business grader returned a score for this answer.');
+  return '<section class="agent-grade-coverage"><h4>What the graders checked</h4>'+
+    scope.map(line=>'<p>'+line+'</p>').join("")+regrade+'</section>';
+}
+
+function openAgentRegrade(){
+  const panel=document.querySelector<HTMLDetailsElement>('[data-agent-regrade]');
+  if(!panel)return;
+  panel.open=true;
+  (panel.querySelector<HTMLElement>('[name=grader]:enabled') ?? panel.querySelector('summary'))?.focus();
+}
+document.addEventListener('click',event=>{
+  if(event.target instanceof Element && event.target.closest('[data-open-agent-regrade]'))openAgentRegrade();
+});
 
 function agentFormatCheck(approved:UiApproved|undefined|null,result:UiResult|undefined) {
   const check=result?.structuredOutputCheck,schema=approved?.outputSchema;

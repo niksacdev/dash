@@ -279,6 +279,7 @@ document.addEventListener("submit",async e=>{
     const consent=graderConsentById(config.graderIds,"this dataset run of "+d.count+" cases across "+ids.length+" candidates");
     if(!consent)return;
     const ownsSetup=launchOwnsSetup();
+    if(!await verifyLaunchSharing(f) || !ownsSetup())return;
     const run=await api.start({...config,...visualLaunchFields(workflow),...consent,...samplingLaunch("dataset"),...launchWeights("dataset"),...versionLaunch(workflow)});
     workflow.error="";await finishRunLaunch(workflow,run,ownsSetup);
   } catch (err) {

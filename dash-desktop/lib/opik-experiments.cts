@@ -1,4 +1,6 @@
+import {feedbackNameDigest,readPublishedCase,type PublishedCase} from "./opik-review-read.cjs";
 import {savedSampling} from "./candidate-sampling.cjs";
+import {AsyncLocalStorage} from "node:async_hooks";
 import {posix,win32} from "node:path";
 import {publicProviderError} from "./export-diagnostics.cjs";
 import {createHash,randomUUID} from "node:crypto";
@@ -14,8 +16,8 @@ import {prepareInput} from "./guardrail.cjs";
 import {resolveDatasetFamily} from "./opik-dataset-family.cjs";
 import {caseData,nativeVersion,visualReceipt} from "./opik-dataset-versions.cjs";
 import type {RunManifest,CaseRow} from "./run-types.cjs";
-import {cachedInputTokenCount,isRecord,type AgentRunReceipt} from "./runtime-types.cjs";
-import {datasetVersion,promptLink,syncReceipt,statusCode,type SyncOptions,type SyncStore,type SyncReceipt,type Checkpoint,
+import {cachedInputTokenCount,isRecord} from "./runtime-types.cjs";
+import {datasetVersion,promptLink,syncReceipt,statusCode,OpikSyncFailure,type SyncControl,type SyncOptions,type SyncStore,type SyncReceipt,type Checkpoint,
   type SavedRun,type PublishState,type OpikConfiguration,type Destination,type NativeOpik,type NativeScore,type NativeTrace,type NativeSpan,type NativeItem} from "./opik-types.cjs";
 export type {PublishState,SyncReceipt} from "./opik-types.cjs";
 
@@ -56,39 +58,6 @@ function runtimePrivacy(saved:SavedRun) {
   }
   return {label,metadata};
 }
-// IDs may repeat in incomplete owner traces. Publish links only for a unique execution.
-function observedCallLinks(receipt:AgentRunReceipt,traceId:string) {
-  const byCall=new Map<string,AgentRunReceipt["actions"]>();
-  for(const event of receipt.actions) {
-    if(!event.callId)continue;
-    const previous=byCall.get(event.callId);
-    if(previous)previous.push(event);
-    else byCall.set(event.callId,[event]);
-  }
-  const requests=(receipt.turns ?? []).flatMap(turn=>
-    (turn.requestedTools ?? []).map(call=>({...call,turn:turn.turn})));
-  const deliveries=(receipt.turns ?? []).flatMap(turn=>
-    (turn.receivedToolResults ?? []).map(result=>({...result,turn:turn.turn})));
-  return (id:string,tool:string,observation?:{issued:number}|{received:number})=>{
-    if(receipt.traceCoverage!=="complete")return {};
-    const call=byCall.get(id) ?? [];
-    const issuers=requests.filter(request=>request.callId===id);
-    const starts=call.filter(event=>event.phase==="started");
-    const ends=call.filter(event=>event.phase!=="started");
-    if(!call.length || starts.length>1 || ends.length>1 || issuers.length>1 ||
-       call.some(event=>event.tool!==tool) || issuers.some(event=>event.tool!==tool) ||
-       (starts[0] && ends[0] && starts[0].seq>=ends[0].seq))return {};
-    const turns=new Set([...call,...issuers].flatMap(event=>event.turn===undefined?[]:[event.turn]));
-    if(turns.size>1 || (observation && "issued" in observation && !turns.has(observation.issued)))return {};
-    if(observation) {
-      if(starts.length!==1 || issuers.length!==1)return {};
-      if("received" in observation && (ends.length!==1 || deliveries.some(result=>result.callId===id &&
-         (result.tool!==tool || result.error!==(ends[0].phase==="failed") || result.turn<=issuers[0].turn))))return {};
-    }
-    return {call_ref:digest([traceId,id]).slice(0,24)};
-  };
-}
-
 type Metric=RunReport["metrics"][number];
 function opaqueId(id:string) {
   return /^(?:[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(id) ? id : digest(id);
@@ -128,6 +97,14 @@ export function configuration(env:NodeJS.ProcessEnv):OpikConfiguration {
     return { configured: true, apiUrl, dashboard, workspace, project, key: digest([apiUrl,workspace,project]), apiKey: env.OPIK_API_KEY || "" };
   } catch { return { configured: false, error: "Use HTTPS for remote Opik URLs or HTTP on loopback. Check the workspace and project names." }; }
 }
+// Each async chain carries its own opt-out/deadline through the shared SDK client.
+const deliveryScope=new AsyncLocalStorage<SyncControl>();
+function checkDelivery() {
+  const control=deliveryScope.getStore();
+  control?.signal.throwIfAborted();
+  control?.check();
+  return control;
+}
 function sdkApi(c:Destination):NativeOpik {
   // The wrapper in SDK 2.2.144 exposes its generated client as .api. Only the generated
   // constructor accepts the SDK's fetch option; it is not a named package export.
@@ -147,7 +124,16 @@ function sdkApi(c:Destination):NativeOpik {
     if (route.protocol!=="dash-opik:" || route.host!=="destination" || route.username || route.password || route.hash)
       throw Error("Opik requested an unexpected destination.");
     const endpoint = c.apiUrl + route.pathname + route.search;
-    const response = await fetch(input instanceof Request ? new Request(endpoint,input) : endpoint,{...init,redirect:"manual"});
+    let response:Response;
+    try {
+      const control=checkDelivery(),sdkSignal=init?.signal ?? (input instanceof Request ? input.signal : null);
+      const signal=control ? (sdkSignal ? AbortSignal.any([sdkSignal,control.signal]) : control.signal) : sdkSignal;
+      response=await fetch(input instanceof Request ? new Request(endpoint,input) : endpoint,{...init,signal,redirect:"manual"});
+    } catch {
+      // The SDK clears its request timer on a settled fetch. Status zero retains an unconfirmed
+      // network outcome and releases that timer even for a canceled or unreachable destination.
+      return Response.error();
+    }
     if (response.status>=300 && response.status<400) {
       await response.body?.cancel().catch(()=>{});
       // The generated client treats 3xx as success and clears its deadline on a settled fetch.
@@ -200,11 +186,17 @@ function safeFailure(e:unknown) {
       "The service may be temporarily unavailable. Check its status, then resume this sync." :
       "Check the request and destination settings before resuming this sync."));
   }
-  if (e instanceof SyncFailure) return e.message;
+  if (e instanceof OpikSyncFailure) return e.message;
   return "Opik did not confirm this step. Check the destination and retry to resume.";
 }
-class SyncFailure extends Error {}
-function problem(message:string) { return new SyncFailure(message); }
+function problem(message:string,retryable=false) { return new OpikSyncFailure(message,retryable); }
+function retryableFailure(e:unknown):boolean {
+  if(e instanceof OpikSyncFailure)return e.retryable;
+  if(e instanceof z.ZodError)return false;
+  const code=statusCode(e);
+  // The generated SDK wraps network, DNS and timeout failures without an HTTP status.
+  return !code || [408,409,425,429].includes(code) || code>=500;
+}
 
 function activeLease(row:Record<string,unknown>|undefined):boolean {
   if(typeof row?.owner!=="string" || typeof row.expires!=="number" || row.expires<=Date.now() ||
@@ -226,8 +218,17 @@ export class OpikExperiments {
   constructor(private readonly bench:SyncStore, { env=localOpikEnvironment(process.env), makeApi=sdkApi }:SyncOptions = {}) {
     this.db=bench.db; this.config=configuration(env); this.makeApi=makeApi;
     this.db.exec(`CREATE TABLE IF NOT EXISTS opik_export_ids(destination TEXT,key TEXT,id TEXT NOT NULL,PRIMARY KEY(destination,key));
+      CREATE TABLE IF NOT EXISTS opik_feedback_pins(destination TEXT,trace TEXT,digest TEXT,grader TEXT,PRIMARY KEY(destination,trace,digest,grader));
       CREATE TABLE IF NOT EXISTS opik_export_steps(destination TEXT,key TEXT,receipt TEXT NOT NULL,PRIMARY KEY(destination,key));
       CREATE TABLE IF NOT EXISTS opik_export_jobs(destination TEXT,run TEXT,state TEXT NOT NULL,receipt TEXT,owner TEXT,pid INTEGER,expires INTEGER,PRIMARY KEY(destination,run));`);
+  }
+  readReviewCase(row:PublishedCase,signal:AbortSignal) {
+    const pins=new Map<string,string>();
+    for(const pin of this.db.prepare(`SELECT digest,MIN(grader) AS grader FROM opik_feedback_pins
+      WHERE destination=? AND trace=? GROUP BY digest HAVING COUNT(*)=1`).all(this.destination.key,row.traceId)){
+      if(typeof pin.digest==="string" && typeof pin.grader==="string")pins.set(pin.digest,pin.grader);
+    }
+    return readPublishedCase(this.api ??= this.makeApi(this.destination),row,signal,pins);
   }
   stableId(key:string):string {
     const dest=this.destination.key;
@@ -247,31 +248,37 @@ export class OpikExperiments {
     if(row.state==="partial")return {...base,state:"partial",receipt:z.object({error:z.string()}).parse(persisted)};
     throw Error("Unrecognized Opik sync state.");
   }
-  sync(runId:string):Promise<SyncReceipt> {
+  sync(runId:string,control?:SyncControl):Promise<SyncReceipt> {
     if (!this.config.configured) throw Error(this.config.error || "Set DASH_OPIK_API_URL before syncing a saved run.");
     const pending=this.pending.get(runId);
-    if (pending)return pending;
-    const task=this.publish(runId).finally(()=>this.pending.delete(runId));
+    if (pending) {
+      if(control)throw problem("A delivery is already in progress for this run.",true);
+      return pending;
+    }
+    const work=control ? deliveryScope.run(control,()=>this.publish(runId)) : this.publish(runId);
+    const task=work.finally(()=>this.pending.delete(runId));
     this.pending.set(runId,task);
     return task;
   }
   async publish(runId:string):Promise<SyncReceipt> {
-    const saved=this.bench.exportRun(runId);
+    checkDelivery();
+    const saved=this.bench.opikRun(runId,this.destination.key);
     if (!terminal.has(saved.status)) throw Error("Wait for the run to finish before syncing.");
     const dest=this.destination.key, owner=randomUUID();
     const existing=this.status(runId);
     if (existing.configured && existing.state==="synced") return existing.receipt;
     const job=this.db.prepare("SELECT state,owner,pid,expires FROM opik_export_jobs WHERE destination=? AND run=?").get(dest,runId);
-    if (activeLease(job)) throw Error("This run is already syncing in another DASH session.");
+    if (activeLease(job)) throw problem("This run is already syncing in another DASH session.",true);
     const claim=this.db.prepare(`INSERT INTO opik_export_jobs VALUES(?,?,'syncing',NULL,?,?,?)
       ON CONFLICT(destination,run) DO UPDATE SET state='syncing',receipt=NULL,owner=excluded.owner,pid=excluded.pid,expires=excluded.expires
       WHERE opik_export_jobs.state!='synced' AND opik_export_jobs.owner IS ?
         AND opik_export_jobs.pid IS ? AND opik_export_jobs.expires IS ? AND opik_export_jobs.state IS ?`).run(dest,runId,owner,process.pid,Date.now()+300000,
           job?.owner ?? null,job?.pid ?? null,job?.expires ?? null,job?.state ?? null);
-    if (!claim.changes) throw Error("Another session claimed this run. Refresh its sync status.");
+    if (!claim.changes) throw problem("Another session claimed this run. Refresh its sync status.",true);
     const checkpoint:Checkpoint=async (key,decode,action)=>{
+      checkDelivery();
       const lease=this.db.prepare("UPDATE opik_export_jobs SET expires=? WHERE destination=? AND run=? AND owner=?").run(Date.now()+300000,dest,runId,owner);
-      if (!lease.changes) throw problem("Another session resumed this export.");
+      if (!lease.changes) throw problem("Another session resumed this export.",true);
       const hit=this.db.prepare("SELECT receipt FROM opik_export_steps WHERE destination=? AND key=?").get(dest,key);
       if (hit) return decode.parse(JSON.parse(z.string().parse(hit.receipt)));
       const value=decode.parse(await action());
@@ -282,7 +289,7 @@ export class OpikExperiments {
       // Another run can confirm a shared dataset step. Only the current owner can adopt it.
       const shared=this.db.prepare(`SELECT s.receipt FROM opik_export_steps s JOIN opik_export_jobs j USING(destination)
         WHERE s.destination=? AND s.key=? AND j.run=? AND j.owner=?`).get(dest,key,runId,owner);
-      if (!shared) throw problem("Another session resumed this export. Refresh its sync status.");
+      if (!shared) throw problem("Another session resumed this export. Refresh its sync status.",true);
       return decode.parse(JSON.parse(z.string().parse(shared.receipt)));
     };
     const finish=(state:"synced"|"partial",data:SyncReceipt|{error:string})=>this.db.prepare("UPDATE opik_export_jobs SET state=?,receipt=?,owner=NULL,pid=NULL,expires=NULL WHERE destination=? AND run=? AND owner=?")
@@ -290,12 +297,12 @@ export class OpikExperiments {
     try {
       const api=this.api ??= this.makeApi(this.destination);
       const receipt=await this.send(api,saved,checkpoint);
-      if (!finish("synced",receipt).changes) throw problem("Another session resumed this export. Refresh its sync status.");
+      if (!finish("synced",receipt).changes) throw problem("Another session resumed this export. Refresh its sync status.",true);
       return receipt;
     } catch (e) {
       const message=safeFailure(e);
       finish("partial",{error:message});
-      throw Error(message);
+      throw problem(message,retryableFailure(e));
     }
   }
   async registerPrompt(api:NativeOpik,m:RunManifest,step:Checkpoint) {
@@ -343,6 +350,7 @@ export class OpikExperiments {
     const cardName=card ? "DASH scorecard "+card.policy.id : "";
     const publishedPins=metrics.map(graderPin);
     const pinnedGraders=new Map(pins.map(g=>[g.id,g]));
+    const recordFeedbackPin=this.db.prepare("INSERT OR IGNORE INTO opik_feedback_pins(destination,trace,digest,grader) VALUES(?,?,?,?)");
     const privacy=runtimePrivacy(saved);
     const source=m.datasetId ? this.bench.dataset(m.datasetId) : null;
     // Validate immutable timestamps before creating any remote resources.
@@ -479,10 +487,10 @@ export class OpikExperiments {
         if(result.agent) {
           // The same observed call can appear in a model output, a tool span and the next model input.
           // Scope its public identifier to this case so owner session handles stay local.
-          const callLink=observedCallLinks(result.agent,traceId);
+          const toolFacts=result.opikAgentTools;
           // The trace retains aggregate usage. Count measured turns only once in billable LLM spans.
           for (const {turn,start,end} of timedTurns) {
-            const u=turn.usage;
+            const u=turn.usage,turnFacts=toolFacts?.turns.get(turn.turn);
             const usage:Record<string,number>={};
             if (u?.inputTokens!=null) usage.prompt_tokens=u.inputTokens;
             if (u?.outputTokens!=null) usage.completion_tokens=u.outputTokens;
@@ -492,12 +500,9 @@ export class OpikExperiments {
             spans.push({id:this.stableId(key+"/agent-turn/"+turn.turn),parentSpanId:this.stableId(key+"/span"),traceId,projectName,
               name:"Model turn "+turn.turn,type:"llm",startTime:start,endTime:end,source:"experiment",
               ...(turn.runtime && {model:privacy.label(turn.runtime.model),provider:privacy.label(turn.runtime.provider)}),
-              ...(turn.receivedToolResults && {input:{received_tool_results:turn.receivedToolResults.map(r=>({
-                tool:privacy.label(r.tool),...callLink(r.callId,r.tool,{received:turn.turn}),error:r.error,
-              }))}}),
-              ...(turn.requestedTools && {output:{requested_tools:turn.requestedTools.map(r=>({
-                tool:privacy.label(r.tool),...callLink(r.callId,r.tool,{issued:turn.turn}),
-              })),...(turn.stopReason && {stop_reason:turn.stopReason})}}),
+              ...(turnFacts?.received && {input:{received_tool_results:turnFacts.received.map(r=>({...r,tool:privacy.label(r.tool)}))}}),
+              ...(turnFacts?.requested && {output:{requested_tools:turnFacts.requested.map(r=>({...r,tool:privacy.label(r.tool)})),
+                ...(turn.stopReason && {stop_reason:turn.stopReason})}}),
               ...(Object.keys(usage).length && {usage}),metadata:{turn:turn.turn,
                 ...(turn.stopReason && {stop_reason:turn.stopReason}),...(turn.thinking?.observed && {thinking_observed:true}),
                 ...(turn.thinking?.tokens!=null && {reasoning_tokens:turn.thinking.tokens})}});
@@ -509,13 +514,12 @@ export class OpikExperiments {
             const end=new Date(event.at);
             const start=new Date(end.getTime()-event.durationMs);
             if(!Number.isFinite(end.getTime()) || !Number.isFinite(start.getTime()))continue;
+            const {call_ref,...lookup}=toolFacts?.actions.get(event.seq) ?? {};
             spans.push({id:this.stableId(key+"/agent-tool/"+event.seq),parentSpanId:this.stableId(key+"/span"),traceId,projectName,
               name:privacy.label(event.tool),type:"tool",provider:result.agent.provider,startTime:start,
               endTime:end,source:"experiment",
-              ...(event.callId && {input:callLink(event.callId,event.tool)}),
-              output:{outcome:event.phase,...(event.phase==="completed" && event.evidence?.kind==="commissioning-packet" &&
-                {lookup_status:event.evidence.status,...(event.evidence.status==="found" &&
-                  {required_revision_listed_as_signed:event.evidence.signedRevisions.includes(event.evidence.requiredSignedRevision)})})},
+              ...(call_ref && {input:{call_ref}}),
+              output:{outcome:event.phase,...lookup},
               metadata:{event_sequence:event.seq,outcome:event.phase,...(event.turn!=null && {turn:event.turn})}});
           }
         }
@@ -523,7 +527,11 @@ export class OpikExperiments {
         const points=casePoints.get(result.caseId);
         if(points!=null)scores.push({id:traceId,projectName,name:cardName,value:points,source:"sdk",categoryName:"scorecard"});
         for(const {metric,grade:evidence} of caseEvidence){
-          if(typeof evidence.score==="number" && Number.isFinite(evidence.score)) scores.push({id:traceId,projectName,name:privacy.label(nativeScoreName(metric,pinnedGraders.get(metric.id))),value:evidence.score,
+          if(typeof evidence.score!=="number" || !Number.isFinite(evidence.score))continue;
+          const pin=pinnedGraders.get(metric.id);
+          const name=privacy.label(nativeScoreName(metric,pin));
+          if(pin && !metric.informational)recordFeedbackPin.run(this.destination.key,traceId,feedbackNameDigest(name),pin.id);
+          scores.push({id:traceId,projectName,name,value:evidence.score,
             source:"sdk",reason:metric.builtIn ? privacy.label(evidence.reason) : (evidence.pass?"Passed pinned threshold.":"Below pinned threshold."),
             categoryName:metric.informational ? "diagnostic" : metric.method});
         }
@@ -548,7 +556,7 @@ export class OpikExperiments {
             const found=item.id?remote.get(item.id):undefined;
             return !found || found.experimentId!==eid || found.datasetItemId!==item.datasetItemId || found.traceId!==item.traceId;
           });
-          if(unresolved.length)throw problem("Opik has not confirmed all matching experiment items. Retry after indexing.");
+          if(unresolved.length)throw problem("Opik has not confirmed all matching experiment items. Retry after indexing.",true);
         }
       });
       await write("scores",scores,chunk=>api.traces.scoreBatchOfTraces({scores:chunk},options));
@@ -556,7 +564,7 @@ export class OpikExperiments {
       await step(prefix+"/finish",z.null(),async()=>{await api.experiments.updateExperiment(eid,{body:{status,experimentScores}},options);return null;});
       experiments.push({id:eid,name,candidate:candidate.model,traces:traces.length,scores:scores.length});
     }
-    return {runId:m.id,datasetId,datasetName,versionId:version.id,version:version.name,caseCount:rows.length,experiments,promptVersion,syncedAt:new Date().toISOString()};
+    return {runId:m.id,projectId:binding.projectId,datasetId,datasetName,versionId:version.id,version:version.name,caseCount:rows.length,experiments,promptVersion,syncedAt:new Date().toISOString()};
   }
 }
 

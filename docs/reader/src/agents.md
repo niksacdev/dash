@@ -90,7 +90,9 @@ Use the first point where the evidence differs to guide the next evaluation. A w
 
 For latency, open each model turn and compare its duration and reported token counts across agent versions. When both versions retrieve the same record in milliseconds but spend most of the case before the lookup, test a shorter first-turn instruction or a different reasoning budget on the same cases. Track decision accuracy alongside latency to detect a faster version that misses a required document.
 
-For a grounding check, compare the scope of the final claim with the returned record. In a real RC-18 example, the agent found signed C and correctly answered **CLOSE**. It also wrote “No documents are missing.” The register establishes that the required checklist is present. A disposition grader and a tool-use grader can both pass while this broader assertion still warrants SME review.
+In the run report or case journey, **What the graders checked** shows the scope of the original scores. In the RC-18 case, the reference grader matched `disposition` to **CLOSE** and the tool grader checked for `lookup_packet`. The agent also wrote “No documents are missing.” The register marked the signed-checklist inventory complete. The `handoff` field had no content score. If the scope of that wording matters to your business, select **Re-grade saved output** and apply a rubric that defines which claims the checklist supports. A scored semantic rubric appears by name so you can inspect its exact criteria.
+
+After a new evaluation, open **Run history → Trace review and sync → Review findings in Expert Log**. The grounding reviewer examines handoffs even when the disposition passed. A performance finding can use recorded turn timings to propose a retest. Check the serving model, agent release and pinned grader before deciding which component to change. [How to review a finding](results.md#review-the-expert-log)
 
 Pi deployments can also publish tool-call references for other named tools. For those tools the inspector can connect model turns to the execution. The commissioning owner supplies the packet-specific arguments and register fields shown above.
 
