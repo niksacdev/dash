@@ -209,11 +209,6 @@ function agentTraceIssue(mode:UiMode,grader:UiGrader) {
 function singleQuickAgent() {return selectedModels().length===1 && selectedAgentLanes("quick").length===1;}
 function quickReadyLabel() {return singleQuickAgent()?"Ready to evaluate the agent’s answer.":"Ready to evaluate both answers.";}
 
-function agentTracePanel(receipt:UiAgentReceipt|undefined, deployment:UiModel|undefined) {
-  if(!receipt)return '<section class="agent-trace"><h3>Tool activity</h3><p>No agent receipt was recorded for this attempt.</p></section>';
-  return recordedAgentTrace(receipt,deployment);
-}
-
 document.addEventListener("submit",async event=>{
   if(!(event.target instanceof HTMLFormElement) || event.target.id!=="agent-endpoint-form")return;
   event.preventDefault();

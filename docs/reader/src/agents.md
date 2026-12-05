@@ -44,7 +44,15 @@ For a semantic handoff check, give the judge a concrete rubric. For RC-17, award
 
 ## Inspect a case and compare improvements
 
-Open the saved run in **Run history** and open the response and trace for a case. The case view places the output beside its observed operations and original grade evidence. Technical details include the release digest, native run ID and isolated case session. A tool can start and then fail. A complete trace with no tool calls establishes that Hermes observed none. An incomplete trace can confirm completed actions it captured, but a missing required action remains unscored. **Public input sent to Hermes** shows what DASH actually dispatched. The final answer can still receive its own grade when tool history is unavailable. When using a model-based judge, DASH waits for the candidates’ serving identities. If Hermes reports that either agent used the judge’s checkpoint, that judge cannot score either lane. A profile that omits its serving identity remains unverified. If the host fails after a successful lookup, the ordered-action grader can credit the observed lookup. Answer grades remain unavailable, and the run still shows the host failure.
+Choose a run in **Run history**. Each agent lane has its own **Agent journey**. Select **Open agent journey** for more room to inspect a single case. Select a step with a click or tap, or focus the step list and use the Up and Down arrows. Home and End move to the first or last item. Tab enters the selected detail panel.
+
+**Public request** shows the input DASH recorded for that agent. Select a model turn to inspect its serving identity, measured duration, reported tokens and any public note. Select a tool to inspect its outcome and any returned evidence the owner shared. The tool details include the recorded start and end events when available. Calls can overlap. A retry appears between its surrounding turns when timestamps also establish its order relative to the linked tools. **Position unavailable** holds observations whose place in the execution cannot be established.
+
+**Final answer** opens the saved response. An interrupted case can show **Response status** with partial output or a missing answer. **Grader results** shows the output-format assessment, original pinned grades and subsequent saved-answer reviews. The technical identifiers at the bottom include the deployment digest, native run ID and isolated case session.
+
+![Pi journey for commissioning packet RC-17 with the lookup selected. The register required signed revision C and returned revision B. The agent answered HOLD and passed both checks.](agent-trace-journey.png)
+
+A completed lookup can earn tool credit even if the host later fails to return an answer. If Hermes omits model turns, the journey still shows the tool events that it reported. When using a model-based judge, DASH checks whether either candidate reports the judge’s checkpoint. A profile that omits its serving identity remains unverified.
 
 ### Follow a Pi decision
 

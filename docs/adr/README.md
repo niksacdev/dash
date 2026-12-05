@@ -148,6 +148,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0079 · Draft before asking](0079-draft-before-asking.md) | Accepted | The maintainer requested removal of the follow-up input step when optimizing a prompt. | [Decision](0079-draft-before-asking.md) |
 | 2026-12-05 | [0080 · Select an external agent provider](0080-pi-agent-provider.md) | Proposed | Default new connections to a Docker-hosted Pi example and retain model-turn and tool evidence across agent providers. | [Acceptance cases](../reviews/agent-runs-feasibility.md#pi-provider-and-model-turns) |
 | 2026-12-05 | [0080 · Select an external agent provider](0080-pi-agent-provider.md) | Accepted | The maintainer chose Docker-hosted Pi as the default and requested comparisons between Pi, Hermes and future agent providers. | [Decision](0080-pi-agent-provider.md) |
+| 2026-12-05 | [0081 · Agent trace journey](0081-agent-trace-journey.md) | Proposed | Extend 0078 and 0080 with a shared step inspector for saved agent executions and their grader receipts. | [Acceptance cases](../reviews/agent-runs-feasibility.md#read-one-case-as-a-journey) |
+| 2026-12-05 | [0081 · Agent trace journey](0081-agent-trace-journey.md) | Accepted | The maintainer requested an execution journey. Preserve the ordering supported by each provider and show the independent grader results. | [Decision](0081-agent-trace-journey.md) |
 
 ## Maintaining the history
 

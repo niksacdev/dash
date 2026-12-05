@@ -103,8 +103,8 @@ async function agentGateway(provider:"pi"|"hermes",key="session-only-fixture",fi
             usage:{input_tokens:13,output_tokens:3,cache_read_tokens:2,cache_write_tokens:0},thinking:{observed:true,tokens:0},stop_reason:"toolUse",private_thought:"PRIVATE_THOUGHT",
             public_note:{source:"assistant-commentary",text:"I’ll check the register for the parts &amp; tooling entry."}}));
         }
-        res.write(frame(seq++,"tool.started",{...turn,tool:"lookup_packet",tool_call_id:"call-1",preview:"PRIVATE_TOOL_ARGUMENTS"}));
-        res.write(frame(seq++,"tool.completed",{...turn,tool:"lookup_packet",tool_call_id:"call-1",duration:.012,error:name==="archive",preview:"PRIVATE_TOOL_RESULT"}));
+        res.write(frame(seq++,"tool.started",{...turn,...(provider==="pi" && {timestamp:100.3}),tool:"lookup_packet",tool_call_id:"call-1",preview:"PRIVATE_TOOL_ARGUMENTS"}));
+        res.write(frame(seq++,"tool.completed",{...turn,...(provider==="pi" && {timestamp:100.5}),tool:"lookup_packet",tool_call_id:"call-1",duration:.012,error:name==="archive",preview:"PRIVATE_TOOL_RESULT"}));
         if(provider==="pi"){
           res.write(frame(seq++,"retry.started",{attempt:1,timestamp:101}));
           res.write(frame(seq++,"retry.completed",{attempt:1,timestamp:102,success:true}));
@@ -208,7 +208,7 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     assert.deepEqual(baseline.candidates.map(c=>c.id),[current]);assert.equal(gateway.requests[0]?.input,singleTask);
     if(provider==="pi"){
       await route("run/"+baseline.id+"/0");
-      await wait(()=>js("document.querySelector('[data-agent-turn=\"1\"] .agent-tool-evidence')?.textContent.includes('Packet RC-17')"),"The captured lookup evidence is associated with its issuing Pi turn");
+      await wait(()=>js("document.querySelector('[data-agent-turn=\"1\"] .agent-tool-evidence')?.textContent.includes('RC-17')"),"The captured lookup evidence is associated with its issuing Pi turn");
     }
     await route("run/"+baseline.id);await click('[data-repeat-run="'+baseline.id+'"]');
     await wait(()=>exists("[data-repeat-customize]"),"A single-agent baseline reopens with its pinned grading");
@@ -298,22 +298,29 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     await click('.inspected-run a[href="#run/'+run.id+'"]');
     const index=result.results.findIndex(r=>r.candidateId===archive);assert.ok(index>=0);
     await click('a[href="#run/'+run.id+'/'+index+'"]');await ui.reload();
-    await wait(()=>js("document.querySelector('#screen')?.textContent.includes("+q("Agent trace · "+providerName)+")"),"Saved case reopens with its tool receipt");
+    await wait(()=>js("document.querySelector('.journey-heading>span')?.textContent==="+q(providerName)),"Saved case reopens with its tool receipt");
     const caseView=await text("document.querySelector('#screen').textContent");
     for(const expected of ["All reported tool events received","lookup_packet","failed","Receiving packet reviewer · v1","Served revision","Public input sent to "+providerName,"RC-18",result.results[index].agent.remoteRunId])assert.ok(caseView.includes(expected),expected);
     assert.doesNotMatch(caseView,/PRIVATE_TOOL_ARGUMENTS|PRIVATE_TOOL_RESULT|PRIVATE_THOUGHT|session-only-/);
     if(provider==="pi"){
-      const turns=await js("Array.from(document.querySelectorAll('[data-agent-turn]'),section=>section.innerText)");
-      const values=z.array(z.string()).length(2).parse(turns);
-      for(const expected of ["fixture-alpha","Total input tokens","13","Output tokens","Cache read tokens","Thinking block","Thinking tokens","Tool requested","lookup_packet","Agent note before tool use","I’ll check the register for the parts &amp; tooling entry.","Source · Public assistant message"])assert.ok(values[0].includes(expected),expected);
-      assert.ok(values[1].includes("fixture-beta") && values[1].includes("Unreported") && values[1].includes("Finished"));
-      assert.equal(await js("Array.from(document.querySelectorAll('[data-agent-turn] dt')).find(el=>el.textContent==='Thinking tokens')?.nextElementSibling?.textContent"),"0");
-      assert.ok(values[1].includes("Thinking tokens"));
-      assert.equal(values[1].includes("Thinking block"),false);
-      assert.equal(await js("Array.from(document.querySelectorAll('[data-agent-turn]')[1].querySelectorAll('dt')).find(el=>el.textContent==='Thinking tokens')?.nextElementSibling?.textContent"),"7");
-      assert.ok(!values[1].includes("lookup_packet") && !values[1].includes("Agent note before tool use"),"A turn without observed tools or a public note keeps both absent");
-      assert.ok(!values[0].includes("parts & tooling"),"The renderer displays the exact public note without decoding HTML entities");
-      for(const expected of ["Reported retries","Succeeded","Agent’s public rationale","Source · Final answer"])assert.ok(caseView.includes(expected),expected);
+      const ordered=await js("Array.from(document.querySelectorAll('.agent-trace [role=tab]'),tab=>tab.dataset.journeyKind)");
+      assert.deepEqual(ordered,["request","model","tool","retry","retry","model","answer","grading"]);
+      const inspect=async(index:number)=>{
+        await click(".agent-trace [role=tab]:nth-of-type("+index+")");
+        return text("document.querySelector('.agent-trace [role=tabpanel]:not([hidden])').innerText");
+      };
+      const first=await inspect(2);
+      for(const expected of ["fixture-alpha","Total input tokens","13","Output tokens","Cache read tokens","Thinking block","Thinking tokens","Tool requested","Agent note before tool use","I’ll check the register for the parts &amp; tooling entry.","Source · Public assistant message"])assert.ok(first.includes(expected),expected);
+      const turnTokens=(n:number)=>js("Array.from(document.querySelectorAll('[data-step-panel=model][data-agent-turn=\""+n+"\"] dt')).find(el=>el.textContent==='Thinking tokens')?.nextElementSibling?.textContent");
+      assert.equal(await turnTokens(1),"0");
+      const second=await inspect(6);
+      assert.ok(second.includes("fixture-beta") && second.includes("Unreported") && second.includes("Finished"));
+      assert.equal(await turnTokens(2),"7");assert.ok(!second.includes("Thinking block") && !second.includes("Agent note before tool use"));
+      assert.ok(!first.includes("parts & tooling"),"Public notes preserve literal text");
+      assert.ok((await inspect(3)).includes("Tool failed"));
+      assert.ok((await inspect(5)).includes("Succeeded"));
+      const final=await inspect(7);
+      assert.ok(final.includes("Agent’s public rationale") && final.includes("Source · Final answer"));
     }else{
       assert.ok(caseView.includes("No per-turn model measurements were recorded."));
       assert.equal(await exists("[data-agent-turn], .agent-rationale"),false);
@@ -415,7 +422,8 @@ export async function verifyCrossProviderWorkflow(ui:WindowChecks) {
         assert.ok(headers.some(l=>l.includes("Pi")) && headers.some(l=>l.includes("Hermes")),JSON.stringify(headers));
         for(const [i,label,expected] of [[first,"Pi","Agent note before tool use"],[second,"Hermes","Tool trace unavailable"]] as const){
           await route("run/"+run.id+"/"+i);await ui.reload();
-          await wait(()=>js("document.querySelector('.agent-case-card .agent-trace h3')?.textContent==="+JSON.stringify("Agent trace · "+label)),"Provider survives a cold case view");
+          await wait(()=>js("document.querySelector('.agent-case-card .journey-heading>span')?.textContent==="+JSON.stringify(label)),"Provider survives a cold case view");
+          if(label==="Pi")await click(".agent-case-card [data-journey-kind=model]");
           assert.ok((await text("document.querySelector('.agent-case-card').innerText")).includes(expected));
         }
       };

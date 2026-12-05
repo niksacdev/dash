@@ -1,3 +1,4 @@
+import {z} from "zod";
 import assert from "node:assert/strict";
 import {mkdirSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
@@ -66,30 +67,66 @@ export async function verifyAgentCaseReview(ui:CaseWindow) {
   const judgeLink='.agent-case-card .expert-receipt-link[href$="/'+judgeId+'"]';
   await route(caseRoute);
   await wait(()=>js("!!document.querySelector("+JSON.stringify(judgeLink)+")"),"Agent detail offers human review of an original passing judge receipt");
-  const visible=String(await js("document.querySelector('#screen').innerText"));
-  for(const term of ["Request accepted by Hermes","CLOSE","Not assessed","Reference check","Agent action check","LLM judge","lookup_packet","The handoff mentions a signed checklist.","Checked output field · disposition","Packet register returned","Required signed revision C"])assert.ok(visible.includes(term),term);
-  assert.ok(!visible.includes("synthetic-host-run-"));
+  const inspect=async(kind:string)=>{
+    await click(".agent-trace [data-journey-kind="+kind+"]");
+    return String(await js("document.querySelector('.agent-trace [role=tabpanel]:not([hidden])').innerText"));
+  };
+  assert.ok((await inspect("request")).includes("Request accepted by Hermes"));
+  assert.ok((await inspect("answer")).includes("CLOSE"));
+  const grade=await inspect("grading");
+  for(const term of ["Not assessed","Reference check","Agent action check","LLM judge","The handoff mentions a signed checklist.","Checked output field · disposition"])assert.ok(grade.includes(term),term);
+  const tool=await inspect("tool");
+  for(const term of ["lookup_packet","Packet register returned","Required signed revision","Signed revisions on file"])assert.ok(tool.includes(term),term);
+  assert.ok(!String(await js("document.querySelector('#screen').innerText")).includes("synthetic-host-run-"));
   assert.equal(await js("document.querySelectorAll('.agent-tool-operation').length"),1);
   const unpaired=await js("recordedOperations({traceCoverage:'partial',actions:[{seq:1,tool:'lookup',phase:'started'},{seq:2,tool:'lookup',phase:'started'},{seq:3,tool:'lookup',phase:'completed'}]}).length");
   assert.equal(unpaired,3);
-  const missing=String(await js("recordedAgentTrace({traceCoverage:'unavailable',sessionKey:'s',actions:[],status:'completed'},undefined)"));
-  assert.ok(missing.includes("did not supply tool events") && !missing.includes("reported no tool calls"));
-  const zero=String(await js("recordedAgentTrace({traceCoverage:'complete',sessionKey:'s',status:'completed',actions:[{seq:1,tool:'read',phase:'completed',durationMs:0}]},undefined)"));
+  const path=(receipt:string)=>js("agentJourney('test',{agent:"+receipt+"},{provider:'hermes'},'','','Unscored',true)");
+  const missing=String(await path("{provider:'hermes',traceCoverage:'unavailable',sessionKey:'s',actions:[],status:'interrupted'}"));
+  assert.ok(missing.includes("did not supply tool events") && !missing.includes("reported no tool calls") && !missing.includes(">Final answer<"));
+  const zero=String(await path("{provider:'hermes',traceCoverage:'complete',sessionKey:'s',status:'completed',actions:[{seq:1,tool:'read',phase:'completed',durationMs:0}]}"));
   assert.ok(zero.includes("Duration unreported") && !zero.includes("0 ms reported"));
-  const matching=String(await js("recordedAgentTrace({traceCoverage:'complete',sessionKey:'s',servedRevision:'digest',status:'completed',actions:[{seq:1,tool:'read',phase:'completed',durationMs:0,durationSource:'event-interval'}]},{revision:'digest'})"));
+  const matching=String(await js("agentJourney('test',{agent:{provider:'hermes',traceCoverage:'complete',sessionKey:'s',servedRevision:'digest',status:'completed',actions:[{seq:1,tool:'read',phase:'completed',durationMs:0,durationSource:'event-interval'}]}},{provider:'hermes',revision:'digest'},'','','Unscored',true)"));
   assert.ok(matching.includes("Same recorded timestamp") && !matching.includes("0 ms") && !matching.includes("Owner deployment revision"));
+  const uncertain=await js("agentActivitySteps({turns:[{turn:1}],retries:[{attempt:3,phase:'started'}],actions:[{seq:5,tool:'lookup',phase:'started',turn:2}]},'Pi').unplaced.map(s=>s.kind)");
+  assert.deepEqual(uncertain,["tool","retry"]);
+  const lateId=String(await path("{provider:'hermes',traceCoverage:'complete',sessionKey:'s',status:'completed',actions:[{seq:1,tool:'read',phase:'started'},{seq:2,tool:'read',phase:'completed',callId:'end-only-id'}]}"));
+  assert.ok(lateId.includes("end-only-id"));
+  const historical=String(await js("agentJourney('history',{dispatchState:'interrupted'},{provider:'hermes'},'','','Unscored',true)"));
+  assert.ok(historical.includes("Acceptance unconfirmed") && !historical.includes("No dispatch recorded"));
+  const ownerTime=(second:number)=>new Date(second*1000).toISOString();
+  const sequenceFor=(start:number|null,end:number|null)=>js("agentActivitySteps("+JSON.stringify({
+    turns:[{turn:1,startedAt:ownerTime(99),finishedAt:ownerTime(100)},{turn:2,startedAt:ownerTime(106)}],
+    actions:[{seq:1,turn:1,tool:"lookup",phase:"started",callId:"id",at:start===null?undefined:ownerTime(start)},
+      {seq:2,turn:1,tool:"lookup",phase:"completed",callId:"id",at:end===null?undefined:ownerTime(end)}],
+    retries:[{attempt:1,phase:"started",at:ownerTime(102)}]
+  })+",'Pi')");
+  const order=z.object({steps:z.array(z.object({kind:z.string()})),unplaced:z.array(z.object({kind:z.string()}))});
+  for(const [start,end,expected] of [[100,101,["model","tool","retry","model"]],[103,104,["model","retry","tool","model"]]] as const){
+    assert.deepEqual(order.parse(await sequenceFor(start,end)).steps.map(s=>s.kind),expected);
+  }
+  for(const [start,end] of [[101,104],[101,102],[null,null]] as const){
+    const trace=order.parse(await sequenceFor(start,end));
+    assert.deepEqual(trace.unplaced.map(s=>s.kind),["retry"]);
+  }
   const directory=process.env.DASH_AGENT_CASE_SCREENSHOTS;
   const win=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes("index.html"));
   assert.ok(win);
   const size=win.getContentSize();
   const appearance=await js("document.documentElement.dataset.appearance");
   try {
-    for(const [width,theme] of [[1280,"light"],[390,"dark"]] as const){
+    for(const [width,theme] of [[1280,"light"],[1280,"dark"],[390,"light"],[390,"dark"]] as const){
       win.setMinimumSize(320,480);win.setContentSize(width,850);
       await js("document.querySelector('#appearance input[value="+theme+"]').click()");
       await wait(()=>js("getComputedStyle(document.documentElement).colorScheme==="+JSON.stringify(theme)),"Opening the selected appearance");
       await wait(()=>js("window.innerWidth<="+width),"Trace layout has resized");
       assert.ok(await js("document.documentElement.scrollWidth<=window.innerWidth+1"),"No horizontal overflow at "+width);
+      await js("document.querySelector('[data-journey-kind=tool]').focus()");
+      win.webContents.sendInputEvent({type:"keyDown",keyCode:"End"});
+      win.webContents.sendInputEvent({type:"keyUp",keyCode:"End"});
+      await wait(()=>js("document.activeElement?.getAttribute('data-journey-kind')==='grading' && document.activeElement.getAttribute('aria-selected')==='true'"),"Keyboard selects the final grading step");
+      await inspect("tool");
+      assert.ok(await js("document.querySelector('[data-step-panel=tool]:not([hidden])').getBoundingClientRect().width>120"));
       if(directory){
         mkdirSync(directory,{recursive:true});
         await js("document.querySelector('#screen').scrollTo(0,0);new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))");
@@ -101,7 +138,7 @@ export async function verifyAgentCaseReview(ui:CaseWindow) {
   }finally{
     win.setContentSize(size[0],size[1]);await js("document.querySelector('#appearance input[value="+(appearance==="dark"?"dark":"light")+"]').click()");
   }
-  await click(judgeLink);
+  await inspect("grading");await click(judgeLink);
   await wait(()=>js("!!document.querySelector('[data-expert-feedback]')"),"Open the selected judge’s original receipt");
   const form="[data-expert-feedback]";
   for(const target of ["judge","agent"]){
