@@ -13,3 +13,5 @@ A task such as “Test our robot” can warrant asking what to check. The operat
 The interpretation can be too broad, especially when two parties have different goals for the same paperwork. The editable focus and original evidence give the operator an opportunity to correct it before a run. Evaluate this through the [cross-industry scenario](../reviews/outcome-workflow.md#plan-the-workplace-situation-before-writing-a-variation) and the [operator workflow](../reader/src/models.md#simulate-real-world).
 
 Accepted through [PR #91](https://github.com/niksacdev/dash/pull/91), merged as `beae507`.
+
+[ADR 0079](0079-draft-before-asking.md) revises the follow-up interaction while retaining the grounded focus and public-evidence rules.

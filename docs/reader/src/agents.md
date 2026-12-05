@@ -2,6 +2,8 @@
 
 Open **Workbench → Agent EvalBench** to test a deployed agent. Choose one version for a baseline, or two versions to compare. Start with one task when you want to inspect a single answer and its tool evidence. Use a dataset when you want to know how often a version gets the decision right across different cases. **Quick compare** is the model-testing workflow.
 
+In a single-case run, enter the task and choose **Generate prompt**. Review the editable request before generating success criteria. [Prepare a task and add real-world conditions](models.md#simulate-real-world)
+
 ## Connect an agent
 
 1. In the connected agent catalogue, expand **Connect an external agent**. Enter the Hermes endpoint from the owner and its session key. Local endpoints can use loopback HTTP. Remote gateways require HTTPS.

@@ -350,12 +350,23 @@ test("draft catalogues distinguish empty agent setups and preserve pre-workbench
     scorer:null,caseJudgeId:"",weights:null};
   const id=randomUUID();drafts.save({id,revision:0,body:initial});
   assert.equal(drafts.open(id).body.candidateScope,"agents");
+  const previous=randomUUID(),briefing={...initial,objective:"Review a packet",clarification:{kind:"needs-detail",missing:"decision",
+    question:"What is the outcome?",answers:[{missing:"public-record",answer:"The register lists the signed inventory."}],
+    reply:"local unfinished reply"}};
+  drafts.save({id:previous,revision:0,body:briefing});
+  const loaded=drafts.open(previous).body;
+  assert.equal(loaded.objective,"Review a packet\n\nRecord: The register lists the signed inventory.");
+  assert.equal(loaded.clarification?.reply,"local unfinished reply");assert.equal(loaded.clarification?.answers,undefined);
+  assert.equal(drafts.open(previous).body.objective,loaded.objective);
+  drafts.save({id:previous,revision:1,body:loaded});
+  assert.equal(drafts.open(previous).body.objective,loaded.objective);
+
   assert.equal(drafts.list()[0].candidateScope,"agents");
   const mixed=[profiles[0].id,"lmstudio/test-model"];
   assert.throws(()=>drafts.save({id:randomUUID(),revision:0,body:{...initial,lanes:mixed,candidateScope:"legacy-mixed"}}),/resumed from its saved draft/);
   const vintage={...initial,lanes:mixed};delete vintage.candidateScope;
   bench.db.prepare("UPDATE workbench_drafts SET body=? WHERE id=?").run(JSON.stringify(vintage),id);
-  assert.equal(drafts.list()[0].candidateScope,"legacy-mixed");
+  assert.equal(drafts.list().find(row=>row.id===id)?.candidateScope,"legacy-mixed");
   const restored=drafts.open(id);assert.equal(restored.body.candidateScope,"legacy-mixed");
   const updated=drafts.save({id,revision:restored.info.revision,body:restored.body});
   assert.equal(updated.candidateScope,"legacy-mixed");

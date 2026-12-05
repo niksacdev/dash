@@ -51,6 +51,7 @@ interface UiSimulationResult {clarification?:UiPlanningClarification;draft:UiDra
 interface UiTaskInput {task:string;inputs:Record<string,string>}
 interface UiPrompt extends UiTokenCaps, UiReviewEvidence {
   workflowVersion?:2; criteriaStage?:"pending"|"review"; criteriaBasisHash?:string; successCriteria?:UiSimulationMeasure[]; criteriaNotice?:string; sourceRecord?:string;
+  omittedDifficulties?:{kind:UiDifficulty;reason:string}[];
   simulationMeasures?:UiSimulationMeasure[];
   authorReceipt?:{prompt:string;simulation:NonNullable<UiPrompt["simulation"]>};
   simulation?:{scene?:{subject:string;workContext:string;deliverable:string;inferred?:true;focus?:"compare"|"review"|"next-step";materials?:string[]};perspective?:UiSimulationPerspective;composition?:{requestLength:number;hash:string};spans?:{kind:UiDifficulty;start:number;end:number}[];difficulties:UiDifficulty[];baseline:string;proposalHash:string;questionSource:"generated"|"composed"|"baseline";backgroundSource?:"generated"|"selected";beliefSource?:"source-choice"|"generated";belief?:string;counterevidence?:string;implementer:{domain:string;version:number;hash:string;origin?:"bundle"|"local";bundleVersion?:number}};
@@ -232,7 +233,7 @@ interface DashBridge {
  list():Promise<UiState>;refresh():Promise<UiServer[]>;dataset(id:string):Promise<UiDatasetDetail>;detail(id:string):Promise<UiRunDetail>;
  runProgress(id:string,revision:number,offset:number,usageRevision?:number):Promise<UiRunProgress>;
  runLaneProgress(id:string,revision:number,cursors:UiLaneCursor[]):Promise<UiLaneProgress>;
- generatePrompt(request:UiDesignInput & {visualEvidenceId?:string;planningAnswers?:UiPlanningAnswer[];useAvailable?:boolean}):Promise<UiDraft|UiPlanningClarification>;
+ generatePrompt(request:UiDesignInput & {visualEvidenceId?:string}):Promise<UiDraft|UiPlanningClarification>;
  generateSuccessCriteria(request:{draftId:string;requestId?:string;measures?:{metric:string;criterion:string}[]}):Promise<UiDraft>;
  generateSimulation(request:UiDesignInput & {mode:"quick";difficulties:UiDifficulty[];priorDraftId?:string;revisionInstruction?:string;reviewedContract?:{input:Record<string,unknown>;outputSchema:Record<string,unknown>}}):Promise<UiSimulationResult>;
  simulateDraft(request:{draftId:string;requestId?:string;prompt:string;difficulties:UiDifficulty[];input?:Record<string,unknown>;outputSchema?:Record<string,unknown>}):Promise<{draft:UiDraft|null;reason:string}>;

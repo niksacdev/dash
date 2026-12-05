@@ -1,4 +1,4 @@
-import {readSimulation,type PromptSimulation} from "./quick-simulation.cjs";
+import {omittedChallenges,readSimulation,type PromptSimulation} from "./quick-simulation.cjs";
 import {decodeQuickOutputSchema, decodeQuickTaskInput, schemaReviewRecord, type SchemaReview, type QuickOutputSchema, type QuickTaskInput} from "./quick-structure.cjs";
 import {z} from "zod";
 import {readObjectiveWorkflow,type ObjectiveWorkflow} from "./objective-criteria.cjs";
@@ -8,7 +8,7 @@ import {isRecord,isDomain,decodeAgentPin,type AgentPin,type Domain} from "../age
 import {decodeRoleSnapshot,type RoleSnapshot} from "./domain-profiles.cjs";
 import type {PlanningAttempt,PlannerIdentity} from "./planner-routing.cjs";
 import {persistedAudit,rationaleSchema,type MetricAudit,type PromptRationale} from "./metric-audit.cjs";
-const planningDomainSource=z.enum(["dataset","user","starter","inferred"]);
+const planningDomainSource=z.enum(["dataset","user","starter","inferred","default"]);
 export type PlanningDomainSource = z.infer<typeof planningDomainSource>;
 export type PlanningPurpose = "draft" | "generate" | "suggest";
 export type RunMode = "quick"|"dataset";
@@ -67,6 +67,7 @@ export function decodeRequest(raw:unknown,purpose:"planning"|"simulate"="plannin
 }
 interface PromptCore extends ObjectiveWorkflow {
   simulation?:PromptSimulation;
+  omittedDifficulties?:z.infer<typeof omittedChallenges>;
   authorReceipt?:{prompt:string;simulation:PromptSimulation};
   simulationMeasures?:SimulationMeasure[];
   schemaReview?:SchemaReview;
@@ -125,7 +126,7 @@ export function decodeApprovedPrompt(raw:unknown,state:"approved"|"draft"="appro
   const agents=raw.agents, workflowAgents=raw.workflowAgents;
   if (agents!=null && !Array.isArray(agents)) throw Error("Invalid saved domain agent revisions.");
   if (workflowAgents!=null && !Array.isArray(workflowAgents)) throw Error("Invalid saved workflow agent revisions.");
-  const {workflowVersion,criteriaStage,sourceRecord,criteriaBasisHash,successCriteria,criteriaNotice,authorReceipt,simulation,simulationMeasures:preparedMeasures,domainSource,metricAudit,promptRationale,auditAgent,auditDesigner,auditCoverage,metricCriteria,outputSchema,input,schemaReview,...record}=raw;
+  const {omittedDifficulties,workflowVersion,criteriaStage,sourceRecord,criteriaBasisHash,successCriteria,criteriaNotice,authorReceipt,simulation,simulationMeasures:preparedMeasures,domainSource,metricAudit,promptRationale,auditAgent,auditDesigner,auditCoverage,metricCriteria,outputSchema,input,schemaReview,...record}=raw;
   if ((outputSchema===undefined)!==(input===undefined)) throw Error("The saved structured prompt is missing its JSON input or output schema.");
   if (outputSchema!==undefined && raw.mode!=="quick") throw Error("A dataset prompt cannot override its scenario output contract.");
   const coverage=z.object({cases:z.int().nonnegative(),referenceCases:z.int().nonnegative(),rubricCases:z.int().nonnegative()}).refine(c=>c.referenceCases<=c.cases && c.rubricCases<=c.cases);
@@ -141,7 +142,10 @@ export function decodeApprovedPrompt(raw:unknown,state:"approved"|"draft"="appro
       throw Error("The original model prompt does not match its recorded source.");
     authored={prompt:authorReceipt.prompt,simulation:original};
   }
-  return {...record,...sequence,...(authored && {authorReceipt:authored}),...(preparedMeasures!==undefined && {simulationMeasures:(state==="draft"?proposedSimulationMeasures:simulationMeasures).parse(preparedMeasures)}),...(simulation!==undefined && {simulation:readSimulation(simulation,raw.prompt,raw.objective,outputSchema!==undefined)}),...(attribution.success && {domainSource:attribution.data}),...(schemaReview!==undefined && {schemaReview:schemaReviewRecord.parse(schemaReview)}),...(outputSchema!==undefined && {outputSchema:decodeQuickOutputSchema(outputSchema),input:decodeQuickTaskInput(input,raw.prompt,sequence.workflowVersion===2?[raw.objective,sequence.sourceRecord ?? ""]:undefined)}),...(metricCriteria!==undefined && {metricCriteria:z.array(z.object({metric:z.string().max(2000),criterion:z.string().max(2000)})).max(8).parse(metricCriteria)}),...(auditCoverage!==undefined && {auditCoverage:coverage.parse(auditCoverage)}),...(metricAudit!==undefined && {metricAudit:persistedAudit.parse(metricAudit)}),
+  const omitted=omittedDifficulties===undefined?undefined:omittedChallenges.parse(omittedDifficulties);
+  if(omitted?.length && (sequence.workflowVersion!==2 || (isRecord(simulation) && Array.isArray(simulation.difficulties) &&
+      omitted.some(row=>(simulation.difficulties as unknown[]).includes(row.kind)))))throw Error("The saved prompt has conflicting simulation conditions.");
+  return {...record,...sequence,...(omitted?.length && {omittedDifficulties:omitted}),...(authored && {authorReceipt:authored}),...(preparedMeasures!==undefined && {simulationMeasures:(state==="draft"?proposedSimulationMeasures:simulationMeasures).parse(preparedMeasures)}),...(simulation!==undefined && {simulation:readSimulation(simulation,raw.prompt,raw.objective,outputSchema!==undefined)}),...(attribution.success && {domainSource:attribution.data}),...(schemaReview!==undefined && {schemaReview:schemaReviewRecord.parse(schemaReview)}),...(outputSchema!==undefined && {outputSchema:decodeQuickOutputSchema(outputSchema),input:decodeQuickTaskInput(input,raw.prompt,sequence.workflowVersion===2?[raw.objective,sequence.sourceRecord ?? ""]:undefined)}),...(metricCriteria!==undefined && {metricCriteria:z.array(z.object({metric:z.string().max(2000),criterion:z.string().max(2000)})).max(8).parse(metricCriteria)}),...(auditCoverage!==undefined && {auditCoverage:coverage.parse(auditCoverage)}),...(metricAudit!==undefined && {metricAudit:persistedAudit.parse(metricAudit)}),
     ...(promptRationale!==undefined && {promptRationale:rationaleSchema.parse(promptRationale)}),
     ...(auditAgent!==undefined && {auditAgent:decodeAgentPin(auditAgent)}),...(auditDesigner!==undefined && {auditDesigner:identity.parse(auditDesigner)}),planningAttempts:savedPlanningCalls(raw.planningAttempts),...(Array.isArray(agents) && {agents:agents.map(decodeRoleSnapshot)}),
     ...(Array.isArray(workflowAgents) && {workflowAgents:workflowAgents.map(decodeAgentPin)}),id:raw.id,familyId:raw.familyId,version:raw.version,mode:raw.mode,domain:raw.domain,prompt:raw.prompt,objective:raw.objective,
