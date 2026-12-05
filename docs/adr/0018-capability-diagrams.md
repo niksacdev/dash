@@ -18,3 +18,5 @@ Reusing the circuit for every slide obscured the difference between scoring a da
 Exercise all six slides through automatic and manual navigation in Electron. Check the exact benchmark title, exclusive use of the race artwork, accessible diagram descriptions, stable banner height and phone-width labels. [Renderer and slide order](../../dash-desktop/ui/capabilities.ts) · [Design guide](../design/README.md)
 
 [0019](0019-domain-first-overview.md) updates the opening sequence, task examples and hardware flow.
+
+[0087](0087-overview-welcome-tour.md) moves the capability introduction into the Overview welcome dialog and replaces its photographic presentation with animated diagrams.

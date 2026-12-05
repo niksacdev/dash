@@ -9,3 +9,5 @@ Keep the action palette from [0007](0007-racing-yellow-actions.md) for workflow 
 A different color treatment for every slide would make transitions more conspicuous. Tinting each entire photograph would obscure the paper, metal and paint that distinguish the three domains. Keep the original images intact so the crops and fades can adapt to the viewport.
 
 Verify the control colors in both themes through Electron. Review the slide at phone, intermediate and desktop widths, with pause, keyboard navigation and reduced motion. [Design guide and captured views](../design/README.md)
+
+[0087](0087-overview-welcome-tour.md) moves the capability introduction into the Overview welcome dialog and replaces its photographic presentation with animated diagrams.

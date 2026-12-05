@@ -284,15 +284,25 @@ document.addEventListener("click",async event=>{
   try{await startFreshRun(choice.dataset.newRun);}
   catch(error){message(errorText(error));}
 });
-const repositoryLink = document.getElementById("repository-link");
-function openRepositoryLink(event:MouseEvent):void {
-  if (event.type==="auxclick" && event.button!==1) return;
+function openProjectResource(event:MouseEvent):void {
+  if (!(event.target instanceof Element) || (event.type==="auxclick" && event.button!==1)) return;
+  const link=event.target.closest<HTMLAnchorElement>("#repository-link, #overview-tour a[data-tour-link]");
+  if (!link) return;
   event.preventDefault();
-  if (!api.openRepository) { message("Save your draft and reopen DASH to use the GitHub link."); return; }
-  void api.openRepository().catch(error=>message(errorText(error)));
+  const isGuide=link.dataset.tourLink==="guide";
+  const open=isGuide ? api.openGettingStartedGuide : api.openRepository;
+  const showFailure=(text:string)=>{
+    const notice=document.getElementById("tour-error");
+    if(link.isConnected && link.closest("dialog[open]") && notice){
+      notice.textContent=text;
+      notice.hidden=false;
+    }else if(link.id==="repository-link")message(text);
+  };
+  if(!open){showFailure("Reopen the updated DASH app to open this link in your browser.");return;}
+  void open().catch(error=>showFailure(errorText(error)));
 }
-repositoryLink?.addEventListener("click",openRepositoryLink);
-repositoryLink?.addEventListener("auxclick",openRepositoryLink);
+document.addEventListener("click",openProjectResource);
+document.addEventListener("auxclick",openProjectResource);
 
 function navDiscardLabel(hash:string) {
   return ((hash==="#compare" && runLibraryRoute()?.mode==="quick") || (hash==="#new" && runLibraryRoute()?.mode==="dataset")) ? "Discard and return to setup" : "Discard and leave";

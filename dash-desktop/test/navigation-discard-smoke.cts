@@ -12,7 +12,7 @@ export async function verifyDiscardedSetups({click,fill,wait,js,exists,text,relo
   const nav=(route:string)=>'#work a[href="#'+route+'"]';
   const value=(selector:string)=>text("document.querySelector("+JSON.stringify(selector)+").value");
   await fill("[data-case-key=quick] [data-key-part=sample]","discard-this-synthetic-sample");
-  await click(nav("home"));await click("dialog button[value=leave]");await wait(()=>exists(".hero"),"Discard leaves the previously saved Quick setup");
+  await click(nav("home"));await click("dialog button[value=leave]");await wait(()=>exists(".overview-work"),"Discard leaves the previously saved Quick setup");
   await click(nav("compare"));await wait(()=>exists("#wf-objective"),"Sidebar Quick must start at Business outcome after Discard");
   assert.equal(await value("#wf-objective"),"");assert.equal(await exists("#setup"),false);
   await reload();await wait(()=>exists("#wf-objective"),"Reload cannot restore the discarded stage");
@@ -25,7 +25,7 @@ export async function verifyDiscardedSetups({click,fill,wait,js,exists,text,relo
   await wait(()=>js("document.querySelector('[data-saved-time]')?.textContent.includes('Saved draft')"),"Dataset budget saved");
   await wait(()=>js("!document.querySelector('[data-save-run-draft]').disabled"),"Dataset save confirmed");
   await fill(cap,"321");await click(nav("home"));await click("dialog button[value=leave]");
-  await wait(()=>exists(".hero"),"Discard leaves Dataset setup");
+  await wait(()=>exists(".overview-work"),"Discard leaves Dataset setup");
   await js("history.back()");await wait(()=>exists(cap),"Browser Back returns to a fresh Dataset run");
   assert.equal(await value(cap),"");
 
@@ -36,7 +36,7 @@ export async function verifyDiscardedSetups({click,fill,wait,js,exists,text,relo
     await js("window.pendingDraftForTest=mountedDrafts.get('quick')");
     await click("[data-save-run-draft]");await wait(save.pending,"SQLite accepted the submitted snapshot");
     await fill("#wf-objective","Changes while Save was running.");await click(nav("home"));await click("dialog button[value=leave]");
-    await wait(()=>exists(".hero"),"Discard can close a working copy with a pending save");
+    await wait(()=>exists(".overview-work"),"Discard can close a working copy with a pending save");
     await click(nav("compare"));await wait(()=>exists("#wf-objective"),"New Quick setup opens before save acknowledgement");
     save.release();await wait(()=>js("!window.pendingDraftForTest.saving"),"Saved acknowledgement reached the detached working copy");
     await wait(()=>js("!document.querySelector('[data-saved-time]')?.textContent && !sessionStorage.getItem('dash.workbenchDraft.quick')"),"Late save must not attach the old draft to a new Quick setup");
@@ -55,12 +55,12 @@ export async function verifyDiscardedSetups({click,fill,wait,js,exists,text,relo
     try{
       await js("window.pendingPlannerForTest=workflows["+JSON.stringify(mode)+"]");
       await click("#wf-design");await wait(planner.pending,"The real planner completed before its reply was returned");
-      await click(nav("home"));await click("dialog button[value=leave]");await wait(()=>exists(".hero"),"Discard releases pending "+mode+" preparation");
+      await click(nav("home"));await click("dialog button[value=leave]");await wait(()=>exists(".overview-work"),"Discard releases pending "+mode+" preparation");
       await click(nav("compare"));await fill("#wf-objective","A different active task.");
       planner.release();await wait(()=>js("!window.pendingPlannerForTest.busy && planningRequests.size===0"),"Released stale planner stops sending activity");
       assert.equal(await value("#wf-objective"),"A different active task.");
       assert.equal(await exists("#wf-prompt"),false);
-      await click(nav("home"));await click("dialog button[value=leave]");await wait(()=>exists(".hero"),"Later working copy has its own Discard");
+      await click(nav("home"));await click("dialog button[value=leave]");await wait(()=>exists(".overview-work"),"Later working copy has its own Discard");
       await click(nav(mode==="quick"?"compare":"new"));
       await wait(()=>exists(mode==="quick"?"#wf-objective":cap),"Normal entry opens a fresh "+mode+" run after late preparation");
       assert.equal(await value(mode==="quick"?"#wf-objective":cap),"");

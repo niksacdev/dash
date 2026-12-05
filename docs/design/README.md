@@ -1,6 +1,6 @@
 # DASH design assets
 
-The [circuit banner](../../dash-desktop/ui/assets/scarlet-circuit.jpg) is a locally bundled JPEG generated with OpenAI ImageGen. The **Compare and benchmark multiple models** slide places the three illustrative model families over this photograph. Quick compare selects two models per run from local on-premises models or closed models accessed through their APIs.
+The [circuit banner](../../dash-desktop/ui/assets/scarlet-circuit.jpg) was generated with OpenAI ImageGen for the earlier inline carousel. That design placed three illustrative model families over the photograph. Quick compare selects two models per run from local on-premises models or closed models accessed through their APIs.
 
 ImageGen received the following prompt.
 
@@ -8,7 +8,7 @@ ImageGen received the following prompt.
 
 The [DASH mark](../../dash-desktop/ui/assets/dash-mark.svg) identifies the workbench in the sidebar. The Dock uses its [1024 px PNG](../../dash-desktop/ui/assets/dash-icon.png). To regenerate that raster on macOS, run `sips -s format png dash-desktop/ui/assets/dash-mark.svg --out dash-desktop/ui/assets/dash-icon.png` from the repository root. The Mac bundle builds its icon set from the PNG.
 
-Use racing yellow (`#ffcf00`) with charcoal lettering for workflow actions such as **New run**. Model cards, lane controls and planning choices use neutral surfaces. A checkmark and accent outline identify a selected model. At two selections, the remaining cards keep their runtime labels and lose their add symbol. Light/Dark uses a bordered selection on the shell surface. The carousel groups its ivory arrows, slide count and playback control on graphite. Both controls have a separate keyboard focus indicator. Style the device power readout with its neighboring telemetry values.
+Use racing yellow (`#ffcf00`) with charcoal lettering for workflow actions such as **New run**. Model cards, lane controls and planning choices use neutral surfaces. A checkmark and accent outline identify a selected model. At two selections, the remaining cards keep their runtime labels and lose their add symbol. Light/Dark uses a bordered selection on the shell surface. The archived carousel grouped its ivory arrows, slide count and playback control on graphite. Both controls have a separate keyboard focus indicator. Style the device power readout with its neighboring telemetry values.
 
 The [light](overview-light.png) and [dark](overview-dark.png) screenshots show the desktop workbench using an isolated test profile.
 
@@ -18,24 +18,22 @@ The [original prototype](DASH_Design_Prototype.html), [approved preview](DASH_De
 
 ## Workbench hierarchy
 
-Use the native system sans for headings, controls and reading, with monospace for code, revision IDs and precise telemetry. Place evaluation choices and recent work above the Overview tour. Scope shell navigation and header rules to the workbench frame so they cannot reposition report headers or Expert Log controls. The same named navigation tree opens from **Menu** on narrow windows. [Workbench layout decision](../adr/0086-workbench-reading-order.md)
+Use the native system sans for headings, controls and reading, with monospace for code, revision IDs and precise telemetry. Keep launch choices and recent work on Overview. Open the introductory tour from its toolbar. Scope shell navigation and header rules to the workbench frame so they cannot reposition report headers or Expert Log controls. The same named navigation tree opens from **Menu** on narrow windows. [Workbench layout decision](../adr/0086-workbench-reading-order.md)
 
 ## Action buttons
 
 In light mode, primary actions use a solid racing-yellow fill with dark lettering. Disabled actions use a cool neutral surface. A separate teal ring marks keyboard focus, and the system high-contrast theme supplies control boundaries when enabled. Selection cards keep their checked state and labels. [Shared control styles](../../dash-desktop/ui/style.css)
 
-## Industry photographs
+## Archived industry photographs
 
-The opening slide pairs each domain with its own locally bundled editorial photograph. The images were generated using OpenAI ImageGen and exported as JPEGs for offline use. All slides share a graphite-to-garnet ground. Feather the photographs at their edges and keep their centers clear. Captions sit below the photographs and identify the shipped examples and the Automotive roadmap. See the [desktop view](industry-overview.png) and [phone-width view](industry-overview-mobile.png) captured from Electron.
+The previous inline carousel paired each domain with its own locally bundled editorial photograph. The images were generated using OpenAI ImageGen and exported as JPEGs for offline use. Those slides shared a graphite-to-garnet ground. Feather the photographs at their edges and keep their centers clear. Captions sit below the photographs and identify the shipped examples and the Automotive roadmap. See the [desktop view](industry-overview.png) and [phone-width view](industry-overview-mobile.png) captured from Electron.
 
 - [Financial Services](../../dash-desktop/ui/assets/industry-financial.jpg) — Photorealistic editorial photograph for a DASH Financial Services banner, landscape 4:3. A close overhead view of a quarterly earnings release on ivory paper with paired columns of small printed financial figures, a small understated blue bar chart and a fingertip tracing one reported figure with a graphite pencil. A second sheet of financial statements beneath it on a navy desk. Strong natural window light, understated midnight blue and cream with a small muted crimson accent. Form a simple unmistakable focal point near the center for a small card. Real paper texture, clean precise editorial photography. No digital UI, overlaid titles, logos, car imagery or watermark.
 - [Manufacturing](../../dash-desktop/ui/assets/industry-manufacturing.jpg) — Photorealistic editorial photograph for a DASH Manufacturing banner, landscape 4:3. In a modern inspection lab, extreme close-up of a precision outside micrometer measuring the outer diameter of a silver machined bearing, discreet blue engineering drawing underneath on a dark slate inspection bench. A gloved technician's fingers hold the micrometer. Clear central silhouette of the bearing and measuring tool at small size. Directional cool daylight, brushed steel, restrained teal accent, tactile real detail. No overlaid titles, logos, car imagery or watermark.
 - [Automotive](../../dash-desktop/ui/assets/industry-automotive.jpg) — Photorealistic editorial photograph for a DASH Automotive proving-ground banner, landscape 4:3. A single unbranded, graphite-silver road vehicle with a small test sensor pod mounted on its roof drives a broad curved vehicle proving-ground track with minimal white lane markings. Elevated front three-quarter perspective, car prominently centered and clearly readable when small. Warm morning sun, muted asphalt, soft red curb accent. Professional, restrained automotive validation photography, not a racing competition. No spectators, logos, lettering, watermarks or overlaid text.
 
-## Capability diagrams
+## Overview tour
 
-[View the first six slides captured in Electron](overview-capabilities.png).
+A centered dialog presents one concept per slide. The [tour scenes](../../dash-desktop/ui/tour-scenes.ts) use labeled line illustrations and brief motion to explain a decision, the evidence used to grade it, and a follow-up test. The user advances each slide. Reduced-motion mode preserves the illustrated relationships. The final page carries project attribution and links. [Welcome tour decision](../adr/0087-overview-welcome-tour.md)
 
-The seventh slide, **Where models run**, groups the three [hosting illustrations](../../dash-desktop/ui/assets/model-hosting.svg) with text descriptions. The run roster keeps its section labels and the runtime or endpoint beside each model.
-
-The four [inline diagrams](../../dash-desktop/ui/index.html) show a bearing-inspection objective branching into defect detection and false-alarm metrics, a dataset answer passing through AI Industry Graders, an example case with mismatched earnings bases, and a planned closed loop between a real controller and a simulated motor. A short highlight follows a connection when a diagram plays. Each diagram has a static reading order and an accessible description. Manual navigation pauses the carousel. [Presentation decision](../adr/0018-capability-diagrams.md)
+[The earlier carousel capture](overview-capabilities.png) documents the previous photographic layout.

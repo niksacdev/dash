@@ -262,8 +262,8 @@ async function home() {
     tile("new","runs","Dataset run","Evaluate candidates across a saved set of cases")+'</div></section>'+
     bar("Recent runs",'<div class="row">'+link("Open drafts","drafts","link")+link("View history →","history","link")+'</div>')+
     '<div class="overview-runs">'+overviewRuns(state.runs.slice(0,6))+'</div></div>'+
-    overviewStats(power)+'<section class="hero" aria-label="Evaluation workflow"><div class="hero-copy">'+
-    '<h2 class="hero-name">Evaluation workflow</h2>'+outcomeTrack()+'</div>'+bannerCapabilities()+'</section></div>';
+    overviewStats(power)+'<section class="overview-workflow" aria-label="Evaluation workflow">'+
+    '<h2 class="workflow-title">Evaluation workflow</h2>'+outcomeTrack()+'</section></div>';
 }
 function developerMetric(value:unknown, unit = "") {
   return typeof value === "number" && Number.isFinite(value)
@@ -922,6 +922,7 @@ async function render(discardEdits=false) {
   const seq = ++token;
   clearTimeout(poll);
   const [route, id, segment, index] = trail();
+  if (route!=="home") setOverviewTourAvailable(false);
   const measure = route==="run" && segment==="measure" && /^\d+$/.test(index ?? "") ? index : undefined;
   const rec = measure===undefined ? segment : undefined;
   const place=visibleHash;
@@ -1081,7 +1082,10 @@ async function render(discardEdits=false) {
       }
     }
     if (route === "datasets") filterCatalog();
-    if (route === "home") bindDeviceDetails();
+    if (route === "home") {
+      bindDeviceDetails();
+      setOverviewTourAvailable(true);
+    }
     for (const d of document.querySelectorAll<HTMLDetailsElement>("details:not([data-own-open])"))
       if (open.includes(d.querySelector("summary")?.textContent ?? "")) d.open = true;
     if (replacing && measure!==undefined) {

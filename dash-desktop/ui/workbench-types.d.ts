@@ -256,6 +256,7 @@ interface DashBridge {
  connectAgent(request:{provider?:UiAgentProvider;baseUrl:string;key:string;revision?:string}):Promise<string>;
  saveEndpoint(request:{section:string;model:string;baseUrl:string;key:string;cacheScenarioInstructions?:boolean}):Promise<string>;openCacheGuide():Promise<void>;
  openRepository():Promise<void>;
+ openGettingStartedGuide():Promise<void>;
  designGraders(request:UiDesignGraderRequest):Promise<UiGraderDesign>;confirmGraders(request:UiPlanApproval):Promise<string[]>;
  listDecisionModels(baseUrl:string,protocol?:UiDecisionProtocol):Promise<string[]>;
  saveGrader(request:UiGraderSave|{presetId:UiCompletenessPreset["id"];decision:{provider:"local";endpoint:string;protocol:UiDecisionProtocol;model:string;failAt:number};threshold:number}):Promise<string>;graderSamples():Promise<UiAssessment[]>;

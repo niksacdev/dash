@@ -13,6 +13,8 @@ npm ci
 npm start
 ```
 
+The **Overview tour** opens on the first Overview visit in a profile. Choose **Next** to read it or **Close tour** to work through the recorded case below. You can reopen it from the top right of Overview.
+
 The initial install needs an internet connection. DASH has been exercised on Apple Silicon macOS. If you already have a checkout, run `npm start` from its `dash-desktop` directory.
 
 ### Open DASH from Finder on macOS

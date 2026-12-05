@@ -160,6 +160,9 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0085 · Verify improvements](0085-verify-an-agent-improvement.md) | Accepted | The maintainer made measuring and improving the system under test the acceptance condition for Expert Log. | [Decision](0085-verify-an-agent-improvement.md) |
 | 2026-12-05 | [0086 · Workbench reading order](0086-workbench-reading-order.md) | Proposed | Prioritize evaluation, review and the next experiment across screen sizes. | [Operator workflow](../reader/src/index.md) |
 | 2026-12-05 | [0086 · Workbench reading order](0086-workbench-reading-order.md) | Accepted | Adopted the reviewed workbench design on main at `d74ba46`. | [Merged PR #101](https://github.com/niksacdev/dash/pull/101) |
+| 2026-12-05 | [0087 · Overview welcome tour](0087-overview-welcome-tour.md) | Proposed | Move the inline carousel into a centered, replayable introduction. | [Operator workflow](../reader/src/index.md#open-the-overview-tour) |
+| 2026-12-05 | [0087 · Overview welcome tour](0087-overview-welcome-tour.md) | Accepted | Nik requested first-visit display, Overview-only replay, concept animations and project credits. | [Tour implementation](../../dash-desktop/ui/capabilities.ts) |
+| 2026-12-05 | [0015 · Industry carousel](0015-industry-carousel.md) | Superseded | The maintainer replaced the inline photographic carousel with a welcome tour. | [0087](0087-overview-welcome-tour.md) |
 
 ## Maintaining the history
 
