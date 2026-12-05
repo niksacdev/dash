@@ -65,7 +65,9 @@ test("actual Pi SDK sends the public case and one read-only tool; model turns, p
     process.env.DASH_PI_THINKING_LEVEL="provider-default";
     const [v2,v1]=await piReleases();assert.notEqual(v2.digest,v1.digest);
     const events:PiObservation[]=[];
-    const result=await runPi(v2,"Only public case RC-17",AbortSignal.timeout(10000),e=>events.push(e));
+    const sourceTurns:{turn:number;parts:readonly string[]}[]=[];
+    const result=await runPi(v2,"Only public case RC-17",AbortSignal.timeout(10000),e=>events.push(e),(turn,parts)=>sourceTurns.push({turn,parts}));
+    assert.deepEqual(sourceTurns,[{turn:1,parts:["private-sdk-only"]}]);
     assert.equal(requests.length,2);
     assert.deepEqual(result.runtime,{model:modelId,provider:"openai-compatible"});
     assert.deepEqual(result.usage,{input_tokens:80,output_tokens:24,cache_read_tokens:10});
@@ -94,7 +96,7 @@ test("actual Pi SDK sends the public case and one read-only tool; model turns, p
     process.env.DASH_PI_THINKING_LEVEL="medium";
     const [adjusted]=await piReleases();assert.notEqual(adjusted.digest,v2.digest);
     await assert.rejects(runPi(v2,"stale",new AbortController().signal,()=>{}),/unavailable/);
-    await runPi(adjusted,"RC-17",AbortSignal.timeout(10000),()=>{});
+    assert.equal((await runPi(adjusted,"RC-17",AbortSignal.timeout(10000),()=>{},()=>{throw Error("Optional capture unavailable");})).output,answer);
     assert.equal(requests.length,4);assert.equal(requests[2].reasoning_effort,"medium");
     const stopped=new AbortController();stopped.abort();await assert.rejects(runPi(adjusted,"RC-17",stopped.signal,()=>{}));
     assert.equal(requests.length,4);
@@ -110,7 +112,9 @@ test("actual Pi SDK sends the public case and one read-only tool; model turns, p
     assert.equal(requests.length,6);
     for (const [suffix,tokens] of [["zero",0],["positive",7]] as const) {
       const counted:PiObservation[]=[];
-      const got=await runPi(adjusted,"count-only-"+suffix,AbortSignal.timeout(10000),e=>counted.push(e));
+      const texts:string[]=[];
+      const got=await runPi(adjusted,"count-only-"+suffix,AbortSignal.timeout(10000),e=>counted.push(e),(_turn,parts)=>texts.push(...parts));
+      assert.deepEqual(texts,[]);
       const row=counted.find(e=>e.event==="model.completed");
       assert(row?.event==="model.completed");
       assert.deepEqual(row.thinking,{tokens});assert.equal(got.usage,undefined);

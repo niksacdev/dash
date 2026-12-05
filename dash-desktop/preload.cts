@@ -80,6 +80,7 @@ const bridge:DashBridge = {
   reviseVisualEvidence: (id,frames)=>invoke("reviseVisualEvidence",id,frames),
   dataset: (id) => invoke("dataset", id),
   detail: (id) => invoke("detail", id),
+  readProviderReasoning:(run,trace,turn)=>invoke("readProviderReasoning",run,trace,turn),
   runLaneProgress:(id,revision,cursors)=>invoke("runLaneProgress",id,revision,cursors),
   runProgress: (id,revision,offset,usageRevision) => usageRevision===undefined ? invoke("runProgress",id,revision,offset) : invoke("runProgress",id,revision,offset,usageRevision),
   generatePrompt: request=>invoke("generatePrompt",request),

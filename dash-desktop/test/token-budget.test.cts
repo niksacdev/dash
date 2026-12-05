@@ -19,6 +19,8 @@ interface SimulatedResponse {
   stats: LLMPredictionStats;
   nonReasoningContent: string;
   reasoningContent?: string;
+  modelInfo?:{identifier:string};
+  roundIndex?:number;
 }
 interface SimulatedRuntime {
   template: (this: unknown, chat: ChatTurn[]) => string|Promise<string>;
@@ -69,6 +71,27 @@ function fixture(t: TestContext, progress = {cachedTokenCount:0,totalPromptToken
   });
   return { ...createTokenBudget(async () => [model]), calls };
 }
+
+test("budgeted LM Studio attaches only its selected instance's final SDK reasoning channel to the direct candidate turn",async t=>{
+  const text="Fixture SDK channel.",captures:string[]=[],visible:string[]=[],modelInfo={identifier:candidate.model};
+  let round=0;
+  const {model}=sdkFixture(t,candidate.model,{template:JSON.stringify,count:()=>12,context:128,
+    respond(_chat,opts){
+      opts.onPredictionFragment?.({content:"intermediate private fragment",tokensCount:2,containsDrafted:false,isStructural:false,reasoningType:"reasoning"});
+      return {stats:{promptTokensCount:12,predictedTokensCount:6,stopReason:"eosFound"},modelInfo,roundIndex:round,nonReasoningContent:"HOLD",reasoningContent:text};
+    }});
+  const adapter=createTokenBudget(async()=>[model]),inputBudget=present(await adapter.checkInputBudget({candidate,messages,cap:40}));
+  const run=()=>adapter.invokeBudgeted(candidate,messages,{inputBudget,maxTokens:20,signal,
+    onText:value=>visible.push(value),onProviderReasoning:(turn,value,truncated)=>{
+      assert.equal(turn,1);assert.equal(truncated,false);captures.push(value);
+    }});
+  const result=await run();
+  assert.equal(result.output,"HOLD");assert.deepEqual(visible,[]);assert.deepEqual(captures,[text]);
+  assert.equal(JSON.stringify(result).includes(text),false);
+  modelInfo.identifier="different-instance";await run();
+  modelInfo.identifier=candidate.model;round=1;await run();
+  assert.deepEqual(captures,[text]);
+});
 
 test("uses the loaded tokenizer on complete rendered case and instructions, and blocks over the cap before inference", async t => {
   const f = fixture(t);

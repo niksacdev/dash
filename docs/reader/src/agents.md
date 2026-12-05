@@ -66,6 +66,14 @@ Open a saved Pi case and follow the model turns alongside the tool events. On pa
 
 A turn can include the agent’s public note explaining which evidence it is about to look up. Compare the note with the actual tool and its result. Turn timing and usage come from the owner. A recorded thinking block shows that the provider returned one. A thinking-token count can also arrive on its own, including an explicit zero. When the final response includes a public explanation, compare its exact words with the lookup result. An absent explanation or token reading stays unavailable. The judge’s rationale belongs to its grade.
 
+### Inspect why an agent requested a tool
+
+In **Run history**, select the case and choose **Open agent journey**. Select a tool call and follow **Issuing model turn**. Expand **Provider reasoning** to read the text the serving model emitted on that turn. If the turn requested several tools, the passage applies to that turn as a whole. A passage marked **Saved excerpt** reached the capture limit.
+
+For the commissioning reviewer, compare the packet the operator asked about, the packet in the actual tool request, the inventory returned to the next turn and the final disposition. If the model wrote that it needed signed revision C, check whether the lookup returned signed C and whether the final answer used that evidence. This gives a reviewer a specific instruction, tool or decision rule to change and retest against the same case.
+
+The updated Pi Docker owner exposes this channel to authenticated evaluations. Rebuild the owner and refresh its versions before evaluating the new release. DASH keeps reported text with the local run and reads it when you expand a turn. Counts can exist even when text is unavailable. Historical runs retain the evidence saved at the time. Opik, run JSON, graders and automated Expert Log reviewers continue to use their public evidence. [Start the example owner](agent-fixtures.md) · [Pi event reference](https://docs.pi.dev/latest/json)
+
 ### What Hermes can show
 
 The native Runs API streams tool lifecycle events. DASH matches start and completion by call identity and shows one operation when the events can be linked. A tool duration and the elapsed time between two events measure different things. When neither is available the duration stays unreported. The full release, run and session identifiers are in **Runtime and trace identifiers**. [Hermes Runs API](https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server/) · [Gateway release used by the example](https://github.com/NousResearch/hermes-agent/blob/v0.23.3/gateway/platforms/api_server.py)

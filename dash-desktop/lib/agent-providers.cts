@@ -12,6 +12,7 @@ export interface AgentDeploymentLimits {maxInputBytes:number}
 export interface AgentDiscovery {
   model:string;
   toolEvidence?:boolean;
+  reasoning?:boolean;
   toolEvents:boolean;
   keyRequired:boolean;
   limits?:AgentDeploymentLimits;

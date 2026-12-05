@@ -1,3 +1,4 @@
+import {unsafeReasoningText} from "./reasoning-privacy.cjs";
 import {publicAgentMetadata} from "./agent-public-text.cjs";
 import {agentProviderNames,type AgentProvider,type AgentDiscovery,type AgentDeploymentLimits} from "./agent-providers.cjs";
 import {agentVersionCatalog,agentVersionIdentity,matchesAgentVersion,pinnedAgentEndpoint} from "./agent-versions.cjs";
@@ -117,7 +118,9 @@ export async function discoverAgent(endpoint:string,key:string,signal:AbortSigna
     const evidence=capabilities.dash_tool_evidence;
     const toolEvidence=!!marker.data && isRecord(evidence) && evidence.schema===1 &&
       Array.isArray(evidence.kinds) && evidence.kinds.includes("commissioning-packet");
-    return {model:primary[0].id,...availability,...(marker.data && {version:marker.data}),...(toolEvidence && {toolEvidence})};
+    const reasoning=provider==="pi" && !!marker.data && keyRequired && !!key &&
+      isRecord(capabilities.dash_reasoning) && capabilities.dash_reasoning.schema===1;
+    return {model:primary[0].id,...availability,...(reasoning && {reasoning}),...(marker.data && {version:marker.data}),...(toolEvidence && {toolEvidence})};
   }catch(error){
     signal.throwIfAborted();
     throw new ProviderPreflightError(error instanceof ProviderFailure?error.message:"The agent gateway could not be reached. Check its address and profile key.");
@@ -189,6 +192,11 @@ class AgentObservation {
   private gap=false;
   private observed=false;
   private readonly turnEvents=new Set<string>();
+  private readonly ambiguousTurns=new Set<number>();
+  hasReasoningTurn(turn:number):boolean {
+    return !this.ambiguousTurns.has(turn) && this.turnEvents.has(turn+":model.completed") &&
+      !!this.receipt.turns?.some(t=>t.turn===turn && t.thinking?.observed);
+  }
   private readonly openRetries=new Set<number>();
   private readonly pendingNotes=new Map<number,NonNullable<Turn["publicNote"]>>();
   constructor(readonly provider:AgentProvider,readonly runId:string,sessionKey:string,private readonly key:string,private readonly persist:AgentInvokeOptions["onReceipt"],
@@ -238,12 +246,12 @@ class AgentObservation {
       if(!boundedIndex(number)){this.gap=true;return;}
       const turns=this.receipt.turns ?? [],existing=turns.find(t=>t.turn===number),eventKey=number+":"+value.event;
       if((!existing && turns.length>=64) || this.turnEvents.has(eventKey) || (value.event==="model.started" && this.turnEvents.has(number+":model.completed"))){
-        this.gap=true;return;
+        this.ambiguousTurns.add(number);this.gap=true;return;
       }
       this.turnEvents.add(eventKey);
       const turn:Turn={...existing,turn:number},runtime=modelIdentity(value.runtime,this.key);
       if(runtime && existing?.runtime && (runtime.model!==existing.runtime.model || runtime.provider!==existing.runtime.provider)){
-        this.gap=true;return;
+        this.ambiguousTurns.add(number);this.gap=true;return;
       }
       if(runtime)turn.runtime=runtime;
       if(value.event==="model.started"){if(at)turn.startedAt=at;}
@@ -510,7 +518,7 @@ async function verifiedProfile(candidate:AgentCandidate,apiKey:string|undefined,
   const live=await discoverAgent(base,key,signal,candidate.provider);
   if(live.catalog || (flow ? live.version?.digest!==flow.digest || live.version.flowId!==flow.id : !!live.version) || live.model!==candidate.model || (candidate.toolEvents && !live.toolEvents))
     throw new ProviderPreflightError("The agent profile or its tool-event capability changed. Refresh its registration before running.");
-  return {base,key,toolEvents:live.toolEvents,toolEvidence:!!live.toolEvidence,maxInputBytes:Math.min(maxInputBytes,live.limits?.maxInputBytes ?? runsMaxInputBytes)};
+  return {base,key,toolEvents:live.toolEvents,toolEvidence:!!live.toolEvidence,reasoning:!!live.reasoning,maxInputBytes:Math.min(maxInputBytes,live.limits?.maxInputBytes ?? runsMaxInputBytes)};
 }
 
 async function enrichPublicToolEvidence(url:string,key:string,signal:AbortSignal,observation:AgentObservation):Promise<void> {
@@ -538,6 +546,32 @@ async function enrichPublicToolEvidence(url:string,key:string,signal:AbortSignal
   }catch{/* An unavailable owner projection cannot invalidate or re-run a confirmed answer. */}
 }
 
+async function readPiReasoning(url:string,key:string,signal:AbortSignal,observation:AgentObservation,
+    capture:NonNullable<AgentInvokeOptions["onProviderReasoning"]>):Promise<void> {
+  const {receipt}=observation;
+  if(!receipt.servedRevision || !receipt.turns?.some(t=>observation.hasReasoningTurn(t.turn)))return;
+  try {
+    const read=AbortSignal.any([signal,AbortSignal.timeout(1800)]);
+    const response=await request(url+"/reasoning",key,read);
+    if(response.headers.get("x-dash-agent-version")!==receipt.servedRevision){
+      await response.body?.cancel();
+      return;
+    }
+    // Eight 8 KiB UTF-16 passages, including the worst JSON escaping overhead.
+    const row=await jsonBody(response,400*1024);
+    if(row.schema!==1 || row.provider!=="pi" || row.revision!==receipt.servedRevision ||
+        !observation.matches(row) || !Array.isArray(row.turns) || row.turns.length>8)return;
+    const turns:unknown[]=row.turns;
+    for(const item of turns){
+      if(!isRecord(item) || !boundedIndex(item.turn) || !observation.hasReasoningTurn(item.turn) ||
+          typeof item.text!=="string" || !item.text.trim() || item.text.length>8192 ||
+          unsafeReasoningText(item.text) || containsCredential(item.text,key) || typeof item.truncated!=="boolean" ||
+          turns.filter(other=>isRecord(other) && other.turn===item.turn).length!==1)continue;
+      capture(item.turn,item.text,item.truncated);
+    }
+  }catch{/* A failed optional read cannot change the saved answer or cause a second inference. */}
+}
+
 /** Confirm all configured agents can participate before any candidate starts. */
 export async function checkAgent(candidate:AgentCandidate,apiKey:string|undefined,signal:AbortSignal):Promise<AgentDeploymentLimits>{
   const {maxInputBytes}=await verifiedProfile(candidate,apiKey,signal);
@@ -547,7 +581,7 @@ export async function checkAgent(candidate:AgentCandidate,apiKey:string|undefine
 export async function invokeAgent(candidate:AgentCandidate,input:string,options:AgentInvokeOptions):Promise<AgentInferenceResult>{
   if(!identifier.test(options.sessionKey) || !identifier.test(options.idempotencyKey) || !input.trim() || Buffer.byteLength(input)>runsMaxInputBytes)
     throw new ProviderPreflightError("The agent needs a fresh case session and a public task within 1 MiB.");
-  const {base,key,toolEvents,toolEvidence,maxInputBytes}=await verifiedProfile(candidate,options.apiKey,options.signal);
+  const {base,key,toolEvents,toolEvidence,reasoning,maxInputBytes}=await verifiedProfile(candidate,options.apiKey,options.signal);
   if(Buffer.byteLength(input)>maxInputBytes)throw new ProviderPreflightError("The public request exceeds the agent deployment’s input byte limit. Shorten the case before running.");
   const start=performance.now(),signal=AbortSignal.any([options.signal,AbortSignal.timeout(10*60*1000)]);
   signal.throwIfAborted();
@@ -582,6 +616,8 @@ export async function invokeAgent(candidate:AgentCandidate,input:string,options:
     if(isRecord(runtime) && safeLabel(runtime.model,key) && safeLabel(runtime.provider,key))
       observation.receipt.runtime={provider:runtime.provider,model:runtime.model};
     observation.checkpoint();
+    if(reasoning && options.onProviderReasoning && !signal.aborted)
+      await readPiReasoning(path,key,signal,observation,options.onProviderReasoning);
     if(status!=="completed")throw new ProviderFailure("The "+agentProviderNames[candidate.provider]+" run is "+observation.receipt.status+". Inspect the remote run before starting another attempt.");
     const exposure=typeof terminal.output==="string" && agentAnswerExposure(candidate.provider,terminal.output,key);
     if(exposure)throw exposure;

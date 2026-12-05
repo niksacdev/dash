@@ -6,6 +6,7 @@ import {test,type TestContext} from "node:test";
 import {AgentEndpoints} from "../lib/agent-endpoints.cjs";
 import {hash} from "../lib/content-hash.cjs";
 import {agentProviders} from "../lib/agent-providers.cjs";
+import type {ProviderReasoningSink} from "../lib/runtime-types.cjs";
 import {invokeAgent} from "../lib/agent-provider.cjs";
 import {scopeForLanes} from "../lib/candidate-scope.cjs";
 import {agentRunReceiptSchema,bindPublicRationale,type AgentCandidate,type AgentRunReceipt} from "../lib/runtime-types.cjs";
@@ -17,8 +18,10 @@ const lookupRef={tool:"lookup_packet",callId:"lookup"};
 const rawRecord={cell:"4",document:"commissioning checklist",inventoryComplete:false,inventory:[{revision:"C",signed:false},{revision:"B",signed:true}]};
 const final=JSON.stringify({decision:"hold",handoff:"Obtain the signed current drawing."});
 async function owner(t:TestContext){
+  const privateTurn={turn:1,text:"  Confirm the correct inspection record.\nRead the signed revision.  ",truncated:false};
+  const privateEnvelope={schema:1,provider:"pi",revision,session_id:"lane-one",run_id:"run-one",turns:[privateTurn]};
   const nativeThinking:Record<string,unknown>={observed:true,tokens:5,text:"RAW private thought"};
-  const config={provider:"pi",owner:"pi",admission:"pi",events:"pi",status:"pi",session:true,output:final,runtime:{...runtime},compact:false,tool:"lookup_packet",refs:[lookupRef] as Record<string,unknown>[],thinking:nativeThinking,maxBytes:4096,toolTurn:1,duplicateEnd:false,duplicateTurn:false,conflicting:false,request:{packet_id:"RC-987123"} as Record<string,unknown>,note:"I will check the current packet register.",finalField:"handoff",usage,postCount:0,evidenceReads:0};
+  const config={reasoning:false,privateEnvelope,privateReads:0,provider:"pi",owner:"pi",admission:"pi",events:"pi",status:"pi",session:true,output:final,runtime:{...runtime},compact:false,tool:"lookup_packet",refs:[lookupRef] as Record<string,unknown>[],thinking:nativeThinking,maxBytes:4096,toolTurn:1,duplicateEnd:false,duplicateTurn:false,conflicting:false,request:{packet_id:"RC-987123"} as Record<string,unknown>,note:"I will check the current packet register.",finalField:"handoff",usage,postCount:0,evidenceReads:0};
   const server=createServer((req,res)=>{
     if(req.headers.authorization!=="Bearer "+key)return void res.writeHead(401).end();
     const root=req.url==="/v1/capabilities";
@@ -26,7 +29,7 @@ async function owner(t:TestContext){
       res.end(JSON.stringify({object:config.provider+".api_server.capabilities",platform:config.provider+"-agent",auth:{required:true},
         features:{run_submission:true,run_status:true,run_stop:true,run_events_sse:true,tool_progress_events:true},limits:{max_input_bytes:config.maxBytes},
         ...(root?{dash_agent_versions:{schema:1,flowId:"line",name:"Line reviewer",description:"Inspect one case",versions:[{digest:revision,model,label:"Baseline"}]}}:
-        {dash_agent_version:{schema:1,flowId:"line",digest:revision},dash_tool_evidence:{schema:1,kinds:["commissioning-packet"]}})}));return;
+        {...(config.reasoning && {dash_reasoning:{schema:1}}),dash_agent_version:{schema:1,flowId:"line",digest:revision},dash_tool_evidence:{schema:1,kinds:["commissioning-packet"]}})}));return;
     }
     if(req.url?.endsWith("/models"))return void res.end(JSON.stringify({data:[{id:model,owned_by:config.owner}]}));
     if(req.url?.endsWith("/runs") && req.method==="POST"){
@@ -53,6 +56,10 @@ async function owner(t:TestContext){
       res.writeHead(200,{"Content-Type":"text/event-stream"}).end(events.map(([event,fields],seq)=>
         "data: "+JSON.stringify({provider:config.events,run_id:"run-one",session_id:"lane-one",event,seq,timestamp:1750000000+seq,...fields})+"\n\n").join(""));return;
     }
+    if(req.url?.endsWith("/reasoning")){
+      config.privateReads++;
+      res.writeHead(200,{"X-Dash-Agent-Version":revision}).end(JSON.stringify(config.privateEnvelope));return;
+    }
     if(req.url?.endsWith("/tool-evidence")){
       config.evidenceReads++;
       assert.equal(req.headers["x-dash-tool-record"],"1");
@@ -68,9 +75,9 @@ async function owner(t:TestContext){
   const baseUrl="http://127.0.0.1:"+address.port+"/v1";
   const db=new DatabaseSync(":memory:");t.after(()=>db.close());return {config,baseUrl,db,registry:new AgentEndpoints(db)};
 }
-function submit(candidate:AgentCandidate,checkpoints:AgentRunReceipt[]=[],answers:string[]=[]){
+function submit(candidate:AgentCandidate,checkpoints:AgentRunReceipt[]=[],answers:string[]=[],onProviderReasoning?:ProviderReasoningSink){
   return invokeAgent(candidate,"Check the public drawing.",{sessionKey:"lane-one",idempotencyKey:"attempt-one",apiKey:key,signal:AbortSignal.timeout(6000),
-    onReceipt:r=>checkpoints.push(structuredClone(r)),onConfirmedAnswer:(answer,r)=>{answers.push(answer);checkpoints.push(structuredClone(r));}});
+    onProviderReasoning,onReceipt:r=>checkpoints.push(structuredClone(r)),onConfirmedAnswer:(answer,r)=>{answers.push(answer);checkpoints.push(structuredClone(r));}});
 }
 
 test("Pi registration pins a release and records bounded native model, retry and tool evidence beside the public answer",async t=>{
@@ -231,4 +238,35 @@ test("a contradictory second terminal event leaves the answer usable and marks a
     assert.equal(config.evidenceReads,0);
     config[field]=false;
   }
+});
+
+test("private Pi passage comes only from its capability and verified turn after the answer checkpoint",async t=>{
+  const {registry,config,baseUrl}=await owner(t);
+  await registry.connect({provider:"pi",baseUrl,key});
+  const candidate=registry.list()[0],captures:string[]=[],answers:string[]=[];
+  const capture:ProviderReasoningSink=(turn,text,truncated)=>{
+    assert.equal(answers.at(-1),final);
+    captures.push(JSON.stringify({turn,text,truncated}));
+  };
+  await submit(candidate,[],answers,capture);
+  assert.equal(config.privateReads,0);
+  config.reasoning=true;
+  const result=await submit(candidate,[],answers,capture);
+  assert.deepEqual(captures,[JSON.stringify(config.privateEnvelope.turns[0])]);
+  assert.equal(result.agent.turns?.[0].requestedTools?.[0].tool,"lookup_packet");
+  assert.ok(!JSON.stringify(result).includes("Confirm the correct inspection"));
+  assert.equal(config.privateReads,1);
+  const valid=structuredClone(config.privateEnvelope);
+  const entry=valid.turns[0];
+  for(const override of [{revision:"f".repeat(64)},{run_id:"other-run"},{session_id:"other-case"},
+      {turns:[entry,entry]},{turns:[{...entry,turn:2}]},{turns:[{...entry,text:"secret "+key}]},{turns:[{...entry,text:"Authorization: Bearer synthetic-secret"}]}]){
+    config.privateEnvelope={...valid,...override};
+    const saved=await submit(candidate,[],answers,capture);
+    assert.equal(saved.output,final);
+    assert.equal(captures.length,1);
+  }
+  config.privateEnvelope=valid;
+  config.duplicateTurn=true;
+  await submit(candidate,[],answers,capture);
+  assert.equal(captures.length,1);
 });

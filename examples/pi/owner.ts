@@ -7,12 +7,13 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { identifier, publicAnswer, publicEvent } from "./owner-projection.ts";
 import { RequestFailure, RunStore } from "./owner-store.ts";
+import type {RecordReasoning} from "./owner-reasoning.ts";
 import type { PiAnswer, PiObservation, PiRelease } from "./agent.ts";
 
 const flow={schema:1,flowId:"commissioning",name:"Pi commissioning packet reviewer",
   description:"Checks signed commissioning paperwork against the public packet register."};
 const inputBytes=32*1024;
-type Runner=(release:PiRelease,input:string,signal:AbortSignal,emit:(event:PiObservation)=>void)=>Promise<PiAnswer>;
+type Runner=(release:PiRelease,input:string,signal:AbortSignal,emit:(event:PiObservation)=>void,recordReasoning:RecordReasoning)=>Promise<PiAnswer>;
 function json(res:ServerResponse,status:number,value:unknown){
   res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(JSON.stringify(value));
 }
@@ -99,6 +100,9 @@ export function createPiOwner(key:string,releases:readonly PiRelease[],store:Run
           if(closing.signal.aborted || cancel.signal.aborted)return;
           const projected=publicEvent(raw,key);
           store.observe(id,projected && !JSON.stringify(projected).includes(key)?projected:undefined);
+        },(turn,parts)=>{
+          if(closing.signal.aborted || cancel.signal.aborted)return;
+          try{store.recordReasoning(id,turn,parts,key);}catch{/* Private trace storage is independent of the evaluated answer. */}
         });
         if(closing.signal.aborted)return;
         if(cancel.signal.aborted){store.finish(id,"cancelled");return;}
@@ -123,7 +127,7 @@ export function createPiOwner(key:string,releases:readonly PiRelease[],store:Run
         const versions=releases.map(({digest,model,label,description})=>({digest,model,label,description}));
         return json(res,200,{...caps,dash_agent_versions:{...flow,versions}});
       }
-      const route=/^\/p\/([0-9a-f]{64})\/v1\/(capabilities|models|runs)(?:\/([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})(?:\/(events|stop|tool-evidence))?)?$/.exec(req.url ?? "");
+      const route=/^\/p\/([0-9a-f]{64})\/v1\/(capabilities|models|runs)(?:\/([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})(?:\/(events|stop|tool-evidence|reasoning))?)?$/.exec(req.url ?? "");
       if(!route)throw new RequestFailure(404,"No such Pi operation.");
       const [,digest,kind,id,action]=route;
       const release=byDigest.get(digest);
@@ -132,7 +136,7 @@ export function createPiOwner(key:string,releases:readonly PiRelease[],store:Run
       if(release && !id){
         if(req.method==="GET" && kind==="capabilities")
           return json(res,200,{...caps,dash_agent_version:{schema:1,flowId:flow.flowId,digest},
-            dash_tool_evidence:{schema:1,kinds:["commissioning-packet"]}});
+            dash_tool_evidence:{schema:1,kinds:["commissioning-packet"]},dash_reasoning:{schema:1}});
         if(req.method==="GET" && kind==="models")
           return json(res,200,{object:"list",data:[{id:release.model,object:"model",owned_by:"pi",parent:null,root:release.model}]});
         if(req.method==="POST" && kind==="runs"){
@@ -148,6 +152,7 @@ export function createPiOwner(key:string,releases:readonly PiRelease[],store:Run
         }
       }
       if(kind==="runs" && id){
+        if(req.method==="GET" && action==="reasoning")return json(res,200,store.reasoning(digest,id,key));
         const saved=store.snapshot(digest,id);
         if(req.method==="GET" && !action)return json(res,200,saved);
         if(req.method==="GET" && action==="events")return await streamRun(req,res,store,digest,id,closing.signal);

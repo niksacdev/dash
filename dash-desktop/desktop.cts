@@ -140,6 +140,11 @@ function initialize(prepared?:Bench):void {
   bind("reviseVisualEvidence",(id,frames)=>visualReview(bench.visualEvidence.revise(id,frames)));
   bind("dataset",raw=>bench.dataset(identifier(raw)));
   bind("detail",raw=>operatorRunDetail(bench.detail(identifier(raw))));
+  bind("readProviderReasoning",(run,trace,turn)=>{
+    const runId=identifier(run),traceId=identifier(trace),index=z.number().int().min(1).max(1024).parse(turn);
+    try{return bench.providerReasoning.read(runId,traceId,index);}
+    catch{throw Error("DASH could not read this saved reasoning passage. Retry the local read.");}
+  });
   const cursorNumber=z.number().int().nonnegative().safe();
   const laneCursors=z.array(z.strictObject({candidateId:modelId,caseId:idSchema,offset:cursorNumber,usageRevision:cursorNumber})).max(2);
   bind("runLaneProgress",(id,revision,cursors)=>bench.runLaneProgress(identifier(id),cursorNumber.parse(revision),laneCursors.parse(cursors)));

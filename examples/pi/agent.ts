@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { hasPrivateChannelMarker, publicAgentMetadata, publicSuffix } from "./public-text.ts";
+import {thinkingParts,type RecordReasoning} from "./owner-reasoning.ts";
 import {identifier, packetEvidence, packetRequest, type PacketEvidence, type ToolRef, type ToolResultRef} from "./owner-projection.ts";
 import { Agent, type AgentTool } from "@earendil-works/pi-agent-core";
 import type { Model } from "@earendil-works/pi-ai";
@@ -70,7 +71,7 @@ function modelConfig(): Model<"openai-completions"> {
       supportsUsageInStreaming: true, maxTokensField: "max_tokens" } };
 }
 
-const releaseFiles = ["agent.ts", "public-text.ts", "owner.ts", "owner-store.ts", "owner-projection.ts", "Dockerfile", "package-lock.json", "register.json"];
+const releaseFiles = ["agent.ts", "public-text.ts", "owner.ts", "owner-store.ts", "owner-projection.ts", "owner-reasoning.ts", "Dockerfile", "package-lock.json", "register.json"];
 export async function piReleases(): Promise<readonly PiRelease[]> {
   const files = await Promise.all(releaseFiles.map(ownerFile));
   const model = modelConfig();
@@ -180,7 +181,7 @@ export function publicAnswer(text:string): Pick<PiAnswer,"output"|"public_ration
   return {output};
 }
 
-export async function runPi(release:PiRelease,input:string,signal:AbortSignal,emit:(event:PiObservation)=>void):Promise<PiAnswer> {
+export async function runPi(release:PiRelease,input:string,signal:AbortSignal,emit:(event:PiObservation)=>void,recordReasoning?:RecordReasoning):Promise<PiAnswer> {
   signal.throwIfAborted();
   if (!input.trim() || Buffer.byteLength(input)>32768) throw new Error("A bounded public case is required.");
   const current = (await piReleases()).find(r=>r.digest===release.digest && r.label===release.label && r.model===release.model);
@@ -237,6 +238,12 @@ export async function runPi(release:PiRelease,input:string,signal:AbortSignal,em
         && new Set(calls.map(block=>block.id)).size===calls.length
         ? calls.map(block=>({tool:"lookup_packet" as const,callId:block.id})):undefined;
       emit({event:"model.completed",turn,timestamp,stop_reason,received_tool_results:observed.receivedToolResults,requested_tools:requested,duration:(performance.now()-turnStart)/1000,runtime,usage,thinking,public_note:evidencePlan(msg.content)});
+      if(recordReasoning){
+        try {
+          const parts=thinkingParts(msg.content);
+          if(parts.length)recordReasoning(turn,parts);
+        }catch{/* Optional owner-local capture cannot interrupt the agent. */}
+      }
     } else if (event.type==="tool_execution_start" && event.toolName===tool.name) {
       emit({event:"tool.started",turn,timestamp,tool:event.toolName,tool_call_id:event.toolCallId,request:packetRequest(event.args)});
     } else if (event.type==="tool_execution_end" && event.toolName===tool.name) {

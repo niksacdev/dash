@@ -37,6 +37,7 @@ import {isInformationalRule} from "./grader-catalog.cjs";
 import {getOpikTemplate,opikLibraryTemplates,hasEvidence} from "./opik-library.cjs";
 import type {GraderSpec} from "./graders.cjs";
 import {Graders,generalDefaultKey,sdkEnabled} from "./graders.cjs";
+import {ProviderReasoningStore} from "./provider-reasoning.cjs";
 import {agentCaseInput,executeAgentCase} from "./agent-case.cjs";
 import {AgentEndpoints} from "./agent-endpoints.cjs";
 import {Endpoints} from "./endpoints.cjs";
@@ -130,6 +131,7 @@ export class Bench {
   readonly visualEvidence:VisualEvidenceStore;
   readonly expertLog:ExpertLog;
   postRun?:{admit(id:string):void;wake():void};
+  readonly providerReasoning:ProviderReasoningStore;
   readonly series:RunSeries;
   readonly packs:PackBundle[];
   readonly graders:Graders;
@@ -164,6 +166,7 @@ export class Bench {
     this.db.exec("CREATE TABLE IF NOT EXISTS quick_expected_answers(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, answer TEXT NOT NULL)");
     // A separate row format keeps historical free-form answers literal, even when they look like a structured key.
     this.db.exec("CREATE TABLE IF NOT EXISTS quick_case_answer_keys(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, facts TEXT, inspection TEXT, CHECK(facts IS NOT NULL OR inspection IS NOT NULL))");
+    this.providerReasoning=new ProviderReasoningStore(this.db);
     this.visualEvidence=new VisualEvidenceStore(this.db);
     setupExampleBindings(this.db);
     this.reports = new RunReports(this.db);
@@ -1234,6 +1237,12 @@ export class Bench {
           job.lanes.set(c.id,lane);
           let observedOutput = false;
           if (!m.fixture) job.revision++;
+          const key=c.kind==="agent"?this.agentEndpoints.keys.get(c.id):this.endpoints.keys.get(c.id);
+          const captureReasoning=(turn:number,text:string,truncated=false)=>{
+            if((key && text.includes(key)) || signal.aborted)return;
+            try{this.providerReasoning.save(trace,turn,text,truncated);}
+            catch{/* Storage is optional after the inference has been dispatched. */}
+          };
           const candidateStep={at:now(),action:m.fixture ? "Read recorded fixture response" : "Invoke "+c.provider};
           trace.steps.push(candidateStep);
           try {
@@ -1243,14 +1252,14 @@ export class Bench {
             }
             else if(c.kind==="agent") {
               await executeAgentCase(c,candidateMessages(m,row),rec,this.adapters.invokeAgent,
-                this.agentEndpoints.keys.get(c.id),signal,()=>{
+                key,signal,()=>{
                   saveResult(rec);
                   if(rec.agent) {
                     const last=rec.agent.actions.at(-1);
                     lane.agentProgress={status:rec.agent.status,remoteRunId:rec.agent.remoteRunId,lastTool:last?.tool,lastPhase:last?.phase};
                     job.revision++;
                   }
-                });
+                },c.provider==="pi"?captureReasoning:undefined);
               observedOutput=rec.output!=null;
               if(rec.error)throw Error(rec.error);
               if(rec.output && m.approvedPrompt?.outputSchema) {
@@ -1287,7 +1296,10 @@ export class Bench {
                   ...(visualFrames && {visualFrames}),
                   ...(c.provider!=="alpamayo" && c.provider!=="d1-omni" && {sampling:savedSampling(m.parameters)}),
                   signal: AbortSignal.any([signal, checkpointAbort.signal]),
-                  apiKey: this.endpoints.keys.get(c.id),
+                  apiKey: key,
+                  ...(c.provider==="lmstudio" && {onProviderReasoning:(turn:number,text:string,truncated?:boolean)=>{
+                    if(observing && turn===1)captureReasoning(turn,text,truncated);
+                  }}),
                   ...(m.pack && m.pack.kind !== "reference" && m.effectiveSystem && {sharedScenarioSystem:m.effectiveSystem}),
                   ...(guardrail.outputReserve!==null && {maxTokens:guardrail.outputReserve}),
                   inputBudget,

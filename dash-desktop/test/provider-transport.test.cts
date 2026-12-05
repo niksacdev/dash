@@ -1,3 +1,5 @@
+import {unsafeReasoningText} from "../lib/reasoning-privacy.cjs";
+import {lmStudioReasoning} from "../lib/lmstudio-reasoning.cjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Bench, replayCandidate } from "../lib/bench.cjs";
@@ -78,6 +80,49 @@ test("dataset launch rejects unverified sampler overrides before candidate dispa
   }
   assert.equal(calls,0);
   assert.equal(b.list().runs.length,0);
+});
+
+test("direct LM Studio native chat keeps typed reasoning separate, requires the serving instance, and allows the answer to survive a trace failure",async t=>{
+  const local:LocalCandidate={kind:"model",id:"lmstudio/qa",model:"qa",provider:"lmstudio",nativeChat:true};
+  const input=[{role:"system" as const,content:"Inspect the case."},...prompt];
+  const items=[{type:"reasoning",content:"native first"},{type:"reasoning",content:"native second"},{type:"message",content:"HOLD"}];
+  let model:string|undefined="qa";
+  t.mock.method(globalThis,"fetch",async()=>Response.json({model_instance_id:model,output:items,stats:{total_output_tokens:9}}));
+  const captured:string[]=[];
+  const observe=()=>invoke(local,input,{...options(),structured:{type:"object"},onProviderReasoning:(turn,value,truncated)=>{
+    assert.equal(turn,1);assert.equal(truncated,false);captured.push(value);throw Error("trace write failed");
+  }});
+  const response=await observe();assert.equal(response.output,"HOLD");assert.ok(!JSON.stringify(response).includes("native first"));
+  assert.deepEqual(captured,["native first\n\nnative second"]);
+  model="another-instance";await observe();
+  model=undefined;await observe();
+  model="qa";items.push({type:"tool_call",content:"owner-selected tool output"});await observe();
+  assert.equal(captured.length,1);
+});
+
+test("direct LM Studio streaming bounds reasoning deltas and rejects missing, conflicting, multi-choice and hosted attribution",async t=>{
+  const local:LocalCandidate={kind:"model",id:"lmstudio/test",model:"test",provider:"lmstudio"};
+  const candidateText="HOLD",prefix="x".repeat(8191);
+  type Event={model?:string;choices:unknown[]};
+  const frame=(reasoning:string,model?:string,index=0):Event=>({model,choices:[{index,delta:{reasoning_content:reasoning}}]});
+  let events:Event[]=[];
+  const visible={choices:[{index:0,delta:{content:candidateText},finish_reason:"stop"}]};
+  t.mock.method(globalThis,"fetch",async()=>new Response([...events,visible].map(f=>"data: "+JSON.stringify(f)+"\n").join("")+"data: [DONE]\n"));
+  const captured:{turn:number;text:string;clipped?:boolean}[]=[],partials:string[]=[];
+  const run=(model:LocalCandidate|CompatibleCandidate=local)=>invoke(model,[...prompt],{...options(),
+    onText:value=>partials.push(value),onProviderReasoning:(turn,text,clipped)=>{captured.push({turn,text,clipped});}});
+  events=[frame(prefix,"test"),frame("😀trailing")];const result=await run();
+  assert.deepEqual(captured,[{turn:1,text:prefix,clipped:true}]);assert.deepEqual(partials,[candidateText]);
+  assert.equal(result.output,candidateText);assert.ok(!JSON.stringify(result).includes(prefix));
+  events=[frame("a","test"),frame("b")];await run();
+  assert.deepEqual(captured[1],{turn:1,text:"ab",clipped:false});
+  events=[frame("unverified")];await run();
+  events=[frame("correct lane","test"),frame("different lane","elsewhere")];await run();
+  events=[frame("other completion","test",1)];await run();
+  events=[{model:"test",choices:[{index:0,delta:{reasoning_content:"one"}},{index:1,delta:{reasoning_content:"two"}}]}];await run();
+  events=[{model:"test",choices:[{delta:{content:"<think>visible answer markup</think>",thinking:"not an approved channel"}}]}];await run();
+  events=[frame("hosted reasoning","example")];await run(hosted);
+  assert.equal(captured.length,2);
 });
 
 test("each LM Studio candidate request records fresh residency or a stronger native load receipt",async t=>{
@@ -473,4 +518,23 @@ test("optional stored energy never turns missing or boolean values into measured
     assert.equal(summary.energy,power===base?12:null);
     assert.equal(b.detail(run).results[0].output,"ready");
   }
+});
+
+test("private trace omits credential fragments crossing chunks and the display limit",()=>{
+  for(const padding of ["","n".repeat(8188)+" "]){
+    const captured:string[]=[];
+    const receipt=lmStudioReasoning((_turn,text)=>{captured.push(text);});
+    assert.ok(receipt);
+    receipt.append(padding+"Authoriz");
+    receipt.append("ation: Bear");
+    receipt.append("er synthetic-session-secret");
+    receipt.publish();
+    assert.deepEqual(captured,[]);
+  }
+});
+
+test("long property whitespace remains ordinary text until an assignment is observed",()=>{
+  const text="access_token"+" ".repeat(200000);
+  assert.equal(unsafeReasoningText(text+"is the field label"),false);
+  assert.equal(unsafeReasoningText(text+'" : "synthetic"'),true);
 });

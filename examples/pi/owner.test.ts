@@ -333,3 +333,57 @@ test("private or ambiguous SDK fields are omitted while a verified unknown packe
   assert.ok(result?.evidence);assert(!JSON.stringify(result).includes(secret));
   assert.equal(publicEvent({...done,evidence:{...proof,record:{...record,inventory:[]}}})?.evidence,undefined);
 });
+
+test("only the authenticated pinned reasoning operation reveals the matching run's bounded turn text",async t=>{
+  const db=new RunStore(":memory:");
+  const api=await owner(t,async(_release,input,_signal,emit,capture)=>{
+    for(let turn=1;turn<=10;turn++){
+      emit({event:"model.started",turn,timestamp:100});
+      emit({event:"model.completed",turn,timestamp:101,duration:1});
+      capture(turn,[turn===1?input:turn===2?"Bearer unwanted-profile-token":turn===3?"x".repeat(8191)+"😀tail":"Owner-only turn "+turn]);
+    }
+    return {output};
+  },db);
+  const {run_id:id}=await (await api.post("first",session,"OWNER ONLY first")).json();
+  const path=api.profile+"/runs/"+id;
+  const stream=await (await api.get(path+"/events")).text();
+  const response=await api.get(path+"/reasoning");assert.equal(response.status,200);
+  assert.equal(response.headers.get("cache-control"),"no-store");
+  const receipt=await response.json();
+  assert.deepEqual(receipt,{schema:1,provider:"pi",run_id:id,session_id:session,revision:releases[0].digest,turns:[
+    {turn:1,text:"OWNER ONLY first",truncated:false},{turn:3,text:"x".repeat(8191),truncated:true},
+    ...[4,5,6,7,8,9].map(turn=>({turn,text:"Owner-only turn "+turn,truncated:false}))]});
+  const publicResult=JSON.stringify([stream,await (await api.get(path)).json(),await (await api.get(path+"/tool-evidence")).json()]);
+  assert.doesNotMatch(publicResult,/OWNER ONLY|Owner-only turn|unwanted-profile-token/i);
+  assert.equal((await api.get(path+"/reasoning",{Authorization:"Bearer wrong"})).status,401);
+  assert.equal((await api.get("/v1/runs/"+id+"/reasoning")).status,404);
+  assert.equal((await api.get(path.replace(releases[0].digest,releases[1].digest)+"/reasoning")).status,404);
+  assert.equal((await api.get("/v1/capabilities").then(r=>r.json())).dash_reasoning,undefined);
+  assert.deepEqual((await api.get(api.profile+"/capabilities").then(r=>r.json())).dash_reasoning,{schema:1});
+  const other=await (await api.post("second","session-b","OWNER ONLY second")).json();
+  const otherReceipt=await (await api.get(api.profile+"/runs/"+other.run_id+"/reasoning")).json();
+  assert.deepEqual(otherReceipt.turns[0],{turn:1,text:"OWNER ONLY second",truncated:false});
+  assert.equal(otherReceipt.session_id,"session-b");assert.ok(!JSON.stringify(otherReceipt).includes("OWNER ONLY first"));
+});
+
+test("reasoning cache agrees with observed turns, survives restart and expires independently of public history",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"pi-reasoning-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  let now=10_000;
+  const file=join(dir,"test.sqlite"),digest=releases[0].digest;
+  let store=new RunStore(file,()=>now);
+  try{
+    const {id}=store.admit(digest,session,"case",task,true);
+    store.recordReasoning(id,2,["unreported turn"],secret);
+    store.observe(id,publicEvent({event:"model.completed",turn:1,duration:1}));
+    store.recordReasoning(id,1,["Invalid "+secret],secret);
+    store.recordReasoning(id,1,["Owner only"],secret);
+    store.recordReasoning(id,1,["Duplicate"],secret);
+    store.finish(id,"failed");
+    store.close();store=new RunStore(file,()=>now);
+    assert.deepEqual(store.reasoning(digest,id,secret).turns,[{turn:1,text:"Owner only",truncated:false}]);
+    now+=24*60*60*1000;
+    assert.deepEqual(store.reasoning(digest,id,secret).turns,[]);
+    assert.equal(store.snapshot(digest,id).status,"failed");
+  }finally{store.close();}
+});
