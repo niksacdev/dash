@@ -24,15 +24,49 @@ function usage(value:unknown) {
   }
   return Object.keys(fields).length?fields:undefined;
 }
-function evidence(value:unknown) {
+const revision=(v:unknown):v is string=>typeof v==="string" && /^[A-Z]$/.test(v);
+export interface ToolRef {tool:"lookup_packet";callId:string}
+export interface ToolResultRef extends ToolRef {error:boolean}
+export interface PacketRecordDetails {
+  cell:string; document:"commissioning checklist"; inventoryComplete:boolean; inventory:readonly {revision:string;signed:boolean}[];
+}
+export type PacketEvidence =
+  | {kind:"commissioning-packet";status:"not_found"}
+  | {kind:"commissioning-packet";status:"found";packetId:string;requiredSignedRevision:string;signedRevisions:readonly string[];record?:PacketRecordDetails};
+export function packetRequest(v:unknown):{packet_id:string}|undefined {
+  if(record(v) && Object.keys(v).length===1 && typeof v.packet_id==="string" && /^RC-\d{1,6}$/.test(v.packet_id))return {packet_id:v.packet_id};
+}
+function recordDetails(v:unknown,signed:string[]):PacketRecordDetails|undefined {
+  if(!record(v) || typeof v.cell!=="string" || !/^\d{1,3}$/.test(v.cell) || v.document!=="commissioning checklist" ||
+     typeof v.inventoryComplete!=="boolean" || !Array.isArray(v.inventory) || v.inventory.length>8)return;
+  const inventory:{revision:string;signed:boolean}[]=[];
+  for(const row of v.inventory){
+    if(!record(row) || !revision(row.revision) || typeof row.signed!=="boolean")return;
+    inventory.push({revision:row.revision,signed:row.signed});
+  }
+  if(JSON.stringify(inventory.filter(row=>row.signed).map(row=>row.revision))!==JSON.stringify(signed))return;
+  return {cell:v.cell,document:v.document,inventoryComplete:v.inventoryComplete,inventory};
+}
+export function packetEvidence(value:unknown):PacketEvidence|undefined {
   if(!record(value) || value.kind!=="commissioning-packet")return;
   if(value.status==="not_found")return {kind:"commissioning-packet",status:"not_found"};
   const {packetId,requiredSignedRevision,signedRevisions}=value;
-  const revision=(s:unknown):s is string=>typeof s==="string" && /^[A-Z]$/.test(s);
   if(value.status!=="found" || typeof packetId!=="string" || !/^RC-\d{1,6}$/.test(packetId) ||
-     !revision(requiredSignedRevision) || !Array.isArray(signedRevisions) || signedRevisions.length>8 ||
-     !signedRevisions.every(revision))return;
-  return {kind:"commissioning-packet",status:"found",packetId,requiredSignedRevision,signedRevisions:[...signedRevisions]};
+     !revision(requiredSignedRevision) || !Array.isArray(signedRevisions) || signedRevisions.length>8 || !signedRevisions.every(revision))return;
+  const details=recordDetails(value.record,signedRevisions);
+  if(value.record!==undefined && !details)return;
+  return {kind:"commissioning-packet",status:"found",packetId,requiredSignedRevision,signedRevisions:[...signedRevisions],...(details && {record:details})};
+}
+function turnRefs(v:unknown,returned:boolean,ownerKey?:string):ToolRef[]|undefined {
+  if(!Array.isArray(v) || v.length>8)return;
+  const refs:ToolRef[]=[], seen=new Set<string>();
+  for(const row of v){
+    if(!record(row) || row.tool!=="lookup_packet" || typeof row.callId!=="string" || !identifier.test(row.callId) ||
+       !label(row.callId,ownerKey) || seen.has(row.callId) || (returned && typeof row.error!=="boolean"))return;
+    seen.add(row.callId);
+    refs.push({tool:"lookup_packet",callId:row.callId,...(returned && {error:row.error})});
+  }
+  return refs;
 }
 export interface Projection {event:Wire & {event:string};evidence?:Wire}
 export function publicEvent(raw:unknown,ownerKey?:string):Projection | undefined {
@@ -42,13 +76,15 @@ export function publicEvent(raw:unknown,ownerKey?:string):Projection | undefined
   if(count(raw.turn) && raw.turn>0)event.turn=raw.turn;
   if(typeof raw.duration==="number" && raw.duration>=0 && raw.duration<86400)event.duration=raw.duration;
   if(["tool.started","tool.completed","tool.failed"].includes(raw.event)){
-    if(raw.tool!=="lookup_packet" || typeof raw.tool_call_id!=="string" || !identifier.test(raw.tool_call_id))return;
+    if(raw.tool!=="lookup_packet" || typeof raw.tool_call_id!=="string" || !identifier.test(raw.tool_call_id) || !label(raw.tool_call_id,ownerKey))return;
     event.tool=raw.tool;event.tool_call_id=raw.tool_call_id;
+    const request=raw.event==="tool.started"?packetRequest(raw.request):undefined;
+    if(request && !(ownerKey && request.packet_id.includes(ownerKey)))event.request=request;
     if(raw.event==="tool.completed" || raw.event==="tool.failed"){
       if(typeof raw.error!=="boolean")return;
       event.error=raw.error;
     }
-    return {event,evidence:raw.event==="tool.completed" && event.error===false?evidence(raw.evidence):undefined};
+    return {event,evidence:raw.event==="tool.completed" && event.error===false?packetEvidence(raw.evidence):undefined};
   }
   if(raw.event==="model.started" || raw.event==="model.completed"){
     if(!event.turn)return;
@@ -66,6 +102,9 @@ export function publicEvent(raw:unknown,ownerKey?:string):Projection | undefined
           event.thinking={...(observed && {observed:true}),...(count(measured) && {tokens:measured})};
         }
       }
+      const received=turnRefs(raw.received_tool_results,true,ownerKey),requested=turnRefs(raw.requested_tools,false,ownerKey);
+      if(received)event.received_tool_results=received;
+      if(requested)event.requested_tools=requested;
       const note=raw.public_note;
       if(record(note) && note.source==="assistant-commentary" && typeof note.text==="string" && note.text.trim() &&
          note.text.length<=320 && publicAgentMetadata(note.text) &&

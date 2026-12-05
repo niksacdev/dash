@@ -50,7 +50,8 @@ test("actual Pi SDK sends the public case and one read-only tool; model turns, p
     } else {
       res.write(frame([{index:0,delta:{role:"assistant",reasoning_content:"private-sdk-only"},finish_reason:null}]));
       res.write(frame([{index:0,delta:{content:txt.includes("contaminated-note") ? "Public evidence plan: ```analysis fixture-only```" : "Public evidence plan: I will check the signed revision in the register."},finish_reason:null}]));
-      res.write(frame([{index:0,delta:{tool_calls:[{index:0,id:"case-read",type:"function",function:{name:"lookup_packet",arguments:'{"packet_id":"RC-17"}'}}]},finish_reason:null}]));
+      res.write(frame([{index:0,delta:{tool_calls:[{index:0,id:"case-read",type:"function",function:{name:txt.includes("unknown-tool")?"opaque_tool":"lookup_packet",arguments:JSON.stringify({
+        packet_id:txt.includes("mistaken-lookup")?"RC-18":txt.includes("missing-lookup")?"RC-19":txt.includes("protected-lookup")?"private-value":"RC-17"})}}]},finish_reason:null}]));
     }
     res.write(frame([{index:0,delta:{},finish_reason:second?"stop":"tool_calls"}]));
     res.write(frame([],{prompt_tokens:40,completion_tokens:12,total_tokens:52,prompt_tokens_details:{cached_tokens:5}}));
@@ -75,9 +76,18 @@ test("actual Pi SDK sends the public case and one read-only tool; model turns, p
     const tools=requests[0].tools;assert(Array.isArray(tools));assert.deepEqual(tools.map(t=>t.function.name),["lookup_packet"]);
     const first=events.find(e=>e.event==="model.completed");assert(first?.event==="model.completed");
     assert.equal(first.thinking?.observed,true);assert.equal(first.public_note?.text,"I will check the signed revision in the register.");
+    assert.deepEqual(first.requested_tools,[{tool:"lookup_packet",callId:"case-read"}]);
+    assert.deepEqual(first.received_tool_results,[]);
+    const last=events.filter(e=>e.event==="model.completed").at(-1);
+    assert(last?.event==="model.completed");
+    assert.deepEqual(last.received_tool_results,[{tool:"lookup_packet",callId:"case-read",error:false}]);
+    assert.deepEqual(last.requested_tools,[]);
+    const started=events.find(e=>e.event==="tool.started");
+    assert(started?.event==="tool.started");assert.deepEqual(started.request,{packet_id:"RC-17"});
     const lookup=events.find(e=>e.event==="tool.completed");assert(lookup?.event==="tool.completed");
     assert.equal(lookup.turn,1);assert.equal(lookup.tool_call_id,"case-read");assert.deepEqual(lookup.evidence,{
-      kind:"commissioning-packet",status:"found",packetId:"RC-17",requiredSignedRevision:"C",signedRevisions:["B"]});
+      kind:"commissioning-packet",status:"found",packetId:"RC-17",requiredSignedRevision:"C",signedRevisions:["B"],record:{
+        cell:"4",document:"commissioning checklist",inventoryComplete:true,inventory:[{revision:"B",signed:true}]}});
     assert.equal(events.filter(e=>e.event==="model.completed").length,2);
     assert(!JSON.stringify({events,result}).includes("private-sdk-only"));
     assert(JSON.stringify(requests[1]).includes("required_signed_revision"));
@@ -110,6 +120,20 @@ test("actual Pi SDK sends the public case and one read-only tool; model turns, p
     assert(contaminated.some(e=>e.event==="tool.completed"));
     assert(!JSON.stringify(contaminated).includes("fixture-only"));
     assert(!contaminated.some(e=>e.event==="model.completed" && e.public_note));
+    for(const [scenario,expected] of [["mistaken-lookup","RC-18"],["missing-lookup","RC-19"],["protected-lookup",undefined],["unknown-tool",undefined]] as const){
+      const actual:PiObservation[]=[];
+      await runPi(adjusted,"The case is RC-17. "+scenario,AbortSignal.timeout(10000),e=>actual.push(e));
+      const start=actual.find(e=>e.event==="tool.started"),end=actual.find(e=>e.event==="tool.completed");
+      assert.deepEqual(start?.request,expected?{packet_id:expected}:undefined);
+      if(expected==="RC-18"){assert(end?.evidence?.status==="found");assert.equal(end.evidence.packetId,"RC-18");}
+      if(expected==="RC-19")assert.deepEqual(end?.evidence,{kind:"commissioning-packet",status:"not_found"});
+      if(scenario==="unknown-tool"){
+        assert.equal(start,undefined);assert.equal(end,undefined);
+        const turns=actual.filter(e=>e.event==="model.completed");
+        assert.equal(turns[0]?.requested_tools,undefined);assert.equal(turns.at(-1)?.received_tool_results,undefined);
+      }
+      assert(!JSON.stringify(actual).includes("private-value"));
+    }
     process.env.DASH_PI_THINKING_LEVEL="bad";await assert.rejects(piReleases(),/DASH_PI_THINKING_LEVEL/);
   } finally {
     for(const [key,old] of Object.entries({DASH_PI_MODEL:oldModel,DASH_PI_MODEL_URL:oldUrl,DASH_PI_THINKING_LEVEL:oldLevel}))

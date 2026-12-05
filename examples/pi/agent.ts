@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { hasPrivateChannelMarker, publicAgentMetadata, publicSuffix } from "./public-text.ts";
+import {identifier, packetEvidence, packetRequest, type PacketEvidence, type ToolRef, type ToolResultRef} from "./owner-projection.ts";
 import { Agent, type AgentTool } from "@earendil-works/pi-agent-core";
 import type { Model } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/api/openai-completions";
@@ -20,13 +21,10 @@ export interface PiUsage {
   cache_write_tokens?: number;
 }
 interface Runtime { provider: string; model: string }
-type PacketEvidence =
-  | { kind: "commissioning-packet"; status: "not_found" }
-  | { kind: "commissioning-packet"; status: "found"; packetId: string; requiredSignedRevision: string; signedRevisions: readonly string[] };
 export type PiObservation =
   | { event: "model.started"; timestamp: number; turn: number }
-  | { event: "model.completed"; timestamp: number; turn: number; duration: number; stop_reason?:"stop"|"length"|"toolUse"|"error"|"aborted"; runtime?: Runtime; usage?: PiUsage; thinking?: { observed:true; tokens?:number } | { observed?:true; tokens:number }; public_note?: { source: "assistant-commentary"; text: string } }
-  | { event: "tool.started"; timestamp: number; turn: number; tool: string; tool_call_id: string }
+  | { event: "model.completed"; timestamp: number; turn: number; duration: number; stop_reason?:"stop"|"length"|"toolUse"|"error"|"aborted"; runtime?: Runtime; usage?: PiUsage; thinking?: { observed:true; tokens?:number } | { observed?:true; tokens:number }; received_tool_results?:ToolResultRef[]; requested_tools?:ToolRef[]; public_note?: { source: "assistant-commentary"; text: string } }
+  | { event: "tool.started"; timestamp: number; turn: number; tool: string; tool_call_id: string; request?:{packet_id:string} }
   | { event: "tool.completed"; timestamp: number; turn: number; tool: string; tool_call_id: string; error: boolean; evidence?: PacketEvidence }
   | { event: "retry.started" | "retry.completed"; timestamp: number; attempt: number; success?: boolean };
 export interface PiAnswer {
@@ -85,7 +83,7 @@ export async function piReleases(): Promise<readonly PiRelease[]> {
 
 interface InventoryItem { revision:string; signed:boolean }
 interface PacketRecord {
-  packet_id:string; cell:string; index:{document:string;required_signed_revision:string};
+  packet_id:string; cell:string; index:{document:"commissioning checklist";required_signed_revision:string};
   packet_inventory:InventoryItem[]; inventory_complete:true;
 }
 function readInventory(raw: string): Map<string, PacketRecord> {
@@ -117,14 +115,16 @@ function packetTool(records:Map<string,PacketRecord>): AgentTool<typeof schema,P
       if (!args.packet_id.trim()) throw new Error("A packet identifier is required.");
       const row = records.get(args.packet_id);
       const details:PacketEvidence = row ? {kind:"commissioning-packet",status:"found",packetId:row.packet_id,
-        requiredSignedRevision:row.index.required_signed_revision,signedRevisions:row.packet_inventory.filter(r=>r.signed).map(r=>r.revision)}
+        requiredSignedRevision:row.index.required_signed_revision,signedRevisions:row.packet_inventory.filter(r=>r.signed).map(r=>r.revision),
+        record:{cell:row.cell,document:row.index.document,inventoryComplete:row.inventory_complete,
+          inventory:row.packet_inventory.map(({revision,signed})=>({revision,signed}))}}
         : {kind:"commissioning-packet",status:"not_found"};
       return {content:[{type:"text",text:JSON.stringify(row ?? {status:"not_found",message:"No entry for the requested packet in this register."})}],details};
     },
   };
 }
 
-interface ObservedTurn { model?:string; modelChanged?:boolean; usage?:PiUsage; reasoningTokens?:number }
+interface ObservedTurn { receivedToolResults?:ToolResultRef[]; model?:string; modelChanged?:boolean; usage?:PiUsage; reasoningTokens?:number }
 const count=(v:unknown):v is number=>typeof v==="number" && Number.isSafeInteger(v) && v>=0;
 /** Pi normalizes absent fields to zero and may omit responseModel when it matches the request.
  * Read only the wire's scalar measurements through its supported observation hook. Never retain the event. */
@@ -196,8 +196,15 @@ export async function runPi(release:PiRelease,input:string,signal:AbortSignal,em
   const agent=new Agent({initialState:{model,systemPrompt,tools:[tool],thinkingLevel:setting==="provider-default" ? "off" : setting},
     getApiKey:()=>"local", toolExecution:"sequential",
     // A failed provider request is visible on this attempt. Never resubmit ambiguous inference.
-    streamFn:(_requested,context,options)=>streamSimple(model,context,{...options,maxTokens:model.maxTokens,
-      temperature:0.1,maxRetries:0,onProviderStreamEvent:event=>observeMetadata(event,observed)}),
+    streamFn:(_requested,context,options)=>{
+      const results=context.messages.filter(msg=>msg.role==="toolResult");
+      if(results.length<=maxToolCalls && results.every(msg=>msg.toolName===tool.name && identifier.test(msg.toolCallId) && typeof msg.isError==="boolean") &&
+         new Set(results.map(msg=>msg.toolCallId)).size===results.length){
+        observed.receivedToolResults=results.map(msg=>({tool:"lookup_packet",callId:msg.toolCallId,error:msg.isError}));
+      }
+      return streamSimple(model,context,{...options,maxTokens:model.maxTokens,temperature:0.1,maxRetries:0,
+        onProviderStreamEvent:event=>observeMetadata(event,observed)});
+    },
     beforeToolCall:async()=>{
       if (++calls>maxToolCalls) {
         exceeded=true;
@@ -225,13 +232,17 @@ export async function runPi(release:PiRelease,input:string,signal:AbortSignal,em
         : blockObserved ? {observed:true as const} : undefined;
       const reason=msg.stopReason;
       const stop_reason=reason==="stop" || reason==="length" || reason==="toolUse" || reason==="error" || reason==="aborted" ? reason : undefined;
-      emit({event:"model.completed",turn,timestamp,stop_reason,duration:(performance.now()-turnStart)/1000,runtime,usage,thinking,public_note:evidencePlan(msg.content)});
+      const calls=msg.content.filter(block=>block.type==="toolCall");
+      const requested=calls.length<=maxToolCalls && calls.every(block=>block.name===tool.name && identifier.test(block.id))
+        && new Set(calls.map(block=>block.id)).size===calls.length
+        ? calls.map(block=>({tool:"lookup_packet" as const,callId:block.id})):undefined;
+      emit({event:"model.completed",turn,timestamp,stop_reason,received_tool_results:observed.receivedToolResults,requested_tools:requested,duration:(performance.now()-turnStart)/1000,runtime,usage,thinking,public_note:evidencePlan(msg.content)});
     } else if (event.type==="tool_execution_start" && event.toolName===tool.name) {
-      emit({event:"tool.started",turn,timestamp,tool:event.toolName,tool_call_id:event.toolCallId});
+      emit({event:"tool.started",turn,timestamp,tool:event.toolName,tool_call_id:event.toolCallId,request:packetRequest(event.args)});
     } else if (event.type==="tool_execution_end" && event.toolName===tool.name) {
       // Details are the structured projection generated by this owner tool on its real invocation.
       const details:unknown=event.result?.details;
-      const evidence=(!event.isError && isPacketEvidence(details)) ? details : undefined;
+      const evidence=event.isError?undefined:packetEvidence(details);
       emit({event:"tool.completed",turn,timestamp,tool:event.toolName,tool_call_id:event.toolCallId,error:event.isError,evidence});
     }
   });
@@ -249,11 +260,4 @@ export async function runPi(release:PiRelease,input:string,signal:AbortSignal,em
     signal.removeEventListener("abort",abort);
     unsub();
   }
-}
-
-function isPacketEvidence(v:unknown):v is PacketEvidence {
-  if(!isObject(v) || v.kind!=="commissioning-packet") return false;
-  if(v.status==="not_found") return Object.keys(v).length===2;
-  return v.status==="found" && typeof v.packetId==="string" && packetKey.test(v.packetId) && validRevision(v.requiredSignedRevision) &&
-    Array.isArray(v.signedRevisions) && v.signedRevisions.length<=8 && v.signedRevisions.every(validRevision) && Object.keys(v).length===5;
 }

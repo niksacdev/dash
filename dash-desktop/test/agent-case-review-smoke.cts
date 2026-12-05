@@ -17,6 +17,61 @@ interface CaseWindow {
   js:(source:string)=>Promise<unknown>;
 }
 
+async function verifyToolJourneyEvidence(ui:CaseWindow) {
+  const start={seq:0,tool:"lookup_packet",phase:"started",turn:1,callId:"call-17",request:{packet_id:"RC-17"}};
+  const found={kind:"commissioning-packet",status:"found",packetId:"RC-17",requiredSignedRevision:"C",signedRevisions:["B"],
+    record:{cell:"4",document:"commissioning checklist",inventoryComplete:true,inventory:[{revision:"B",signed:true}]}};
+  const end={seq:1,tool:"lookup_packet",phase:"completed",turn:1,callId:"call-17",evidence:found};
+  const turns=[{turn:1,requestedTools:[{tool:"lookup_packet",callId:"call-17"}]},
+    {turn:2,receivedToolResults:[{tool:"lookup_packet",callId:"call-17",error:false}]}];
+  async function panels(actions:unknown[],modelTurns:unknown[]=turns,traceCoverage="complete"){
+    const receipt={agent:{provider:"pi",traceCoverage,status:"completed",sessionKey:"synthetic",actions,turns:modelTurns},
+      output:JSON.stringify({disposition:"CLOSE"})};
+    const html=await ui.js("(()=>{const t=document.createElement('template');t.innerHTML=agentJourney('proof',"+JSON.stringify(receipt)+
+      ",{provider:'pi'},'Saved synthetic answer','','No graders',true);return Array.from(t.content.querySelectorAll('[data-step-panel=tool]'),p=>p.textContent);})()");
+    return z.array(z.string()).parse(html);
+  }
+  // A duplicate terminal event can be omitted by the provider during normalization.
+  // The retained lifecycle and model references still look like a unique execution.
+  for(const coverage of ["partial","unavailable"]){
+    const [limited]=await panels([{...start,request:undefined},{...end,evidence:undefined}],turns,coverage);
+    assert.ok(limited?.includes("Completed") && limited.includes("Saved answer · CLOSE") && limited.includes("tool trace is incomplete"));
+    assert.ok(!limited.includes("Issuing model turn") && !limited.includes("Associated model turn") && !limited.includes("Result in model turn"),
+      "Incomplete coverage cannot establish a handoff from a unique-looking retained execution");
+  }
+  const [missing]=await panels([start,end]);
+  for(const phrase of ["Observed tool argument","RC-17","does not list the required signed revision C","Revision B · Signed","Result in model turn 2","Saved answer · CLOSE"])assert.ok(missing?.includes(phrase),phrase);
+  const [complete]=await panels([start,{...end,evidence:{...found,signedRevisions:["C"],record:{...found.record,inventory:[{revision:"C",signed:true}]}}}]);
+  assert.ok(complete?.includes("includes the required signed revision C"));
+  const [mismatch]=await panels([start,{...end,evidence:{...found,packetId:"RC-18"}}]);
+  assert.ok(mismatch?.includes("request names RC-17, but the register returned RC-18"));
+  const [absent]=await panels([start,{...end,evidence:{kind:"commissioning-packet",status:"not_found"}}]);
+  assert.ok(absent?.includes("No matching packet") && !absent.includes("Tool failed"));
+  const [failed]=await panels([start,{...end,phase:"failed",evidence:undefined}]);
+  assert.ok(failed?.includes("Tool failed") && !failed.includes("Result in model turn 2"));
+  const [unfinished]=await panels([start]);
+  assert.ok(unfinished?.includes("completion event was not recorded") && !unfinished.includes("Result in model turn 2"));
+  const [legacy]=await panels([end],[]);
+  assert.ok(legacy?.includes("does not include the arguments") && legacy.includes("RC-17") && !legacy.includes("Observed tool argument"));
+  const [opaque]=await panels([{seq:0,tool:"review_stage",phase:"completed"}],[]);
+  assert.ok(opaque?.includes("did not share returned fields") && !opaque.includes("commissioning"));
+  const ambiguous=[
+    ...await panels([start,{...start,seq:1},{...end,seq:2}]),
+    ...await panels([start,end,{...start,seq:2},{...end,seq:3}]),
+    ...await panels([start,{...end,turn:2}]),
+    ...await panels([start,end],[{...turns[0],turn:2},{...turns[1],turn:3}]),
+    ...await panels([start,end],[turns[0],{...turns[0],turn:2},{...turns[1],turn:3}]),
+  ];
+  assert.ok(ambiguous.every(panel=>!panel.includes("Issuing model turn") && !panel.includes("Result in model turn")),
+    "Repeated executions and conflicting turn labels cannot attribute the same tool to a model");
+  const [replayed]=await panels([start,end],[turns[0],{...turns[1],turn:3},turns[1]]);
+  assert.ok(replayed?.includes("Result in model turn 2") && !replayed.includes("Result in model turn 3"));
+  const [first,second]=await panels([start,{...start,seq:1,callId:"call-18",request:{packet_id:"RC-18"}},
+    {...end,seq:2,callId:"call-18",evidence:{...found,packetId:"RC-18"}},{...end,seq:3}]);
+  assert.ok(first?.includes("RC-17") && !first.includes("RC-18") && first.includes("Result in model turn 2"));
+  assert.ok(second?.includes("RC-18") && !second.includes("RC-17") && !second.includes("Result in model turn 2"));
+}
+
 export async function verifyAgentCaseReview(ui:CaseWindow) {
   const judge:LocalCandidate={id:"independent-case-judge",model:"independent-case-judge",provider:"lmstudio",kind:"model",loaded:true};
   const digest="7".repeat(64),root="http://127.0.0.1:8642";
@@ -79,6 +134,10 @@ export async function verifyAgentCaseReview(ui:CaseWindow) {
   for(const term of ["lookup_packet","Packet register returned","Required signed revision","Signed revisions on file"])assert.ok(tool.includes(term),term);
   assert.ok(!String(await js("document.querySelector('#screen').innerText")).includes("synthetic-host-run-"));
   assert.equal(await js("document.querySelectorAll('.agent-tool-operation').length"),1);
+  await click('.agent-tool-follow [data-journey-target]:last-child');
+  await wait(()=>js("document.activeElement?.dataset.journeyKind==='answer' && document.querySelector('[data-step-panel=answer]:not([hidden])')?.textContent.includes('CLOSE')"),
+    "Review the saved decision from the actual tool inspector");
+  await inspect("tool");await verifyToolJourneyEvidence(ui);
   const unpaired=await js("recordedOperations({traceCoverage:'partial',actions:[{seq:1,tool:'lookup',phase:'started'},{seq:2,tool:'lookup',phase:'started'},{seq:3,tool:'lookup',phase:'completed'}]}).length");
   assert.equal(unpaired,3);
   const path=(receipt:string)=>js("agentJourney('test',{agent:"+receipt+"},{provider:'hermes'},'','','Unscored',true)");

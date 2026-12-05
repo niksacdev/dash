@@ -11,6 +11,7 @@ interface JourneyStep {
   source:string;
   placement?:string;
   turn?:number;
+  operation?:UiToolOperation;
   failed?:boolean;
 }
 
@@ -22,9 +23,14 @@ function modelJourneyStep(turn:JourneyTurn,tools:UiToolOperation[],provider:stri
     traceFact("Cache read tokens",usage?.cacheReadTokens)+traceFact("Cache write tokens",usage?.cacheWriteTokens);
   const duration=validTiming(turn.durationMs)?timingDuration(turn.durationMs):undefined;
   const runtime=turn.runtime?[turn.runtime.provider,turn.runtime.model].join(" · "):"Unreported";
+  const context=turn.receivedToolResults;
+  const selected=turn.requestedTools;
+  const toolSummary=(title:string,names:string[])=>traceFact(title,names.length?names.join(", "):"None recorded");
+  const handoff=(context?toolSummary("Tool results in model input",context.map(result=>result.tool+(result.error?" (error)":""))):"")+
+    (selected?toolSummary("Tool calls in model output",selected.map(call=>call.tool)):"");
   const content='<dl class="agent-turn-metrics">'+traceFact("Model",runtime)+traceFact("Duration",duration ?? "Unreported")+
     (tokens || traceFact("Token usage","Unreported"))+traceFact("Started",traceTime(turn.startedAt))+traceFact("Finished",traceTime(turn.finishedAt))+
-    traceFact("Finish reason",stop)+(turn.thinking?.observed?traceFact("Thinking block","Reported by the owner"):"")+
+    traceFact("Finish reason",stop)+handoff+(turn.thinking?.observed?traceFact("Thinking block","Reported by the owner"):"")+
     traceFact("Thinking tokens",turn.thinking?.tokens)+'</dl>'+
     (note?'<div class="agent-turn-note"><h5>Agent note before tool use</h5><p>'+esc(note)+'</p><small>Source · Public assistant message</small></div>':'');
   return {kind:"model",title:"Model turn "+turn.turn,turn:turn.turn,
@@ -38,7 +44,7 @@ function toolJourneyStep(op:UiToolOperation,provider:string,placement?:string):J
   const summary=[outcome,!op.start?"start unreported":"",evidence?.status==="found"?evidence.packetId:undefined].filter(Boolean).join(" · ");
   const facts=traceFact("Start event",op.start?.seq)+traceFact("End event",op.end?.seq)+
     traceFact("Started",traceTime(op.start?.at))+traceFact("Ended",traceTime(op.end?.at))+traceFact("Call ID",op.start?.callId ?? op.end?.callId);
-  return {kind:"tool",title:event.tool,summary,source:provider,placement,turn:turnNumber(op),failed:op.end?.phase==="failed",
+  return {kind:"tool",title:event.tool,summary,source:provider,placement,operation:op,turn:turnNumber(op),failed:op.end?.phase==="failed",
     content:toolOperationRow(op)+'<details class="agent-runtime-details"><summary>Tool events and identifiers</summary><dl>'+facts+'</dl></details>'};
 }
 
@@ -151,6 +157,34 @@ function journeyAnswerLabel(result:UiResult|undefined,field:string|null|undefine
   return "Saved response";
 }
 
+// Determine links from this case's original events, before the viewer pairs starts
+// and ends. A repeated ID or contradicting model/owner observation cannot identify
+// which invocation supplied a particular model input.
+function toolModelHandoff(op:UiToolOperation,receipt:UiAgentReceipt) {
+  // A provider may discard a duplicate terminal event and mark the remaining stream partial.
+  if(receipt.traceCoverage!=="complete")return {};
+  const event=op.start ?? op.end!,turn=turnNumber(op),id=event.callId;
+  if(!id)return {associated:turn};
+  const actions=receipt.actions.filter(a=>a.callId===id);
+  const starts=actions.filter(a=>a.phase==="started"),ends=actions.filter(a=>a.phase!=="started");
+  if(starts.length>1 || ends.length>1 || actions.some(a=>a.tool!==event.tool) ||
+      (starts[0]?.turn!==undefined && ends[0]?.turn!==undefined && starts[0].turn!==ends[0].turn) ||
+      (starts[0] && ends[0] && starts[0].seq>=ends[0].seq))return {};
+  const turns=receipt.turns ?? [];
+  const issuers=turns.filter(t=>t.requestedTools?.some(c=>c.callId===id));
+  const issuer=issuers[0];
+  if(issuers.length>1 || (issuer && (!issuer.requestedTools?.some(c=>c.callId===id && c.tool===event.tool) ||
+      (turn!==undefined && turn!==issuer.turn))))return {};
+  if(!issuer || op.start?.callId!==id)return {associated:turn};
+  const result=op.end;
+  if(!result || result.callId!==id)return {issued:issuer.turn};
+  const observed=turns.flatMap(t=>(t.receivedToolResults ?? []).filter(r=>r.callId===id).map(ref=>({turn:t.turn,ref})));
+  if(observed.some(item=>item.turn<=issuer.turn || item.ref.tool!==event.tool || item.ref.error!==(result.phase==="failed")))return {issued:issuer.turn};
+  // A result can remain in context across subsequent model turns.
+  const received=observed.length?Math.min(...observed.map(item=>item.turn)):undefined;
+  return {issued:issuer.turn,received};
+}
+
 function agentJourney(scope:string,result:UiResult|undefined,deployment:UiModel|undefined,answer:string,grading:string,gradeSummary:string,
     detail:boolean,decisionField?:string|null){
   const receipt=result?.agent,provider=agentProviderName(receipt?.provider ?? deployment?.provider);
@@ -183,11 +217,32 @@ function agentJourney(scope:string,result:UiResult|undefined,deployment:UiModel|
       '<span class="journey-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#'+icons[step.kind]+'-i"></use></svg></span>'+
       '<span class="journey-label"><strong>'+esc(step.title)+'</strong><small>'+esc([step.placement,step.summary].filter(Boolean).join(" · "))+'</small></span></button>';
   }).join("");
+  const relatedTab=(index:number,label:string)=>'<button type="button" class="journey-related-tab" data-journey-target="step-'+scope+'-'+index+'">'+esc(label)+'</button>';
+  const toolLinks=(step:JourneyStep)=>{
+    const op=step.operation;if(!op)return "";
+    const links=[relatedTab(0,"Public request")];
+    const handoff=receipt?toolModelHandoff(op,receipt):{};
+    const origin=handoff.issued ?? handoff.associated;
+    const addTurn=(number:number|undefined,label:string)=>{
+      if(number===undefined)return;
+      const index=steps.findIndex(s=>s.kind==="model" && s.turn===number);
+      if(index>=0)links.push(relatedTab(index,label+number));
+    };
+    addTurn(origin,handoff.issued!==undefined?"Issuing model turn ":"Associated model turn ");
+    addTurn(handoff.received,"Result in model turn ");
+    const summary=steps[answerIndex].summary;
+    links.push(relatedTab(answerIndex,result?.output && !result.error && !result.dispatchState?
+      (summary==="Saved response"?"Saved answer":"Saved answer · "+summary):"Response status"));
+    const missingLink=receipt?.traceCoverage==="complete"?"The saved trace does not identify a model input containing this result.":
+      "The tool trace is incomplete. Its saved events cannot establish the model handoff.";
+    return '<section class="agent-tool-follow"><h5>Follow the decision</h5><div>'+links.join("")+'</div>'+
+      (op.end && handoff.received===undefined?'<small>'+missingLink+'</small>':'')+'</section>';
+  };
   const panels=steps.map((step,index)=>{
     const key=scope+"-"+index;
     return '<section role="tabpanel" tabindex="0" aria-labelledby="step-'+key+'" id="inspect-'+key+'" data-step-panel="'+step.kind+'"'+
       (step.turn!==undefined?' data-agent-turn="'+step.turn+'"':'')+(index===active?'':' hidden')+'><div class="journey-inspector-head"><small>'+esc(step.source)+'</small><h4>'+
-      esc(step.title)+'</h4></div>'+step.content+'</section>';
+      esc(step.title)+'</h4></div>'+step.content+toolLinks(step)+'</section>';
   }).join("");
   return '<section class="agent-trace" aria-label="Agent journey"><div class="journey-heading"><h3>Agent journey</h3><span>'+esc(provider)+'</span></div>'+
     '<p class="agent-coverage">'+esc(coverage)+'</p><div class="journey-grid"><div role="tablist" aria-orientation="vertical" aria-label="'+esc(provider)+
@@ -207,7 +262,13 @@ function selectJourneyTab(tab:HTMLButtonElement){
 }
 document.addEventListener("click",event=>{
   const tab=event.target instanceof Element && event.target.closest<HTMLButtonElement>('.agent-trace button[role="tab"]');
-  if(tab)selectJourneyTab(tab);
+  if(tab){selectJourneyTab(tab);return;}
+  const link=event.target instanceof Element && event.target.closest<HTMLButtonElement>("[data-journey-target]");
+  if(!link)return;
+  const destination=document.getElementById(link.dataset.journeyTarget ?? "");
+  if(destination instanceof HTMLButtonElement && destination.matches('[role="tab"]') && link.closest(".agent-trace")?.contains(destination)){
+    selectJourneyTab(destination);destination.focus();
+  }
 });
 document.addEventListener("keydown",event=>{
   const tab=event.target;

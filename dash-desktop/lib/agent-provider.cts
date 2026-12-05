@@ -4,7 +4,7 @@ import {agentVersionCatalog,agentVersionIdentity,matchesAgentVersion,pinnedAgent
 import {setTimeout as delay} from "node:timers/promises";
 import {performance} from "node:perf_hooks";
 import {
-  agentEvidenceEnvelope, publicAnswerField, agentAnswerExposure, AgentWithheldAnswer, ProviderFailure, ProviderPreflightError, ProviderRejectedError, cachedInputTokenCount, isRecord, reportedTokenCount,
+  agentEvidenceEnvelope, packetToolRequest, requestedToolsSchema, receivedToolResultsSchema, publicAnswerField, agentAnswerExposure, AgentWithheldAnswer, ProviderFailure, ProviderPreflightError, ProviderRejectedError, cachedInputTokenCount, isRecord, reportedTokenCount,
   type AgentCandidate, type AgentInferenceResult, type AgentInvokeOptions, type AgentRunReceipt,
 } from "./runtime-types.cjs";
 
@@ -258,6 +258,12 @@ class AgentObservation {
         if(isRecord(note) && note.source==="assistant-commentary" && typeof note.text==="string" && note.text.trim() &&
             note.text.length<=600 && publicAgentMetadata(note.text) && !containsCredential(note.text,this.key))
           this.pendingNotes.set(number,{source:"assistant-commentary",text:note.text});
+        if(this.receipt.servedRevision){
+          const received=receivedToolResultsSchema.safeParse(value.received_tool_results);
+          if(received.success && !received.data.some(ref=>containsCredential(ref.callId,this.key) || containsCredential(ref.tool,this.key)))turn.receivedToolResults=received.data;
+          const requested=requestedToolsSchema.safeParse(value.requested_tools);
+          if(requested.success && !requested.data.some(ref=>containsCredential(ref.callId,this.key) || containsCredential(ref.tool,this.key)))turn.requestedTools=requested.data;
+        }
         const stop=value.stop_reason;
         if(stop==="stop" || stop==="length" || stop==="toolUse" || stop==="error" || stop==="aborted")turn.stopReason=stop;
         if(isRecord(value.thinking)){
@@ -299,11 +305,23 @@ class AgentObservation {
       if(value.event==="tool.completed" && typeof value.error!=="boolean"){this.gap=true;return;}
       const at=eventTime(timestamp);
       const callId=safeId(value.tool_call_id,this.key)?value.tool_call_id:undefined;
-      if(callId && phase!=="started" && this.receipt.actions.some(a=>a.callId===callId && a.phase!=="started")){
+      const prior=callId ? this.receipt.actions.filter(a=>a.callId===callId) : [];
+      const conflicts=prior.length>0 && (phase==="started" || prior.length!==1 || prior[0].phase!=="started" || prior[0].tool!==value.tool ||
+        (prior[0].turn!==undefined && boundedIndex(value.turn) && prior[0].turn!==value.turn));
+      if(conflicts){
+        this.gap=true;
+        this.receipt.actions=this.receipt.actions.map(a=>{
+          if(a.callId!==callId || !a.request)return a;
+          const {request:_ambiguous,...rest}=a; return rest;
+        });
+      }
+      const request=this.provider==="pi" && this.receipt.servedRevision && phase==="started" && value.tool==="lookup_packet" && callId && !conflicts
+        ? packetToolRequest.safeParse(value.request) : undefined;
+      if(phase!=="started" && prior.some(a=>a.phase!=="started")){
         this.gap=true;
         return;
       }
-      const matched = callId && phase!=="started" ? this.receipt.actions.filter(a=>a.callId===callId) : [];
+      const matched = phase!=="started" ? prior : [];
       const started = matched.length===1 && matched[0].phase==="started" && matched[0].tool===value.tool ? matched[0].at : undefined;
       // The pinned Hermes named-profile path emits a zero placeholder when it
       // omits tool duration. Paired host timestamps measure an event interval.
@@ -312,6 +330,7 @@ class AgentObservation {
       const timing = phase!=="started" && nativeMs>0 ? {durationMs:nativeMs,durationSource:"native" as const} :
         elapsedMs!==undefined && elapsedMs>0 && elapsedMs<86400000 ? {durationMs:elapsedMs,durationSource:"event-interval" as const} : {};
       this.receipt.actions.push({seq,tool:value.tool,phase,...(at && {at}),...timing,
+        ...(request?.success && !containsCredential(request.data.packet_id,this.key) && {request:request.data}),
         ...(callId && {callId}),...(this.provider==="pi" && boundedIndex(value.turn) && {turn:value.turn})});
       if(this.provider==="pi" && boundedIndex(value.turn))this.attachPublicNote(value.turn);
       this.checkpoint();
@@ -500,7 +519,7 @@ async function enrichPublicToolEvidence(url:string,key:string,signal:AbortSignal
       !receipt.actions.some(a=>a.callId && a.phase==="completed" && a.tool==="lookup_packet"))return;
   try{
     const read=AbortSignal.any([signal,AbortSignal.timeout(1500)]);
-    const response=await request(url+"/tool-evidence",key,read);
+    const response=await request(url+"/tool-evidence",key,read,receipt.provider==="pi"?{headers:{"X-Dash-Tool-Record":"1"}}:{});
     if(response.headers.get("x-dash-agent-version")!==receipt.servedRevision){
       await response.body?.cancel();
       return;
@@ -510,6 +529,7 @@ async function enrichPublicToolEvidence(url:string,key:string,signal:AbortSignal
     const row=decoded.data;
     if(row.digest!==receipt.servedRevision || row.runId!==observation.runId || row.sessionId!==receipt.sessionKey)return;
     for(const projection of row.actions){
+      if(receipt.provider!=="pi" && projection.evidence.status==="found" && projection.evidence.record)continue;
       if(row.actions.filter(a=>a.callId===projection.callId).length!==1 || containsCredential(JSON.stringify(projection),key))continue;
       const calls=receipt.actions.filter(a=>a.callId===projection.callId);
       if(calls.length!==2 || calls[0].phase!=="started" || calls[1].phase!=="completed" || calls.some(a=>a.tool!==projection.tool))continue;

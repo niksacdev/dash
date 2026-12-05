@@ -150,9 +150,10 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0080 · Select an external agent provider](0080-pi-agent-provider.md) | Accepted | The maintainer chose Docker-hosted Pi as the default and requested comparisons between Pi, Hermes and future agent providers. | [Decision](0080-pi-agent-provider.md) |
 | 2026-12-05 | [0081 · Agent trace journey](0081-agent-trace-journey.md) | Proposed | Extend 0078 and 0080 with a shared step inspector for saved agent executions and their grader receipts. | [Acceptance cases](../reviews/agent-runs-feasibility.md#read-one-case-as-a-journey) |
 | 2026-12-05 | [0081 · Agent trace journey](0081-agent-trace-journey.md) | Accepted | The maintainer requested an execution journey. Preserve the ordering supported by each provider and show the independent grader results. | [Decision](0081-agent-trace-journey.md) |
-
 | 2026-12-05 | [0082 · Agent evaluation preparation](0082-agent-evaluation-preparation.md) | Proposed | Connect the bundled Pi owner from EvalBench, explain published agent versions and place case preparation controls beside the evidence they use. | [Operator scenarios](../reviews/agent-runs-feasibility.md#choose-an-agent-for-a-business-case) |
 | 2026-12-05 | [0082 · Agent evaluation preparation](0082-agent-evaluation-preparation.md) | Accepted | The maintainer chose one-click local connection, readable release cards and an editable SME answer proposal. | [Decision](0082-agent-evaluation-preparation.md) |
+| 2026-12-05 | [0083 · Tool call evidence](0083-tool-call-evidence.md) | Proposed | Trace the requested operation, returned public evidence and subsequent model input. | [Verification](../reviews/agent-runs-feasibility.md#follow-an-observed-tool-call) |
+| 2026-12-05 | [0083 · Tool call evidence](0083-tool-call-evidence.md) | Accepted | The maintainer requested Pi evidence that identifies where to improve an agent. Distinguish what the model requested, what executed and what the next model input contained. | [Decision](0083-tool-call-evidence.md) |
 
 ## Maintaining the history
 

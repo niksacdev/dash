@@ -6,9 +6,9 @@
 .agent-case-input pre {margin:6px 0 0;background:transparent;border:0;padding:0;font:inherit}
 .agent-tool-operation {padding:10px 12px;margin:6px 0;border-inline-start:3px solid var(--accent);background:var(--surface-soft);overflow-wrap:anywhere}
 .agent-tool-operation[data-tool-outcome=failed] {border-color:var(--danger)}
-.agent-tool-operation div {display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.agent-tool-status {display:flex;align-items:baseline;justify-content:space-between;gap:.3rem .65rem;flex-wrap:wrap}
 .agent-tool-operation strong {font:600 .88rem/1.4 var(--mono)}
-.agent-tool-operation span,.agent-tool-evidence {font-size:.875rem}
+.agent-tool-evidence,.agent-tool-input,.agent-tool-function {font-size:.875rem}
 .agent-runtime-details {margin-top:12px;color:var(--muted);font-size:.85rem}
 .agent-runtime-details summary,.agent-followup summary {cursor:pointer}
 .agent-runtime-details dl {display:grid;gap:6px;margin:.7rem 0}
@@ -84,7 +84,28 @@
   .journey-mark {border-color:ButtonText}
 }
 
-.agent-tool-evidence h5 {font-size:.88rem;margin:.85rem 0 .55rem;color:var(--accent-strong)}
-.agent-tool-operation .agent-tool-evidence {display:block}
-.agent-tool-operation .agent-turn-metrics>div {display:block}
-.agent-tool-evidence dd {font-size:1rem;font-weight:650}
+.agent-tool-evidence h5,.agent-tool-input h5,.agent-tool-follow h5 {
+  margin:0 0 .45rem;color:var(--section-heading);font-size:.88rem;
+}
+.agent-tool-operation {border:1px solid var(--border);border-radius:.5rem}
+.agent-tool-operation .agent-tool-status strong {color:var(--section-heading)}
+.agent-tool-operation .agent-tool-function {margin:.45rem 0}
+.agent-tool-evidence,.agent-tool-input {margin-top:.75rem;border-top:1px solid var(--border);padding-top:.75rem}
+.agent-tool-input small,.agent-tool-follow small,.tool-detail-gap {color:var(--muted)}
+.agent-tool-input dd,.agent-tool-evidence dd {font-size:.99rem;font-weight:600}
+.agent-tool-operation .agent-record-comparison {margin:.4rem 0 .7rem;padding:.5rem .65rem;border-inline-start:3px solid var(--accent);background:var(--panel)}
+.agent-record-comparison[data-signal=missing] {border-color:var(--warning-ink)}
+.agent-record-comparison[data-signal=mismatch] {border-color:var(--danger)}
+.agent-return-details {margin-top:.7rem}
+.agent-return-details summary {cursor:pointer;font-weight:600}
+.agent-return-details .agent-turn-metrics {margin:.55rem 0}
+.agent-return-details h6 {margin:.45rem 0 0;font-size:.8rem}
+.agent-return-details ul {margin:.25rem 0;padding-inline-start:1.2rem}
+.agent-tool-follow {margin-top:.8rem}
+.agent-tool-follow>div {display:flex;flex-wrap:wrap;gap:.4rem}
+.agent-tool-follow small {display:block;margin-top:.4rem}
+.journey-related-tab {
+  --button-fill:var(--panel);--button-ink:var(--accent-strong);--button-border:var(--border);
+  --button-hover:var(--selected);--button-active:var(--selected);
+  min-height:2rem;max-width:100%;font-size:.82rem;padding:.3rem .6rem;overflow-wrap:anywhere;text-align:start;
+}

@@ -19,13 +19,28 @@ function recordedOperations(receipt:UiAgentReceipt):UiToolOperation[] {
   return operations;
 }
 
-function packetLookupEvidence(event:UiToolEvent|undefined) {
-  const evidence=event?.evidence;
-  if(event?.tool!=="lookup_packet" || event.phase!=="completed" || evidence?.kind!=="commissioning-packet")return "";
-  const content=evidence.status==="found"?'<dl class="agent-turn-metrics">'+traceFact("Packet",evidence.packetId)+
-    traceFact("Required signed revision",evidence.requiredSignedRevision)+traceFact("Signed revisions on file",evidence.signedRevisions.join(", ") || "None")+'</dl>':
-    '<p>No matching packet.</p>';
-  return '<div class="agent-tool-evidence"><h5>Packet register returned</h5>'+content+'</div>';
+function packetLookupEvidence(end:UiToolEvent|undefined,requestedId:string|undefined) {
+  const evidence=end?.evidence;
+  if(end?.tool!=="lookup_packet" || end.phase!=="completed" || evidence?.kind!=="commissioning-packet")return "";
+  if(evidence.status==="not_found")return '<section class="agent-tool-evidence"><h5>Packet register returned</h5>'+
+    '<p>No matching packet. Check the identifier against the public request.</p></section>';
+  const required=evidence.requiredSignedRevision,record=evidence.record;
+  const matchesRequest=requestedId===undefined || requestedId===evidence.packetId;
+  const signed=evidence.signedRevisions.includes(required);
+  const summary=!matchesRequest?"The request names "+requestedId+", but the register returned "+evidence.packetId+". Check the packet identity before using this result.":
+    signed?"The returned inventory includes the required signed revision "+required+".":
+    "The returned inventory does not list the required signed revision "+required+".";
+  const facts=traceFact("Returned packet",evidence.packetId)+traceFact("Required signed revision",required)+
+    traceFact("Signed revisions on file",evidence.signedRevisions.join(", ") || "None listed");
+  let detail="";
+  if(record){
+    const entries=record.inventory.map(item=>'<li>Revision '+esc(item.revision)+' · '+(item.signed?'Signed':'Unsigned')+'</li>').join("");
+    detail='<details class="agent-return-details"><summary>Returned register details</summary><dl class="agent-turn-metrics">'+
+      traceFact("Cell",record.cell)+traceFact("Document",record.document)+traceFact("Inventory marked complete",record.inventoryComplete?"Yes":"No")+
+      '</dl><h6>Inventory entries</h6>'+(entries?'<ul>'+entries+'</ul>':'<p>No inventory entries returned.</p>')+'</details>';
+  }
+  return '<section class="agent-tool-evidence"><h5>Packet register returned</h5><p class="agent-record-comparison" data-signal="'+
+    (!matchesRequest?"mismatch":signed?"present":"missing")+'">'+esc(summary)+'</p><dl class="agent-turn-metrics">'+facts+'</dl>'+detail+'</section>';
 }
 
 function toolOperationRow({start,end}:UiToolOperation) {
@@ -35,7 +50,17 @@ function toolOperationRow({start,end}:UiToolOperation) {
   const ms=end?.durationMs;
   const duration=validTiming(ms) && ms>0 ? timingDuration(ms)+(end?.durationSource==="event-interval"?" between events":" reported") :
     ms===0 && end?.durationSource==="event-interval"?"Same recorded timestamp":"Duration unreported";
-  return '<div class="agent-tool-operation" data-tool-outcome="'+esc(event.phase)+'"><div><strong>'+esc(outcome)+'</strong></div><small>'+esc(duration)+'</small>'+packetLookupEvidence(end)+'</div>';
+  const requestedId=start?.tool==="lookup_packet"?start.request?.packet_id:undefined;
+  const knownLookup=requestedId!==undefined || (end?.tool==="lookup_packet" && end.evidence?.kind==="commissioning-packet");
+  const input=requestedId===undefined?'<p class="tool-detail-gap">This saved trace does not include the arguments for this call.</p>':
+    '<dl class="agent-turn-metrics">'+traceFact("Packet ID",requestedId)+'</dl><small>Source · Observed tool argument <code>packet_id</code></small>';
+  const noResult=end?.phase==="failed"?"The owner reported a tool failure. No successful result was recorded.":
+    end?"The owner did not share returned fields for this call.":"A completion event was not recorded for this call.";
+  return '<div class="agent-tool-operation" data-tool-outcome="'+esc(event.phase)+'">'+
+    '<div class="agent-tool-status"><strong>'+esc(outcome)+'</strong><small>'+esc(duration)+'</small></div>'+
+    (knownLookup?'<p class="agent-tool-function">Looks up a commissioning packet’s checklist requirement and signed inventory.</p>':'')+
+    '<section class="agent-tool-input"><h5>Requested input</h5>'+input+'</section>'+
+    (packetLookupEvidence(end,requestedId) || '<section class="agent-tool-evidence"><h5>Returned evidence</h5><p class="tool-detail-gap">'+noResult+'</p></section>')+'</div>';
 }
 
 function traceFact(label:string,value:string|number|undefined) {
