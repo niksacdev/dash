@@ -2,6 +2,21 @@
 
 Use **Workspace → Datasets** when you have examples of the decisions your team wants to test. **Prompt and reference evaluation** accepts questions or conversations you wrote yourself. The bundled industry scenarios use their own structured schemas.
 
+## Try a published GDPval task
+
+On **Overview**, open **GDPval work samples** in Quick compare or Dataset run. Choose a collection, preview the published request and inspect its selected rubric items. The first explicit load retrieves the source row from the OpenAI dataset on Hugging Face and verifies its fingerprint. Once loaded, the local snapshot can be reopened offline. Each collection currently contains one task. Both workflows use the same original request and identify the DASH instruction to return the work in text.
+
+| DASH collection | Published occupation | What the candidate works on | Written-content coverage |
+| --- | --- | --- | --- |
+| Manufacturing | Industrial Engineers | Map how a parcel moves through a routing process | 6 of 31 criteria, 10 possible points |
+| Automotive | Buyers and Purchasing Agents | Revise an automotive electronics sourcing workflow | 6 of 51 criteria, 11 possible points |
+| Financial Services | Financial and Investment Analysts | Compare methods for pricing American options | 4 of 43 criteria, 5 possible points |
+
+Choose a local judge independent of the candidate. The report shows points earned and each selected criterion’s weight. These tasks originally request a PDF, a Word document or a notebook. DASH evaluates the written content submitted in the response. File delivery, rendered layout, code execution and the other published rubric items sit outside that score.
+
+The source task, occupation, revision and item identifiers stay with the dataset. Automotive is a DASH collection within GDPval’s Manufacturing sector. The source authors designed these professional tasks. DASH supplies the simulated evaluation environment. Standard Opik dataset and run synchronization settings apply to imported cases. [OpenAI’s GDPval release](https://openai.com/index/gdpval/) · [Pinned source dataset](https://huggingface.co/datasets/openai/gdpval/tree/11e7900cdcac61bc4daf59e65feb238acda98fbf)
+
+
 ## Try a two-case Manufacturing dataset
 
 [Download the synthetic bearing inspection JSONL](bearing-inspection.jsonl). Save the linked file with the `.jsonl` extension. Both cases use the same upper limit. One exceeds it and should produce `HOLD`; the other sits on the limit and should produce `RELEASE`.

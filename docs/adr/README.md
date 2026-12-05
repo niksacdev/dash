@@ -164,6 +164,9 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0087 · Overview welcome tour](0087-overview-welcome-tour.md) | Accepted | Nik requested first-visit display, Overview-only replay, concept animations and project credits. | [Tour implementation](../../dash-desktop/ui/capabilities.ts) |
 | 2026-12-05 | [0015 · Industry carousel](0015-industry-carousel.md) | Superseded | The maintainer replaced the inline photographic carousel with a welcome tour. | [0087](0087-overview-welcome-tour.md) |
 | 2026-12-05 | [0088 · Local provider reasoning](0088-local-provider-reasoning.md) | Proposed | Read the serving model’s emitted text alongside the observed tool request, returned evidence and final decision in the local case inspector. | [Acceptance scenarios](../reviews/agent-runs-feasibility.md#inspect-provider-emitted-reasoning) |
+| 2026-12-05 | [0088 · Local provider reasoning](0088-local-provider-reasoning.md) | Accepted | The local case inspector and isolated Pi channel merged on main. | [Merged PR #104](https://github.com/niksacdev/dash/pull/104) |
+| 2026-12-05 | [0089 · GDPval industry samples](0089-gdpval-industry-samples.md) | Proposed | Pin professional tasks and their published weighted text criteria for three initial personas in both run workflows. | [Operator scenarios](../reader/src/datasets.md#try-a-published-gdpval-task) |
+| 2026-12-05 | [0089 · GDPval industry samples](0089-gdpval-industry-samples.md) | Accepted | Adopt verified GDPval requests and weighted content criteria in both run modes upon merge of the implementation. | [#105](https://github.com/niksacdev/dash/pull/105) |
 
 ## Maintaining the history
 

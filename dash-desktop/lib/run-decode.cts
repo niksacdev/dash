@@ -26,7 +26,7 @@ export const decodeRunSummary=(row:unknown):RunSummary=>{
   const lanes=z.object({firstKind:z.string().nullish(),secondKind:z.string().nullish()}).parse(row);
   return {...summary,candidateScope:summary.candidateScope ?? scopeForKinds([lanes.firstKind,lanes.secondKind].filter((k):k is string=>!!k))};
 };
-const datasetSummary=z.object({id:str,pack:str,name:str,count:num,casesWithoutReference:num,casesWithRubric:num,version:str,split:z.enum(["development","holdout"]),origin:z.enum(["bundled","legacy","import"]),metadata:z.unknown().transform(v=>savedMetadata.parse(jsonText(v)))});
+const datasetSummary=z.object({publishedGdpval:z.union([z.literal(0),z.literal(1)]).transform(bound=>bound===1).optional(),id:str,pack:str,name:str,count:num,casesWithoutReference:num,casesWithRubric:num,version:str,split:z.enum(["development","holdout"]),origin:z.enum(["bundled","legacy","import"]),metadata:z.unknown().transform(v=>savedMetadata.parse(jsonText(v)))});
 export type DatasetSummary=z.infer<typeof datasetSummary>;
 export const decodeDatasetSummary=(row:unknown):DatasetSummary=>datasetSummary.parse(row);
 const candidate=z.preprocess(v=>{

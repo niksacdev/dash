@@ -23,7 +23,7 @@ interface UiModel extends UiModelIdentity {
 }
 interface UiServer { provider:string; online:boolean; checkedAt:string; address:string; title:string; models:UiModel[];
   instances?: {id:string; model:string; context:number|null; quantization:string|null}[]|null }
-interface UiDataset { id:string; name:string; pack:string; metadata:UiDatasetMetadata; version:string; split:string; origin:string; count:number; casesWithoutReference:number;casesWithRubric:number }
+interface UiDataset { publishedGdpval?:boolean; id:string; name:string; pack:string; metadata:UiDatasetMetadata; version:string; split:string; origin:string; count:number; casesWithoutReference:number;casesWithRubric:number }
 interface UiCase { case_id:string; messages?:unknown[]; prompt?:string; reference?:unknown; gold?:unknown; input?:unknown; rubric?:unknown; sme_rationale?:string; source_locator?:unknown }
 interface UiDatasetDetail { id:string; name:string; pack:string; metadata:UiDatasetMetadata; rows: UiCase[] }
 interface UiObjectiveExample {id:string;title:string;objective:string}

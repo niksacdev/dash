@@ -22,6 +22,7 @@ The GitHub mark in the top-right toolbar opens the [DASH repository](https://git
 | --- | --- |
 | How would two models answer one business objective? | [Quick compare and the starting line](models.md#try-one-objective-in-quick-compare) |
 | Does a model handle an entire scenario consistently? | [Run the same dataset on one or two candidates](dataset-runs.md) |
+| Where can I start with expert-authored professional tasks and graders? | [GDPval manufacturing, automotive and financial work samples](datasets.md#try-a-published-gdpval-task) |
 | Can I test my own labeled cases? | [Download an example and import a versioned dataset](datasets.md) |
 | Which grader measures success for my task? | [Choose a grader and a judge](graders.md) |
 | Why did a model fail, and how long did it take? | [Read the case evidence and timing charts](results.md) |

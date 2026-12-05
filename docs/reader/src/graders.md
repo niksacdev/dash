@@ -228,3 +228,9 @@ In Quick compare, open **Edit rubric and judge** for a business measure. For a c
 For the Manufacturing starter, **Measurement and controlling revision** checks the active drawing, lower limit, upper limit and measured diameter. Correctly naming drawing B alone earns **1 of 4 (25%)**. At a 100% pass threshold, that response earns partial credit and falls below threshold. **Receiving disposition** separately checks whether to accept S1 or send it for recheck. A correct drawing citation cannot make an incorrect release pass. For a supported structured answer, version 2 of **Active drawing range and reading** checks the four facts locally.
 
 An old report retains the score its pinned grader awarded. Open the saved response to test a new grader against that answer without asking the candidate to generate it again.
+
+## Grade a GDPval response
+
+Choose the published work sample and an independent local judge. For every selected item, Opik G-Eval asks whether the response meets that exact criterion. DASH awards its original positive weight when it is met and records the item ID, earned points and judge explanation. The total uses the sum of included weights as its denominator. For example, 3 earned points out of 5 gives 60% written-content credit. The threshold verdict is recorded separately. An invalid or missing judgment leaves the combined score unavailable.
+
+When designing another check for one of these snapshots, the grading agent receives the occupation, selected source criteria and point weights. Dataset domain planning can use the published professional brief to ground its suggestions. The candidate receives the source request and the disclosed text-delivery instruction. [Available tasks and coverage](datasets.md#try-a-published-gdpval-task)

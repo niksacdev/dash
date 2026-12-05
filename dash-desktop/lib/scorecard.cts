@@ -1,3 +1,4 @@
+import {isGdpvalJudge} from "./gdpval-grading.cjs";
 import { z } from "opik";
 import { hash } from "./packs.cjs";
 import { isInformationalRule } from "./grader-catalog.cjs";
@@ -34,7 +35,7 @@ export function pinScorecard(raw:Weights,m:RunManifest):Policy {
   const rows=raw.map(r=>{
     let key=r.key;
     if(/^@measure\/[0-7]$/.test(key)) key=m.measureGraders?.[Number(key.slice(9))]?.graderId ?? "";
-    if(key==="@case") key=graders.find(g=>g.id.startsWith("case-judge/"))?.id ?? "";
+    if(key==="@case") key=graders.find(g=>g.id.startsWith("case-judge/") || isGdpvalJudge(g))?.id ?? "";
     if(key==="@outcome") key=graders.find(g=>g.origin?.kind==="approved-outcome" && g.origin.promptId===m.approvedPromptId && !m.measureGraders)?.id ?? "";
     return {...r,key};
   });

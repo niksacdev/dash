@@ -1,4 +1,5 @@
 import {checkProviderReasoning} from "./provider-reasoning-smoke.cjs";
+import {checkGdpvalWindow} from "./gdpval-window-smoke.cjs";
 import {checkOverviewTour} from "./overview-tour-smoke.cjs";
 import {checkRerunSharing} from "./rerun-sharing-smoke.cjs";
 import * as providers from "../lib/providers.cjs";
@@ -615,6 +616,9 @@ app
           (await js("document.body.innerText.slice(-1200)")),
       );
     };
+    if(process.argv.includes("--gdpval")){
+      await checkGdpvalWindow(bench,js,wait);console.log("GDPval window smoke passed");app.exit(0);return;
+    }
     await wait("location.hash==='#developer' && document.querySelector('h1')?.textContent==='Developer'");
     assert.equal(await js("localStorage.getItem('dash.overviewTour.seen')"),null);
     assert.equal(await js("!!document.querySelector('#overview-tour:modal,#tour-open:not([hidden])')"),false);
@@ -690,6 +694,7 @@ app
     await checkExpertLog(path.join(temporary,"dash.sqlite"),js,wait,()=>checkResponseSections(window,js));
     await checkRerunSharing(bench,js,wait);
     await checkProviderReasoning(path.join(temporary,"dash.sqlite"),bench,js,wait);
+    await checkGdpvalWindow(bench,js,wait);
     console.log("Light/dark Overview previews: "+temporary);
     console.log(
       "Desktop smoke passed: home, new dataset run, failed EPS case, rerun and history. Screenshot: " +

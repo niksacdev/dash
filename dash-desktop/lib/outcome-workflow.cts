@@ -211,7 +211,8 @@ export class OutcomeWorkflow {
     });
     const publicText=context.groundSimulationMetrics && suggestingQuick ? objective : "";
     const caseStandards=context.originalBusinessCriteria?scenarioBusiness(objective):[];
-    const measureContext={...(context.operatorBusinessCriteria?.length && {operatorBusinessCriteria:context.operatorBusinessCriteria}),
+    const measureContext={...(context.publishedTaskContext?.length && {publishedProfessionalTasks:context.publishedTaskContext}),
+      ...(context.operatorBusinessCriteria?.length && {operatorBusinessCriteria:context.operatorBusinessCriteria}),
       ...(caseStandards.length && {reviewedScenarioStandards:caseStandards.map(({metric,criterion})=>({metric,criterion}))}),
       ...(metricSource.evidence && {availableRecords:recordNames(metricSource.evidence)}),
       ...(publicText && {publicCaseRecord:metricSource.evidence || metricSource.brief,

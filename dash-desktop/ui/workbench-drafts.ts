@@ -26,7 +26,7 @@ function captureRunDraft(mode:UiMode):WorkbenchDraftBody{
         ...(choice==="rubric" && (entry.restoreGeneratedIntroduction===false || (generated && generated.taskIntroduction!==entry.taskIntroduction)) && {customIntroduction:true}),
         editor:{choice,removedChoice,judgeId,threshold,evidence,edited,binary,judgeEdited}};
     }),designed:!!q?.designed,inspectionOnly:!!q?.inspectionOnly,
-    scorer,caseJudgeId:scorer==="case-judge"?datasetCaseJudge(w):"",weights:criteria.length?draftCard(mode,criteria):null};
+    scorer,caseJudgeId:scorer==="case-judge" || w.approved?.gdpvalSource?datasetCaseJudge(w):"",weights:criteria.length?draftCard(mode,criteria):null};
 }
 // JSON from SQLite and renderer objects can have different key order.
 function sameDraft(left:WorkbenchDraftBody,right:WorkbenchDraftBody){

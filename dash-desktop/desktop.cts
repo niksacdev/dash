@@ -1,3 +1,4 @@
+import {gdpvalCatalog,previewGdpvalTask,loadGdpvalExample} from "./lib/gdpval-example.cjs";
 import {ExpertRetests} from "./lib/expert-retests.cjs";
 import {connectLocalPiSample} from "./lib/local-agent-sample.cjs";
 import {candidateScope} from "./lib/candidate-scope.cjs";
@@ -133,6 +134,10 @@ function initialize(prepared?:Bench):void {
     if(image.isEmpty() || size.width!==width || size.height!==height)throw Error("The visual frame could not be decoded.");
     return image.toJPEG(90);
   };
+  const gdpvalCache=path.join(app.getPath("userData"),"gdpval-source");
+  bind("gdpvalCatalog",()=>gdpvalCatalog());
+  bind("previewGdpvalTask",request=>previewGdpvalTask(bench,request,gdpvalCache));
+  bind("loadGdpvalExample",request=>loadGdpvalExample(bench,request,gdpvalCache));
   bind("automotiveExample",(mode,noise)=>loadAutomotiveExample(bench,z.enum(["quick","dataset"]).parse(mode),z.boolean().optional().parse(noise) ?? false,normalizeVisual),1);
   bind("saveVisualEvidence",async raw=>visualReview(await bench.visualEvidence.save(raw,normalizeVisual)));
   bind("readVisualEvidence",id=>visualReview(bench.visualEvidence.describe(id)));
