@@ -101,8 +101,9 @@ function visualEditorContents(w:UiWorkflow):string {
   return '<div class="visual-title"><h3>Visual evidence</h3><small>Optional</small></div>'+
     '<p>Attach scene evidence to the '+(quick?'prompt':'selected case')+'. Each candidate receives the same ordered frames.</p>'+recovery+choose+
     '<div class="visual-actions"><label class="field"><span>'+(ref?'Replace evidence':'Attach images or a video')+'</span>'+
-    '<input type="file" data-visual-files multiple accept="image/jpeg,image/png,video/mp4,video/webm"'+(disabled?' disabled':'')+'></label>'+
+    '<input type="file" data-visual-files multiple aria-describedby="visual-limits-'+w.mode+'" accept="image/jpeg,image/png,video/mp4,video/webm"'+(disabled?' disabled':'')+'></label>'+
     (ref?'<button type="button" class="quiet" data-visual-remove'+(w.busy?' disabled':'')+'>Remove evidence</button>':'')+'</div>'+
+    '<p class="muted" id="visual-limits-'+w.mode+'">'+esc(visualUploadHelp)+'</p>'+
     (ref?visualReview(ref.evidenceId,edit.descriptions.get(ref.evidenceId))+
       '<button type="button" class="link" data-visual-edit>Edit camera labels, timestamps and order</button>':'')+
     '<p class="muted">For a visual accuracy score, give the grader verified observations or an expected answer. Text judges receive the answer and grading evidence.</p>'+
