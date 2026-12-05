@@ -154,6 +154,10 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0082 · Agent evaluation preparation](0082-agent-evaluation-preparation.md) | Accepted | The maintainer chose one-click local connection, readable release cards and an editable SME answer proposal. | [Decision](0082-agent-evaluation-preparation.md) |
 | 2026-12-05 | [0083 · Tool call evidence](0083-tool-call-evidence.md) | Proposed | Trace the requested operation, returned public evidence and subsequent model input. | [Verification](../reviews/agent-runs-feasibility.md#follow-an-observed-tool-call) |
 | 2026-12-05 | [0083 · Tool call evidence](0083-tool-call-evidence.md) | Accepted | The maintainer requested Pi evidence that identifies where to improve an agent. Distinguish what the model requested, what executed and what the next model input contained. | [Decision](0083-tool-call-evidence.md) |
+| 2026-12-05 | [0084 · Automatic delivery and trace review](0084-automatic-sync-and-trace-review.md) | Proposed | Publish eligible new runs and use local reviewers to surface evidence from saved and retrieved traces. | [Acceptance cases](../reviews/expert-log.md#automatic-publication-and-trace-review) |
+| 2026-12-05 | [0084 · Automatic delivery and trace review](0084-automatic-sync-and-trace-review.md) | Accepted | The maintainer requested default-on run sync, a Developer opt-out and automatic Expert Log findings for human review. | [Decision](0084-automatic-sync-and-trace-review.md) |
+| 2026-12-05 | [0085 · Verify improvements](0085-verify-an-agent-improvement.md) | Proposed | Connect an approved change to matched saved cases and measured outcomes in Expert Log. | [Operator scenarios](../reviews/expert-log.md#automatic-publication-and-trace-review) |
+| 2026-12-05 | [0085 · Verify improvements](0085-verify-an-agent-improvement.md) | Accepted | The maintainer made measuring and improving the system under test the acceptance condition for Expert Log. | [Decision](0085-verify-an-agent-improvement.md) |
 
 ## Maintaining the history
 

@@ -144,6 +144,15 @@ A provider may report cache use during prompt processing or only with the final 
 
 Open **Workbench → Expert Log → Needs review**. The list groups observations by business domain. Select a case to see its improvement card. Use **Previous** and **Next** to move through the queue. **Approved** uses the same layout for findings ready to act on.
 
+For one run, open **Run history → Trace review and sync → Review findings in Expert Log**. The queue shows which saved case traces were reviewed locally and which have retrieved Opik evidence. A review can finish without finding an issue. Queued, partial and unavailable reviews are counted separately. For an older run, choose **Analyze saved traces** in its report. If the reviewer model is unavailable, load a compatible local LFM3 chat model and use **Retry incomplete reviews** in Expert Log.
+
+| Starter reviewer | What to inspect in its finding |
+| --- | --- |
+| **Grounding reviewer** | The specific claim in the final answer and the public case record or reported tool result that supports a narrower or different claim. |
+| **Performance and grading reviewer** | Measured model turns from the same case, or a pinned grade and evidence supporting a calibration check. A slow turn alone cannot establish its cause. |
+
+Open a finding to see its reviewer version, actual model when available, cited evidence, improvement target and proposed retest. Use **Open case trace** to inspect its source. For a supported follow-up, edit the proposed investigation and select **Approve for follow-up**. Choose **Dismiss** when the evidence does not support it. This review preserves the original answer and grader score.
+
 Start with the recorded answer and the business check. The receipt identifies the candidate and its revision when available, the prompt actually dispatched, the original rubric and its score. An agent receipt also shows the runtime and tool events the host reported. You can inspect the evidence locally even when Opik is offline.
 
 **Example.** A receiving rule requires a hold. One model says “Hold” and another says “Release.” The judge awards full credit to both because both answers name a disposition. Open the passing grade on the “Release” lane from **Responses and grader results**. Choose the judge as the improvement target. Record your name, an expected score of 0 on the 0–1 scale, and the evidence that contradicts the judgment. A useful next test is to grade the same two answers with a rubric that checks the disposition against the receiving rule. The original judgments and the other lane remain available for comparison.
@@ -152,9 +161,17 @@ In Agent EvalBench, read the public input, observed tool operations and final an
 
 Choose the target that owns the proposed change. For a **model**, identify the missed requirement and retest the next model revision on the same case. For an **agent**, check the recorded tool evidence and retest its deployment in a fresh session. For a **prompt**, inspect the actual instruction and compare one wording change with the model and grader held fixed. For a **judge or scoring rule**, compare its original result with the SME’s expected score and rationale. You can leave separate feedback on more than one target for the same receipt.
 
-Confirmed failures enter the review queue automatically. Reviewing a passing result lets an SME flag an incorrect pass without filling the queue with all successful runs. Recording feedback uses the saved evidence and makes no inference call. A missing tool event in a partial trace leaves that action unknown.
+Confirmed below-threshold business checks enter the queue automatically. Starter reviewers can also find grounding or timing issues on a case whose grades passed or remain unscored. Only findings become review cards. An SME can still open a passing receipt and flag a discrepancy the reviewers missed. Recording feedback uses the saved evidence and makes no inference call. A missing tool event in a partial trace leaves that action unknown.
 
-Approve a proposed follow-up when someone can reproduce the observation and tell whether the change helps. **Copy approved observations** copies a summary for the development team. Private case excerpts and receipt-level SME notes stay in the local workspace. Use the trace link to inspect them there.
+Approve a proposed follow-up when someone can reproduce the observation and tell whether the change helps. **Copy approved observations** copies a summary for the development team. The copy includes the approved wording and investigation. Evidence excerpts and receipt-level SME notes remain in the local detail view. Use the trace link to inspect them there.
+
+### Verify an approved finding
+
+An approved trace finding shows **Awaiting retest** until there is a linked result. Under **Verify improvement**, select a saved agent release or model revision from the same version history, choose the measure, then select **Verify with saved results**. The baseline report’s **Start next iteration** action prepares a follow-up if one does not exist. Comparing saved results makes zero candidate or judge calls.
+
+For example, a new release might use fewer first-turn output tokens to look up missing packet RC-19 while still returning the expected **UNKNOWN**. This is a measured change on one case. Repeat on additional held-out cases before treating it as a release-wide improvement.
+
+The card links both case traces and shows the measured change alongside the business checks scored on both answers. A faster model turn with a worse disposition yields **Mixed result**. Different source evidence, incomplete tool receipts, missing measurements or changed grader pins can make a comparison **Incomparable**. A repeat on the same revision measures variation. Results apply to the matched case. For a judge or grader finding, use **Review saved score** and assess the original answer under the rule you plan to change.
 
 ## Read a partly correct answer
 

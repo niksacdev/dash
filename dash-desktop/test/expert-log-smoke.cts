@@ -2,6 +2,7 @@ import {BrowserWindow,clipboard} from "electron";
 import assert from "node:assert/strict";
 import {mock} from "node:test";
 import {Bench} from "../lib/bench.cjs";
+import {TraceReviewWorker} from "../lib/trace-review-worker.cjs";
 import {inventory,present,reply,withoutPower} from "./runtime-fixtures.cjs";
 import type {LocalCandidate} from "../lib/runtime-types.cjs";
 
@@ -165,4 +166,66 @@ export async function checkExpertLog(file:string,js:(code:string)=>Promise<unkno
     await click('#appearance input[value="'+appearance+'"]');
     client.detach();
   }
+  // Read a trace finding for one run, add a case-specific correction and dismiss the proposal.
+  const stored=new Bench(file,{discover:async()=>[],invoke:async()=>reply("unused")},withoutPower);
+  const reviewer=new TraceReviewWorker(stored.db,stored.expertLog,{readRun:id=>stored.detail(id),review:async(_run,result)=>({
+    status:"reviewed",reviewers:[{reviewer:"trace-grounding-reviewer",version:1,hash:"smoke-review",model:"Recorded reviewer",
+      provider:"ollama",revision:"v1",status:"reviewed"}],
+    findings:result.trace.id===passingTrace?[{reviewer:"trace-grounding-reviewer",category:"Source grounding",target:"model",
+      observation:"The candidate omitted which authority can release the part.",change:"Name the release authority.",retest:"Repeat with changed authority.",
+      citations:[{id:"E1",source:"Candidate final answer",quote:"Hold"},{id:"E2",source:"Dispatched user request",quote:"Release or hold?"}]}]:[]})});
+  try{
+    reviewer.admit(run);reviewer.kick();await reviewer.whenIdle();
+  }finally{reviewer.stop();stored.db.close();}
+  await visit("expert-log/run/"+run+"/pending");
+  const findingLink='.expert-row[href^="#expert-log/finding/"]';
+  await wait("!!document.querySelector("+JSON.stringify(findingLink)+")");
+  await click(findingLink);
+  await wait(cardReady);
+  assert.ok(await js("document.querySelector('.expert-card').textContent.includes('Recorded reviewer')"));
+  assert.equal(await js("document.querySelector('.expert-card [name=expectedScore]')"),null);
+  assert.ok(await js("document.querySelector('.expert-detail-nav a').hash.includes('/run/"+run+"/pending')"));
+  assert.ok(await js("document.querySelector('.expert-trace a').hash.endsWith("+JSON.stringify(passingTrace)+")"));
+  await field("[name=reviewer]","Receiving lead");await field("[name=reason]","This procedure accepts a hold without naming the release authority.");
+  await click("[data-expert-feedback] button[type=submit]");
+  await wait("document.querySelector('[data-expert-notes]')?.textContent.includes('Receiving lead')");
+  await click('[data-expert-review] button[value=dismissed]');
+  await wait("document.querySelector('[data-expert-decision]')?.textContent.includes('Dismissed follow-up')");
+  await visit("expert-log/run/"+run+"/dismissed");
+  await wait("!!document.querySelector('.expert-row')");
+  assert.ok(await js("document.querySelector('.expert-row').textContent.includes('Grounding review')"));
+
+  // An SME closes the loop with two already-saved revisions, through the actual Electron bridge.
+  let revision="base",invocations=0;
+  const candidate=():LocalCandidate=>({id:"retest-smoke",kind:"model",model:"Benchmark model",provider:"ollama",loaded:true,revision});
+  const measured=new Bench(file,{discover:async()=>[inventory([candidate()])],invoke:async()=>{invocations++;return reply(revision==="base"?"Release":"Hold");}},withoutPower);
+  let baseline:string,follow:string,followTrace:string;
+  try{
+    const ds=measured.import("reference","Expert verification",JSON.stringify({case_id:"A",dataset_version:"v1",split:"development",prompt:"Issue a disposition.",reference:"Hold"}),
+      {industry:"Manufacturing",family:"Expert verification",category:"Receiving"});
+    await measured.refresh();
+    baseline=measured.start({mode:"dataset",candidateIds:[candidate().id],datasetId:ds,datasetScorer:"exact-reference"});await present(measured.active).done;
+    revision="next";await measured.refresh();
+    follow=measured.start({mode:"dataset",candidateIds:[candidate().id],datasetId:ds,datasetScorer:"exact-reference",lineageParentId:baseline});await present(measured.active).done;
+    followTrace=measured.detail(follow).results[0].trace.id;
+    const base=measured.detail(baseline);
+    measured.expertLog.captureTraceFinding(base,base.results[0],{reviewer:"trace-grounding-reviewer",category:"Source grounding",target:"model",
+      observation:"The answer released the part.",change:"Apply the receiving hold.",retest:"Check the disposition against the approved case.",
+      citations:[{id:"E1",source:"Candidate reply",quote:"Release"}]},{reviewer:"trace-grounding-reviewer",version:1,hash:"browser-retest",status:"reviewed",provider:"ollama",model:"reviewer",revision:"r1"},"local","");
+  }finally{measured.db.close();}
+  await visit("expert-log/run/"+baseline+"/pending");
+  await wait("!!document.querySelector("+JSON.stringify(findingLink)+")");await click(findingLink);await wait(cardReady);
+  await click('[data-expert-review] button[value=approved]');
+  await wait("document.querySelector('[data-expert-decision] a')?.textContent==='Verify improvement'");
+  await click('[data-expert-decision] a');
+  await wait("document.querySelector('[data-expert-retest] [name=follow]')?.options.length===2");
+  await js("document.querySelector('[data-expert-retest] [name=follow]').selectedIndex=1");
+  await click("[data-expert-retest] button[type=submit]");
+  await wait("document.querySelector('.expert-retest')?.textContent.includes('Target improved')");
+  assert.ok(await js("document.querySelector('.expert-retest a[href$="+JSON.stringify(followTrace)+"]')!==null"));
+  const card=String(await js("location.hash"));
+  await visit("expert-log/approved");await wait(listReady);await visit(card.slice(1));
+  await wait("document.querySelector('.expert-retest')?.textContent.includes('1 of 1 business checks scored')");
+  assert.equal(invocations,2);
+
 }

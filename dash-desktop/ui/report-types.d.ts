@@ -199,3 +199,9 @@ interface UiDatasetMetadata {
 interface UiCommitImport extends UiDatasetMetadata {
   industry: string;
 }
+
+interface UiAutomaticOpik {enabled:boolean;configured:boolean;apiUrl?:string;workspace?:string;project?:string}
+interface UiTraceProcessing {
+  delivery:{state:"not-enrolled"|"queued"|"syncing"|"retrying"|"synced"|"paused"|"action-required"|"destination-changed";message:string;nextAttemptAt:string|null};
+  admitted:boolean;reviews:ExpertTraceReviewCoverage;native:{ready:number;pending:number;unavailable:number};
+}

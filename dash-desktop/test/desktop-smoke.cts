@@ -1,3 +1,5 @@
+import {checkRerunSharing} from "./rerun-sharing-smoke.cjs";
+import * as providers from "../lib/providers.cjs";
 import {checkExpertLog} from "./expert-log-smoke.cjs";
 import {app, BrowserWindow, shell} from "electron";
 import {once} from "node:events";
@@ -571,7 +573,11 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
 app
   .whenReady()
   .then(async () => {
-    const window = await (await import("../desktop.cjs")).openWindow();
+    process.env.DASH_OPIK_API_URL="http://127.0.0.1:18492/api";
+    process.env.OPIK_WORKSPACE="rerun-workspace";process.env.OPIK_PROJECT_NAME="rerun-tests";
+    delete process.env.OPIK_API_KEY;delete process.env.DASH_OPIK_UI_URL;
+    const bench=new Bench(path.join(temporary,"dash.sqlite"),{...providers});
+    const window = await (await import("../desktop.cjs")).openWorkspaceWindow(bench);
     const js:RendererEval = async source => {
       try { return await window.webContents.executeJavaScript(source); }
       catch (error) { throw new Error("Renderer assertion failed: " + source, {cause:error}); }
@@ -635,6 +641,16 @@ app
     await checkActionSpacing(window,js,"#grade-create .gc-actions","form");
     await js("location.hash='developer'");
     await wait("document.querySelector('h1')?.textContent==='Developer' && document.querySelector('.stack details summary')");
+    await wait("document.querySelector('[data-automatic-opik]')?.checked===true");
+    await js("document.querySelector('[data-automatic-opik]').click()");
+    await wait("document.querySelector('#opik-sharing-scope')?.textContent.includes('sync is off')");
+    assert.equal(await js("window.dash.list().then(s=>s.automaticOpik.enabled)"),false);
+    await js("location.hash='history'");
+    await wait("!!document.querySelector('#history-run')");
+    await js("location.hash='developer'");
+    await wait("document.querySelector('[data-automatic-opik]')?.checked===false");
+    await js("document.querySelector('[data-automatic-opik]').click()");
+    await wait("document.querySelector('[data-automatic-opik]')?.disabled===false && !document.querySelector('#opik-sharing-scope').textContent.includes('sync is off')");
     await js("document.querySelector('.stack details summary').click()");
     await wait("document.body.innerText.includes('Mismatch in value')");
     assert.equal(
@@ -646,6 +662,7 @@ app
     await checkLocalRuntime(window,js,wait);
     await checkOverview(window, js, wait);
     await checkExpertLog(path.join(temporary,"dash.sqlite"),js,wait,()=>checkResponseSections(window,js));
+    await checkRerunSharing(bench,js,wait);
     console.log("Light/dark Overview previews: "+temporary);
     console.log(
       "Desktop smoke passed: home, new dataset run, failed EPS case, rerun and history. Screenshot: " +

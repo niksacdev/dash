@@ -12,28 +12,35 @@ import {graderRequiredEvidence,type GraderSpec} from "./grader-types.cjs";
 import type {RuntimeAdapters,RuntimeInventory} from "./runtime-types.cjs";
 import {isCompleteness} from "./semantic-completeness.cjs";
 
-const categories=z.enum(["Decision policy","Source grounding","Deliverable coverage","Output contract","Agent actions","Grader calibration"]);
-const filters=z.strictObject({status:z.enum(["pending","approved","dismissed"]),category:categories.optional(),
-  trace:z.string().min(1).max(150).optional(),retryUnavailable:z.literal(true).optional(),page:z.number().int().nonnegative().max(1000000).optional()});
+import type {TraceReviewWorker} from "./trace-review-worker.cjs";
+import type {TraceReviewFinding,TraceReviewerReceipt} from "./trace-reviewers.cjs";
+
+const categories=z.enum(["Decision policy","Source grounding","Deliverable coverage","Output contract","Agent actions","Grader calibration","Runtime performance"]);
+const filters=z.strictObject({run:z.string().min(1).max(200).optional(),status:z.enum(["pending","approved","dismissed"]),category:categories.optional(),
+  trace:z.string().min(1).max(150).optional(),retryUnavailable:z.literal(true).optional(),retryTraceReviews:z.literal(true).optional(),page:z.number().int().nonnegative().max(1000000).optional()});
 const review=z.strictObject({decision:z.enum(["approved","dismissed"]),category:categories,focus:z.string().trim().min(1).max(1200),at:z.string()});
 const targetKind=z.enum(["model","agent","prompt","judge","grader"]);
 const improvement=z.object({target:targetKind,identity:z.string(),observation:z.string(),change:z.string(),retest:z.string()});
 const receiptRef=z.strictObject({run:z.string().min(1).max(200),trace:z.string().min(1).max(150),grader:z.string().min(1).max(250)});
+const findingRef=receiptRef.omit({grader:true}).extend({findingId:z.string().regex(/^[a-f0-9]{64}$/)});
+const sourceRef=z.union([receiptRef,findingRef]);
 const noteFields=z.strictObject({target:targetKind,reviewer:z.string().trim().min(1).max(120),
   reason:z.string().trim().min(1).max(1200),expectedScore:z.number().min(0).max(1).optional(),
   nextTest:z.string().trim().min(1).max(1200).optional()});
-const noteRequest=noteFields.extend({ref:receiptRef}).refine(note=>(note.target!=="judge" && note.target!=="grader") || note.expectedScore!==undefined,
+const noteRequest=noteFields.extend({ref:sourceRef}).refine(note=>"findingId" in note.ref || (note.target!=="judge" && note.target!=="grader") || note.expectedScore!==undefined,
   {message:"Enter the score you expected from this check, from 0 to 1.",path:["expectedScore"]});
 const storedNote=noteFields.extend({identity:z.string(),at:z.iso.datetime()});
 const maxNotes=100;
 type ReadRun=(id:string)=>RunData;
 type ReadCase=(run:RunData,caseId:string,graderId:string)=>CaseRow|undefined;
 const entry=z.object({id:z.string(),run:z.string(),created:z.string(),trace:z.string(),caseId:z.string(),candidateId:z.string(),model:z.string(),
-  revision:z.string().nullable(),industry:z.string(),scenario:z.string(),mode:z.enum(["quick","dataset"]),metric:z.string(),grader:z.string(),
-  graderVersion:z.string().nullable(),score:z.number().min(0).max(1),threshold:z.number(),observation:z.string(),
+  revision:z.string().nullable(),industry:z.string(),scenario:z.string(),mode:z.enum(["quick","dataset"]),metric:z.string(),grader:z.string().nullable(),
+  graderVersion:z.string().nullable(),score:z.number().min(0).max(1).nullable(),threshold:z.number().nullable(),observation:z.string(),
   evidence:z.array(z.object({id:z.string(),source:z.string(),fact:z.string()})),citations:z.array(z.string()),
-  category:categories,focus:z.string(),source:z.string(),expertRevision:z.string().nullable(),review:review.nullable(),improvement:improvement.optional()});
+  category:categories,focus:z.string(),source:z.string(),expertRevision:z.string().nullable(),review:review.nullable(),improvement:improvement.optional(),
+  traceReview:z.object({measuredTurns:z.object({slow:z.number().int().positive(),fast:z.number().int().positive()}).optional(),reviewer:z.string(),version:z.number(),provider:z.string().nullable(),model:z.string().nullable(),revision:z.string().nullable(),source:z.enum(["local","opik"])}).optional()});
 const focus:Record<ExpertCategory,string>={
+  "Runtime performance":"Compare the measured case timeline before and after one change to the serving configuration.",
   "Decision policy":"Test whether the response applies the controlling rule and states the required decision when a similar case falls on the other side of the boundary.",
   "Source grounding":"Check the answer against the controlling record. Test whether changing a source value changes the corresponding claim.",
   "Deliverable coverage":"Compare each requested deliverable with what the candidate actually supplied. Retest the omitted requirement with a second case.",
@@ -53,7 +60,7 @@ function choicesFor(grader:GraderSpec|undefined,result:RunResult,builtIn:boolean
   if(!options.length)options.push("Grader calibration","Deliverable coverage","Source grounding");
   return [...new Set<ExpertCategory>([...options,"Grader calibration"])];
 }
-type Flag={entry:ExpertObservation;choices:ExpertCategory[];targets:ExpertImprovement[];hasDispatchInput:boolean;trajectory?:{coverage:"complete"|"partial"|"unavailable";count:number}};
+type Flag={entry:ExpertObservation & {score:number;threshold:number;grader:string};choices:ExpertCategory[];targets:ExpertImprovement[];hasDispatchInput:boolean;trajectory?:{coverage:"complete"|"partial"|"unavailable";count:number}};
 export function flaggedCases(run:RunData):Flag[] {
   const m=run.manifest;
   if(m.fixture || run.status==="running" || run.status==="queued")return [];
@@ -221,8 +228,9 @@ function feedbackObservation({run,result,candidate,view}:ReturnType<typeof openR
 }
 // Reuse the same expression in the bounded page query and its index, including pre-feedback records.
 const domainOrder="trim(CASE WHEN json_valid(body) THEN json_extract(body,'$.industry') END) COLLATE NOCASE";
-const countNotes="(SELECT COUNT(*) FROM expert_sme_feedback f WHERE f.observation=expert_observations.id) AS notes";
+const countNotes="((SELECT COUNT(*) FROM expert_sme_feedback f WHERE f.observation=expert_observations.id)+(SELECT COUNT(*) FROM expert_finding_feedback n WHERE n.observation=expert_observations.id)) AS notes";
 export class ExpertLog {
+  traceWorker?:Pick<TraceReviewWorker,"summary"|"retry">;
   constructor(private readonly db:DatabaseSync){
     db.exec(`CREATE TABLE IF NOT EXISTS expert_log_runs(run TEXT PRIMARY KEY,state TEXT NOT NULL,retry_count INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS expert_observations(id TEXT PRIMARY KEY,run TEXT NOT NULL,trace TEXT NOT NULL,created TEXT NOT NULL,
@@ -232,6 +240,8 @@ export class ExpertLog {
       CREATE INDEX IF NOT EXISTS expert_observation_domain ON expert_observations(status,${domainOrder},created DESC,id);
       CREATE TABLE IF NOT EXISTS expert_sme_feedback(id TEXT PRIMARY KEY,observation TEXT NOT NULL REFERENCES expert_observations(id),
         run TEXT NOT NULL,trace TEXT NOT NULL,grader TEXT NOT NULL,body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS expert_finding_feedback(id TEXT PRIMARY KEY,observation TEXT NOT NULL REFERENCES expert_observations(id),body TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS expert_finding_feedback_observation ON expert_finding_feedback(observation);
       CREATE INDEX IF NOT EXISTS expert_feedback_observation ON expert_sme_feedback(observation);
       CREATE INDEX IF NOT EXISTS expert_feedback_receipt ON expert_sme_feedback(run,trace,grader);`);
     if(!db.prepare("SELECT 1 FROM pragma_table_info('expert_log_runs') WHERE name='retry_count'").get())
@@ -254,7 +264,7 @@ export class ExpertLog {
   }
   private latest(ref:ExpertReceiptRef):ExpertObservation|undefined {
     const row=this.db.prepare(`SELECT body,review,${countNotes} FROM expert_observations WHERE run=? AND trace=?
-      AND json_extract(body,'$.grader')=? ORDER BY (status='pending') DESC,created DESC,rowid DESC LIMIT 1`).get(ref.run,ref.trace,ref.grader);
+      AND json_extract(body,'$.grader')=? AND json_type(body,'$.traceReview') IS NULL ORDER BY (status='pending') DESC,created DESC,rowid DESC LIMIT 1`).get(ref.run,ref.trace,ref.grader);
     return row && decode(row.body,row.review,row.notes);
   }
   private withFeedback(view:Omit<ExpertReceiptView,"feedback">):ExpertReceiptView {
@@ -264,12 +274,79 @@ export class ExpertLog {
     if(rows.length>maxNotes)throw Error("The saved feedback exceeds the receipt limit.");
     return {...view,observation:this.latest(view.ref),feedback:rows.map(row=>storedNote.parse(jsonText(row.body)))};
   }
-  receipt(raw:unknown,read:ReadRun,caseRead:ReadCase):ExpertReceiptView {
-    const {view}=openReceipt(receiptRef.parse(raw),read,caseRead);
+  /** A trace finding is advisory. Its citations can reference an existing grade, but never create one. */
+  captureTraceFinding(run:RunData,result:RunResult,f:TraceReviewFinding,reviewer:TraceReviewerReceipt,source:"local"|"opik",digest:string):boolean {
+    const m=run.manifest,candidate=m.candidates.find(c=>c.id===result.candidateId);
+    if(!candidate || reviewer.reviewer!==f.reviewer || reviewer.status!=="reviewed" || !f.citations.length)return false;
+    const grader=f.graderId ? m.graders.find(g=>g.id===f.graderId) : undefined;
+    const grade=grader && run.assessments.find(a=>a.caseId===result.caseId && a.candidate===candidate.id &&
+      a.graderId===grader.id && a.version===grader.version);
+    let identity:string;
+    if(f.target==="judge" || f.target==="grader"){
+      if(!grader || !grade || (f.target==="judge" && !grade.judge))return false;
+      identity=grader.name+" v"+grader.version+(f.target==="judge"?" · "+grade.judge:"");
+    }else if(f.target==="agent" && candidate.kind==="agent"){
+      identity=[candidate.flow?.name ?? candidate.model,candidate.flow?.label,candidate.provider,result.agent?.servedRevision?"served "+result.agent.servedRevision:candidate.revision?"selected "+candidate.revision:undefined].filter(Boolean).join(" · ");
+    }else if(f.target==="model" && candidate.kind==="model"){
+      identity=[candidate.model,candidate.provider,candidate.revision].filter(Boolean).join(" · ");
+    }else return false;
+    // Local and Opik clocks measure the same two turns at different boundaries.
+    // Keep one experiment and attach both measurements without replacing an SME decision.
+    const key=f.category==="Runtime performance" && f.measuredTurns ?
+      [reviewer.version,f.measuredTurns.slow,f.measuredTurns.fast] : [f.observation.trim(),f.change.trim(),f.retest.trim()];
+    const id=hash(["trace finding",m.id,result.trace.id,candidate.id,result.caseId,f.reviewer,f.category,f.target,identity,...key]);
+    const metric=f.reviewer==="trace-grounding-reviewer"?"Grounding review":"Performance review";
+    const evidence=f.citations.map(c=>({id:c.id,source:c.source,fact:c.quote}));
+    const e:ExpertObservation={id,run:m.id,created:new Date().toISOString(),trace:result.trace.id,caseId:result.caseId,candidateId:candidate.id,
+      model:candidate.kind==="agent"?(candidate.flow?.name ?? candidate.model):candidate.model,revision:candidate.revision ?? null,
+      industry:m.industry || m.approvedPrompt?.domain || m.datasetMetadata?.industry || "Unrecorded",scenario:m.approvedPrompt?.title || m.title,
+      mode:m.mode,metric,grader:grader?.id ?? null,graderVersion:grader?String(grader.version):null,score:null,threshold:null,
+      observation:f.observation,category:f.category,focus:f.retest,source:source==="opik"?"Review with retrieved Opik evidence":"Review of saved case trace",
+      traceReview:{...(f.measuredTurns && {measuredTurns:f.measuredTurns}),reviewer:reviewer.reviewer,version:reviewer.version,provider:reviewer.provider,model:reviewer.model,revision:reviewer.revision,source},
+      expertRevision:reviewer.reviewer+" v"+reviewer.version+" · "+reviewer.hash,evidence,citations:f.citations.map(c=>c.id),
+      improvement:{target:f.target,identity,observation:f.observation,change:f.change,retest:f.retest},review:null};
+    this.db.prepare("INSERT OR IGNORE INTO expert_observations VALUES(?,?,?,?,?,'pending',?,NULL)")
+      .run(id,m.id,e.trace,e.created,e.category,JSON.stringify(e));
+    const support=this.db.prepare("INSERT OR IGNORE INTO expert_trace_evidence(observation,source,digest,facts,reviewer) VALUES(?,?,?,?,?)")
+      .run(id,source,digest,JSON.stringify(evidence),JSON.stringify(reviewer));
+    return !!support.changes;
+  }
+  private findingView(ref:ExpertFindingRef):ExpertFindingView {
+    const row=this.db.prepare("SELECT body,review,"+countNotes+" FROM expert_observations WHERE id=? AND run=? AND trace=?").get(ref.findingId,ref.run,ref.trace);
+    if(!row)throw Error("This trace finding is unavailable. Reopen the case from the Expert Log.");
+    const observation=decode(row.body,row.review,row.notes);
+    if(!observation.traceReview || !observation.improvement)throw Error("This review link does not identify a trace finding.");
+    const notes=this.db.prepare("SELECT body FROM expert_finding_feedback WHERE observation=? ORDER BY rowid LIMIT ?").all(observation.id,maxNotes);
+    const support=this.db.prepare("SELECT source,facts,reviewer FROM expert_trace_evidence WHERE observation=? ORDER BY rowid LIMIT 20").all(observation.id);
+    const evidence=support.flatMap(s=>{
+      const reused=z.object({reusedFrom:z.literal("local").optional()}).safeParse(jsonText(s.reviewer));
+      const label=s.source==="opik"?(reused.success && reused.data.reusedFrom?"Prior local grounding review · Opik facts verified":"Opik-assisted review"):"Local review";
+      return entry.shape.evidence.parse(jsonText(s.facts)).map(f=>({label:label+" · "+f.source,value:f.fact}));
+    });
+    return {ref,caseId:observation.caseId,metric:observation.metric,graderVersion:observation.graderVersion,score:null,threshold:null,
+      targets:[observation.improvement],evidence,observation,feedback:notes.map(n=>storedNote.parse(jsonText(n.body)))};
+  }
+  receipt(raw:unknown,read:ReadRun,caseRead:ReadCase):ExpertCardView {
+    const ref=sourceRef.parse(raw);
+    if("findingId" in ref)return this.findingView(ref);
+    const {view}=openReceipt(ref,read,caseRead);
     return this.withFeedback(view);
   }
-  saveFeedback(raw:unknown,read:ReadRun,caseRead:ReadCase):ExpertReceiptView {
+  saveFeedback(raw:unknown,read:ReadRun,caseRead:ReadCase):ExpertCardView {
     const {ref,...fields}=noteRequest.parse(raw);
+    if("findingId" in ref){
+      return transaction(this.db,()=>{
+        const view=this.findingView(ref),target=view.targets[0];
+        if(fields.expectedScore!==undefined || fields.target!==target.target)throw Error("Save feedback on the target of this trace finding.");
+        const id=hash(["trace finding note",ref.findingId,fields.target,fields.reviewer,fields.reason,fields.nextTest ?? null]);
+        if(!this.db.prepare("SELECT 1 FROM expert_finding_feedback WHERE id=?").get(id)){
+          if(view.feedback.length>=maxNotes)throw Error("This finding already contains "+maxNotes+" SME notes.");
+          const note:ExpertSmeNote={...fields,identity:target.identity,at:new Date().toISOString()};
+          this.db.prepare("INSERT INTO expert_finding_feedback VALUES(?,?,?)").run(id,ref.findingId,JSON.stringify(note));
+        }
+        return this.findingView(ref);
+      });
+    }
     const opened=openReceipt(ref,read,caseRead),{view,run,result}=opened;
     // The open card can quote local evidence. Only its separately projected public target may enter an observation.
     const target=opened.publicTargets.find(t=>t.target===fields.target);
@@ -298,11 +375,11 @@ export class ExpertLog {
       return this.withFeedback(view);
     });
   }
-  private recover(read:(id:string)=>RunData,trace?:string,retryUnavailable=false){
+  private recover(read:(id:string)=>RunData,trace?:string,retryUnavailable=false,run?:string){
     // The trace link can open an older run before the global backfill reaches it.
     const rows=this.db.prepare(`SELECT r.id FROM runs r LEFT JOIN expert_log_runs p ON p.run=r.id WHERE (p.run IS NULL OR (?=1 AND p.state='unreadable'))
-      AND r.status NOT IN ('running','queued') ${trace?"AND EXISTS(SELECT 1 FROM results s WHERE s.run=r.id AND CASE WHEN json_valid(s.record) THEN json_extract(s.record,'$.trace.id') END=?)":""}
-      ORDER BY COALESCE(p.retry_count,-1), r.created DESC,r.id LIMIT 3`).all(Number(retryUnavailable),...(trace?[trace]:[]));
+      AND r.status NOT IN ('running','queued') ${run?"AND r.id=?":""} ${trace?"AND EXISTS(SELECT 1 FROM results s WHERE s.run=r.id AND CASE WHEN json_valid(s.record) THEN json_extract(s.record,'$.trace.id') END=?)":""}
+      ORDER BY COALESCE(p.retry_count,-1), r.created DESC,r.id LIMIT 3`).all(Number(retryUnavailable),...(run?[run]:[]),...(trace?[trace]:[]));
     for(const row of rows){
       if(typeof row.id!=="string")continue;
       let flags:Flag[];
@@ -316,15 +393,18 @@ export class ExpertLog {
   }
   list(raw:unknown,read:(id:string)=>RunData):ExpertLogPage {
     const f=filters.parse(raw);
-    const indexing=this.recover(read,f.trace,f.retryUnavailable);
-    const where="WHERE status=?"+(f.category?" AND category=?":"")+(f.trace?" AND trace=?":"");
-    const args=[f.status,...(f.category?[f.category]:[]),...(f.trace?[f.trace]:[])];
+    const indexing=this.recover(read,f.trace,f.retryUnavailable,f.run);
+    const where="WHERE status=?"+(f.category?" AND category=?":"")+(f.trace?" AND trace=?":"")+(f.run?" AND run=?":"");
+    const args=[f.status,...(f.category?[f.category]:[]),...(f.trace?[f.trace]:[]),...(f.run?[f.run]:[])];
     const total=Number(this.db.prepare("SELECT COUNT(*) AS n FROM expert_observations "+where).get(...args)?.n);
     const page=Math.min(f.page ?? 0,Math.max(0,Math.ceil(total/20)-1));
     const entries=this.db.prepare("SELECT body,review,"+countNotes+" FROM expert_observations "+where+" ORDER BY "+domainOrder+",created DESC,id LIMIT 20 OFFSET ?")
       .all(...args,page*20).map(r=>decode(r.body,r.review,r.notes));
-    const unreadable=Number(this.db.prepare("SELECT COUNT(*) AS n FROM expert_log_runs WHERE state='unreadable'").get()?.n);
-    return {entries,total,page,indexing,unreadable};
+    const unreadable=Number(this.db.prepare("SELECT COUNT(*) AS n FROM expert_log_runs WHERE state='unreadable'"+(f.run?" AND run=?":"")+
+      (f.trace?" AND EXISTS(SELECT 1 FROM results s WHERE s.run=expert_log_runs.run AND CASE WHEN json_valid(s.record) THEN json_extract(s.record,'$.trace.id') END=?)":""))
+      .get(...(f.run?[f.run]:[]),...(f.trace?[f.trace]:[]))?.n);
+    if(f.retryTraceReviews)this.traceWorker?.retry(f.run,f.trace);
+    return {entries,total,page,indexing,unreadable,...(this.traceWorker && {traceReviews:this.traceWorker.summary(f.run,f.trace)})};
   }
   decide(raw:unknown):void {
     const request=review.omit({at:true}).extend({id:z.string().min(1).max(100)}).strict().parse(raw);
@@ -341,12 +421,12 @@ export class ExpertLog {
     }
   }
   approvedText(raw:unknown):string {
-    const filter=filters.pick({category:true,trace:true}).parse(raw);
+    const filter=filters.pick({category:true,trace:true,run:true}).parse(raw);
     const rows=this.db.prepare("SELECT body,review FROM expert_observations WHERE status='approved'"+(filter.category?" AND category=?":"")+
-      (filter.trace?" AND trace=?":"")+" ORDER BY created DESC,id LIMIT 501").all(...(filter.category?[filter.category]:[]),...(filter.trace?[filter.trace]:[]));
+      (filter.trace?" AND trace=?":"")+(filter.run?" AND run=?":"")+" ORDER BY created DESC,id LIMIT 501").all(...(filter.category?[filter.category]:[]),...(filter.trace?[filter.trace]:[]),...(filter.run?[filter.run]:[]));
     if(rows.length>500)throw Error("Choose an improvement category or an individual trace to copy up to 500 approved observations.");
     return rows.map(r=>{const e=decode(r.body,r.review),d=e.review;if(!d)return "";
-      return [e.industry+" · "+e.scenario,e.model+(e.revision?" · "+e.revision:"")+" · case "+e.caseId,e.observation,"Pinned check "+e.grader+" · "+(e.graderVersion ?? "version unreported"),...(e.improvement?["Improvement target · "+e.improvement.target+" · "+e.improvement.identity,"Suggested change · "+e.improvement.change,"Verification · "+e.improvement.retest]:[]),"Approved investigation · "+d.category+" · "+d.focus,
+      return [e.industry+" · "+e.scenario,e.model+(e.revision?" · "+e.revision:"")+" · case "+e.caseId,e.observation,...(e.grader?["Pinned check "+e.grader+" · "+(e.graderVersion ?? "version unreported")]:[]),...(e.traceReview?["Reviewer · "+e.expertRevision]:[]),...(e.improvement?["Improvement target · "+e.improvement.target+" · "+e.improvement.identity,"Suggested change · "+e.improvement.change,"Verification · "+e.improvement.retest]:[]),"Approved investigation · "+d.category+" · "+d.focus,
         "Case trace #run/"+encodeURIComponent(e.run)+"/trace-"+encodeURIComponent(e.trace)+" · reviewed "+d.at].join("\n");}).join("\n\n");
   }
 }

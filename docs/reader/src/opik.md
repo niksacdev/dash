@@ -1,8 +1,14 @@
-# Sync a run to Opik
+# Sync runs and review traces
 
-When you sync a weighted run, open the candidate experiment to see its aggregate score and mandatory checks. Each trace carries its case score alongside the individual grader feedback. The experiment metadata pins the original points and gates. Additional what-if comparisons live in the DASH report on your device.
+New live evaluations sync automatically to the Opik destination configured for this workspace. Before you launch Quick compare, Agent EvalBench or Dataset run, read **After this run** for the API address, workspace, project and data included. You can follow the delivery and read the reviewers’ findings in DASH.
 
-Use this when you want a saved DASH evaluation in the self-hosted Opik dashboard. DASH can run models, apply supported native Opik metrics with a local judge, and show the scores locally before you sync anything.
+**What is shared.** Even for a one-case rerun, Opik receives the **full pinned dataset**, including held-out references and SME guidance. It also receives the evaluated prompts, answers, trace measurements and grades. An approved candidate prompt is versioned in Opik. Visual file bytes remain on the device. Sync uses the saved run and consumes no candidate tokens.
+
+## Control automatic sync
+
+Open **Developer → Run sync and trace review**. Clear **Automatically sync new evaluations to Opik** to stop automatic publication and pause queued deliveries. The setting persists when you quit DASH. Turning it back on applies to new runs. Existing data already delivered to Opik stays at its destination. Local Expert Log review continues when sync is off. Automatic reads of native Opik evidence pause with the switch.
+
+In **Run history**, select the run and open **Trace review and sync**. A queued, publishing or retrying status means the local result is ready while delivery is pending. An unavailable Opik service can resume from saved checkpoints after it recovers. If the destination changed, restore the original destination for automatic delivery or review the destination shown before manually publishing. Runs started before this feature, while sync was off, or without a configured destination are available for individual publication.
 
 ## Start the local service
 
@@ -10,13 +16,15 @@ With Docker running and Compose 2.24.4 or later available, run `npm run setup:lo
 
 ## Inspect a Pi evaluation
 
-DASH records cases locally. To inspect one in Opik, start the self-hosted service and sync the saved evaluation to the destination shown below. An Opik SDK grader can run locally while the Opik server is stopped. A successful local grade and a completed experiment sync have separate receipts.
+**Trace review and sync** distinguishes **Local trace reviewers** from **Opik trace review**. Once the configured Opik service confirms delivery, DASH retrieves published spans and feedback for the matching case and candidate. You can open **Review findings in Expert Log** directly. If an SME adds a score in Opik later, choose **Check Opik for new feedback** on the run. DASH retrieves its current evidence. A changed snapshot goes to the local reviewers. An unchanged snapshot reuses its review. Feedback links to a specific grader only when its published name uniquely matches a pinned revision for that trace. An Opik SDK grader can score locally while the server is stopped. Only a confirmed delivery and native readback establish that the published trace was reviewed. [Review the Expert Log](results.md#review-the-expert-log)
 
-Open the candidate experiment and select a case trace. For an instrumented Pi run, the first model span’s **Output** lists the observed tool requests. Its case-scoped call reference also appears in the tool span’s **Input**. The tool span’s **Output** shows the operation outcome. For the commissioning sample it can also show whether the lookup found a record and whether the required revision appeared on the signed list. Look for the same reference under **Input** on a later model span to verify that the result was included in that model request. Compare the trace’s final answer with its grader scores. A missing score can indicate a judge error, independently of how the agent performed.
+For the native span view, open the candidate experiment in Opik and select a case trace. For an instrumented Pi run, the first model span’s **Output** lists the observed tool requests. Its case-scoped call reference also appears in the tool span’s **Input**. The tool span’s **Output** shows the operation outcome. For the commissioning sample it can also show whether the lookup found a record and whether the required revision appeared on the signed list. Look for the same reference under **Input** on a later model span to verify that the result was included in that model request. Compare the trace’s final answer with its grader scores. A missing score can indicate a judge error, independently of how the agent performed.
 
 The local DASH inspector retains the owner’s published request and register details. Shared spans omit the packet identifier from tool arguments, the returned inventory and raw session handles. Public candidate text and answers may themselves name the packet. Previously synchronized experiments retain their original spans.
 
 ## Publish one saved evaluation to your chosen destination
+
+Use this for an older evaluation or a run that paused before publication.
 
 1. In **Run history**, select the finished run. Open **Opik experiments** and review the workspace, project, API destination and disclosure.
 2. **Sync saved run to Opik** sends the **full saved dataset snapshot**, including references and SME guidance, plus inputs, outputs, timing, usage and scores for evaluated cases. When the run has an approved candidate-facing prompt, sync also versions that prompt in Opik’s prompt registry and links it to the experiments. A one-case rerun still sends the full snapshot. Sync uses recorded results and does not repeat candidate inference.

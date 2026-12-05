@@ -77,7 +77,7 @@ const request = z.looseObject({
   options: z.looseObject({num_predict:z.number().optional()}).optional(),
   max_tokens: z.number().optional(),
 });
-type Stage = "sample-answer" | "noise-review" | "scene-plan" | "grader-plan" | "audit" | "native-relevance" | "expert" | "implementer" | "route" | "analyzer" | "reporter" | "expert-log" | "candidate" | "geval-score" | "geval-steps";
+type Stage = "trace-review" | "sample-answer" | "noise-review" | "scene-plan" | "grader-plan" | "audit" | "native-relevance" | "expert" | "implementer" | "route" | "analyzer" | "reporter" | "expert-log" | "candidate" | "geval-score" | "geval-steps";
 let inlineDesignerFixture=false;
 let graderDesignGate:Promise<void>|undefined;
 let holdDiscovery:(()=>Promise<void>)|undefined;
@@ -104,6 +104,7 @@ const guidance = "Cite the inspection record and identify the next review step."
 const roleEdit = "Trace the inspection record to the incoming lot.";
 
 function modelOutput(stage:Stage, raw:unknown, model:string):unknown {
+  if(stage==="trace-review")return {claim_check:"The answer makes no unsupported claim against the supplied records.",claimScope:"record_limited",classification:"supported"};
   if(stage==="sample-answer"){
     const {publicRecord}=z.object({publicRecord:z.string()}).parse(raw);
     return {status:"draft",text:"The original inspection record calls for a signed recheck.",quotes:[publicRecord.slice(0,90)]};
@@ -266,7 +267,7 @@ globalThis.fetch = async (url, options = {}) => {
   const schema = body.format ?? body.response_format?.json_schema?.schema;
   const props = schema?.properties ?? {};
   const evaluation = opikJudgeRequest(body.messages);
-  const stage = evaluation?.stage ?? (props.quotes && props.status ? "sample-answer" : props.workContext ? "scene-plan" : props.scope ? "noise-review" : props.M1 ? "grader-plan" : props.answer_relevance_score ? "native-relevance" : props.findings ? "expert-log" : props.highlights ? "reporter" : props.evidence?.type === "array" ? "analyzer" :
+  const stage = evaluation?.stage ?? (props.claim_check || props.variable || (props.observed && props.comparison) ? "trace-review" : props.quotes && props.status ? "sample-answer" : props.workContext ? "scene-plan" : props.scope ? "noise-review" : props.M1 ? "grader-plan" : props.answer_relevance_score ? "native-relevance" : props.findings ? "expert-log" : props.highlights ? "reporter" : props.evidence?.type === "array" ? "analyzer" :
     props.audit ? "audit" : props.check ? "route" : props.requirements ? "expert" : (props.prompt || props.colleagueQuestion || props.aside || props.recollection || props.questionStyle) ? "implementer" : "candidate");
   const brief:unknown = evaluation ? evaluation.evidence : stage === "candidate" || stage === "native-relevance" ? null : JSON.parse(body.messages[body.messages.length - 1].content);
   calls.push({ stage, body, brief });
@@ -316,6 +317,12 @@ mock.method(power, "readPower", readPower);
 mock.method(power, "startPower", startPower);
 
 async function smoke() {
+  // These workflow transports are synthetic. Never discover a developer's real
+  // self-hosted project or credentials when background publication is exercised.
+  process.env.DASH_OPIK_API_URL="http://127.0.0.1:1/api";
+  process.env.OPIK_PROJECT_NAME="Isolated workflow smoke";
+  delete process.env.OPIK_API_KEY;
+  delete process.env.DASH_OPIK_UI_URL;
   const visual=process.argv.includes("--visual-cases") ? await visualGateway() : null;
   if(visual)visualOrigin=visual.origin;
   const win = await (await import("../desktop.cjs")).openWindow();
@@ -2243,7 +2250,7 @@ async function smoke() {
   assert.equal(native.promptSource, "dataset");
   assert.equal(records().length, 2, "A direct dataset run needs no new prompt catalogue revision");
   const nativeCalls = calls.slice(directStart);
-  assert.deepEqual(nativeCalls.filter(c=>c.stage!=="expert-log").map(c=>c.stage), [...native.candidates.flatMap(()=>native.caseIds.map(()=>"candidate")), "analyzer", "reporter"],
+  assert.deepEqual(nativeCalls.filter(c=>c.stage!=="expert-log" && c.stage!=="trace-review").map(c=>c.stage), [...native.candidates.flatMap(()=>native.caseIds.map(()=>"candidate")), "analyzer", "reporter"],
     "A native dataset sends its cases directly before both agents review the scores");
   for (const {body} of nativeCalls.filter(c=>c.stage==="candidate")) {
     assert.ok(body.format ?? body.response_format?.json_schema?.schema);

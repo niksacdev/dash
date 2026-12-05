@@ -53,3 +53,14 @@
   .expert-guidance>div,.expert-evidence>div {grid-template-columns:minmax(0,1fr);gap:.12rem}
   .expert-pager>div {gap:.3rem}
 }
+
+.expert-coverage {border:1px solid var(--border);border-radius:6px;padding:.85rem 1rem}
+.expert-coverage h2 {font-size:1rem;margin:0}
+.expert-coverage ul {list-style:none;padding:0;margin:.6rem 0;display:grid;gap:.4rem}
+.expert-coverage li {display:flex;flex-wrap:wrap;gap:.25rem .8rem}
+.expert-coverage li span,.expert-review-by {color:var(--muted)}
+
+.expert-retest { margin-block: 1.25rem; padding: 1rem; background: var(--panel); border: 1px solid var(--line); border-radius: .5rem; }
+.expert-retest form { display:flex; align-items:end; flex-wrap:wrap; gap:.8rem; }
+.expert-retest label { flex:1 1 15rem; min-width:0; }
+.expert-retest form p:empty { display:none; }

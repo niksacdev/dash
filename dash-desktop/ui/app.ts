@@ -285,7 +285,7 @@ async function developerPage(id?:string) {
       "Developer",
       "Inspect local model sessions and the traces saved by DASH.",
     ) +
-    bar("LM Studio sessions", btn("Refresh sessions", "refresh")) + inventoryFailure +
+    developerTraceSettings()+bar("LM Studio sessions", btn("Refresh sessions", "refresh")) + inventoryFailure +
     '<section class="panel">' +
     '<div class="row">' +
     tag(server?.online ? "Connected" : server ? "Offline" : "Checking") +
@@ -658,14 +658,14 @@ async function runPage(id:string, record:string|undefined, seq:number) {
         heading("Agent EvalBench",r.caseId)+
         caseResponseCard(run,lane,candidates,r.caseId,true)+
         '<section class="agent-followup"><h2>Evaluate a change</h2>'+
-        '<details class="card"><summary>Re-grade this saved output</summary>'+caseGrading(run,r,responseIndex,row,true)+'</details>'+
+        '<details class="card" data-agent-regrade><summary>Re-grade this saved output</summary>'+caseGrading(run,r,responseIndex,row,true)+'</details>'+
         ((!["queued","running"].includes(run.status) && repeatRunButton(m))?'<div><h3>Test another agent release</h3><p>Choose a release for a new run on the same cases.</p>'+repeatRunButton(m)+'</div>':"")+'</section>'+
         '<details class="card spacer"><summary>Case record and measurements</summary>'+
         (row?datasetCaseDetails(row,m.pack):"")+(r.error && r.output?box("Runtime error",r.error):"")+
         (r.gradingError?box("Grading error",r.gradingError):"")+
         (r.score?box("Scenario score",r.score):"")+workflowCaseSummary(m,r)+responseTimings(r.telemetry)+
         box("Trace",r.trace)+box("Collected telemetry",r.telemetry)+guardrailDetails(r.guardrail)+'</details>'+
-        (m.datasetId?btn("Rerun case","rerun"):"");
+        caseRerunControl(m);
     }
     return (
       '<div class="row trace-navigation">' + link("← Run detail", "run/" + id, "link") +
@@ -681,8 +681,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
               : "Failed check"
             : r.gradingError ? "Scenario grader unavailable" : "Response",
       ) +
-      (m.datasetId ? btn("Rerun case", "rerun") : "") +
-      '</div><div class="cols spacer"><div class="panel">' +
+      '</div>'+caseRerunControl(m)+'<div class="cols spacer"><div class="panel">' +
       (row ? datasetCaseDetails(row, m.pack) : box("Input", m.prompt)) +
       '</div><div class="panel"><h3>' + (r.dispatchState ? "Partial candidate output" : "Candidate output") + '</h3><pre>' +
       esc(r.output ?? (r.dispatchState ? "No response text was observed." : r.error)) +
@@ -733,7 +732,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
   if (m.guardrailFailure) out += guardrailDetails(m.guardrailFailure);
   if (!live) {
     out += scenarioResults(run) + responseComparison(run) + bar("Performance") + sharedPowerMeasurement(m,false) +
-      performanceCharts(await runPerformance(id, run)) + evaluationReport(run) + structuredOutputSummary(run);
+      performanceCharts(await runPerformance(id, run)) + runTraceStatus(run) + evaluationReport(run) + structuredOutputSummary(run);
   }
   out += workflowRunSummary(m, run.status);
   if(!m.fixture && m.parameters){
@@ -1057,6 +1056,8 @@ async function render(discardEdits=false) {
       return;
     }
     paintWorkspace(screen,html,renderedLocation===place && !discardEdits);
+    const tracePanel=screen.querySelector<HTMLElement>("[data-trace-processing]");
+    if(tracePanel?.dataset.traceProcessing)void paintTraceStatus(tracePanel,tracePanel.dataset.traceProcessing);
     const connectionForm=screen.querySelector<HTMLFormElement>("#agent-endpoint-form");
     if(connectionForm)syncLocalPiAction(connectionForm);
     if(route==="agents" || route==="eval-agent")syncAgentCatalog();
@@ -1090,6 +1091,7 @@ async function render(discardEdits=false) {
       document
         .querySelector<HTMLElement>('[data-act="' + CSS.escape(focus) + '"]')
         ?.focus({ preventScroll: true });
+    if(replacing && route==="run" && rec!==undefined && index==="regrade")openAgentRegrade();
     if (
       route === "run" &&
       rec === undefined &&
@@ -1188,6 +1190,7 @@ document.addEventListener("submit", async (e) => {
       "this dataset run of "+(state.datasets.find(d=>d.id===approved.datasetId)?.count ?? 0)+" cases across "+candidateIds.length+" candidates";
     const consent=repeat?.pins ? hostedDecisionConsent(repeat.pins.graders,scope) : graderConsentById(grading.graderIds,scope);
     if(!consent)return;
+    if(!await verifyLaunchSharing(form) || !ownsSetup())return;
     const id = await api.start({
       ...consent, mode: runMode, datasetId: approved.datasetId || null, approvedPromptId: approved.id,
       ...grading,...(!repeat && visualLaunchFields(w)),...samplingLaunch(runMode),...(!repeat && launchWeights(runMode)),...versionLaunch(w), candidateIds,
@@ -1268,6 +1271,10 @@ document.addEventListener("click", async (e) => {
       if (!r || !m.datasetId) throw Error("This saved case is unavailable. Open its run report and select a case.");
       const consent=hostedDecisionConsent(m.graders || [],"this rerun of case "+r.caseId);
       if(!consent)return;
+      if(!m.fixture){
+        const host=el.closest<HTMLElement>("[data-case-rerun]");
+        if(!host || !await verifyLaunchSharing(host) || !stillHere() || !el.isConnected)return;
+      }
       const launchRequestId=el.dataset.launchRequest ?? (el.dataset.launchRequest=crypto.randomUUID());
       const next = await api.start({
         ...consent, mode: "dataset",launchRequestId,

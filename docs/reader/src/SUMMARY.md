@@ -16,4 +16,4 @@
 
 - [Choose a grader for a run](graders.md)
 - [Run history, series, scores and timings](results.md)
-- [Sync a run to Opik](opik.md)
+- [Sync runs and review traces](opik.md)

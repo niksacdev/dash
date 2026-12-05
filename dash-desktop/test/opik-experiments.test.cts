@@ -11,6 +11,10 @@ import { z } from "zod";
 import { logger, setLoggerLevel } from "opik";
 import { buildReport } from "../lib/run-report.cjs";
 import { pinScorecard } from "../lib/scorecard.cjs";
+import {opikAgentTools} from "../lib/opik-agent-tools.cjs";
+import {Bench} from "../lib/bench.cjs";
+import { AutomaticOpik } from "../lib/automatic-opik.cjs";
+import { OpikSyncFailure } from "../lib/opik-types.cjs";
 import { OpikExperiments } from "../lib/opik-experiments.cjs";
 import type { GraderSpec } from "../lib/grader-types.cjs";
 import type { Checkpoint, NativeOpik, SavedRun, SyncReceipt, SyncStore } from "../lib/opik-types.cjs";
@@ -52,7 +56,8 @@ function savedRun() {
 function bench(db: DatabaseSync, saved: TestRun): SyncStore {
   return {db, dataset: id=>({id, name:"Inspection cases", pack:present(saved.manifest.pack).id,
     metadata:{...metadata,...saved.manifest.datasetMetadata}, rows:saved.sourceCases ?? saved.cases}),
-    exportRun:id=>{assert.equal(id,saved.manifest.id);return saved;}};
+    opikRun:(id,destination)=>{assert.equal(id,saved.manifest.id);
+      return {...saved,results:saved.results.map(result=>({...result,opikAgentTools:opikAgentTools(result,destination)}))};}};
 }
 
 function approved(id:string, familyId:string, version:number, mode:RunManifest["mode"], prompt:string, requirements:string[]=[]) {
@@ -108,7 +113,12 @@ test("SDK status failures disclose safe recovery and preserve the recorded run",
   for(const [code,expected] of [[401,/credential/i],[403,/permission/i],[413,/size limit/i],
     [429,/rate limit/i],[503,/temporarily unavailable/i]] as const){
     httpStatus=code;
-    await assert.rejects(sync.sync(run.manifest.id),expected);
+    await assert.rejects(sync.sync(run.manifest.id),(error:unknown)=>{
+      assert.ok(error instanceof OpikSyncFailure);
+      assert.match(error.message,expected);
+      assert.equal(error.retryable,code===429 || code===503);
+      return true;
+    });
     const status=sync.status(run.manifest.id);
     assert.ok(status.configured && status.state==="partial");
     assert.match(status.receipt.error,expected);
@@ -331,7 +341,7 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
       const chunks: Buffer[]=[];
       for await(const chunk of req){assert.ok(Buffer.isBuffer(chunk));chunks.push(chunk);}
       const payload:unknown=chunks.length?JSON.parse(Buffer.concat(chunks).toString()):{};
-      assert.doesNotMatch(JSON.stringify(payload),/dash-synthetic-private|localhost:8181|Private grading instructions|PRIVATE_CUSTOMER_CATALOG|PRIVATE_CAMERA_TAG|data:image/);
+      assert.doesNotMatch(JSON.stringify(payload),/dash-synthetic-private|localhost:8181|Private grading instructions|PRIVATE_CUSTOMER_CATALOG|PRIVATE_CAMERA_TAG|RC-938177|owner-private-run|native-private-call|ambiguous-handle|local-only-evidence-plan|data:image/);
       assert.ok(req.url && req.method);
       const url=new URL(req.url,"http://localhost"), [group,sub,leaf]=url.pathname.replace("/api/v1/private/","").split("/");
       requests.push([req.method,url.pathname]);res.setHeader("Content-Type","application/json");
@@ -815,7 +825,24 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
           receivedToolResults:[{tool:"lookup_packet",callId:"native-private-call",error:false}],requestedTools:[],stopReason:"stop"},
         {turn:3,startedAt:"2026-01-01T00:00:00.075Z"}]}}];
   assert.doesNotMatch(JSON.stringify(exportDiagnostics(piRun)),/local-only-evidence-plan/);
-  const syncedPi=await new OpikExperiments(bench(db,piRun),{env}).sync(piRun.manifest.id);
+  // Persist a real agent receipt and go through Bench.detail + the diagnostics and Opik entry points.
+  // A mock store returning the unredacted case masked a production loss of all turn handoffs.
+  const production=new Bench(":memory:");
+  t.after(()=>production.db.close());
+  const dataset=production.importRows("reference","Agent trace QA",piRun.cases);
+  piRun.manifest={...piRun.manifest,datasetId:dataset};
+  const piResult=piRun.results[0],piReceipt=present(piResult.agent);
+  piReceipt.remoteRunId="owner-private-run";piReceipt.servedRevision=deploymentDigest;
+  piReceipt.actions[2].request={packet_id:"RC-938177"};
+  piReceipt.actions[3].evidence={kind:"commissioning-packet",status:"found",packetId:"RC-938177",
+    requiredSignedRevision:"C",signedRevisions:["C"],record:{cell:"423",document:"commissioning checklist",
+      inventoryComplete:true,inventory:[{revision:"C",signed:true},{revision:"B",signed:false}]}};
+  production.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(piRun.manifest.id,piRun.manifest.created,"completed",JSON.stringify(piRun.manifest));
+  production.db.prepare("INSERT INTO results VALUES(?,?,?,?)").run(piRun.manifest.id,piResult.candidateId,piResult.caseId,JSON.stringify(piResult));
+  assert.match(JSON.stringify(production.detail(piRun.manifest.id).results),/RC-938177/);
+  const exported=production.exportRun(piRun.manifest.id);
+  assert.doesNotMatch(JSON.stringify(exported),/RC-938177|inventoryComplete|local-only-evidence-plan|receivedToolResults|requestedTools/);
+  const syncedPi=await new OpikExperiments(production,{env}).sync(piRun.manifest.id);
   const piLink=present([...links.values()].find(link=>link.experiment_id===syncedPi.experiments[0].id));
   const piSpans=[...spans.values()].filter(span=>span.trace_id===piLink.trace_id);
   const turnSpan=present(piSpans.find(span=>span.type==="llm"));
@@ -825,10 +852,11 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   const piNextTurn=present(piSpans.find(span=>span.name==="Model turn 2"));
   const ref=z.object({call_ref:z.string()}).parse(piTool.input).call_ref;
   assert.match(String(ref),/^[a-f0-9]{24}$/);
+  assert.deepEqual(piTool.output,{outcome:"completed",lookup_status:"found",required_revision_listed_as_signed:true});
   assert.deepEqual(turnSpan.output,{requested_tools:[{tool:"lookup_packet",call_ref:ref},{tool:"lookup_packet"}],stop_reason:"toolUse"});
   assert.deepEqual(piNextTurn.input,{received_tool_results:[{tool:"lookup_packet",call_ref:ref,error:false}]});
   assert.deepEqual(piNextTurn.output,{requested_tools:[],stop_reason:"stop"});
-  assert.doesNotMatch(JSON.stringify(piSpans),/native-private-call|ambiguous-handle/);
+  assert.doesNotMatch(JSON.stringify([piSpans,traces.get(piLink.trace_id)]),/native-private-call|ambiguous-handle|owner-private-run|pi-case|RC-938177|inventoryComplete|signedRevisions|local-only-evidence-plan/);
   assert.equal(turnSpan.parent_span_id,agentRoot.id);
   assert.equal(turnSpan.name,"Model turn 1");
   assert.deepEqual(turnSpan.metadata,{turn:1,stop_reason:"toolUse",reasoning_tokens:0});
@@ -836,6 +864,19 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   assert.equal(turnSpan.usage?.cache_read_input_tokens,2);
   assert.equal(agentRoot.usage,undefined);
   assert.doesNotMatch(JSON.stringify([piSpans,traces.get(piLink.trace_id)]),/synthetic-turn-only-model|local-only-evidence-plan/);
+  // Reuse the private handle in another persisted run. Missing records yield no signature claim,
+  // and the case-scoped reference does not identify that handle across runs.
+  const missingRunId="pi-missing-packet";
+  const missing={...piResult,trace:{...piResult.trace,runId:missingRunId},
+    agent:{...piReceipt,actions:piReceipt.actions.map(a=>a.evidence ?
+      {...a,evidence:{kind:"commissioning-packet",status:"not_found"}} : a)}};
+  production.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(missingRunId,piRun.manifest.created,"completed",JSON.stringify({...piRun.manifest,id:missingRunId}));
+  production.db.prepare("INSERT INTO results VALUES(?,?,?,?)").run(missingRunId,missing.candidateId,missing.caseId,JSON.stringify(missing));
+  const missingPublication=await new OpikExperiments(production,{env}).sync(missingRunId);
+  const missingLink=present([...links.values()].find(link=>link.experiment_id===missingPublication.experiments[0].id));
+  const missingTool=present([...spans.values()].find(span=>span.trace_id===missingLink.trace_id && span.type==="tool"));
+  assert.deepEqual(missingTool.output,{outcome:"completed",lookup_status:"not_found"});
+  assert.notEqual(z.object({call_ref:z.string()}).parse(missingTool.input).call_ref,ref);
   // A repeated terminal event can be dropped during ingestion, leaving a deceptively
   // clean start/end pair. The surviving partial receipt must not assert a handoff.
   const partialPi=familyRun("partial-pi-turns");
@@ -847,7 +888,7 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   const partialSpans=[...spans.values()].filter(span=>span.trace_id===partialLink.trace_id);
   assert.deepEqual(present(partialSpans.find(span=>span.name==="Model turn 2")).input,
     {received_tool_results:[{tool:"lookup_packet",error:false}]});
-  assert.doesNotMatch(JSON.stringify(partialSpans),/call_ref/);
+  assert.doesNotMatch(JSON.stringify(partialSpans),/call_ref|lookup_status|required_revision_listed_as_signed/);
   // Changing only the pictures creates a version in the same native dataset family.
   const visualRun=(id:string, evidenceId:string):TestRun=>({
     ...second,manifest:{...second.manifest,id,visualEvidence:[{caseId:"lot",evidenceId,kind:"images",
@@ -868,4 +909,31 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   const repeated=await new OpikExperiments(bench(db,repeatPhoto),{env}).sync(repeatPhoto.manifest.id);
   assert.equal(repeated.versionId,photoReceipt.versionId);
 
+});
+
+test("turning off automatic delivery aborts the outstanding official SDK request and manual publishing stays independent",async t=>{
+  const run=savedRun(),db=new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE runs(id TEXT PRIMARY KEY,created TEXT,status TEXT,manifest TEXT); CREATE TABLE results(run TEXT);");
+  let requests=0;
+  let acknowledgeRequest!:()=>void,acknowledgeClose!:()=>void;
+  const arrived=new Promise<void>(resolve=>{acknowledgeRequest=resolve;});
+  const closed=new Promise<void>(resolve=>{acknowledgeClose=resolve;});
+  const server=http.createServer((_req,res)=>{
+    requests++;
+    if(requests===1){res.once("close",acknowledgeClose);acknowledgeRequest();return;}
+    res.writeHead(403,{"Content-Type":"application/json"});res.end(JSON.stringify({message:"private diagnostic"}));
+  });
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  t.after(()=>{server.closeAllConnections();server.close();db.close();});
+  const endpoint=server.address();assert.ok(endpoint && typeof endpoint!=="string");
+  const sync=new OpikExperiments(bench(db,run),{env:{DASH_OPIK_API_URL:"http://127.0.0.1:"+endpoint.port+"/api"}});
+  const auto=new AutomaticOpik(db,sync,{pollIntervalMs:0});
+  db.prepare("INSERT INTO runs VALUES(?,?,'queued',?)").run(run.manifest.id,run.manifest.created,JSON.stringify(run.manifest));
+  db.prepare("INSERT INTO results VALUES(?)").run(run.manifest.id);
+  db.exec("UPDATE runs SET status='completed'");
+  auto.start();await arrived;auto.setEnabled(false);
+  await Promise.all([auto.stop(),closed]);
+  assert.equal(requests,1);assert.equal(auto.status(run.manifest.id).state,"paused");
+  await assert.rejects(sync.sync(run.manifest.id),/403/);
+  assert.equal(requests,2);assert.equal(auto.settings().enabled,false);
 });

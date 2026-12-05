@@ -142,12 +142,19 @@ export class RunSeries {
     }
     return Number(this.db.prepare("SELECT COUNT(*) AS n"+pendingSql).get(...params)?.n);
   }
-  private attachReceipts(series:string,run:RunDetail,candidate:string,versionLabel:string,peers:boolean) {
+  private quickEvidence(run:RunDetail) {
     const runId=run.manifest.id;
-    const expected=run.manifest.mode==="quick" ? [
+    return run.manifest.mode==="quick" ? [
       this.db.prepare("SELECT answer FROM quick_expected_answers WHERE run=?").get(runId)?.answer ?? null,
       this.db.prepare("SELECT facts,inspection FROM quick_case_answer_keys WHERE run=?").get(runId) ?? null,
     ]:null;
+  }
+  comparisonBasis(run:RunDetail,candidate:string) {
+    const {cases,policy,inputs,comparable}=capture(run,candidate,"",this.quickEvidence(run));
+    return {cases,policy,inputs,comparable};
+  }
+  private attachReceipts(series:string,run:RunDetail,candidate:string,versionLabel:string,peers:boolean) {
+    const runId=run.manifest.id,expected=this.quickEvidence(run);
     const selected=capture(run,candidate,versionLabel,expected);
     const entries=[selected,...(peers?run.manifest.candidates.filter(c=>c.id!==candidate).map(c=>capture(run,c.id,"",expected)):[])];
     const attach=this.db.prepare("INSERT INTO run_series_members VALUES(?,?,?,?,?) ON CONFLICT(series,run,candidate) DO NOTHING");

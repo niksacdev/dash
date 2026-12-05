@@ -258,3 +258,11 @@ main:has(.er-report,#grade-case) {max-width:none}
 .sample-answer-review small {margin:0}
 .sample-answer-actions {display:flex;gap:.5rem;flex-wrap:wrap}
 [data-sample-answer-status]:not(:empty) {margin-block:.5rem;color:var(--accent-strong)}
+
+.trace-launch-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .8rem; margin: 1rem 0; }
+.trace-launch-note span { flex: 1 1 32rem; color: var(--muted); }
+.trace-sync-choice { display: flex; align-items: center; gap: .55rem; }
+.trace-sync-choice input { width: auto; }
+
+.case-rerun {margin-block:1rem;min-width:0}
+.case-rerun .trace-launch-note {margin:0 0 .6rem}

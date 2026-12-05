@@ -31,3 +31,5 @@ The loopback SDK regression runs without a live service. It simulates committed 
 The live self-hosted API requires a metadata-only first version with `override=true`. It rejects a second initialization of an existing dataset, even with the override. Subsequent case changes always name their base, use `override=false` and verify exact content by reading the new version. Querying by experiment ID during retry reconciliation already selects its version. Opik rejects a simultaneous dataset-version filter. A live synthetic retry preserved exactly one experiment item per candidate and feedback of 1 and 0. [Upstream initialization and locking](https://github.com/comet-ml/opik/blob/cbc0c11195a51951ad472dde4bb82cab47b21ab6/apps/opik-backend/src/main/java/com/comet/opik/domain/DatasetItemService.java#L1469-L1510)
 
 Project ownership and dataset recovery across independent DASH profiles are specified in [ADR 0008](0008-opik-dataset-identity.md).
+
+[ADR 0084](0084-automatic-sync-and-trace-review.md) extends this decision with the default delivery trigger for new evaluations.

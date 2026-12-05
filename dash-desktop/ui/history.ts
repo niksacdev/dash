@@ -192,7 +192,7 @@ async function historyPage(key:string|undefined, seq:number, fromGroup?:string,a
     (report && !s.fixture ? historyGraderTable(report,s.id) : "")+
     (s.fixture?"":bar("Performance"))+sharedPowerMeasurement(saved.manifest,live)+performanceCharts(s)+
     (live?"":responseComparison(saved))+
-    (isReportChallenge(saved)?reportRecovery(saved):"")+(await opikExperimentPanel(saved))+(saved.manifest.datasetScorer==="selected-graders"?"":historyTrend(s));
+    (isReportChallenge(saved)?reportRecovery(saved):"")+runTraceStatus(saved)+(await opikExperimentPanel(saved))+(saved.manifest.datasetScorer==="selected-graders"?"":historyTrend(s));
 }
 
 document.addEventListener("change", e=>{if(e.target instanceof HTMLSelectElement && e.target.id==="history-industry"){historyIndustry=e.target.value; if(trail()[1]==="agents")location.hash="history/agents";else if(trail()[1])location.hash="history";else render();}});

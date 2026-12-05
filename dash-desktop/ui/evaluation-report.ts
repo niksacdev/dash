@@ -245,8 +245,11 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
     const passed=grades.filter(grade=>grade?.pass===true).length,scored=grades.filter(grade=>grade?.pass!=null).length;
     const gradeSummary=scored?passed+" of "+scored+" passed"+(scored<grades.length?" · "+(grades.length-scored)+" unscored":""):grades.length?"Unscored":"No business score";
     const scope=(detail?"case":"lane")+"-"+candidates.findIndex(lane=>lane.id===c.id);
+    const coverage=result?.output && !result.error && !result.dispatchState && report?agentGradeCoverage(rows,c.id,result.output,
+      detail?'<button type="button" class="link" data-open-agent-regrade>Re-grade saved output</button>':
+        link("Re-grade saved output","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex+"/regrade","link")):"";
     return '<article class="er-response-card'+(detail?' agent-case-card':'')+'">'+header+
-      agentJourney(scope,result,deployment,answer,grading,gradeSummary,detail,run.manifest.approvedPrompt?.schemaReview?.decisionField)+links+'</article>';
+      agentJourney(scope,result,deployment,answer,grading,gradeSummary,detail,run.manifest.approvedPrompt?.schemaReview?.decisionField)+coverage+links+'</article>';
   }
   return '<article class="er-response-card">'+header+answer+grading+'</article>';
 }
