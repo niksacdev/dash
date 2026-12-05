@@ -1,6 +1,22 @@
 // Materialize pixels exclusively from operator-selected local Files. A saved clip
 // is an ordered set of sampled images. Original files and audio never enter IPC.
-const visualCaptureLimits={frameBytes:7*1024*1024,totalBytes:32*1024*1024,fileBytes:12*1024*1024,selectionBytes:96*1024*1024,side:1280};
+const visualMiB=1024*1024;
+const visualSourceLimits={imageMiB:12,clipMiB:32,batchMiB:96,maxImages:24,clipSeconds:60} as const;
+const visualCaptureLimits={frameBytes:7*visualMiB,totalBytes:32*visualMiB,side:1280};
+const visualUploadHelp=`Up to ${visualSourceLimits.maxImages} JPEG or PNG images, ${visualSourceLimits.imageMiB} MiB each and ${visualSourceLimits.batchMiB} MiB total. Or one MP4 or WebM clip up to ${visualSourceLimits.clipMiB} MiB and ${visualSourceLimits.clipSeconds} seconds. DASH samples up to four frames per clip.`;
+
+function checkVisualSourceSizes(files:readonly File[]):void {
+  const first=files[0];
+  if(!first || files.length>visualSourceLimits.maxImages || files.some(file=>!(file instanceof File) || file.size===0))
+    throw Error(`Choose one to ${visualSourceLimits.maxImages} images or one short clip.`);
+  // A multi-file selection can only be images. Check every size before decoding any of them.
+  if(files.length===1 && first.size>visualSourceLimits.clipMiB*visualMiB)
+    throw Error(`This file exceeds the upload limit. Resize images to ${visualSourceLimits.imageMiB} MiB or less, or trim clips to ${visualSourceLimits.clipMiB} MiB or less.`);
+  if(files.length>1 && files.some(file=>file.size>visualSourceLimits.imageMiB*visualMiB))
+    throw Error(`Choose images of ${visualSourceLimits.imageMiB} MiB or less each. Attach a video on its own.`);
+  if(files.reduce((sum,file)=>sum+file.size,0)>visualSourceLimits.batchMiB*visualMiB)
+    throw Error(`Choose no more than ${visualSourceLimits.batchMiB} MiB of source images per case.`);
+}
 
 function visualAbort(signal:AbortSignal):void {
   if(signal.aborted)throw new DOMException("Attachment preparation was cancelled.","AbortError");
@@ -81,8 +97,8 @@ async function captureVisualVideo(file:File,signal:AbortSignal):Promise<UiVisual
     // Validate declared frame dimensions at metadata time, before seeking.
     await visualVideoEvent(video,"loadedmetadata",signal,()=>{video.src=url;video.load();});
     visualDimensions(video.videoWidth,video.videoHeight);
-    if(!Number.isFinite(video.duration) || video.duration<=0 || video.duration>60)
-      throw Error("Choose a clip with a known duration of up to 60 seconds, or upload individual frames.");
+    if(!Number.isFinite(video.duration) || video.duration<=0 || video.duration>visualSourceLimits.clipSeconds)
+      throw Error(`Choose a clip with a known duration of up to ${visualSourceLimits.clipSeconds} seconds, or upload individual frames.`);
     const times=[...new Set([0,1,2,3].map(i=>Math.floor(video.duration*1000*i/4)))];
     if(video.readyState<video.HAVE_CURRENT_DATA)await visualVideoEvent(video,"loadeddata",signal,()=>{video.preload="auto";});
     const frames:UiVisualCapture["frames"]=[];
@@ -100,8 +116,7 @@ async function captureVisualVideo(file:File,signal:AbortSignal):Promise<UiVisual
 
 async function captureVisualFiles(files:readonly File[],signal:AbortSignal):Promise<UiVisualCapture> {
   visualAbort(signal);
-  if(!files.length || files.length>24 || files.some(file=>!(file instanceof File) || file.size===0))throw Error("Choose one to 24 images or one short clip.");
-  if(files.reduce((n,file)=>n+file.size,0)>visualCaptureLimits.selectionBytes)throw Error("Choose no more than 96 MiB of source media at once.");
+  checkVisualSourceSizes(files);
   const frames:UiVisualCapture["frames"]=[];
   let total=0;
   for(const file of files) {
@@ -116,8 +131,9 @@ async function captureVisualFiles(files:readonly File[],signal:AbortSignal):Prom
       if(files.length!==1)throw Error("Attach one video at a time, or attach an ordered set of images.");
       return captureVisualVideo(file,signal);
     }
+    if(file.size>visualSourceLimits.imageMiB*visualMiB)
+      throw Error(`Resize this image to ${visualSourceLimits.imageMiB} MiB or less and attach it again.`);
     visualDimensions(...size);
-    if(file.size>visualCaptureLimits.fileBytes)throw Error("Choose images of 12 MiB or less.");
     let bitmap:ImageBitmap;
     try {bitmap=await createImageBitmap(file);} catch {throw Error("This image could not be decoded. Export it as JPEG or PNG.");}
     try {

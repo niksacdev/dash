@@ -12,6 +12,12 @@ A scene-review team wants to know whether two models can tell a clear road from 
 
 ![Quick compare showing a numbered camera frame, its timestamp, and the candidate setup below it](scene-review/setup.png)
 
+## Attachment limits
+
+Quick compare and Dataset run accept up to 24 JPEG or PNG images per case, up to 12 MiB per image and 96 MiB for the selection. For video, attach one MP4 or WebM up to 32 MiB and 60 seconds. Trim a larger clip or export the relevant stills. An oversized replacement leaves the existing attachment in place.
+
+DASH samples up to four frames from a clip and scales each frame to a maximum of 1,280 pixels on its longest side. The prepared frames have a separate 32 MiB budget per case. Model workload also depends on resolution, frame count and the runtime’s loaded context window.
+
 ## Run a three-case calibration
 
 Download [the scene cases](scene-review/cases.jsonl) and the three images. Import the JSONL as **Prompt and reference evaluation**, then open **Dataset run**. Under **Visual evidence**, select each case and attach its corresponding view. The JSONL includes the private reference. Attachments are saved with the run setup on this device.

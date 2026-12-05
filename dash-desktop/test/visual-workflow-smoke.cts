@@ -135,6 +135,35 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
       const input=document.querySelector(${q(input)});input.files=dt.files;input.dispatchEvent(new Event("change",{bubbles:true}));return true;})()`);
     await wait(()=>exists("[data-visual-remove]"),"A successfully saved attachment can be removed");
   }
+  async function rejectLargeReplacement(makeFiles:string,message:string){
+    const previous=await text("document.querySelector('[data-visual-review]').dataset.visualReview");
+    const requests=wire.received.length;
+    assert.match(await text("document.getElementById(document.querySelector('[data-visual-files]').getAttribute('aria-describedby')).textContent"),/12 MiB each and 96 MiB total.*32 MiB and 60 seconds/);
+    await js(`(()=>{
+      const bitmap=window.createImageBitmap,url=URL.createObjectURL;
+      const calls={image:0,video:0};
+      window.createImageBitmap=(...args)=>{calls.image++;return bitmap.apply(window,args);};
+      URL.createObjectURL=(...args)=>{calls.video++;return url.apply(URL,args);};
+      window.restoreVisualDecodeProbe=()=>{
+        window.createImageBitmap=bitmap;URL.createObjectURL=url;delete window.restoreVisualDecodeProbe;return calls;
+      };return true;
+    })()`);
+    try {
+      await js(`(async()=>{
+        const mb=new Blob([new Uint8Array(1024*1024)]);
+        const pad=(file,mib,extra=0)=>new File([file,...Array(mib-1).fill(mb),mb.slice(0,mb.size-file.size+extra)],file.name,{type:file.type});
+        const files=new DataTransfer();
+        for(const item of ${makeFiles})files.items.add(item);
+        const input=document.querySelector('[data-visual-files]');input.files=files.files;
+        input.dispatchEvent(new Event("change",{bubbles:true}));return true;
+      })()`);
+      await wait(async()=>(await text("document.querySelector('[data-visual-status]').textContent")).includes(message),"Oversized replacement explains the applicable file limit");
+    } finally {
+      assert.deepEqual(await js("window.restoreVisualDecodeProbe()"),{image:0,video:0},"Reject before starting any media decoding");
+    }
+    assert.equal(await text("document.querySelector('[data-visual-review]').dataset.visualReview"),previous);
+    assert.equal(wire.received.length,requests,"Rejected replacement makes no candidate call");
+  }
   async function preview(expectedDigest?:string){
     await waitFor(review);
     await js("document.querySelector("+q(review)+").open=true");
@@ -167,6 +196,9 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   await attach('Promise.all(["#034187","#e86a19"].map('+imageFile+'))');
   await preview();
   const [originalFirst]=requestDigests([await text("document.querySelector("+q(picture)+").src")]);
+  await rejectLargeReplacement(`[pad(await (${imageFile})("red"),12,1)]`,"Resize this image to 12 MiB");
+  await rejectLargeReplacement(`Array(8).fill(pad(await (${imageFile})("red"),12)).concat(await (${imageFile})("blue"))`,"96 MiB");
+  await preview(originalFirst);
   const originalId=await text("document.querySelector('[data-visual-review]').dataset.visualReview");
   await click("[data-visual-edit]");
   const labelRow=(n:number)=>".visual-label-dialog [data-visual-label-row]:nth-of-type("+n+") ";
@@ -221,6 +253,14 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   const chooseCase="select[data-visual-case]";
   await waitFor(chooseCase+' option[value="gate-A"]');
   await fill(chooseCase,"gate-A");await attach('Promise.all(["#243423"].map('+imageFile+'))');
+  await rejectLargeReplacement(`[pad(new File([Uint8Array.from(atob(${q(videoFixture)}),s=>s.charCodeAt(0))],"clip.webm",{type:"video/webm"}),32,1)]`,"trim clips to 32 MiB");
+  // At the exact source limits, the size check lets the selection proceed to media validation.
+  assert.equal(await js(`(()=>{
+    const mb=new Blob([new Uint8Array(1024*1024)]);
+    const image=new File(Array(12).fill(mb),"view.png");
+    const clip=new File(Array(32).fill(mb),"clip.webm");
+    checkVisualSourceSizes(Array(8).fill(image));checkVisualSourceSizes([clip]);return true;
+  })()`),true);
   await fill(chooseCase,"gate-B");await wait(async()=>!await exists("[data-visual-remove]"),"Adjacent case starts empty");
   await attach(`Promise.resolve([new File([Uint8Array.from(atob(${q(videoFixture)}),s=>s.charCodeAt(0))],"private-operator.webm",{type:"video/webm"})])`);
   await preview();await click("[data-visual-edit]");await waitFor(".visual-label-dialog");
