@@ -5,7 +5,7 @@ import { readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import type { Bench as DashBench } from "../../dash-desktop/lib/bench.cjs";
@@ -142,7 +142,12 @@ async function desktop(root: string, directory: string) {
   window.on("page-title-updated", event => event.preventDefault());
   window.setTitle("DASH · Commissioning agent demo");
   if (runId) {
-    await window.webContents.loadFile(join(root, "dist/ui/index.html"), { hash: "run/" + runId });
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(runId)) throw Error("The saved commissioning run ID is invalid.");
+    if (window.webContents.getURL().split("#")[0] !== pathToFileURL(join(root, "dist/ui/index.html")).href) {
+      throw Error("DASH could not verify its local report page.");
+    }
+    // Use DASH’s in-document report route. A second file navigation is blocked by the desktop window.
+    await window.webContents.executeJavaScript("location.hash=" + JSON.stringify("run/" + runId));
     console.log("Commissioning run " + runId + " · " + directory);
   }
   if (incident) {
