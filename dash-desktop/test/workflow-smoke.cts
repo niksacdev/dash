@@ -19,7 +19,8 @@ import {domainStarters} from "../lib/domain-starters.cjs";
 import {inspectionRuleId,inspectionRangeId} from "../lib/inspection-decision.cjs";
 import {verifyDiscardedSetups} from "./navigation-discard-smoke.cjs";
 import {alpamayoVqa} from "../lib/alpamayo-contract.cjs";
-import {attachRestartImage,verifyVisualWorkflow,visualGateway,visualModelRows} from "./visual-workflow-smoke.cjs";
+import {d1Panel} from "../lib/automotive-visual-contract.cjs";
+import {attachRestartImage,verifyVisualWorkflow,visualGateway,visualModelRows,panelLfm} from "./visual-workflow-smoke.cjs";
 import {verifyHermesWorkflow} from "./hermes-workflow-smoke.cjs";
 import {verifyLiveRace} from "./live-race-fixture.cjs";
 
@@ -204,13 +205,13 @@ const streamedQuick:{armed:boolean; send?:(part:0|1|2)=>void}={armed:false};
 globalThis.fetch = async (url, options = {}) => {
   const target = new URL(url instanceof Request ? url.url : url);
   if(target.origin===decisionOrigin || target.origin===agentOrigin)return localFetch(url,options);
-  if(visualOrigin && target.origin===alpamayoVqa.origin)return localFetch(visualOrigin+target.pathname,options);
+  if(visualOrigin && (target.origin===alpamayoVqa.origin || target.origin===d1Panel.origin))return localFetch(visualOrigin+target.pathname,options);
   if(visualOrigin && target.port==="1234"){
     if(target.pathname==="/api/v1/models")return Response.json({models:visualModelRows});
     if(target.pathname==="/v1/models")return Response.json({data:visualModelRows.map(row=>({id:row.key}))});
     if(target.pathname==="/v1/chat/completions" && typeof options.body==="string"){
       const body=z.object({model:z.string()}).parse(JSON.parse(options.body));
-      if(body.model.startsWith("qa-scene-") || body.model==="qa-ledger-2b")return localFetch(visualOrigin+target.pathname,options);
+      if(body.model.startsWith("qa-scene-") || body.model==="qa-ledger-2b" || body.model===panelLfm)return localFetch(visualOrigin+target.pathname,options);
     }
   }
   if(target.href==="https://openrouter.ai/api/alpha/decisions"){
@@ -885,6 +886,7 @@ async function smoke() {
     assert.ok(plannedCase.objective.includes(thin));assert.equal(plannedCase.record,roboticsPublicRecord);
     assert.equal(await text("workflows.quick.draft.simulation.scene.deliverable"),roboticsObjective.split("\n")[0]);
     await click('button[data-wf-step="0"]');
+    await wait(()=>exists("#wf-objective"),"The objective editor reopens after reviewing the generated prompt");
     assert.equal(await value("#wf-objective"),thin+"\n\n"+roboticsObjective);
     assert.equal(await exists("#wf-clarification-reply"),false);
     await click('button[data-wf-step="1"]');

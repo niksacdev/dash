@@ -87,6 +87,100 @@ function outcomeExamples(w:UiWorkflow) {
     ? '<p class="wf-hint">Quit and reopen DASH to load the bundled industry examples.</p>' : "";
   return '<div class="wf-examples"><small>'+ (w.mode==="quick" ? "Language model examples" : "Dataset objective") +'</small>'+examples.map(p=>'<button type="button" data-wf-example="'+esc(p.id)+'">'+esc(p.title)+'</button>').join("")+'</div>';
 }
+function automotiveExampleControl(w:UiWorkflow):string {
+  if(typeof api.automotiveExample!=="function" || !state.automotivePanelTask || w.repeat)return "";
+  const cases=w.mode==="quick"?"one door panel":"four door panels";
+  return '<details class="wf-options" data-automotive-example><summary>Automotive door panel inspection</summary><div class="wf-options-body">'+
+    '<p>Compare D1 Omni and LFM3 Omni on '+cases+'. The example includes visual evidence, a private defect inventory and four saved graders.</p>'+
+    '<label class="choice"><input type="checkbox" data-panel-context>Include the bundled shift handoff note in the candidate prompt</label>'+
+    '<div><button type="button" class="quiet" data-load-panel="'+w.mode+'" '+(w.busy?'disabled':'')+'>Load door inspection example</button></div>'+
+    '<small>Loading the example restores its supplied evidence, answer key and grader selections.</small><p role="status" data-panel-status></p></div></details>';
+}
+const quickPanelKey=new WeakMap<UiQuickPlan,{evidenceId:string;facts:string}>();
+function invalidateBundledPanelKey(w:UiWorkflow){
+  if(w.mode!=="quick")return;
+  const plan=quickGradePlan(),key=plan && quickPanelKey.get(plan);
+  if(!plan || !key || w.visualEvidence?.some(ref=>ref.caseId==="prompt" && ref.evidenceId===key.evidenceId))return;
+  quickPanelKey.delete(plan);
+  if(plan.expectedAnswer!==key.facts)return;
+  plan.expectedAnswer="";
+  const field=dashElement("#qc-expected-answer",HTMLTextAreaElement);
+  if(field)field.value="";
+  visualEditorState(w).notice="Evidence changed. Reload the door inspection example or use a new evaluation for these frames and their verified inventory.";
+}
+function panelLineup(models:UiModel[]):(string|null)[] {
+  const loaded=models.filter(c=>c.loaded && c.vision && !c.needsKey);
+  const d1=loaded.find(c=>c.id==="d1-omni/liquid-d1-omni-2b-fp16" && c.provider==="d1-omni");
+  const lfm=loaded.find(c=>c.provider==="lmstudio" && /(?:^|\/)lfm3[-_ ]omni[-_ ]2b(?:$|[-_ :@])/i.test(c.model));
+  return [d1?.id ?? null,lfm?.id ?? null];
+}
+const pendingPanelReads=new WeakMap<UiWorkflow,symbol>();
+async function loadPanelExample(button:HTMLButtonElement,mode:UiMode){
+  const prior=workflows[mode],owns=launchOwnsSetup();
+  if(prior.busy || visualEditors.get(prior)?.operation)return;
+  const section=button.closest<HTMLElement>("[data-automotive-example]");
+  if(!section)return;
+  const ticket=Symbol();
+  pendingPanelReads.set(prior,ticket);
+  const snapshot=captureRunDraft(mode),privateVersion=mountedDrafts.get(mode)?.privateVersion;
+  const status=requireElement("[data-panel-status]",HTMLElement,section);
+  const noise=requireElement("[data-panel-context]",HTMLInputElement,section);
+  button.disabled=true;noise.disabled=true;status.textContent="Loading the saved inspection cases…";
+  try{
+    const sample=await api.automotiveExample(mode,noise.checked);
+    if(sample.mode!==mode)throw Error("The inspection example did not match this workflow. Quit and reopen DASH.");
+    const latest=await api.list();
+    if(!owns() || workflows[mode]!==prior || pendingPanelReads.get(prior)!==ticket || !button.isConnected)return;
+    if(!sameDraft(snapshot,captureRunDraft(mode)) || privateVersion!==mountedDrafts.get(mode)?.privateVersion){
+      status.textContent="Your setup changed while the example loaded. Choose Load again to replace it.";return;
+    }
+    const refs=visualBindings(sample.visualEvidence);
+    if(!Array.isArray(sample.graderIds) || sample.graderIds.length!==4 || !sample.graderIds.every(id=>latest.graders.some(g=>g.id===id)) ||
+      !refs.length || refs.length!==sample.visualEvidence.length)throw Error("The inspection sample is missing its evidence or pinned graders. Reopen the updated app.");
+    const dataset=sample.mode==="dataset"?latest.datasets.find(d=>d.id===sample.datasetId):undefined;
+    if(sample.mode==="dataset" && (!dataset || refs.length!==dataset.count || new Set(refs.map(r=>r.caseId)).size!==dataset.count))
+      throw Error("The inspection frames do not cover this dataset snapshot.");
+    if(sample.mode==="quick" && (sample.approved.mode!=="quick" || !latest.prompts.some(p=>p.id===sample.approved.id) ||
+      sample.approved.metricCriteria?.length!==sample.graderIds.length || refs.length!==1 || refs[0].caseId!=="prompt" || !sample.expectedAnswer?.trim()))
+      throw Error("The inspection example's prompt, measures and answer key are incomplete.");
+    const edited=mountedIsDirty(mode);
+    const allowed=edited?await confirmNavigationLoss(navigationLoss(),"Load inspection example",mode):
+      await allowPageReplacement("Load inspection example",unapprovedWorkflowLoss(prior));
+    if(!allowed || !owns() || (!edited && workflows[mode]!==prior))return;
+    state=latest;
+    detachWorkbenchDraft(mode);
+    if(sample.mode==="quick"){
+      useWorkflowPrompt(sample.approved,false,null);
+      const scope="prompt:"+sample.approved.id;
+      writeGraderAttachment(scope,sample.graderIds,false,sample.graderIds.map((id,index)=>({index,id})));
+      const plan=newQuickGradingPlan(sample.approved.id);
+      plan.designed=true;plan.inspectionOnly=false;plan.expectedAnswer=sample.expectedAnswer;
+      quickGradingPlans.set(sample.approved.id,plan);
+      quickPanelKey.set(plan,{evidenceId:refs[0].evidenceId,facts:sample.expectedAnswer});
+      resumedQuickId=null;
+    }else if(dataset){
+      packId=dataset.pack;datasetId=dataset.id;
+      workflows.dataset=plannerState("dataset");workflows.dataset.datasetId=dataset.id;
+      readDatasetSetup=true;missingDatasetSetup=false;
+      const scope=activeDatasetGraderScope();
+      datasetGradeSelections.set(scope,new Set(sample.graderIds));writeGraderAttachment(scope,sample.graderIds);
+      datasetScorerChoices.set(dataset.id,"selected-graders");
+    }
+    const w=workflows[mode];w.visualEvidence=refs;
+    const lineup=panelLineup(rosterModels());
+    // An unavailable half of the sample pair needs a deliberate roster choice.
+    modelSelections[mode]=lineup.includes(null)?emptySelection():{...emptySelection(),lanes:lineup};
+    clearBudgetPreviews();installScorecardDraft(mode,cardScope(mode),null);
+    if(mode==="quick")rememberQuickLineup(true);else rememberDatasetSetup();
+    await render(true);
+    document.querySelector<HTMLElement>('[data-picker-mode="'+mode+'"] .picker-heading h2')?.scrollIntoView({block:"nearest"});
+  }catch(error){if(button.isConnected)status.textContent=errorText(error);}
+  finally{button.disabled=false;noise.disabled=false;if(pendingPanelReads.get(prior)===ticket)pendingPanelReads.delete(prior);}
+}
+document.addEventListener("click",event=>{
+  const button=event.target instanceof Element?event.target.closest<HTMLButtonElement>("[data-load-panel]"):null;
+  if(button && isRunMode(button.dataset.loadPanel))void loadPanelExample(button,button.dataset.loadPanel);
+});
 function planningDomainLabel(domain:string,source?:string) {
   const labels:Record<string,string>={dataset:"Dataset domain",user:"Selected domain",starter:"Example domain",inferred:"Inferred domain"};
   return (source && Object.hasOwn(labels,source) ? labels[source] : "Domain")+" · "+domain;
@@ -235,7 +329,7 @@ function workflowCompose(w:UiWorkflow, grader=false) {
     (!grader && quick && w.sourceRunId && w.parentId ? '<p>Editing a new prompt revision. <button type="button" class="quiet" data-wf-use="'+esc(w.parentId)+'" data-repeat-run="'+esc(w.sourceRunId)+'">Use the approved prompt and continue to setup →</button></p>':'') +
     (!grader && w.mode === "dataset" ? (w.parentId ? scenarioContract({...w,mode:"dataset"}) : pickers()) : '') +
     question+'<label class="field wf-primary"><span>Task objective</span><textarea id="wf-objective" required maxlength="12000" placeholder="' +
-    objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + (grader?'':outcomeExamples(w)+visualEditor(w)) +
+    objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + (grader?'':outcomeExamples(w)+automotiveExampleControl(w)+visualEditor(w)) +
     (quick && grader ? '<div class="wf-actions">'+generate+'</div>' : '') +
     (sequential ? '<section class="quick-modifiers"><h3>Real-world conditions <small>Optional</small></h3>'+challengePicker(w)+'</section>' : '')+
     (!sequential ? '<section class="wf-measures" id="wf-measures" aria-label="Success measures">'+measuresSection(w)+'</section>' : '')+

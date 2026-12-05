@@ -6,6 +6,7 @@ type UiSampling=Partial<Record<UiSamplingKey,number>>;
 type UiSamplingForm=Partial<Record<UiSamplingKey,string>>;
 interface UiModelIdentity { model:string; provider:string; revision?:string|null }
 interface UiModel extends UiModelIdentity {
+  loadIssue?:string;
   vision?:boolean;
   kind?:"model"|"agent"|"fixture"; toolEvents?:boolean;
   samplingControls?:UiSamplingKey[];
@@ -106,7 +107,7 @@ interface UiQuickMeasure {referenceRequired?:true;canMapRequestedItems?:boolean;
 type UiMeasureAssignment = {metric:string;kind:"skip"} | {metric:string;kind:"saved";graderId:string} |
   {metric:string;kind:"rubric";judgeId:string;threshold:number;criteria:string;taskIntroduction?:string;checkpoints?:string[];scoreScale?:"binary";evidence:"task-answer"|"reference"};
 interface UiPinnedMeasure {metric:string;criterion:string|null;graderId:string|null;graderVersion:number|null;reason:string|null}
-interface UiQuickOptions extends UiGraderOptions {caseAnswerKeyVersion?:1;expectedAnswerVersion?:1;recommended:UiGrader[];measures:UiQuickMeasure[];generated:UiGraderDefinition|null;judges:UiModel[]}
+interface UiQuickOptions extends UiGraderOptions {catalogueOnly?:UiGrader[];panelVocabulary?:{zones:readonly string[];defects:readonly string[]};caseAnswerKeyVersion?:1;expectedAnswerVersion?:1;recommended:UiGrader[];measures:UiQuickMeasure[];generated:UiGraderDefinition|null;judges:UiModel[]}
 interface UiMeasureEditor {checkpointText?:string;restoreCheckpoints?:boolean;taskIntroduction?:string;restoreGeneratedIntroduction?:boolean;restoredChoice?:boolean;restoreGeneratedCriteria?:boolean;binary?:boolean;judgeEdited?:boolean;choice:string;removedChoice?:string;judgeId:string;threshold:string;criteria:string;evidence:"task-answer"|"reference";edited:boolean}
 interface UiQuickPlan {inspectionDraft?:string;inspectionOnly?:boolean;expectedAnswer:string;options:UiQuickOptions|null;saved:Set<string>;designed:boolean;measures:Map<string,UiMeasureEditor>;error:string;recovery:"retry"|"restart";sequence:number}
 interface UiDatasetCaseSource {datasetId:string; datasetName:string; datasetVersion:string; caseId:string; scenarioId:string; scenarioVersion:string; contractHash:string}
@@ -183,7 +184,7 @@ interface UiPlannerFallback {scopeReviewer?:string;model:string;enabled:boolean;
 interface UiCompletenessPreset {id:"dash/semantic-completeness/v1";name:string;criteria:string;category:string;industry:string}
 interface UiState {rubricCheckpointVersion?:1;runLineageVersion?:1;graderInstructionsVersion?:1;quickRepeatVersion?:1;completenessPreset?:UiCompletenessPreset;generalGraderDefaults:string[];opikLibraryTemplates:readonly UiOpikLibraryTemplate[];packs:UiPack[];datasets:UiDataset[];runs:UiRunSummary[];prompts:UiApproved[];domainRoles:UiRole[];plannerFallback:UiPlannerFallback;servers:UiServer[];
   scenarioCacheSupport?:{baseUrl:string;models:readonly string[];guideUrl:string}; agentEndpoints?:UiModel[]; endpoints:UiModel[];graders:UiGrader[];scorecardVersion?:1;opikReady:boolean;active:string|null;device:string;fixtureId:string}
-interface UiLaneBudget {candidateId?:string;status:"pending"|"verified"|"blocked"|"unverified";message?:string;inputTokens?:number|null;contextTokens?:number|null;outputReserve?:number|null}
+interface UiLaneBudget {candidateId?:string;status:"pending"|"verified"|"blocked"|"unverified"|"not-applicable";message?:string;inputTokens?:number|null;contextTokens?:number|null;outputReserve?:number|null}
 interface UiStartRun extends UiTokenCaps {
  visualEvidence?:UiVisualRef[];
  sampling?:UiSampling;

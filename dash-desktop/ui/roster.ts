@@ -47,6 +47,7 @@ function laneBudgetState(model:UiModel, approved:UiApproved|null):UiLaneBudget {
   return {status:typeof api.previewQuickBudget==="function" ? "pending" : "unverified"};
 }
 function laneBudgetText(budget:UiLaneBudget,model:UiModel) {
+  if (budget.status==="not-applicable")return esc(budget.message);
   if (budget.status==="pending") return "Checking token allocation…";
   const input=isNumber(budget.inputTokens) ? budget.inputTokens.toLocaleString()+" input tokens" : "Input count unavailable";
   const output=isNumber(budget.outputReserve) ? budget.outputReserve.toLocaleString()+" output reserved" : "Output allocation unavailable";
@@ -59,6 +60,7 @@ function laneBudgetText(budget:UiLaneBudget,model:UiModel) {
   return esc(prefix+[input,output,context].filter(Boolean).join(" · "));
 }
 function laneBudgetMarkup(model:UiModel, approved:UiApproved|null) {
+  if(model.provider==="d1-omni" && workflows.quick.visualEvidence?.length)return "<small>Eight native decisions · no generation or sampling budget.</small>";
   if(workflows.quick.visualEvidence?.length)return '<small>Image token count is available when reported by the runtime after inference.</small>';
   const budget=laneBudgetState(model, approved);
   return '<div class="qc-lane-budget" data-qc-budget="'+esc(model.id)+'" data-budget-status="'+esc(budget.status)+'" aria-live="polite">'+quickBudgetContent(budget,model)+'</div>';
@@ -117,7 +119,7 @@ function scheduleBudgetPreview() {
     for (const id of missing) {
       if (budgetPreviews.lanes.get(id)!==pending || !selectedModels().includes(id)) continue;
       const row=rows.find(r=>r?.candidateId===id);
-      budgetPreviews.lanes.set(id,row && ["verified","unverified","blocked"].includes(row.status)?row:{status:"unverified"});
+      budgetPreviews.lanes.set(id,row && ["verified","unverified","blocked","not-applicable"].includes(row.status)?row:{status:"unverified"});
     }
     paintBudgetPreviews();
   },120);
@@ -150,12 +152,16 @@ function quickLaunchIssue() {
 function canStartQuick() {return !quickLaunchIssue();}
 function lineSlots(mode:UiMode){
   const {lanes}=modelSelections[mode];
-  const roster=rosterModels();
+  const roster=rosterModels(),w=workflows[mode],subject=w.approved?.id ?? (mode==="dataset"?dataset()?.id:undefined);
+  const example=subject && state.bundledPanelEvidence && Object.hasOwn(state.bundledPanelEvidence,subject);
+  const sampleLanes=example?panelLineup(roster):undefined;
   return [0,1].map(i=>{
     const id=lanes[i],model=roster.find(c=>c.id===id);
     if((mode==="dataset" || workflows.quick.repeat) && id && (!model || model.needsKey))return '<div class="grid-slot occupied"><div><small>Lane '+(i+1)+'</small><strong>'+esc(model?displayModel(model.model):id)+'</strong><small>Unavailable · reconnect or replace this model</small></div><button type="button" class="remove-model" data-remove="'+esc(id)+'" aria-label="'+esc("Remove "+id)+'">×</button></div>';
+    const hint=sampleLanes?i===0?(sampleLanes[0]?"Example lane · D1 Omni":"Connect the native D1 Omni panel service, or choose another compatible candidate.") :
+      (sampleLanes[1]?"Example lane · LFM3 Omni 2B":"Load LFM3 Omni 2B with image input in LM Studio, or choose another compatible candidate."):"";
     return '<div class="grid-slot '+(model?'occupied':'')+'"><div><small>Lane '+(i+1)+'</small>'+
-      (model?'<strong>'+esc(displayModel(model.model))+'</strong>':'<button class="choose-slot" type="button" data-choose-slot="'+i+'">Choose a candidate <span aria-hidden="true">↗</span></button>')+(model?'<small>'+esc((isAgentLane(model)?[model.endpoint,model.revision].filter(Boolean).join(" · "):model.endpoint) || (model.provider==="lmstudio"?"LM Studio":model.provider==="ollama"?"Ollama":model.provider))+'</small>' + (mode==="quick" ? laneBudgetMarkup(model,workflows.quick.approved) : '<small>'+esc(isAgentLane(model)?"Agent-managed inference settings":modelCapacityNote(model))+'</small>'):'')+'</div>'+
+      (model?'<strong>'+esc(displayModel(model.model))+'</strong>':'<button class="choose-slot" type="button" data-choose-slot="'+i+'">Choose a candidate <span aria-hidden="true">↗</span></button>')+(model?'<small>'+esc((isAgentLane(model)?[model.endpoint,model.revision].filter(Boolean).join(" · "):model.endpoint) || (model.provider==="lmstudio"?"LM Studio":model.provider==="ollama"?"Ollama":model.provider))+'</small>' + (mode==="quick" ? laneBudgetMarkup(model,workflows.quick.approved) : '<small>'+esc(isAgentLane(model)?"Agent-managed inference settings":modelCapacityNote(model))+'</small>'):hint?'<small>'+esc(hint)+'</small>':'')+'</div>'+
       (model?'<button type="button" class="remove-model" data-remove="'+esc(model.id)+'" aria-label="Remove '+esc(model.model)+'">×</button>':'')+'</div>';
   }).join("");
 }
@@ -212,7 +218,7 @@ function runSetupControls(mode:UiMode) {
   const issue=quick ? quickLaunchIssue() : datasetLaunchIssue();
   const message=issue || (quick?quickReadyLabel():"Ready to evaluate "+datasetCaseCount()+".");
   const count=quick ? quickSetupCounts(quickGradeSummary().coverage) : datasetCaseCount();
-  return visualEditor(workflows[mode])+'<div class="qc-setup-columns">'+picker+'<div class="qc-grader-column">'+
+  return automotiveExampleControl(workflows[mode])+visualEditor(workflows[mode])+'<div class="qc-setup-columns">'+picker+'<div class="qc-grader-column">'+
     (quick && workflows.quick.repeat ? repeatGradingPanel(workflows.quick.repeat) : (quick?quickGradePicker():graderPicker())+launchScorecard(mode))+'</div></div>'+
     '<div class="qc-launch"><div><strong id="qc-launch-state" role="status">'+esc(message)+'</strong>'+
     '<p id="qc-setup-counts">'+esc(count)+'</p></div><button type="submit" class="go-button" data-picker-submit="'+mode+'" aria-describedby="qc-launch-state" '+

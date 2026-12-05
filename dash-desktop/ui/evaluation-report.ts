@@ -489,7 +489,7 @@ function guardrailDetails(g: UiGuardrail | null | undefined) {
     ["Candidate",g.candidateId],["Case",g.caseId],["Checked input",g.inputTokens],["Active context",g.contextTokens],
     ["Input limit",g.requestedInputCap],["Output limit",g.requestedOutputCap],["Model output ceiling",g.maxOutputTokens],["Reserved output",g.outputReserve],["Source",g.source]
   ].filter(([,v])=>v!=null);
-  return '<section class="er-guard" data-guardrail="'+esc(g.status)+'"><h3>Token check · '+esc(g.status)+'</h3>'+
+  return '<section class="er-guard" data-guardrail="'+esc(g.status)+'"><h3>'+(g.status==="not-applicable"?"Native decision settings":"Token check · "+esc(g.status))+'</h3>'+
     (g.message?'<p>'+esc(g.message)+'</p>':'')+'<dl>'+values.map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+
     esc(typeof v==="number"?v.toLocaleString()+" tokens":v)+'</dd></div>').join("")+'</dl>'+
     (g.inputOptimization?.status==='compacted'?'<small>Dataset input formatting compacted · '+esc(g.inputOptimization.charactersSaved)+' characters saved.</small>':'')+'</section>';

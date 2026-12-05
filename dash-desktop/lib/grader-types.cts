@@ -1,4 +1,5 @@
 import {activation,checklistHelp,completenessChecklist,completenessId,completenessPreset,completenessReceipt,isCompleteness,type CompletenessChecklist} from "./semantic-completeness.cjs";
+import {hasPanelReference,isPanelGrader,panelReferenceHelp} from "./automotive-panel.cjs";
 import {isInspectionCheck,canScoreInspection,hasInspectionReferenceFor,inspectionEvidenceHelp} from "./inspection-decision.cjs";
 import { z } from "opik";
 import type {MeasureOption} from "./measure-graders.cjs";
@@ -63,7 +64,7 @@ export function graderEvidenceView(source:GraderSpec|undefined) {
   return source?.type==="decision" ? source.decisionView : source?.type==="opik" ? source.evidenceView : undefined;
 }
 export function graderRequiredEvidence(source:GraderSpec|undefined):("reference"|"trajectory")[] {
-  if(isInspectionCheck(source))return ["reference"];
+  if(isInspectionCheck(source) || isPanelGrader(source))return ["reference"];
   if(source?.type==="opik" || source?.type==="decision")return source.requiredEvidence ?? [];
   if(source?.type==="trajectory")return ["trajectory"];
   if(source?.type==="field" || (source?.type==="catalog" && source.library?.scenario) ||
@@ -96,12 +97,14 @@ export function quickGradingReference(grader:GraderSpec,text:string|null):unknow
   return grader.type==="field" ? decodeFieldAnswer(text) : text;
 }
 export function hasExpectedAnswerFor(grader:GraderSpec,reference:unknown):boolean {
+  if(isPanelGrader(grader))return hasPanelReference(reference);
   if(isInspectionCheck(grader))return hasInspectionReferenceFor(grader,reference);
   return grader.type==="field" ? jsonField(reference,parseFieldRule(grader.criteria).referenceField)!==undefined : hasEvidence(reference);
 }
 
 // An explicit Test or Grade action can ask for evidence before creating an assessment.
 export function requireAssessmentEvidence(grader:GraderSpec,evidence:GraderEvidence):void {
+  if(isPanelGrader(grader)){if(!hasPanelReference(evidence.reference))throw Error(panelReferenceHelp);return;}
   if(isCompleteness(grader) && !(evidence.completenessChecklist===undefined ? completenessChecklist({input:evidence.input}) : evidence.completenessChecklist))throw Error(checklistHelp);
   if(isInspectionCheck(grader)){if(!canScoreInspection(grader,evidence))throw Error(inspectionEvidenceHelp(grader));return;}
   if (grader.type==="catalog" && grader.library?.scenario && !evidence.caseContext)
@@ -150,6 +153,7 @@ export type GraderDefinition = DefinitionFields & (
   | {type:Exclude<GraderMethod,"decision"|"catalog"|"opik-metric"|"opik">; judgeId?:string|null}
 );
 export interface QuickGraderChoices {
+  catalogueOnly:GraderSpec[];
   measures:MeasureOption[];
   automatic:GraderSpec[];recommended:(GraderSpec & {reason:string})[];available:GraderSpec[];generated:GraderDefinition|null;judges:LocalCandidate[];
 }

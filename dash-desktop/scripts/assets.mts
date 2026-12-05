@@ -30,5 +30,6 @@ for (const file of ["LICENSE", "NOTICE"]) {
   cpSync(join(root, "..", file), join(root, "dist", file));
 }
 copy("packs");
+copy("examples/automotive-panel", source => ["", ".jsonl", ".png", ".webm"].includes(extname(source)));
 copy("agents", source => extname(source) !== ".cts");
 if (existsSync(join(root, "lib/opik_judge.py"))) copy("lib/opik_judge.py");

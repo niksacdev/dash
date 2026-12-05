@@ -1,4 +1,5 @@
 import {z} from "zod";
+import {d1Panel,type PanelDecisionReceipt} from "./automotive-visual-contract.cjs";
 import {alpamayoFrameIssue,alpamayoVqa} from "./alpamayo-contract.cjs";
 import type {VisualFrameDescriptor,VisualWireFrame} from "./visual-evidence.cjs";
 import {samplingKeys, type CandidateSampling, type SamplingKey} from "./candidate-sampling.cjs";
@@ -37,8 +38,9 @@ export interface LocalCandidate extends CandidateIdentity {
   /** Explicit native image-input capability. Older or compatible-only catalogs may omit it. */
   vision?:boolean;
   nativeKey?:string;
+  loadIssue?:string;
   nativePublisher?:string;
-  provider: LocalProvider|"alpamayo";
+  provider: LocalProvider|"alpamayo"|"d1-omni";
   kind: "model";
 }
 export interface CompatibleCandidate extends CandidateIdentity {
@@ -94,6 +96,11 @@ export type Candidate = ModelCandidate | AgentCandidate | FixtureCandidate;
 
 /** A visual selection must be revalidated against live inventory at dispatch. */
 export function visualCandidateIssue(candidate:Candidate,frames?:readonly VisualFrameDescriptor[]):string|null {
+  if(candidate.provider==="d1-omni"){
+    if(candidate.id!==d1Panel.id || candidate.model!==d1Panel.model || candidate.loaded!==true || candidate.vision!==true)
+      return "Refresh the local D1 Omni visual decision service.";
+    return frames?.length && frames.length<=24?null:"Attach 1–24 panel images or sampled video frames for D1.";
+  }
   if(candidate.provider==="alpamayo"){
     if(candidate.model!==alpamayoVqa.model || candidate.revision!==alpamayoVqa.checkpoint || !candidate.loaded || !candidate.vision)
       return "Refresh the verified local Alpamayo scene Q&A bridge.";
@@ -114,7 +121,7 @@ export interface RuntimeInstance {
   quantization: string | null;
 }
 interface ServerStatus {
-  provider: LocalProvider|"alpamayo";
+  provider: LocalProvider|"alpamayo"|"d1-omni";
   title: string;
   address: string;
   checkedAt: string;
@@ -185,6 +192,7 @@ export interface InferenceTelemetry {
   reasoning_content_present?: boolean;
 }
 export interface InferenceResult {
+  panelDecision?:PanelDecisionReceipt;
   output: string;
   finishReason: string | null;
   reportedFinishReason?: string | null;
@@ -255,6 +263,7 @@ export function supportsScenarioCache(endpoint: string, model: string): boolean 
 export function isCandidate(value: unknown): value is Candidate {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.model !== "string") return false;
   if (value.loaded != null && typeof value.loaded !== "boolean") return false;
+  if (value.loadIssue!==undefined && typeof value.loadIssue!=="string") return false;
   for (const field of ["reasoningOff", "nativeChat", "vision"]) {
     if (value[field] !== undefined && typeof value[field] !== "boolean") return false;
   }
@@ -268,6 +277,7 @@ export function isCandidate(value: unknown): value is Candidate {
   if (value.provider === "hermes")return value.kind==="agent" && typeof value.endpoint==="string" && typeof value.keyRequired==="boolean" && typeof value.toolEvents==="boolean" && (value.needsKey===undefined || typeof value.needsKey==="boolean");
   if (value.provider === "fixture") return value.kind === "fixture";
   if (value.kind !== "model") return false;
+  if(value.provider==="d1-omni")return value.id===d1Panel.id && value.model===d1Panel.model;
   if (value.provider==="alpamayo")return value.id==="alpamayo/"+alpamayoVqa.model && value.model===alpamayoVqa.model && value.revision===alpamayoVqa.checkpoint;
   if (value.provider === "lmstudio" || value.provider === "ollama") return true;
   return value.provider === "compatible" && typeof value.endpoint === "string" && typeof value.keyRequired === "boolean" &&

@@ -47,6 +47,7 @@ function graderReplyFormat(reply:unknown,approved:UiApproved):"current"|"legacy"
   for (const list of [reply.available,reply.automatic,reply.recommended,reply.judges]) {
     if (!Array.isArray(list) || !list.every(item=>isRecord(item) && typeof item.id==="string")) return "invalid";
   }
+  if(reply.catalogueOnly!==undefined && (!Array.isArray(reply.catalogueOnly) || !reply.catalogueOnly.every(g=>isRecord(g) && typeof g.id==="string")))return "invalid";
   if (!(reply.generated===null || isRecord(reply.generated))) return "invalid";
   if (!Object.hasOwn(reply,"measures")) return "legacy";
   const pairs=approved.metricCriteria ?? approved.metricAudit;
@@ -136,7 +137,9 @@ async function loadQuickGrading(approved:UiApproved|null) {
         evidence:row.referenceRequired?"reference":recovered?.evidence ?? (row.generated?.requiredEvidence?.includes("reference") ? "reference":"task-answer"),edited:!!recovered || saved!==undefined
       });
     }
-    plan.options=options;refreshQuickDefaults(plan);plan.error="";plan.recovery="retry";
+    // Explicit catalogue attachments use the same evidence, readiness and persistence checks.
+    plan.options=options.catalogueOnly?.length?{...options,available:[...options.available,...options.catalogueOnly]}:options;
+    refreshQuickDefaults(plan);plan.error="";plan.recovery="retry";
   } catch (error) {
     if(sequence!==plan.sequence) return;
     const reason=errorText(error);
@@ -170,14 +173,33 @@ function quickReferenceChecks(plan:UiQuickPlan){
   const users=quickKeyUsers(plan);
   return [...users.facts,...users.inspection.map(g=>g.name)];
 }
-function hasQuickKey(plan:UiQuickPlan,g:UiGrader){return !!(inspectionDecisionRule(g)?plan.inspectionDraft:plan.expectedAnswer)?.trim();}
+function validQuickPanelKey(raw:string,vocabulary:UiQuickOptions["panelVocabulary"]) {
+  if(!vocabulary || !guidedKeyAvailable(raw))return false;
+  const record=keyRecord(raw),findings=record.findings,hidden=record.unassessable_zones;
+  if(Object.keys(record).length!==2 || !Array.isArray(findings) || !Array.isArray(hidden) ||
+    !hidden.every(zone=>typeof zone==="string" && vocabulary.zones.includes(zone)) || new Set(hidden).size!==hidden.length)return false;
+  const pairs=new Set<string>();
+  for(const item of findings){
+    if(!isRecord(item) || Object.keys(item).length!==2 || typeof item.zone!=="string" || !vocabulary.zones.includes(item.zone) ||
+      hidden.includes(item.zone) || typeof item.defect!=="string" || !vocabulary.defects.includes(item.defect))return false;
+    const pair=item.zone+" "+item.defect;
+    if(pairs.has(pair))return false;
+    pairs.add(pair);
+  }
+  return true;
+}
+function hasQuickKey(plan:UiQuickPlan,g:UiGrader){
+  if(automotivePanelRule(g))return validQuickPanelKey(plan.expectedAnswer,plan.options?.panelVocabulary);
+  return !!(inspectionDecisionRule(g)?plan.inspectionDraft:plan.expectedAnswer)?.trim();
+}
 function quickCaseKeyPanel(plan:UiQuickPlan){
   const {facts,inspection,sourced}=quickKeyUsers(plan),signature=JSON.stringify([facts,inspection.map(g=>g.id),sourced.map(g=>g.id)]);
+  const automotive=plan.options?.available.find(g=>automotivePanelRule(g) && facts.includes(g.name));
   const users=(names:string[])=>'<small>Used by '+esc(names.join(" · "))+'</small>';
   return '<section class="qc-expected" data-qc-expected data-key-shape="'+esc(signature)+'" '+(facts.length || inspection.length || sourced.length?'':'hidden')+'><h3>Answer key for this case</h3>'+
     '<p>Graders use this private key after the candidate answers are saved.</p>'+
     (sourced.length?'<p>Inspection facts already supplied by the verified Manufacturing sample.</p>'+users(sourced.map(g=>g.name)):'')+
-    '<div '+(facts.length?'':'hidden')+'><label for="qc-expected-answer">What should a correct answer say?</label>'+users(facts)+
+    '<div '+(facts.length?'':'hidden')+'><label for="qc-expected-answer">What should a correct answer say?</label>'+users(facts)+(automotive?'<small>'+esc(expectedAnswerHelp(automotive))+'</small>':'')+
     '<textarea id="qc-expected-answer" rows="3" maxlength="12000" placeholder="Write the verified answer in your own words." '+(facts.length?'required':'disabled')+'>'+esc(plan.expectedAnswer)+'</textarea></div>'+
     (inspection.length?'<h4>Verified inspection facts</h4>'+users(inspection.map(g=>g.name))+guidedKey("quick",inspection,plan.inspectionDraft ?? "",true):'')+'</section>';
 }
@@ -199,7 +221,7 @@ function quickScoreChecks(plan:UiQuickPlan):ScoreSetupCheck[] {
     const saved=options.available.find(g=>choice?.choice==="saved:"+g.id);
     if(saved)assigned.add(saved.id);
     const correction=row.reason || (!choice || choice.choice==="skip" ? "Choose a grader" :
-      saved ? (measureReferenceIssue(row,saved) || savedJudgeIssue("quick",options,saved) || options.setupIssues?.[saved.id] || (options.diagnosticIds?.includes(saved.id)?"Choose a quality grader":"") || (quickNeedsReference(saved,options) && !hasQuickKey(plan,saved)?"Add expected answer":"")) :
+      saved ? (measureReferenceIssue(row,saved) || savedJudgeIssue("quick",options,saved) || options.setupIssues?.[saved.id] || (options.diagnosticIds?.includes(saved.id)?"Choose a quality grader":"") || (quickNeedsReference(saved,options) && !hasQuickKey(plan,saved)?automotivePanelRule(saved)?"Enter a valid private panel inventory":"Add expected answer":"")) :
       choice.choice!=="rubric" ? "Choose an available grader" :
       judgeOverlap("quick",options.modelCandidateConflicts,choice.judgeId) || (!options.judges.some(j=>j.id===choice.judgeId) ? "Choose an independent judge" :
       choice.taskIntroduction!==undefined && !choice.taskIntroduction.trim() ? "Enter the judge task introduction" :
@@ -213,7 +235,7 @@ function quickScoreChecks(plan:UiQuickPlan):ScoreSetupCheck[] {
   for (const g of [...options.automatic,...options.available.filter(g=>plan.saved.has(g.id))]) {
     if(assigned.has(g.id) || options.diagnosticIds?.includes(g.id))continue;
     assigned.add(g.id);
-    const correction=savedJudgeIssue("quick",options,g) || options.setupIssues?.[g.id] || (quickNeedsReference(g,options) && !hasQuickKey(plan,g)?"Add expected answer":"");
+    const correction=savedJudgeIssue("quick",options,g) || options.setupIssues?.[g.id] || (quickNeedsReference(g,options) && !hasQuickKey(plan,g)?automotivePanelRule(g)?"Enter a valid private panel inventory":"Add expected answer":"");
     checks.push({label:g.name,...(correction && {correction})});
   }
   return checks;
@@ -349,10 +371,12 @@ function quickMeasureRow(row:UiQuickMeasure,index:number,plan:UiQuickPlan,option
   if (blocked) return head+'<small>'+esc(row.reason || "This measure has no approved pass condition.")+'</small>'+end;
   const current=editor.choice;
   const unavailable=current.startsWith("saved:") && !selected;
+  const choices=options.available.filter(g=>current==="saved:"+g.id || ((!g.presetId || row.canMapRequestedItems) &&
+    (plan.saved.has(g.id) || !options.catalogueOnly?.some(other=>other.id===g.id))));
   const select=formField("Grader",'<select data-qc-field="choice">'+
     (row.generated?opt("rubric",legacy?"Opik G-Eval combined rubric":"Opik G-Eval for this measure",current):"")+
     opt("skip","Leave unscored",current)+
-    (!legacy && options.available.length?'<optgroup label="Saved grader versions">'+options.available.filter(g=>!g.presetId || row.canMapRequestedItems || current==="saved:"+g.id).map(g=>gradingOption("saved:"+g.id,g.name+" · v"+g.version,current,measureReferenceIssue(row,g) || savedJudgeIssue("quick",options,g) || options.setupIssues?.[g.id] || "")).join("")+'</optgroup>':"")+
+    (!legacy && choices.length?'<optgroup label="Saved grader versions">'+choices.map(g=>gradingOption("saved:"+g.id,g.name+" · v"+g.version,current,measureReferenceIssue(row,g) || savedJudgeIssue("quick",options,g) || options.setupIssues?.[g.id] || "")).join("")+'</optgroup>':"")+
     (unavailable?opt(current,"Unavailable grader version",current):"")+'</select>');
   let policy="";
   if (current==="rubric" && row.generated) {

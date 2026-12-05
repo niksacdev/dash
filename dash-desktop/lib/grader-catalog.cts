@@ -1,4 +1,5 @@
 import { RegexMatch, IsJson, z } from "opik";
+import {isPanelKey,panelRuleKeys,scorePanelInventory} from "./automotive-panel.cjs";
 import { grade, packField, packDecimal } from "./packs.cjs";
 import { isRecord } from "./run-types.cjs";
 import type { ScoredPack } from "./run-types.cjs";
@@ -69,7 +70,15 @@ const operations = [
     "Match the labeled sample finding and accept or review route. An explicitly missing decision instruction requires an insufficient-evidence finding and quality review.",
     ["finding","routing"]),
 ];
-export const catalogRules:readonly CatalogRule[] = [...diagnostics, ...operations, {
+const panelDescriptions={
+  "automotive-panel-match":["Complete panel inspection","Match every verified (image-relative zone, defect) pair and every unassessable zone. Extra, repeated or missing calls fail this whole-panel check."],
+  "automotive-defect-recall":["Defect inventory coverage","Award the fraction of verified defect-location pairs found, counting each once. With zero verified defects, award full coverage only for an empty finding list."],
+  "automotive-supported-calls":["Supported defect calls","Award the fraction of reported defect calls supported by distinct verified findings in the same half of the image. Extra and duplicate calls count against the score. No calls earn full credit on this false-alarm check."],
+  "automotive-zone-assessment":["Panel visibility by zone","Award half a point per image half correctly classified as assessable or unassessable. A repeated zone declaration fails that zone. An occluded zone is distinct from a clean assessable zone."],
+};
+const panelRules:CatalogRule[]=panelRuleKeys.map(key=>({key,version:1,scope:"industry",industry:"Manufacturing",
+  category:"Automotive exterior inspection",name:panelDescriptions[key][0],criteria:panelDescriptions[key][1]}));
+export const catalogRules:readonly CatalogRule[] = [...diagnostics, ...operations,...panelRules, {
   key:inspectionRuleKey,version:1,scope:"industry",industry:"Manufacturing",name:"Inspection sample decision",category:"Receiving inspection",
   criteria:"Compare the JSON disposition or routing with the approved case decision. For inclusive-limits records, compare the recorded dimension with both active bounds in millimetres. Check next_action for a signed recheck and shift_note_completes_disposition when the case requires them. Missing facts or ambiguous response wording leave this check unscored.",
 },{
@@ -172,6 +181,7 @@ export async function scoreCatalogRule(key:string,e:GraderEvidence,version=1):Pr
     const score=await json.score({output:e.output});
     return {value:score.value,reason:score.value ? "The answer parses as JSON." : "The answer is invalid JSON.",evaluator:evaluator+" · "+sdk+" · IsJson"};
   }
+  if(isPanelKey(key))return {...scorePanelInventory(key,e.output,e.reference),evaluator};
   if(key===inspectionRangeKey)return {...scoreInspectionRange(e,version),evaluator};
   if(key===inspectionRuleKey)return {...scoreInspectionDecision(e),evaluator};
   const rule=operations.find(rule=>rule.key===key);

@@ -3,6 +3,9 @@ import {loadSdkModel,type LoadedHandle} from "./lmstudio-load.cjs";
 import { checkInputBudget, invokeBudgeted, invokeJudge, invokePlanner } from "./token-budget.cjs";
 import { readProviderJson, parseProviderObject, providerChunks } from "./provider-response.cjs";
 import {httpGuidance, reportsTemplateFailure, templateAdvice, visualIdentityChanged, visualIdentityMissing} from "./provider-errors.cjs";
+import {publicFrameLabel} from "./visual-cases.cjs";
+import {d1ChatLoadIssue} from "./automotive-visual-contract.cjs";
+import {discoverD1Panel,invokeD1Panel} from "./d1-panel-provider.cjs";
 import {alpamayoChatIssue} from "./alpamayo-contract.cjs";
 import {discoverAlpamayo,invokeAlpamayo} from "./alpamayo-provider.cjs";
 import {VISUAL_FRAME_LIMIT,type VisualWireFrame} from "./visual-evidence.cjs";
@@ -98,6 +101,8 @@ function localLoadKey(value:string):boolean {
     !value.startsWith("/") && !value.includes("://") && !value.split("/").some(part=>!part || part==="." || part==="..");
 }
 function nativeSelection(catalog:NativeModel[],key:string):NativeModel {
+  const issue=d1ChatLoadIssue(key);
+  if(issue)throw new ProviderPreflightError(issue);
   const matches=catalog.filter(m=>m.key===key);
   if (matches.length!==1 || matches[0].remote || matches[0].type!=="llm" || !localLoadKey(key))
     throw Error("Choose a downloaded chat model from the current LM Studio inventory.");
@@ -182,7 +187,9 @@ async function inventory(provider: LocalProvider): Promise<RuntimeInventory> {
       const model=instance?.id ?? id;
       if (models.some(c=>c.model===model)) continue;
       const details=isRecord(m.details)?m.details:{};
+      const loadIssue=!ollama ? d1ChatLoadIssue(meta?.key ?? id) : undefined;
       models.push({
+        ...(loadIssue && {loadIssue}),
         id:provider+"/"+id, kind:"model", provider, model,samplingControls:supportedSampling({provider}), revision:string(m.digest),
         ...(meta?.type==="llm" && localLoadKey(meta.key) && {nativeKey:meta.key,...(meta.publisher && {nativePublisher:meta.publisher})}),
         parameterSize:meta?.parameterSize ?? string(details.parameter_size),
@@ -201,8 +208,8 @@ async function inventory(provider: LocalProvider): Promise<RuntimeInventory> {
   }
 }
 export async function discover(): Promise<RuntimeInventory[]> {
-  const [local,scene]=await Promise.all([Promise.all(localProviders.map(inventory)),discoverAlpamayo(AbortSignal.timeout(800))]);
-  return scene?[...local,scene]:local;
+  const [local,scene,d1]=await Promise.all([Promise.all(localProviders.map(inventory)),discoverAlpamayo(AbortSignal.timeout(800)),discoverD1Panel(AbortSignal.timeout(800))]);
+  return [...local,...(scene?[scene]:[]),...(d1?[d1]:[])];
 }
 function httpSampling(sampling?:CandidateSampling) {
   return {temperature:sampling?.temperature ?? settings.temperature,
@@ -287,7 +294,7 @@ function withVisualFrames(messages:ChatTurn[],frames:readonly VisualWireFrame[])
   frames.forEach((frame,index)=>{
     if(!frame.dataUrl.startsWith("data:image/jpeg;base64,"))
       throw new ProviderPreflightError("Reattach the evidence. The local frame has an unsupported format.");
-    const label=[`Frame ${index+1}`,frame.timestampMs===undefined?null:`${frame.timestampMs} ms`,frame.camera].filter(Boolean).join(" · ");
+    const label=publicFrameLabel(frame,index);
     content.push({type:"text",text:label},{type:"image_url",image_url:{url:frame.dataUrl}});
   });
   return [...messages.slice(0,-1),{role:"user",content}];
@@ -311,11 +318,16 @@ async function verifyResidentVision(candidate:ModelCandidate,options:InvokeOptio
 }
 
 export async function invoke(candidate:ModelCandidate, messages:ChatTurn[], options:InvokeOptions):Promise<InferenceResult> {
+  if(candidate.provider==="lmstudio"){
+    const issue=d1ChatLoadIssue(candidate.nativeKey ?? candidate.model);
+    if(issue)throw new ProviderPreflightError(issue);
+  }
   if(options.visualFrames!==undefined){
     const issue=visualCandidateIssue(candidate,options.visualFrames);
     if(issue)throw new ProviderPreflightError(issue);
     if(options.inputBudget || options.judging || options.planning)
       throw new ProviderPreflightError("Use visual evidence for candidate inference with the runtime input budget.");
+    if(candidate.provider==="d1-omni")return invokeD1Panel(messages,options);
     if(candidate.provider==="alpamayo"){
       const turnIssue=alpamayoChatIssue(messages);
       if(turnIssue)throw new ProviderPreflightError(turnIssue);
@@ -327,6 +339,7 @@ export async function invoke(candidate:ModelCandidate, messages:ChatTurn[], opti
     result.telemetry.start_evidence="inventory-loaded";
     return result;
   }
+  if(candidate.provider==="d1-omni")throw new ProviderPreflightError("Attach panel evidence for the native D1 decision operation.");
   if(candidate.provider==="alpamayo")throw new ProviderPreflightError("Attach visual evidence for Alpamayo scene Q&A.");
   if (!options.observeStart || candidate.provider === "compatible" || options.inputBudget || options.planning || options.judging)
     return invokeRequest(candidate, messages, options);
@@ -347,6 +360,7 @@ export async function invoke(candidate:ModelCandidate, messages:ChatTurn[], opti
 }
 
 async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { signal, visualFrames, structured, strictSchema, onText, onCandidateUsage, apiKey, sharedScenarioSystem, inputBudget, planning, onPlanningProgress, judging, sampling, maxTokens = settings.maxTokens }: InvokeOptions): Promise<InferenceResult> {
+  if(candidate.provider==="d1-omni")throw new ProviderPreflightError("D1 requires its native visual decision operation.");
   if(candidate.provider==="alpamayo")throw new ProviderPreflightError("Alpamayo requires the visual scene Q&A connection.");
   const explicitCache = candidate.provider === "compatible" && candidate.cacheScenarioInstructions === true;
   if (explicitCache && !supportsScenarioCache(candidate.endpoint, candidate.model))

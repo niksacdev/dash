@@ -14,6 +14,7 @@ import {measureGraderRequest} from "./lib/measure-graders.cjs";
 import {operatorRunDetail} from "./lib/export-diagnostics.cjs";
 import { desktopFailure } from "./lib/desktop-errors.cjs";
 import {alpamayoFrameIssue} from "./lib/alpamayo-contract.cjs";
+import {loadAutomotiveExample} from "./lib/automotive-example.cjs";
 import type {VisualDescriptor} from "./lib/visual-evidence.cjs";
 import type {JudgeComparison} from "./lib/judge-independence.cjs";
 import { WorkbenchDrafts } from "./lib/workbench-drafts.cjs";
@@ -121,12 +122,14 @@ function initialize():void {
   bind("refresh",()=>bench.refresh());
   bind("loadLocalModel",raw=>bench.loadLocalModel(z.string().min(1).max(300).parse(raw)));
   const visualReview=(value:VisualDescriptor):UiVisualEvidence=>({...value,alpamayoFrameIssue:alpamayoFrameIssue(value.frames)});
-  bind("saveVisualEvidence",async raw=>visualReview(await bench.visualEvidence.save(raw,(bytes,width,height)=>{
+  const normalizeVisual=(bytes:Buffer,width:number,height:number)=>{
     const image=nativeImage.createFromBuffer(bytes);
     const size=image.getSize();
     if(image.isEmpty() || size.width!==width || size.height!==height)throw Error("The visual frame could not be decoded.");
     return image.toJPEG(90);
-  })));
+  };
+  bind("automotiveExample",(mode,noise)=>loadAutomotiveExample(bench,z.enum(["quick","dataset"]).parse(mode),z.boolean().optional().parse(noise) ?? false,normalizeVisual),1);
+  bind("saveVisualEvidence",async raw=>visualReview(await bench.visualEvidence.save(raw,normalizeVisual)));
   bind("readVisualEvidence",id=>visualReview(bench.visualEvidence.describe(id)));
   bind("readVisualFrame",(id,index)=>bench.visualEvidence.readFrame(id,index));
   bind("reviseVisualEvidence",(id,frames)=>visualReview(bench.visualEvidence.revise(id,frames)));

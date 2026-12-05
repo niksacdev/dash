@@ -10,6 +10,8 @@ import { isDeepStrictEqual } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { Contains, ExactMatch, GEval, OpikBaseModel, z } from "opik";
 import {DecisionDispatchError,evaluateDecision,listLocalDecisionModels,type DecisionProtocol,type DecisionConfig} from "./decision-model.cjs";
+import {isPanelGrader} from "./automotive-panel.cjs";
+import {automotivePanelTask} from "./automotive-visual-contract.cjs";
 import {isInspectionCheck,inspectionSchemaIssue} from "./inspection-decision.cjs";
 import {catalogRules,scoreCatalogRule} from "./grader-catalog.cjs";
 import {hasEvidence,opikLibraryTemplates,opikMetricKey,scoreOpikMetric} from "./opik-library.cjs";
@@ -197,7 +199,7 @@ function terms(values:string[]):Set<string> {
 }
 const generalIndustries=new Set(["General","Cross-industry","Unclassified"]);
 function inIndustry(grader:GraderSpec,industry:string) {
-  return generalIndustries.has(grader.industry) || grader.industry===industry;
+  return generalIndustries.has(grader.industry) || grader.industry===industry || (industry==="Automotive" && isPanelGrader(grader));
 }
 function legacyFamilyId(g:{name:string;industry:string;origin?:RubricOrigin}) {
   if (g.origin?.measure) return "measure/"+hash([g.origin.promptFamilyId,g.origin.measure]);
@@ -227,6 +229,9 @@ function disclosedEvidence(e:GraderEvidence) {
 }
 
 function quickCompatible(grader:GraderSpec, judges:LocalCandidate[], approved:ApprovedPrompt, agentActions=false) {
+  // Quick's optional strict output schema permits only scalar fields. The visual task
+  // specifies its nested inventory in its approved text when that schema is absent.
+  if(isPanelGrader(grader))return !approved.outputSchema;
   if(isInspectionCheck(grader))return !inspectionSchemaIssue(grader,approved.outputSchema,null);
   if (grader.library?.scenario || grader.type==="catalog") return false;
   if (graderRequiredEvidence(grader).includes("trajectory") && !agentActions) return false;
@@ -236,6 +241,16 @@ function quickCompatible(grader:GraderSpec, judges:LocalCandidate[], approved:Ap
   if (!judgeTypes.has(grader.type) || (grader.type === "opik" && !sdkEnabled())) return false;
   const current = judges.find(m => m.id === grader.judge?.id);
   return !!grader.judge && (!current || !grader.judge.revision || grader.judge.revision===current.revision);
+}
+function requestsPanelInventory(approved:ApprovedPrompt):boolean {
+  if(approved.prompt.includes(automotivePanelTask))return true;
+  return [approved.objective,approved.prompt].some(text=>{
+    const panel=/\b(?:panels?|door skins?|doors?)\b/i.test(text);
+    const localized=/\b(?:halves|zones?|unassessable_zones)\b/i.test(text) || (/\bleft\b/i.test(text) && /\bright\b/i.test(text));
+    const surfaceCalls=/\b(?:defects?|dents?|scratches|scratch|paint runs?|contour deformations?)\b/i.test(text);
+    const inspectionInventory=/\binspect(?:ion)?\b/i.test(text) && /\binventor(?:y|ies)\b/i.test(text);
+    return panel && localized && (surfaceCalls || inspectionInventory);
+  });
 }
 function onlyExternalMeasures(approved:ApprovedPrompt):boolean {
   if (!approved.auditAgent) return false;
@@ -334,6 +349,7 @@ export class Graders {
       (structured || g.ruleKey!=="json-valid"));
   }
   appliesToDataset(g:GraderSpec,industry:string,packId:string):boolean {
+    if(isPanelGrader(g) && packId!=="reference")return false;
     return !g.library?.automatic && inIndustry(g,industry) && (!g.library?.scenario || g.library.scenario===packId);
   }
   forDataset(industry:string,packId:string):GraderSpec[] {
@@ -463,10 +479,14 @@ export class Graders {
     if (approved?.mode !== "quick") throw Error("Choose an approved Quick compare prompt.");
     const judges = localJudges(models);
     const eligible=(g:GraderSpec)=>inIndustry(g,approved.domain) && quickCompatible(g, judges,approved,agentActions);
-    const available = this.list().filter(eligible).sort((a,b)=>familyIdOf(a).localeCompare(familyIdOf(b)) || b.version-a.version);
+    const compatible=this.list().filter(eligible).sort((a,b)=>familyIdOf(a).localeCompare(familyIdOf(b)) || b.version-a.version);
+    const panelTask=requestsPanelInventory(approved);
+    const catalogueOnly=panelTask?[]:compatible.filter(isPanelGrader);
+    const available=panelTask?compatible:compatible.filter(grader=>!isPanelGrader(grader));
+    const visible=new Set(available.map(g=>g.id));
     const briefTerms = terms([approved.objective, approved.title, ...(approved.requirements || []), ...(approved.metrics || [])]);
     const scored = [];
-    for (const grader of this.heads().filter(eligible)) {
+    for (const grader of this.heads().filter(g=>visible.has(g.id))) {
       if(grader.judge && !judges.some(model=>model.id===grader.judge?.id))continue;
       const inDomain = grader.industry === approved.domain;
       if (!inDomain && !["General", "Cross-industry", "Unclassified"].includes(grader.industry)) continue;
@@ -477,7 +497,7 @@ export class Graders {
       scored.push({ score:(reused ? 100 : 0) + Math.min(matched.length, 8) + Number(inDomain), grader:{ ...grader, reason } });
     }
     scored.sort((a,b) => b.score - a.score || a.grader.name.localeCompare(b.grader.name));
-    return { measures:measureOptions(approved,preferredJudge(approved,judges)?.id ?? null), automatic:this.automatic(false), recommended:scored.slice(0,3).map(item => item.grader), available, generated:onlyExternalMeasures(approved) ? null : outcomeRubric(approved, judges), judges };
+    return { measures:measureOptions(approved,preferredJudge(approved,judges)?.id ?? null), automatic:this.automatic(false), recommended:scored.slice(0,3).map(item => item.grader), available, catalogueOnly, generated:onlyExternalMeasures(approved) ? null : outcomeRubric(approved, judges), judges };
   }
   resolveMeasureGraders(approved:ApprovedPrompt,selected:GraderSpec[],raw:unknown,models:ModelCandidate[],agentActions=false) {
     const parsed=measureGraderRequest.safeParse(raw);

@@ -426,7 +426,7 @@ async function developerPage(id?:string) {
 }
 let loadingModelKey:string|null=null;
 function loadModelButton(model:UiModel):string {
-  if (model.provider!=="lmstudio" || !model.nativeKey || model.loaded!==false) return "";
+  if (model.provider!=="lmstudio" || model.loadIssue || !model.nativeKey || model.loaded!==false) return "";
   const pending=loadingModelKey===model.nativeKey;
   const disabled=loadingModelKey!==null || !!state.active;
   return '<button type="button" class="btn" data-act="load-local-model" data-key="'+esc(model.nativeKey)+'"'+
@@ -435,10 +435,12 @@ function loadModelButton(model:UiModel):string {
 }
 function runtimeModelRow(model:UiModel):string {
   let status = "Load state unknown";
-  if (model.loaded === true) status = "Loaded and ready";
+  if (model.loadIssue) status = "Native decision service required";
+  else if (model.loaded === true) status = "Loaded and ready";
   else if (loadingModelKey !== null && model.provider === "lmstudio" && model.nativeKey === loadingModelKey) status = "Loading";
   else if (model.loaded === false) status = "On disk";
   const metadata = [
+    model.loadIssue,
     model.nativeKey !== model.model ? model.nativeKey : null,
     model.quantization,
     model.revision?.slice(0, 18) || "Revision unavailable",
@@ -709,7 +711,13 @@ async function runPage(id:string, record:string|undefined, seq:number) {
       performanceCharts(await runPerformance(id, run)) + evaluationReport(run) + structuredOutputSummary(run);
   }
   out += workflowRunSummary(m, run.status);
-  if(!m.fixture && m.parameters)out+='<p class="run-version-context"><strong>Candidate inference settings</strong> · '+esc(formatSampling(m.parameters))+'</p>';
+  if(!m.fixture && m.parameters){
+    const hasNative=m.candidates.some(c=>c.provider==="d1-omni");
+    const generationModels=m.candidates.filter(c=>c.provider!=="d1-omni" && c.kind!=="agent");
+    if(!hasNative || generationModels.length)out+='<p class="run-version-context"><strong>Candidate inference settings</strong> · '+
+      (hasNative?esc(generationModels.map(c=>displayModel(c.model)).join(" · "))+" · ":"")+esc(formatSampling(m.parameters))+'</p>';
+    if(hasNative)out+='<p class="run-version-context"><strong>D1 Omni</strong> · Eight native visual decisions. No generation budget or sampling controls.</p>';
+  }
   if (m.fixture) out += '<p class="muted">These results show how the grader handled saved answers. Choose models in Dataset run to evaluate the saved cases live.</p>';
   if (m.mode === "quick") {
     out +=

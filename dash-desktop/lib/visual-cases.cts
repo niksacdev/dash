@@ -1,6 +1,10 @@
 import {z} from "zod";
 import {visualDescriptorSchema, type VisualDescriptor, type VisualEvidenceStore} from "./visual-evidence.cjs";
 
+export function publicFrameLabel(frame:{timestampMs?:number;camera?:string},index:number):string {
+  return [`Frame ${index+1}`,frame.timestampMs===undefined?null:`${frame.timestampMs} ms`,frame.camera].filter(Boolean).join(" · ");
+}
+
 const caseId=z.string().regex(/^[a-zA-Z0-9_.-]{1,100}$/);
 const link=z.strictObject({caseId,evidenceId:z.string().regex(/^[a-f0-9]{64}$/)});
 const uniqueCases=(rows:readonly {caseId:string}[])=>new Set(rows.map(row=>row.caseId)).size===rows.length;
