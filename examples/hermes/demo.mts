@@ -1,13 +1,13 @@
 // Run from Node or directly with the Electron binary that ships with DASH.
 import { execFile, spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
+import { findDemoRuntime } from "./demo-runtime.ts";
 import type { Bench as DashBench } from "../../dash-desktop/lib/bench.cjs";
 import type { openWindow as openDashWindow, openWorkspaceWindow } from "../../dash-desktop/desktop.cjs";
 import type { BrowserWindow } from "electron";
@@ -19,21 +19,6 @@ const revision = "packet-review-v2";
 const profileName = "DASH Commissioning Demo";
 const launchRequestId = "d9982f19-a557-4fa4-90be-18e174972134";
 const compose = join(example, "compose.yaml");
-
-async function desktopDirectory() {
-  const source = resolve(example, "../../dash-desktop");
-  const candidates = process.env.DASH_DESKTOP_DIR ? [resolve(process.env.DASH_DESKTOP_DIR)] : [source];
-  if (!process.env.DASH_DESKTOP_DIR && process.platform === "darwin") {
-    for (const apps of [join(homedir(), "Applications"), "/Applications"]) {
-      const marker = join(apps, "DASH.app/Contents/Resources/dash-project.txt");
-      try { candidates.push((await readFile(marker, "utf8")).trim()); } catch { /* An installation here is optional. */ }
-    }
-  }
-  for (const candidate of candidates) {
-    if (await stat(join(candidate, "dist/desktop.cjs")).then(file => file.isFile(), () => false)) return candidate;
-  }
-  throw Error("Use a built DASH checkout or set DASH_DESKTOP_DIR to the directory containing the installed dist and node_modules.");
-}
 
 const exec = promisify(execFile);
 async function docker(args: string[]): Promise<string> {
@@ -160,7 +145,7 @@ async function desktop(root: string, directory: string) {
 async function launch() {
   const directory = process.versions.electron ? acquireDemoProfile() : undefined;
   if (process.versions.electron && !directory) return;
-  const root = await desktopDirectory();
+  const root = await findDemoRuntime(resolve(example, "../../dash-desktop"));
   if (directory) return desktop(root, directory);
   const binary: unknown = createRequire(join(root, "package.json"))("electron");
   if (typeof binary !== "string") throw Error("The selected DASH runtime is missing its Electron executable.");

@@ -14,7 +14,7 @@ docker compose -f examples/hermes/compose.yaml up --build --wait -d
 
 ### Open the prepared evaluation
 
-From the DASH repository root, run the following command. The launcher uses a built checkout or your existing macOS DASH installation.
+From the DASH repository root, run the following command. The launcher checks for a desktop build that supports agents. If the checkout predates that feature, it looks for your existing macOS DASH installation.
 
 ```sh
 node examples/hermes/demo.mts
