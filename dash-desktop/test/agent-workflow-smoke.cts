@@ -101,7 +101,7 @@ async function agentGateway(provider:"pi"|"hermes",key="session-only-fixture",fi
           res.write(frame(seq++,"model.started",{turn:1,timestamp:100,runtime:{provider:"local",model:"fixture-alpha"}}));
           res.write(frame(seq++,"model.completed",{turn:1,timestamp:100.12,duration:.12,runtime:{provider:"local",model:"fixture-alpha"},
             usage:{input_tokens:13,output_tokens:3,cache_read_tokens:2,cache_write_tokens:0},thinking:{observed:true,tokens:0},stop_reason:"toolUse",private_thought:"PRIVATE_THOUGHT",
-            public_note:{source:"assistant-commentary",text:"I’ll check the register for the <packet> entry."}}));
+            public_note:{source:"assistant-commentary",text:"I’ll check the register for the parts &amp; tooling entry."}}));
         }
         res.write(frame(seq++,"tool.started",{...turn,tool:"lookup_packet",tool_call_id:"call-1",preview:"PRIVATE_TOOL_ARGUMENTS"}));
         res.write(frame(seq++,"tool.completed",{...turn,tool:"lookup_packet",tool_call_id:"call-1",duration:.012,error:name==="archive",preview:"PRIVATE_TOOL_RESULT"}));
@@ -305,14 +305,14 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     if(provider==="pi"){
       const turns=await js("Array.from(document.querySelectorAll('[data-agent-turn]'),section=>section.innerText)");
       const values=z.array(z.string()).length(2).parse(turns);
-      for(const expected of ["fixture-alpha","Total input tokens","13","Output tokens","Cache read tokens","Thinking block","Thinking tokens","Tool requested","lookup_packet","Agent note before tool use","I’ll check the register for the <packet> entry.","Source · Public assistant message"])assert.ok(values[0].includes(expected),expected);
+      for(const expected of ["fixture-alpha","Total input tokens","13","Output tokens","Cache read tokens","Thinking block","Thinking tokens","Tool requested","lookup_packet","Agent note before tool use","I’ll check the register for the parts &amp; tooling entry.","Source · Public assistant message"])assert.ok(values[0].includes(expected),expected);
       assert.ok(values[1].includes("fixture-beta") && values[1].includes("Unreported") && values[1].includes("Finished"));
       assert.equal(await js("Array.from(document.querySelectorAll('[data-agent-turn] dt')).find(el=>el.textContent==='Thinking tokens')?.nextElementSibling?.textContent"),"0");
       assert.ok(values[1].includes("Thinking tokens"));
       assert.equal(values[1].includes("Thinking block"),false);
       assert.equal(await js("Array.from(document.querySelectorAll('[data-agent-turn]')[1].querySelectorAll('dt')).find(el=>el.textContent==='Thinking tokens')?.nextElementSibling?.textContent"),"7");
       assert.ok(!values[1].includes("lookup_packet") && !values[1].includes("Agent note before tool use"),"A turn without observed tools or a public note keeps both absent");
-      assert.equal(await exists(".agent-turn-note packet"),false,"Public commentary markup stays escaped");
+      assert.ok(!values[0].includes("parts & tooling"),"The renderer displays the exact public note without decoding HTML entities");
       for(const expected of ["Reported retries","Succeeded","Agent’s public rationale","Source · Final answer"])assert.ok(caseView.includes(expected),expected);
     }else{
       assert.ok(caseView.includes("No per-turn model measurements were recorded."));
