@@ -30,8 +30,16 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: dash-desktop/package-lock.json
+      - name: Verify commissioning register and held-out cases
+        working-directory: .
+        run: python3 -B -m unittest discover -s examples/hermes -p test_packet_register.py
       - run: npm run docs:check
       - run: npm ci
+      - name: Check packet agent readiness
+        working-directory: .
+        run: node --experimental-strip-types --test examples/hermes/tool-scope.test.mts
+      - name: Typecheck the Hermes example
+        run: npx --no-install tsc -p ../examples/hermes/tsconfig.json
       - name: Build the Finder launcher from a fresh install
         run: |
           npm run package:mac -- "$RUNNER_TEMP/DASH Applications"

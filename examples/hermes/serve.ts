@@ -1,11 +1,12 @@
 // Starts an optional external Hermes fixture. No application dependencies.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, cp, link, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { packetToolsReady } from "./tool-scope.ts";
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -14,14 +15,17 @@ function record(value: unknown): value is Record<string, unknown> {
 if (process.platform !== "darwin" && process.platform !== "linux") {
   throw new Error("This fixture launcher requires a macOS or Linux host for its private POSIX profile permissions.");
 }
-const [revision, portText, model, interpreter, checkout] = process.argv.slice(2);
+const [revision, portText, model, interpreter, checkout, mode, ...extra] = process.argv.slice(2);
+const container = mode === "--container";
 if ((revision !== "v1" && revision !== "v2") || !portText || !/^\d{1,5}$/.test(portText) ||
-    Number(portText) < 1024 || Number(portText) > 65535 || !model || !interpreter || !checkout) {
-  throw new Error("Usage: node serve.ts <v1|v2> <loopback-port> <resident-LM-Studio-model> <Hermes-python> <Hermes-checkout>");
+    Number(portText) < 1024 || Number(portText) > 65535 || !model || !interpreter || !checkout ||
+    (mode !== undefined && !container) || extra.length > 0) {
+  throw new Error("Usage: node serve.ts <v1|v2> <loopback-port> <resident-LM-Studio-model> <Hermes-python> <Hermes-checkout> [--container]");
 }
 
-const lmBase = "http://127.0.0.1:1234";
-const catalog = await fetch(lmBase + "/api/v1/models", { redirect: "error", signal: AbortSignal.timeout(5000) });
+const lmBase = container ? "http://host.docker.internal:1234" : "http://127.0.0.1:1234";
+const catalog = await fetch(lmBase + "/api/v1/models", { redirect: "error", signal: AbortSignal.timeout(5000) })
+  .catch(() => { throw new Error("Cannot reach LM Studio at " + lmBase + ". Start its local server and retry."); });
 if (!catalog.ok) throw new Error("LM Studio model discovery returned HTTP " + catalog.status);
 const inventory: unknown = await catalog.json();
 if (!record(inventory) || !Array.isArray(inventory.models) || !inventory.models.some((entry: unknown) =>
@@ -43,10 +47,31 @@ const identity = "packet-review-" + revision;
 const origin = "http://127.0.0.1:" + portText;
 const privateRoot = await mkdtemp(join(tmpdir(), "dash-packet-" + revision + "-"));
 const profile = join(privateRoot, "profile");
-const key = randomBytes(32).toString("base64url");
+const keyFile = join(container ? "/var/lib/packet-agent" : privateRoot, "profile-key");
 
-async function confirmToolScope(running: () => boolean, pid: number | undefined) {
-  const deadline = Date.now() + 60_000;
+async function profileKey(): Promise<string> {
+  // Publish the complete key atomically so a stop during first startup is recoverable.
+  const temporary = join(dirname(keyFile), ".key-" + randomBytes(12).toString("hex"));
+  try {
+    await writeFile(temporary, randomBytes(32).toString("base64url"), { mode: 0o600, flag: "wx" });
+    try {
+      await link(temporary, keyFile);
+    } catch (error) {
+      if (!(record(error) && error.code === "EEXIST")) throw error;
+    }
+    const stat = await lstat(keyFile);
+    if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
+      throw new Error("The profile key must be a private file owned by the agent.");
+    const saved = await readFile(keyFile, "utf8");
+    if (!/^[A-Za-z0-9_-]{43}$/.test(saved)) throw new Error("The stored profile key is invalid.");
+    return saved;
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+async function confirmToolScope(running: () => boolean, pid: number | undefined, key: string) {
+  const deadline = Date.now() + (container ? 120_000 : 60_000);
   while (running() && Date.now() < deadline) {
     let state: unknown;
     try {
@@ -57,22 +82,12 @@ async function confirmToolScope(running: () => boolean, pid: number | undefined)
     // An occupied port must never receive our new profile key.
     const listener = record(state) && state.pid === pid && record(state.platforms) ? state.platforms.api_server : null;
     if (record(listener) && listener.state === "connected" && listener.listener_base === origin) {
-      const response = await fetch(origin + "/v1/toolsets", { headers: { Authorization: "Bearer " + key },
-        redirect: "error", signal: AbortSignal.timeout(5000) });
-      if (!response.ok) throw new Error("Hermes tool discovery returned HTTP " + response.status);
-      const toolsets: unknown = await response.json();
-      const enabled = record(toolsets) && Array.isArray(toolsets.data)
-        ? toolsets.data.filter((row: unknown) => record(row) && row.enabled === true) : [];
-      const [group] = enabled;
-      if (enabled.length !== 1 || !record(group) || group.name !== "packet_register" ||
-          !Array.isArray(group.tools) || group.tools.length !== 1 || group.tools[0] !== "lookup_packet") {
-        throw new Error("The external gateway must expose only the synthetic packet lookup.");
-      }
-      return;
+      const remaining = Math.max(1, deadline - Date.now());
+      if (await packetToolsReady(origin, key, Math.min(30_000, remaining))) return;
     }
     await delay(250);
   }
-  throw new Error("Hermes did not start. Check the port and the gateway output.");
+  throw new Error("Could not verify the Hermes listener and packet tool before startup ended. Check the port and gateway logs, then restart the sample.");
 }
 
 try {
@@ -81,8 +96,7 @@ try {
   const scratch = join(privateRoot, "tmp");
   const osHome = join(privateRoot, "home");
   for (const dir of [profile, working, scratch, osHome, join(profile, "plugins")]) await mkdir(dir, { mode: 0o700 });
-  const keyFile = join(privateRoot, "profile-key");
-  await writeFile(keyFile, key, { mode: 0o600, flag: "wx" });
+  const key = await profileKey();
   await cp(join(fixture, "packet-register"), join(profile, "plugins", "packet-register"), {
     recursive: true, filter: path => !path.includes("__pycache__"),
   });
@@ -104,7 +118,7 @@ try {
     PATH: [dirname(python), "/usr/bin", "/bin"].join(delimiter),
     TMPDIR: scratch, HOME: osHome, HERMES_HOME: profile, PYTHONPATH: source,
     PYTHONNOUSERSITE: "1", PYTHONDONTWRITEBYTECODE: "1", PYTHONUNBUFFERED: "1", LANG: "en_US.UTF-8",
-    API_SERVER_ENABLED: "true", API_SERVER_HOST: "127.0.0.1", API_SERVER_PORT: portText,
+    API_SERVER_ENABLED: "true", API_SERVER_HOST: container ? "0.0.0.0" : "127.0.0.1", API_SERVER_PORT: portText,
     API_SERVER_MODEL_NAME: identity, API_SERVER_KEY: key,
   };
   const gateway = spawn(python, ["-m", "hermes_cli.main", "gateway", "run"], {
@@ -125,8 +139,10 @@ try {
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
   try {
-    await confirmToolScope(() => !stopped, gateway.pid);
-    console.log(`Ready: ${identity} at ${origin}/v1. Private profile key file: ${keyFile}`);
+    await confirmToolScope(() => !stopped, gateway.pid, key);
+    if (container) await writeFile("/tmp/packet-agent-ready", identity, { mode: 0o600 });
+    const endpoint = container ? "the published Docker port" : origin + "/v1";
+    console.log(`Ready: ${identity} at ${endpoint}. Private profile key file: ${keyFile}`);
     process.exitCode = await closed;
   } catch (error) {
     stop();

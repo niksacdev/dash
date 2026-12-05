@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!serve.ts
+!tool-scope.ts
+!packet-review-v1.md
+!packet-review-v2.md
+!packet-register
+packet-register/*
+!packet-register/__init__.py
+!packet-register/plugin.yaml

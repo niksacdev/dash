@@ -1,0 +1,27 @@
+name: dash-packet-agent
+
+services:
+  agent:
+    build: .
+    init: true
+    command: ["v2", "8642", "${DASH_AGENT_MODEL:-google/gemma-4-26b-a4b-qat}", "/opt/hermes/.venv/bin/python", "/opt/hermes", "--container"]
+    ports:
+      - "127.0.0.1:18651:8642"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
+      - /opt/data:rw,nosuid,nodev,mode=0700,uid=10001,gid=10001,size=8m
+    volumes:
+      - credentials:/var/lib/packet-agent
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('node:fs').accessSync('/tmp/packet-agent-ready');fetch('http://127.0.0.1:8642/health',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      start_period: 2m
+      retries: 6
+    stop_grace_period: 15s
+
+volumes:
+  credentials:
