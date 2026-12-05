@@ -138,6 +138,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0074 · Automotive panel inspection](0074-automotive-panel-inspection.md) | Proposed | Compare a case-bound visual inventory across native decision and chat runtimes. | [Scenario and measured evidence](../reviews/automotive-panel-inspection.md) |
 | 2026-12-05 | [0074 · Automotive panel inspection](0074-automotive-panel-inspection.md) | Accepted | The maintainer chose an independent local D1 and LFM visual comparison with automotive inventory graders. | [Decision](0074-automotive-panel-inspection.md) |
 | 2026-12-05 | [0075 · Containerized commissioning agent](0075-containerized-commissioning-agent.md) | Proposed | Package the owner-operated Hermes profile and verify independent decision and lookup grades on contrasting packet records. | [Acceptance scenarios](../reviews/agent-runs-feasibility.md#containerized-commissioning-reviewer) |
+| 2026-12-05 | [0075 · Containerized commissioning agent](0075-containerized-commissioning-agent.md) | Accepted | The Docker example, sample grades, and versioned instructions were verified on main. | [PR #90](https://github.com/niksacdev/dash/pull/90) |
+| 2026-12-05 | [0076 · Infer a Quick task from its public evidence](0076-infer-quick-task.md) | Accepted | The Quick planner and optional clarification reached main with the grounded selection checks. | [PR #91](https://github.com/niksacdev/dash/pull/91) |
 
 ## Maintaining the history
 

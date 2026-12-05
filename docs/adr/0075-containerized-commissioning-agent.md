@@ -1,6 +1,6 @@
 # 0075. Run the sample commissioning agent in Docker
 
-**Status** Proposed
+**Status** Accepted
 
 Extends [external agent inference](0071-external-agent-inference.md). An evaluator wants to test an agent with a real tool and a local model, without setting up an additional Python environment on the desktop.
 
@@ -17,3 +17,5 @@ A second agent framework or a new gateway protocol would add an integration to m
 ## Evidence
 
 The [operator example](../reader/src/agent-fixtures.md) and [acceptance scenarios](../reviews/agent-runs-feasibility.md#containerized-commissioning-reviewer) cover deployment, the case inputs and how to interpret the saved evidence.
+
+Accepted through [PR #90](https://github.com/niksacdev/dash/pull/90), merged as `7fdb87d`.
