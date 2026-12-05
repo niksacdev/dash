@@ -4,7 +4,24 @@ import {splitQuickObjective} from "./quick-prompt-rewrite.cjs";
 import {hash} from "./content-hash.cjs";
 
 export interface PublicSimulationCase {objective:string;record:string}
-export interface Scene {subject:string;workContext:string;deliverable:string}
+export const focusActions=z.enum(["review","compare","next-step"]);
+export interface Scene {subject:string;workContext:string;deliverable:string;inferred?:true;focus?:z.infer<typeof focusActions>;materials?:string[]}
+function recordMaterials(record:string):string[] {
+  // Take only the literal subjects of reported statements. The predicate and its contents stay in the source.
+  const labels=record.split(/[.!?:;\n]+/).flatMap(sentence=>{
+    const label=sentence.trim().match(/^([^,]{2,70}?)\s+(?:lists|states|contains|includes|reports|requires|shows|documents|identifies|specifies|records)\b/i)?.[1];
+    return label && label.split(/\s+/).length<=7?[label]:[];
+  });
+  return [...new Set(labels)].slice(0,2);
+}
+export function inferredQuestion(scene:Scene,ambiguous:boolean):string {
+  const topic="“"+scene.subject+"”";
+  if(ambiguous)return "What stands out to you about "+topic+"?";
+  const named=scene.materials?.map(label=>"“"+label+"”").join(" and ");
+  if(scene.focus==="compare" && scene.materials?.length===2)return "How do "+named+" compare for "+topic+"?";
+  if(scene.focus==="next-step")return "What next step, if any, does the evidence support for "+topic+"?";
+  return named?"What can we establish about "+topic+" using "+named+"?":"What can we establish about "+topic+" from the available information?";
+}
 const missingDetail=z.enum(["decision","work-context","public-record"]);
 type MissingDetail=z.infer<typeof missingDetail>;
 export const planningAnswers=z.array(z.strictObject({missing:missingDetail,answer:z.string().trim().min(1).max(12000)})).max(12000)
@@ -29,10 +46,9 @@ export function applyPlanningAnswers(objective:string,answers:z.infer<typeof pla
 export interface SimulationClarification {kind:"needs-detail";missing:MissingDetail;question:string;appliedAnswers?:number}
 export interface ScenePlan {kind:"ready";scene:Scene}
 export function clarification(missing:MissingDetail,subject=""):SimulationClarification{
-  const topic=subject?" for "+subject:"";
-  const question=missing==="decision"?"What decision or deliverable should the person working on this task produce"+topic+"?":
-    missing==="public-record"?"Which public case fact"+topic+" can the requester misremember and the recipient check?":
-    "In which real workflow would someone ask for help"+topic+"?";
+  const topic=subject.trim().replace(/[.!?]+$/,"");
+  const question=missing==="public-record"?"What does the original record say that the mistaken note should contradict?":
+    topic?"What would you like someone to check about "+topic+"?":"What would you like someone to look at?";
   return {kind:"needs-detail",missing,question};
 }
 export function obviousClarification(objective:string):SimulationClarification|undefined{
@@ -49,17 +65,17 @@ function labeled(values:string[],prefix:string):PublicSpan[]{
 export function publicSceneSpans(input:PublicSimulationCase,starterSubject?:string){
   // All choices are excerpts from this one case. No industry nouns, invented dialogue
   // or prior customer records are used to populate the list.
-  const boundary=/[,:;.?!()\n“”]|\b(?:help|me|one|use|am|supposed|summari[sz]e|our|please|my|this|we|i|he|she|they|you|it|a|an|the|this|these|which|what|whether|can|must|may|will|should|could|would|want|need|needs|has|have|do|does|was|is|are|and|or|but|how|where|when|of|on|in|into|with|without|from|to|for|against|as|before|after|by|at|that|decide|identify|determine|compare|describe|review|assess|requires?|contains?|lists?|shows?|permits?|accept|send|tell|cite|scan|request|close)\b/gi;
+  const boundary=/[,:;.?!()\n“”]|\b(?:test|benchmark|improve|evaluate|help|me|one|use|am|supposed|summari[sz]e|our|please|my|this|we|i|he|she|they|you|it|a|an|the|this|these|which|what|whether|can|must|may|will|should|could|would|want|need|needs|has|have|do|does|was|is|are|and|or|but|how|where|when|of|on|in|into|with|without|from|to|for|against|as|before|after|by|at|that|decide|identify|determine|compare|describe|review|assess|requires?|contains?|lists?|shows?|permits?|accept|send|tell|cite|scan|request|close)\b/gi;
   const chunks=(text:string)=>text.split(boundary).map(part=>part.trim().replace(/^(?:(?:the|a|an|our|my|this|their|current)\s+)+/i,""))
     .filter(part=>part.length>=2 && part.length<=75 && part.split(/\s+/).length<=7 && !/[$%]|\d[.,]\d|^[-\d\s]+$/.test(part) && /[\p{L}]{2}/u.test(part));
   const objective=chunks(input.objective),record=chunks(input.record);
-  const subjects=labeled([...objective.slice(0,20),...record.slice(0,12)],"S");
+  const subjects=labeled([...objective.slice(0,20),...record.slice(0,12),...recordMaterials(input.record)],"S");
   const clauses=(input.objective.match(/[^.!?\n]+[.!?]?/g) ?? []).filter(raw=>{
     const clause=raw.trim();
     if(obviousClarification(clause))return false;
     // Do not offer descriptive history as a decision the LLM can select. Keep
     // interrogatives, stated requests and open imperative verbs across domains.
-    if(/\?$|\b(?:need(?:s)? to|wants? to|would like|has to|must decide|should (?:decide|we|i)|ask(?:s|ed)? (?:us|me|whether|if)|(?:decision|recommendation|answer|guidance) (?:on|about|for))\b/i.test(clause))return true;
+    if(/\?$|\b(?:need(?:s)? to|wants? to|would like|has to|(?:deciding|checking|determining|assessing) (?:whether|which|if)|must decide|should (?:decide|we|i)|ask(?:s|ed)? (?:us|me|whether|if)|(?:decision|recommendation|answer|guidance) (?:on|about|for))\b/i.test(clause))return true;
     return !/^(?:i|we|he|she|it|they|our|my|the|this|that|these|those|in|at|on|for|as|during|last|earlier|yesterday|since|after|before|according|a|an)\b/i.test(clause);
   });
   const decisions=clauses.flatMap(clause=>clause.trim().length<=250?[clause.trim()]:clause.split(/(?<=,)\s+|\s+(?=and (?:what|which|how|when|whether))/i)
@@ -77,35 +93,59 @@ export function explicitVisualRequest(input:PublicSimulationCase):boolean {
     /^(?:who|what|which|where|when|why|how|is|are|was|were|does|do|did|has|have|can|could|would|should|will)\b.+\?$/i.test(text) ||
     /^(?:please\s+)?(?:describe|identify|classify|count|locate|name|find|list|read|transcribe|compare|summari[sz]e|review|report|extract|tell me|determine|decide|state|mark|label)\s+\S/i.test(text));
 }
+function focusCandidates(input:PublicSimulationCase,subjects:PublicSpan[]):PublicSpan[] {
+  // A source can contain the answer. Prefer what the operator named, then document titles.
+  const goal=input.objective.split(/[.!?:;\n]+/).filter(clause=>!recordMaterials(clause).length).join(" ").toLowerCase();
+  const objective=subjects.filter(({text})=>goal.includes(text.toLowerCase()));
+  const named=objective.filter(({text})=>/\b(?:an?|the|our|my|this|these|those)\s+$/i.test(goal.slice(0,goal.indexOf(text.toLowerCase()))));
+  const titles=recordMaterials(input.record);
+  const documents=subjects.filter(span=>titles.includes(span.text));
+  if(named.length)return named;
+  if(documents.length)return documents;
+  if(objective.length)return objective;
+  // A labeled record can still be reviewed when it doesn't name a document.
+  const header=input.record.match(/^([^:\n]{1,45}):/)?.[1];
+  return subjects.filter(span=>span.text===header);
+}
 export function sceneBelongsToCase(scene:Scene,input:PublicSimulationCase,starterSubject?:string):boolean{
   const {subjects,deliverables,targetId}=publicSceneSpans(input,starterSubject);
-  return subjects.some(span=>span.text===scene.subject && (!targetId || span.id===targetId)) &&
-    subjects.some(span=>span.text===scene.workContext) && deliverables.some(span=>span.text===scene.deliverable);
+  const candidates=scene.inferred?focusCandidates(input,subjects):subjects;
+  return (!scene.materials || JSON.stringify(scene.materials)===JSON.stringify(recordMaterials(input.record))) &&
+    candidates.some(span=>span.text===scene.subject && (!targetId || span.id===targetId)) && subjects.some(span=>span.text===scene.workContext) &&
+    (deliverables.some(span=>span.text===scene.deliverable) || (scene.inferred===true && candidates.some(span=>span.text===scene.deliverable)));
 }
-export async function planPublicScene(route:PlanningRoute,domain:string,publicCase:PublicSimulationCase,instructions:string,starterSubject?:string):Promise<ScenePlan|SimulationClarification>{
+export async function planPublicScene(route:PlanningRoute,domain:string,publicCase:PublicSimulationCase,instructions:string,starterSubject?:string,infer=false):Promise<ScenePlan|SimulationClarification>{
   const input={objective:publicCase.objective,record:publicCase.record};
   const {targetId,...publicSpans}=publicSceneSpans(input,starterSubject);
-  if(!publicSpans.deliverables.length)return clarification("decision",publicSpans.subjects[0]?.text);
   if(!publicSpans.subjects.length)return clarification("work-context");
-  const subjectIds=publicSpans.subjects.map(span=>span.id);
-  const decisionIds=publicSpans.deliverables.map(span=>span.id);
-  const choice=(options:string[])=>({type:"string",enum:["",...options]});
-  const properties={status:{type:"string",enum:["ready","needs-detail"]},subject:choice(targetId?[targetId]:subjectIds),workContext:choice(subjectIds),
-    deliverable:choice(decisionIds),missing:{type:"string",enum:["none",...missingDetail.options]}};
-  const format={type:"object",properties,required:Object.keys(properties),additionalProperties:false};
-  return route.ask(domain+" scene planning",instructions,{domain,publicCase:input,publicSpans,
-    assignment:"For a ready task, select the public D identifier of the decision and the S identifiers of its subject and surrounding activity or role. If a useful answer cannot be requested yet, select needs-detail and the single missing element."},
+  const implicit=!publicSpans.deliverables.length;
+  const materials=infer?recordMaterials(input.record):[];
+  const focusSubjects=infer?focusCandidates(input,publicSpans.subjects):publicSpans.subjects;
+  if(implicit){
+    if(!infer || !focusSubjects.length)return clarification("decision",publicSpans.subjects[0]?.text);
+    publicSpans.deliverables=labeled(focusSubjects.map(span=>span.text),"D");
+  }
+  const actions=materials.length===2?["compare","review","next-step"]:["review","next-step"];
+  const subjects=targetId?[targetId]:(infer && focusSubjects.length?focusSubjects:publicSpans.subjects).map(span=>span.id);
+  const options=(ids:string[])=>infer?ids:["",...ids];
+  const choices={status:infer?(targetId || !focusSubjects.length?["ready"]:implicit?actions:["ready",...actions]):["ready","needs-detail"],
+    subject:options(subjects),workContext:options(publicSpans.subjects.map(s=>s.id)),deliverable:options(publicSpans.deliverables.map(s=>s.id)),
+    missing:infer?["none"]:["none",...missingDetail.options]};
+  const properties=Object.fromEntries(Object.entries(choices).map(([key,values])=>[key,{type:"string",enum:values}]));
+  const format={type:"object",properties,required:Object.keys(choices),additionalProperties:false};
+  return route.ask(domain+" scene planning",instructions,{domain,publicCase:input,publicSpans,choices,
+    assignment:infer?"Select an exact subject excerpt naming the work item or record. Use ready for a stated request. Otherwise choose review, compare, or next-step for the question the available evidence can support. Leave the outcome open.":"Select the D and S excerpts for a ready task, or identify the missing element."},
     format,115,raw=>{
-      const keys=Object.keys(raw);
-      if(keys.length!==5 || keys.some(key=>!Object.hasOwn(properties,key)))throw Error("Return only the five requested plan fields.");
+      if(Object.keys(raw).length!==Object.keys(choices).length || !Object.entries(choices).every(([key,values])=>typeof raw[key]==="string" && values.includes(raw[key])))
+        throw Error("Choose only the offered values for this case, including its permitted subject and action.");
       const subject=publicSpans.subjects.find(row=>row.id===raw.subject)?.text;
       const workContext=publicSpans.subjects.find(row=>row.id===raw.workContext)?.text;
       const deliverable=publicSpans.deliverables.find(row=>row.id===raw.deliverable)?.text;
       const missing=missingDetail.safeParse(raw.missing);
       if(raw.status==="needs-detail" && missing.success)return clarification(missing.data,subject ?? workContext ?? publicSpans.subjects[0]?.text);
-      if(raw.status!=="ready" || raw.missing!=="none" || !subject || !workContext || !deliverable || (targetId && raw.subject!==targetId))
-        throw Error("A ready plan needs two S identifiers from subjects, a D identifier from deliverables and missing set to none.");
-      return {kind:"ready",scene:{subject,workContext,deliverable}};
+      if(raw.missing!=="none" || !subject || !workContext || !deliverable)throw Error("Select the public excerpts for the task.");
+      const action=focusActions.safeParse(raw.status);
+      return {kind:"ready",scene:{subject,workContext,deliverable,...(action.success && {inferred:true as const,focus:action.data,...(materials.length && {materials})})}};
     });
 }
 const perspectives=[

@@ -242,7 +242,7 @@ function suggestionEdited(w:UiWorkflow) {
 function planningDetails(p:UiPrompt, promptEdited=false, metricsEdited=false) {
   if (!p.agents?.length) return "";
   const receipt=p.authorReceipt;
-  const original=receipt?'<details class="wf-options"><summary>Original model wording before your edits</summary><div class="wf-options-body"><p>'+esc(receipt.simulation.difficulties.map(kind=>difficultyNames[kind]).join(" · "))+'</p><pre>'+esc(receipt.prompt)+'</pre></div></details>':"";
+  const original=receipt?'<details class="wf-options"><summary>Original '+(receipt.simulation.questionSource==="composed"?"draft":"model wording")+' before your edits</summary><div class="wf-options-body"><p>'+esc(receipt.simulation.difficulties.map(kind=>difficultyNames[kind]).join(" · "))+'</p><pre>'+esc(receipt.prompt)+'</pre></div></details>':"";
   return original+simulationPlanSummary(p.simulation ?? receipt?.simulation)+(p.simulation?.difficulties.length ? '<p><strong>Real-world simulation</strong> · '+esc(p.simulation.difficulties.map(id=>challengeChoices.find(c=>c.id===id)?.label).join(" · "))+'</p>' : "")+metricExplanation(p,metricsEdited) + promptExplanation(p,promptEdited) + '<details class="wf-options"><summary>How the agents prepared this prompt</summary><div class="wf-options-body"><p>' + esc(planningDomainLabel(p.domain,p.domainSource)) + '</p>' +
     '<p>'+esc(p.agents.map(a=>(a.role==="expert"?"Industry expert":"Industry implementer")+" v"+a.version).join(" → "))+
     (p.designer?.model?' · '+esc(p.designer.model):'')+'</p><h3>Success criteria</h3>'+metricList(p.requirements)+plannerAttempts(p)+refinementSummary(p.priorRun,p.sourceRunId)+'</div></details>';
@@ -316,13 +316,16 @@ function workflowCompose(w:UiWorkflow, grader=false) {
   const quick=w.mode==="quick";
   const sequential=quick && !grader;
   const generate='<button class="yellow" id="wf-design" type="submit"'+(sequential && (!w.objective.trim() || awaitingObjectiveDetail(w))?' disabled':'')+'>'+(w.busy==="design" ? "Generating prompt…" : grader ? "Draft evaluation prompt →" : "Generate prompt →")+'</button>';
-  const clarification=sequential && w.clarification;
-  const question=clarification ? '<section id="wf-question-panel" class="wf-clarification" aria-labelledby="wf-question-heading"'+(awaitingObjectiveDetail(w)?'':' hidden')+'><strong id="wf-question-heading">One detail before drafting</strong>'+
+  const clarification=sequential?w.clarification:undefined;
+  const skipped=clarification?.missing==="public-record"?selectedChallenges(w).filter(id=>id==="false-premise"):selectedChallenges(w);
+  const continueLabel=skipped.length?"Draft without "+skipped.map(id=>difficultyNames[id]).join(" and "):"Draft from what I entered";
+  const question=clarification ? '<section id="wf-question-panel" class="wf-clarification" aria-labelledby="wf-question-heading"'+(awaitingObjectiveDetail(w)?'':' hidden')+'><strong id="wf-question-heading">Help shape this request</strong>'+
     (clarification.answers?.length?'<details><summary>Earlier answers</summary>'+metricList(clarification.answers.map(row=>row.answer))+'</details>':'')+
     '<p id="wf-clarification">'+esc(clarification.question)+'</p><label class="field"><span>Your answer</span>'+
     '<textarea id="wf-clarification-reply" aria-describedby="wf-clarification wf-reply-hint" rows="2" maxlength="12000">'+esc(clarification.reply ?? "")+'</textarea></label>'+
-    '<small id="wf-reply-hint">Enter a public task detail to continue. The task and answers can contain up to 12,000 characters together.</small>'+
-    '<button type="submit" class="yellow" id="wf-use-reply" value="answer"'+(!awaitingObjectiveDetail(w) || !clarification.reply?.trim()?' disabled':'')+'>Use answer and continue</button></section>' : '';
+    '<small id="wf-reply-hint">Your answer becomes part of the public task. The task and its answers can use up to 12,000 characters together.</small>'+
+    '<button type="submit" class="yellow" id="wf-use-reply" value="answer"'+(!awaitingObjectiveDetail(w) || !clarification.reply?.trim()?' disabled':'')+'>Use answer and continue</button> '+
+    '<button type="submit" id="wf-use-available" value="use-available">'+esc(continueLabel)+'</button></section>' : '';
   const objectiveHint = w.mode === "dataset" ? "What decision should these cases help you make?" : "What should a successful response help you do?";
   return '<form id="wf-design-form" class="wf-panel"><fieldset class="wf-fields"' + (busy ? ' disabled' : '') + '>' +
     '<h2>Define the business outcome</h2>' +
@@ -499,7 +502,7 @@ const challengeChoices:ReadonlyArray<{id:UiDifficulty;label:string;hint:string}>
 ];
 function selectedChallenges(w:UiWorkflow):UiDifficulty[]{return w.difficulties ?? w.draft?.simulation?.difficulties ?? [];}
 function simulationAttribution(s:NonNullable<UiPrompt["simulation"]>) {
-  const question={generated:"The implementer wrote the question.",composed:"DASH composed the question from the implementer’s selected subject and speaking style.",baseline:"DASH kept your direct question."}[s.questionSource];
+  const question={generated:"The implementer wrote the question.",composed:s.scene?.inferred?"DASH phrased the question from the planner’s selected focus and public excerpt.":"DASH composed the question from the implementer’s selected subject and speaking style.",baseline:"DASH kept your direct question."}[s.questionSource];
   const aside=s.backgroundSource==="generated"?" The implementer wrote the aside.":s.backgroundSource==="selected"?" The implementer selected the background detail.":"";
   return question+aside+(s.beliefSource==="generated"?" The implementer wrote the mistaken belief against its cited source.":s.beliefSource==="source-choice"?" The implementer selected a claim that contradicts the case record.":"");
 }
@@ -930,9 +933,10 @@ document.addEventListener("submit", async e=>{
   const retryCriteria=e.submitter instanceof HTMLButtonElement && e.submitter.value==="retry-criteria";
   if (!w || w.busy || (!retryCriteria && !form.reportValidity())) return;
   const answering=design && e.submitter instanceof HTMLButtonElement && e.submitter.value==="answer";
-  const question=answering && awaitingObjectiveDetail(w)?w.clarification:undefined;
-  const answer=question?.reply?.trim();
-  if(design && !anotherVariation && (answering ? !answer : awaitingObjectiveDetail(w))){
+  const useAvailable=design && e.submitter instanceof HTMLButtonElement && e.submitter.value==="use-available" && awaitingObjectiveDetail(w);
+  const question=(answering || useAvailable) && awaitingObjectiveDetail(w)?w.clarification:undefined;
+  const answer=answering?question?.reply?.trim():undefined;
+  if(design && !anotherVariation && !useAvailable && (answering ? !answer : awaitingObjectiveDetail(w))){
     dashElement("#wf-clarification-reply",HTMLTextAreaElement)?.focus();return;
   }
   const answers=[...(question?.answers ?? [])];
@@ -1065,12 +1069,14 @@ document.addEventListener("submit", async e=>{
       const contract=reuseContract && prior.outputSchema?quickStructuredApproval(w):{};
       const visualEvidenceId=sequential?w.visualEvidence?.find(ref=>ref.caseId==="prompt")?.evidenceId:undefined;
       if(sequential && visualEditorState(w).operation)throw Error("Wait for the attachment before generating the prompt.");
-      const reply=sequential ? await api.generatePrompt({...request,workflowVersion:2,difficulties:selectedChallenges(w),
+      const requestedChallenges=useAvailable?(question?.missing==="public-record"?selectedChallenges(w).filter(kind=>kind!=="false-premise"):[]):selectedChallenges(w);
+      const reply=sequential ? await api.generatePrompt({...request,workflowVersion:2,difficulties:requestedChallenges,...(useAvailable && {useAvailable:true}),
         ...(visualEvidenceId && {visualEvidenceId}),...(answers.length && {planningAnswers:answers}),
         ...(reuseContract && {priorDraftId:prior.draftId}),
         ...(reuseContract && prior.criteriaStage==="review" && {reviewedSuccessCriteria:quickBusinessRows(w).map(({metric,criterion})=>({metric,criterion}))}),...(contract.input && contract.outputSchema && {reviewedContract:{input:contract.input,outputSchema:contract.outputSchema}})}) : await api.designPrompt(request);
       if(!stillCurrent())return;
       if("kind" in reply){
+        if(useAvailable && reply.missing===question?.missing)throw Error("Save this draft, quit DASH completely and reopen it to draft from the information you entered.");
         acceptPlanningQuestion(w,reply,answers);
         return;
       }
@@ -1089,6 +1095,7 @@ document.addEventListener("submit", async e=>{
       w.reviewInput=draft.input ? JSON.stringify(draft.input,null,2) : undefined;
       w.reviewSchema=draft.outputSchema ? JSON.stringify(draft.outputSchema,null,2) : undefined;
       if(sequential){
+        if(useAvailable)w.difficulties=[...draft.simulation?.difficulties ?? []];
         w.quickStep=retainedCriteria?1:undefined;w.sourceOffset=undefined;w.inlineMarks=undefined;
         w.reviewPairs=retainedCriteria ? [...(draft.successCriteria ?? quickBusinessRows(w))] : carriedBusinessEdits(w,draft);
         w.reviewBindings=draft.input?JSON.stringify(draft.input.inputs,null,2):undefined;

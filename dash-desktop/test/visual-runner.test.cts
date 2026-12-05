@@ -1,3 +1,4 @@
+import {fixtureScene} from "./noise-fixture.cjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createHash,randomUUID} from "node:crypto";
@@ -58,7 +59,8 @@ test("a stored visual source permits a concrete Quick question without scene aut
   models[0]={...models[0],id:"lmstudio/lfm3-test",model:"lfm3-test"};
   adapters.invoke=async(_model,messages)=>{
     calls.push(JSON.stringify(messages));
-    return reply(JSON.stringify({status:"needs-detail",missing:"decision",subject:"",workContext:"",deliverable:""}));
+    if(messages[1]?.content.includes('"businessTask"'))return reply(JSON.stringify({colleagueQuestion:"Where is the traffic cone in this image?"}));
+    return reply(JSON.stringify(fixtureScene(JSON.parse(messages[1].content))));
   };
   const bench=new Bench(":memory:",adapters,withoutPower);t.after(()=>bench.db.close());await bench.refresh();
   const receipt=await save(bench,["blue"]);
@@ -76,9 +78,10 @@ test("a stored visual source permits a concrete Quick question without scene aut
   assert.ok("draftId" in answered);assert.equal(answered.prompt,"Test our robot\n\n"+input.objective);assert.equal(answered.criteriaStage,"pending");
   assert.equal(calls.length,0,"Pinned-domain plain generation and early clarification have no planner or scorer calls");
   for(const request of [{...input,hasVerifiedVisualEvidence:true},{...visual,difficulties:["ambiguity"]}]){
-    const result=await bench.generateQuickPrompt(request);assert.ok("missing" in result);
+    const result=await bench.generateQuickPrompt(request);assert.ok("draftId" in result);
+    assert.match(result.prompt,/Where is the traffic cone/);assert.deepEqual(result.metrics,[]);
   }
-  assert.equal(calls.length,2,"Absent evidence or an explicit variation still needs the scene planner");
+  assert.equal(calls.length,4,"The scene planner and request writer prepare each review without invoking a scorer");
   assert.ok(calls.every(call=>!call.includes(receipt.evidenceId) && !call.includes("data:image")));
 });
 

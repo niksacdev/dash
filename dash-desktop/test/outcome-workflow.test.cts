@@ -3,7 +3,7 @@ import {composeSimulation,simulationSource,type Difficulty} from "../lib/quick-s
 import {hasInspectionSource} from "../lib/inspection-decision.cjs";
 import {randomUUID} from "node:crypto";
 import {hash} from "../lib/content-hash.cjs";
-import {planPublicScene} from "../lib/simulation-scene.cjs";
+import {planPublicScene,sceneBelongsToCase} from "../lib/simulation-scene.cjs";
 import {WorkbenchDrafts} from "../lib/workbench-drafts.cjs";
 import {domainStarters,quickStarters} from "../lib/domain-starters.cjs";
 import {isExternalOutcomeMetric} from "../lib/metric-audit.cjs";
@@ -959,7 +959,7 @@ test("first-screen simulation grounds and marks exactly each selected challenge,
     const result=await work.generateSimulation({...simulationRequest,requestId:"case-"+mask,measures:privateMeasure,difficulties:selected});
     const {draft,measures}=result;assert.ok(draft,result.reason);
     assert.equal(draft.simulation?.implementer.hash,local.hash);
-    assert.ok(draft.workflowAgents?.some(asset=>asset.id==="quick-real-world-simulator" && asset.version===5));
+    assert.ok(draft.workflowAgents?.some(asset=>asset.id==="quick-real-world-simulator" && asset.version===6));
     assert.deepEqual(measures.map(row=>row.kind),["business",...selected]);
     assert.equal(measures[0].criterion,privateMeasure.criteria[0]);
     assert.equal(measures[0].source,"operator");
@@ -1094,6 +1094,13 @@ test("structured simulations send the reviewed plain task and bound public input
   assert.equal(d.input?.task,d.prompt);assert.equal(d.input?.inputs.lot,"K7");assert.ok(d.outputSchema?.required.includes("decision"));
   const setup={...simulationRequest,structuredOutput:true,workflowVersion:2,difficulties:[]};
   const staged=await work.generateQuickPrompt(setup);
+  const preparedId=randomUUID();
+  const helpContract={task:"Help",inputs:{topic:"Help"}};
+  work.restorePrepared({...staged,draftId:preparedId,objective:"Help",prompt:"Help",input:helpContract,sourceRecord:"",simulation:undefined},preparedId,"quick","");
+  const retained=await work.generateQuickPrompt({...setup,objective:"Help",priorDraftId:preparedId,useAvailable:true,
+    reviewedContract:{input:helpContract,outputSchema:staged.outputSchema}});
+  assert.equal(retained.prompt,"Help");assert.deepEqual(retained.input,helpContract);assert.deepEqual(retained.outputSchema,staged.outputSchema);
+  assert.equal(retained.promptRationale?.kind,"retained");assert.equal(retained.simulation,undefined);
   const reviewed={input:{task:staged.prompt,inputs:{lot:"K7",reading:"10.04 mm"}},outputSchema:staged.outputSchema};
   const fact="The receiving supervisor has no signed inspection waiver.";
   const clarified=await work.generateQuickPrompt({...setup,priorDraftId:staged.draftId,reviewedContract:reviewed,planningAnswers:[{missing:"public-record",answer:fact}]});
@@ -1575,6 +1582,29 @@ test("the shared per-case planner serializes only the current public objective a
     for(const field of [row.expectedAnswer,row.graderMetadata.note,row.neighbor])assert.ok(!JSON.stringify(call.messages).includes(field));
   }
   assert.equal(calls.length,rows.length);assert.deepEqual(rows,original);
+});
+
+test("inferred scene choices cannot use a record outcome as an unoffered task subject",async t=>{
+  const {adapters}=fixture(t);
+  const input={objective:"We are reviewing the commissioning packet.",record:"Record: The register lists the rejected designation. The acceptance file contains the signed copy."};
+  const packet={subject:"rejected designation",workContext:"rejected designation",deliverable:"commissioning packet",inferred:true as const,focus:"review" as const};
+  assert.equal(sceneBelongsToCase(packet,input),false);
+  let status="review",recordOnly=false;
+  t.mock.method(adapters,"invoke",async(...[_candidate,messages]:Parameters<typeof adapters.invoke>)=>{
+    const {choices,publicSpans}=z.object({choices:z.object({subject:z.array(z.string())}),publicSpans:z.object({subjects:z.array(z.object({id:z.string(),text:z.string()})),
+      deliverables:z.array(z.object({id:z.string()})).nonempty()})}).parse(JSON.parse(messages[1].content));
+    const outcome=publicSpans.subjects.find(s=>s.text==="rejected designation");assert.ok(outcome);
+    assert.ok(!choices.subject.includes(outcome.id));
+    if(recordOnly)assert.deepEqual(publicSpans.subjects.filter(s=>choices.subject.includes(s.id)).map(s=>s.text),["The register","The acceptance file"]);
+    return inferenceReply(JSON.stringify({status,subject:outcome.id,workContext:outcome.id,deliverable:publicSpans.deliverables[0].id,missing:status==="needs-detail"?"decision":"none"}));
+  });
+  for(const sample of ["review","needs-detail","private-action"]){
+    status=sample;
+    for(recordOnly of [false,true]){
+      const route=await PlanningRoute.start(adapters,{},new AbortController().signal,()=>{});
+      await assert.rejects(planPublicScene(route,"Manufacturing",recordOnly?{...input,objective:""}:input,"Choose the public focus.",undefined,true),/only the offered values/);
+    }
+  }
 });
 
 test("each robotics case gets its own public context and retains the original row bytes across variants",async t=>{

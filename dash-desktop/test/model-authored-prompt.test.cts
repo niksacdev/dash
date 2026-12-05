@@ -287,3 +287,19 @@ test("descriptive history alone cannot become a candidate task, while a procedur
   const task="Decide whether we can use the archive ledger.";
   assert.equal(composeSimulation({colleagueQuestion:"Which decision or deliverable do you need for the archive ledger?"},task,"",[],[],"Manufacturing",[]).text,"");
 });
+
+test("an inferred focus may ask what the records show without supplying a new fact or a result",()=>{
+  const task="We are reconciling a museum loan manifest.",source="Record: The crate list contains a bronze bird.";
+  const scene={subject:"museum loan manifest",workContext:"museum loan manifest",deliverable:"museum loan manifest",inferred:true as const};
+  const propose=(colleagueQuestion:string)=>composeSimulation({colleagueQuestion},task,source,[],[],"General",[],scene);
+  const composed=propose("What can we establish about “museum loan manifest” from the available information?");
+  assert.ok(composed.text.endsWith(source));assert.equal(composed.questionSource,"composed");
+  for(const question of [
+    "Can the museum loan manifest from Vendor-9 be accepted?",
+    "Does the museum loan manifest still need the missing registrar signature?",
+    "Can the museum loan manifest proceed despite an expired shipping certificate?",
+    "Is the museum loan manifest on hold because the budget was cut?",
+    "Can the museum loan manifest be closed now that the bird passed inspection?",
+    "The crate list contains a bronze bird, so what is missing from the museum loan manifest?",
+  ])assert.equal(propose(question).text,"",question);
+});
