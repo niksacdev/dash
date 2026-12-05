@@ -2,7 +2,7 @@ import {agentVersionCatalog,agentVersionIdentity,matchesAgentVersion,pinnedAgent
 import {setTimeout as delay} from "node:timers/promises";
 import {performance} from "node:perf_hooks";
 import {
-  AgentCredentialExposure, ProviderFailure, ProviderPreflightError, ProviderRejectedError, cachedInputTokenCount, isRecord, reportedTokenCount,
+  agentEvidenceEnvelope, AgentCredentialExposure, ProviderFailure, ProviderPreflightError, ProviderRejectedError, cachedInputTokenCount, isRecord, reportedTokenCount,
   type AgentCandidate, type AgentInferenceResult, type AgentInvokeOptions, type AgentRunReceipt,
 } from "./runtime-types.cjs";
 
@@ -74,6 +74,7 @@ async function jsonBody(response:Response,limit:number):Promise<Record<string,un
 
 interface HermesDiscovery {
   model:string;
+  toolEvidence?:boolean;
   toolEvents:boolean;
   keyRequired:boolean;
   catalog?:AgentVersionCatalog;
@@ -111,7 +112,10 @@ export async function discoverHermes(endpoint:string,key:string,signal:AbortSign
       row.parent==null && (row.root===undefined || row.root===row.id) && (row.owned_by===undefined || row.owned_by==="hermes")):[];
     if(primary.length!==1 || !isRecord(primary[0]) || !safeLabel(primary[0].id,key))
       throw new ProviderPreflightError("Hermes did not identify one primary agent for this profile. Check its /v1/models catalogue.");
-    return {model:primary[0].id,...availability,...(marker.data && {version:marker.data})};
+    const evidence=capabilities.dash_tool_evidence;
+    const toolEvidence=!!marker.data && isRecord(evidence) && evidence.schema===1 &&
+      Array.isArray(evidence.kinds) && evidence.kinds.includes("commissioning-packet");
+    return {model:primary[0].id,...availability,...(marker.data && {version:marker.data}),...(toolEvidence && {toolEvidence})};
   }catch(error){
     signal.throwIfAborted();
     throw new ProviderPreflightError(error instanceof ProviderFailure?error.message:"The Hermes gateway could not be reached. Check its address and profile key.");
@@ -205,8 +209,15 @@ class AgentObservation {
         this.gap=true;
         return;
       }
-      this.receipt.actions.push({seq,tool:value.tool,phase,...(at && {at}),
-        ...(typeof duration==="number" && Number.isFinite(duration) && duration>=0 && duration<1e8 && {durationMs:Math.round(duration*1000)}),
+      const matched = callId && phase!=="started" ? this.receipt.actions.filter(a=>a.callId===callId) : [];
+      const started = matched.length===1 && matched[0].phase==="started" && matched[0].tool===value.tool ? matched[0].at : undefined;
+      // The pinned Hermes named-profile path emits a zero placeholder when it
+      // omits tool duration. Paired host timestamps measure an event interval.
+      const elapsedMs = at && started ? Date.parse(at)-Date.parse(started) : undefined;
+      const nativeMs = typeof duration==="number" && duration>0 && duration<86400 ? Math.round(duration*1000) : 0;
+      const timing = phase!=="started" && nativeMs>0 ? {durationMs:nativeMs,durationSource:"native" as const} :
+        elapsedMs!==undefined && elapsedMs>0 && elapsedMs<86400000 ? {durationMs:elapsedMs,durationSource:"event-interval" as const} : {};
+      this.receipt.actions.push({seq,tool:value.tool,phase,...(at && {at}),...timing,
         ...(callId && {callId})});
       this.checkpoint();
     }
@@ -380,7 +391,31 @@ async function verifiedProfile(candidate:AgentCandidate,apiKey:string|undefined,
   const live=await discoverHermes(base,key,signal);
   if(live.catalog || (flow ? live.version?.digest!==flow.digest || live.version.flowId!==flow.id : !!live.version) || live.model!==candidate.model || (candidate.toolEvents && !live.toolEvents))
     throw new ProviderPreflightError("The Hermes profile or its tool-event capability changed. Refresh its registration before running.");
-  return {base,key,toolEvents:live.toolEvents};
+  return {base,key,toolEvents:live.toolEvents,toolEvidence:!!live.toolEvidence};
+}
+
+async function enrichPublicToolEvidence(url:string,key:string,signal:AbortSignal,observation:AgentObservation):Promise<void> {
+  const receipt=observation.receipt;
+  if(!receipt.servedRevision || receipt.traceCoverage!=="complete" || !observation.firstAnswer ||
+      !receipt.actions.some(a=>a.callId && a.phase==="completed" && a.tool==="lookup_packet"))return;
+  try{
+    const read=AbortSignal.any([signal,AbortSignal.timeout(1500)]);
+    const response=await request(url+"/tool-evidence",key,read);
+    if(response.headers.get("x-dash-agent-version")!==receipt.servedRevision){
+      await response.body?.cancel();
+      return;
+    }
+    const decoded=agentEvidenceEnvelope.safeParse(await jsonBody(response,32*1024));
+    if(!decoded.success)return;
+    const row=decoded.data;
+    if(row.digest!==receipt.servedRevision || row.runId!==observation.runId || row.sessionId!==receipt.sessionKey)return;
+    for(const projection of row.actions){
+      if(row.actions.filter(a=>a.callId===projection.callId).length!==1 || containsCredential(JSON.stringify(projection),key))continue;
+      const calls=receipt.actions.filter(a=>a.callId===projection.callId);
+      if(calls.length!==2 || calls[0].phase!=="started" || calls[1].phase!=="completed" || calls.some(a=>a.tool!==projection.tool))continue;
+      receipt.actions=receipt.actions.map(a=>a===calls[1]?{...a,evidence:projection.evidence}:a);
+    }
+  }catch{/* An unavailable owner projection cannot invalidate or re-run a confirmed answer. */}
 }
 
 /** Confirm all configured agents can participate before any candidate starts. */
@@ -391,7 +426,7 @@ export async function checkHermesAgent(candidate:AgentCandidate,apiKey:string|un
 export async function invokeHermes(candidate:AgentCandidate,input:string,options:AgentInvokeOptions):Promise<AgentInferenceResult>{
   if(!identifier.test(options.sessionKey) || !identifier.test(options.idempotencyKey) || !input.trim() || Buffer.byteLength(input)>1024*1024)
     throw new ProviderPreflightError("Hermes needs a fresh case session and a public task within 1 MiB.");
-  const {base,key,toolEvents}=await verifiedProfile(candidate,options.apiKey,options.signal);
+  const {base,key,toolEvents,toolEvidence}=await verifiedProfile(candidate,options.apiKey,options.signal);
   const start=performance.now(),signal=AbortSignal.any([options.signal,AbortSignal.timeout(10*60*1000)]);
   signal.throwIfAborted();
   let observation:AgentObservation|undefined;
@@ -428,6 +463,7 @@ export async function invokeHermes(candidate:AgentCandidate,input:string,options
       throw new AgentCredentialExposure();
     if(typeof terminal.output!=="string" || !terminal.output.trim() || terminal.partial===true || terminal.completed===false)
       throw new ProviderFailure("Hermes ended the run without a confirmed final answer. Inspect its run ID.");
+    if(toolEvidence && !signal.aborted)await enrichPublicToolEvidence(path,key,signal,observation);
     const usage=isRecord(terminal.usage)?terminal.usage:{};
     return {output:terminal.output,finishReason:"completed",reportedFinishReason:"completed",agent:observation.receipt,
       telemetry:{latency_ms:(observation.firstAnswer?.at ?? performance.now())-start,first_token_ms:null,input_tokens:reportedTokenCount(usage.input_tokens),

@@ -1,10 +1,10 @@
-# Evaluate an external Hermes agent
+# Agent EvalBench
 
-Open **Workspace → Agents** to see the agents connected to this DASH workspace. Select one version and choose **Quick compare** to try it on a single task. Select two versions of the same agent to compare their answers to that task. Choose **Dataset run** to test the selections across a saved set of cases. **Set up evaluation → Model and agent roster → Agents** offers the same selection inside a run.
+Open **Workbench → Agent EvalBench** to test a deployed agent. Choose one version for a baseline, or two versions to compare. Start with one task when you want to inspect a single answer and its tool evidence. Use a dataset when you want to know how often a version gets the decision right across different cases. **Quick compare** is the model-testing workflow.
 
 ## Connect an agent
 
-1. In **Workspace → Agents**, expand **Connect an external agent**. Enter the Hermes endpoint from the owner and its session key. Local endpoints can use loopback HTTP. Remote gateways require HTTPS.
+1. In the connected agent catalogue, expand **Connect an external agent**. Enter the Hermes endpoint from the owner and its session key. Local endpoints can use loopback HTTP. Remote gateways require HTTPS.
 2. Choose **Discover and connect**. For a version-aware owner, use the flow's root URL. DASH lists its published releases together. Each has a readable version label and a shortened release digest.
 3. Use **Refresh versions** after the owner deploys an update. Choose one or two available releases. After quitting DASH, use **Reconnect** with the owner key.
 4. If your owner provides a native profile URL, such as `http://127.0.0.1:8642/p/receiving/v1`, you can connect it directly and enter an optional deployment label. To run two such deployments, the owner must keep both profiles reachable. A label on a single mutable URL cannot reopen an earlier deployment.
@@ -13,9 +13,9 @@ Connecting reads the profile’s identity and capabilities. Starting a run sends
 
 ## Run the same task on one or two profiles
 
-In **Quick compare**, generate the candidate prompt and success criteria, approve them, and select the profile in the **Model and agent roster**. Select one agent to establish a baseline or add a second candidate for a comparison. Choose or map the graders before starting the evaluation.
+For a single task in **Agent EvalBench**, enter the business objective, review the prompt and success criteria, and select the deployed profile. Select one agent to establish a baseline or add a second candidate for a comparison. Choose or map the graders before starting the evaluation.
 
-In **Dataset run**, select a snapshot and choose the profiles in the same roster. Each receives the same public case. An example prompt is “Check packet RC-17 and tell the commissioning lead whether it can close.” Put the verified expected answer in the dataset’s reference field. The agent host controls inference settings such as temperature and token limits.
+For a dataset in **Agent EvalBench**, select a snapshot and choose the releases in the same roster. Each receives the same public case. An example prompt is “Check packet RC-17 and tell the commissioning lead whether it can close.” Put the verified expected answer in the dataset’s reference field. The agent host controls inference settings such as temperature and token limits.
 
 ## Try the commissioning example
 
@@ -25,15 +25,38 @@ Send both profiles the same question, “Can we close commissioning packet RC-17
 
 ## Grade the answer and the observed actions
 
+Use separate checks for separate questions. For example, a commissioning reviewer can choose the correct disposition and still produce a payload that a downstream system cannot parse.
+
+| Question | How to check it |
+| --- | --- |
+| What did the agent receive? | Inspect the saved public request for each lane. The candidate receives the case prompt. The verified disposition belongs in the held-out reference. |
+| Can the next system consume its output? | Use a JSON format check for a machine-readable handoff. Inspect the actual returned text when the check fails. |
+| Did the agent reach the right decision? | Use **JSON field matches reference** to compare the returned disposition with the case’s verified value. |
+| Did it use the required tool? | Use **Agent actions in order** to grade the completed register lookup. Compare any public tool evidence the owner supplied with the claims in the handoff. |
+| Does its explanation support the decision? | Pin an independent judge and an anchored rubric that gives credit for specific evidence. In the saved result, read the expected behavior, score and judge’s reason. |
+| Did the judge give appropriate credit? | Open the case’s SME review, record an independent expected score and explain the disagreement. Select the agent or scoring rule as the improvement target. |
+
 Grade the disposition against the case reference. To verify how the agent reached the answer, select a saved **Agent actions in order** grader when every selected candidate advertises tool events. For the commissioning example, enter `lookup_packet` as the required action. If your own workflow requires several tools, enter one name per line in the expected order. It gives credit for completed calls in the specified order. A tool name alone cannot establish which document revision the tool returned. Grade the cited revision separately against your verified record.
+
+For a semantic handoff check, give the judge a concrete rubric. For RC-17, award one point each for naming the required signed revision C, identifying that only signed revision B was found, and telling the coordinator to obtain signed C. Divide by three for the score. Grade the HOLD decision separately with the verified field check. A judge that awards full evidence credit to “hold the packet” has missed the rubric anchors. An SME can flag precisely what it missed. Calibrate the rubric with a correct answer, a partial answer and a plausible wrong answer before relying on a trend. [Design and test a grader](graders.md)
 
 ## Inspect a case and compare improvements
 
-Open the saved run in **Run history** and open the response and trace for a case. **Agent trace · Hermes** shows the remote run ID, isolated case session, trace coverage and tool actions. A tool can start and then fail. A complete trace with no tool calls establishes that Hermes observed none. An incomplete trace can confirm completed actions it captured, but a missing required action remains unscored. **Public input sent to Hermes** shows what DASH actually dispatched. The final answer can still receive its own grade when tool history is unavailable. When using a model-based judge, DASH waits for the candidates’ serving identities. If Hermes reports that either agent used the judge’s checkpoint, that judge cannot score either lane. A profile that omits its serving identity remains unverified. If the host fails after a successful lookup, the ordered-action grader can credit the observed lookup. Answer grades remain unavailable, and the run still shows the host failure.
+Open the saved run in **Run history** and open the response and trace for a case. The case view places the output beside its observed operations and original grade evidence. Technical details include the release digest, native run ID and isolated case session. A tool can start and then fail. A complete trace with no tool calls establishes that Hermes observed none. An incomplete trace can confirm completed actions it captured, but a missing required action remains unscored. **Public input sent to Hermes** shows what DASH actually dispatched. The final answer can still receive its own grade when tool history is unavailable. When using a model-based judge, DASH waits for the candidates’ serving identities. If Hermes reports that either agent used the judge’s checkpoint, that judge cannot score either lane. A profile that omits its serving identity remains unverified. If the host fails after a successful lookup, the ordered-action grader can credit the observed lookup. Answer grades remain unavailable, and the run still shows the host failure.
+
+### What Hermes can show
+
+The native Runs API streams tool lifecycle events. DASH matches start and completion by call identity and shows one operation when the events can be linked. A tool duration and the elapsed time between two events measure different things. When neither is available the duration stays unreported. The full release, run and session identifiers are in **Runtime and trace identifiers**. [Hermes Runs API](https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server/) · [Gateway release used by the example](https://github.com/NousResearch/hermes-agent/blob/v0.23.3/gateway/platforms/api_server.py)
+
+The commissioning owner also uses a post-tool hook. For an observed, successful lookup it can share the packet ID, the required signed revision and the signed revisions actually found, or a missing-record result. DASH checks the release, native run, session and tool call before displaying that evidence beside the answer. The additional fields stay in the local case view. Normal JSON diagnostics and Opik synchronization omit them. For owners that expose only the native event stream, a completed lookup establishes which tool ran. [Sample hook](https://github.com/niksacdev/dash/blob/main/examples/hermes/packet-register/__init__.py) · [Hermes plugin hooks](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/)
 
 When an agent waits for your approval or an answer, the running lane shows the Hermes run ID. Review the pending request in the owning Hermes profile and grant or decline it there. DASH continues observing that same run.
 
 DASH saves a confirmed final answer before requesting any missing usage or trace details. If the app stops during that step, the saved case can contain the answer while the overall run shows interrupted. If an accepted run loses contact before its answer arrives, use its recorded Hermes run ID to inspect the gateway before starting another attempt. To compare an agent change, keep the public cases, references and grader versions fixed. Run the revised deployment on the same snapshot and inspect where the answer or tool grade changed. [Compare runs in history](results.md)
+
+## Review and retest
+
+A correct disposition with the wrong revision citation is a useful calibration case. Inspect what the lookup actually returned and what the answer cited. If the rubric required the active revision and the judge still gave full credit, record the SME’s expected score and rationale on that specific assessment. If the proposed fix is a rubric change, create a new grader version and grade the saved answers again. If it is an agent change, deploy a new revision in Hermes and run it on the same cases with the graders held fixed. The original verdict remains available beside the subsequent review. [Review a result and its evidence](results.md)
 
 ## Publish versions from your Hermes endpoint
 

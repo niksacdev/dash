@@ -33,6 +33,7 @@
     <script defer src="planning-activity.js"></script>
     <script defer src="quick-simulation-review.js"></script>
     <script defer src="quick-prompt-editor.js"></script>
+    <script defer src="agent-workbench.js"></script>
     <script defer src="workflow.js"></script>
     <script defer src="scorecard.js"></script>
     <script defer src="candidate-sampling.js"></script>
@@ -47,6 +48,8 @@
     <script defer src="quick-grading.js"></script>
     <script defer src="evaluation-report.js"></script>
     <link rel="stylesheet" href="evaluation.css" />
+    <link rel="stylesheet" href="agent-trace.css" />
+    <script defer src="agent-trace.js"></script>
     <link rel="stylesheet" href="scorecard.css" />
     <script defer src="quick-library.js"></script>
     <script defer src="workbench-drafts.js"></script>
@@ -117,6 +120,7 @@
           <button id="new-run-trigger" class="button yellow" type="button" popovertarget="new-run-choices">New run <span aria-hidden="true">▾</span></button>
           <div id="new-run-choices" popover="auto" role="group" aria-label="Choose a new run">
             <button type="button" data-new-run="quick"><svg class="icon" aria-hidden="true"><use href="#compare-i"/></svg><span><b>Quick compare</b><small>One prompt across models</small></span></button>
+            <button type="button" data-new-agent-bench><svg class="icon" aria-hidden="true"><use href="#candidate-i"/></svg><span><b>Agent EvalBench</b><small>Test deployed agent versions</small></span></button>
             <button type="button" data-new-run="dataset"><svg class="icon" aria-hidden="true"><use href="#runs-i"/></svg><span><b>Dataset run</b><small>A versioned set of cases</small></span></button>
           </div>
           <a id="repository-link" href="https://github.com/niksacdev/dash" target="_blank" rel="noopener noreferrer" aria-label="Open the DASH repository on GitHub" title="Open the DASH repository on GitHub">

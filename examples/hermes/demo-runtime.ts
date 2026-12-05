@@ -17,7 +17,7 @@ interface DemoRuntimeOptions {
 }
 
 async function supportsAgentDemo(directory: string, versions: boolean): Promise<boolean> {
-  const required = versions ? [...requiredFiles, "dist/lib/agent-versions.cjs"] : requiredFiles;
+  const required = versions ? [...requiredFiles, "dist/lib/agent-versions.cjs", "dist/ui/agent-workbench.js"] : requiredFiles;
   const files = await Promise.all(required.map(file => stat(join(directory, file)).then(info => info.isFile(), () => false)));
   return files.every(Boolean);
 }
@@ -32,6 +32,6 @@ export async function findDemoRuntime(source: string, options: DemoRuntimeOption
       if (isAbsolute(target) && await supportsAgentDemo(target, versions)) return resolve(target);
     }
   }
-  if (versions) throw Error("This example needs a DASH desktop with the agent version catalogue. Build the current checkout or set DASH_DESKTOP_DIR to an installed desktop that supports agent versions.");
+  if (versions) throw Error("This example needs a DASH desktop with Agent EvalBench. Build the current checkout or set DASH_DESKTOP_DIR to an installed desktop that supports agent versions.");
   throw Error("This example needs a built DASH desktop with Hermes agent support and Electron. Build the current checkout or set DASH_DESKTOP_DIR to a compatible installed desktop directory.");
 }

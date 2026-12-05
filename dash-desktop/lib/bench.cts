@@ -25,7 +25,7 @@ import {referencePack,caseMessages as candidateMessages,graderEvidence,exactRefe
 import {canChallengeVerdict,SavedScoreReviews,reviewRequest,reviewResults} from "./saved-score-review.cjs";
 import {checkRunJudges,judgeSetupSignature,judgeRouteKey,judgeReadinessReasons,type CheckedJudges,type JudgeWarning} from "./judge-readiness.cjs";
 import {quickVerdictIssue,scoringOptions} from "./score-readiness.cjs";
-import {advanceLaunchedDraft} from "./workbench-drafts.cjs";
+import {advanceLaunchedDraft,savedDraftLineup} from "./workbench-drafts.cjs";
 import {transaction} from "./domain-profiles.cjs";
 import {RunSeries} from "./run-series.cjs";
 import {ExpertLog,flaggedCases,consultExpert} from "./expert-log.cjs";
@@ -43,6 +43,7 @@ import {startPower} from "./power.cjs";
 import {assessCase,confirmedInputFitsBudget,lengthFailure,reasoningPolicy,autoOutputTarget,GuardrailError,type GuardrailDecision} from "./guardrail.cjs";
 import {calibrationTarget} from "./grader-types.cjs";
 import {pinScorecard} from "./scorecard.cjs";
+import {candidateScope as scopeSchema,runLineup,sameLineup,scopeForKinds,type CandidateScope} from "./candidate-scope.cjs";
 import {decodeManifest,decodeResult,decodeRunSummary,decodeDatasetSummary} from "./run-decode.cjs";
 import {errorMessage,isCaseRow,isRecord,jsonText,stringValue,statusValue} from "./run-types.cjs";
 import type {CaseRow,DatasetCase,DatasetSnapshot,PackBundle,ScoredPack,RunPartial,RunCandidatePartial,RunLaneCursor,RunLaneProgress,RunData,RunDetail,RunManifest,CurrentManifest,StartRun,RunResult,RunStatus,ScenarioPack} from "./run-types.cjs";
@@ -323,9 +324,10 @@ export class Bench {
     const key=this.caseAnswerKey(runId);
     return (isInspectionCheck(grader) ? key?.inspection : key?.facts) ?? null;
   }
-  quickGraderOptions(approvedPromptId:string) {
+  quickGraderOptions(approvedPromptId:string,scope?:CandidateScope) {
     const approved=this.workflow.get(approvedPromptId);
-    const options = this.graders.quickOptions(approved, this.servers.flatMap(s => s.models),this.agentEndpoints.list().some(c=>c.toolEvents));
+    const actionEvidence=(scope===undefined || scope==="agents") && this.agentEndpoints.list().some(c=>c.toolEvents && c.flow?.available!==false);
+    const options=this.graders.quickOptions(approved,this.servers.flatMap(s=>s.models),actionEvidence);
     const automatic=this.automaticGraders(!!approved.outputSchema);
     const sourcedInspection=this.sourcedInspection(approved);
     const sources=sourcedInspection ? this.sourceGraders(approved) : [];
@@ -494,7 +496,7 @@ export class Bench {
       .all();
     const runs = this.db
       .prepare(
-        "SELECT id,created,status,json_extract(manifest,'$.title') AS title,json_extract(manifest,'$.mode') AS mode,json_extract(manifest,'$.fixture') AS fixture,json_extract(manifest,'$.industry') AS industry,json_extract(manifest,'$.datasetId') AS datasetId FROM runs ORDER BY created DESC",
+        "SELECT id,created,status,json_extract(manifest,'$.title') AS title,json_extract(manifest,'$.mode') AS mode,json_extract(manifest,'$.fixture') AS fixture,json_extract(manifest,'$.industry') AS industry,json_extract(manifest,'$.datasetId') AS datasetId,json_extract(manifest,'$.candidateScope') AS candidateScope,COALESCE(json_extract(manifest,'$.candidates[0].kind'),json_extract(manifest,'$.candidates[0].provider')) AS firstKind,COALESCE(json_extract(manifest,'$.candidates[1].kind'),json_extract(manifest,'$.candidates[1].provider')) AS secondKind FROM runs ORDER BY created DESC",
       )
       .all();
     const lineages=this.series.lineages.all();
@@ -609,6 +611,7 @@ export class Bench {
   private prepareLaunch(request:StartRun,preview:false,checked?:CheckedJudges):string;
   private prepareLaunch({
     mode,
+    candidateScope:requestedScope,
     datasetId,
     candidateIds,
     approvedPromptId,
@@ -645,6 +648,7 @@ export class Bench {
     if((repeatOf && (lineageParentId || launchRequestId && launchRequestId!==repeatRequestId)) ||
       (lineageParentId && (!z.uuid().safeParse(lineageParentId).success || parentId && parentId!==lineageParentId)))
       throw Error("This setup names conflicting source runs or launch requests. Reopen the source report.");
+    if(requestedScope!==undefined && !scopeSchema.safeParse(requestedScope).success)throw Error("Choose the model or agent workflow before running.");
     const dispatchRequest=repeatRequestId ?? launchRequestId;
     const parsedSampling=samplingSchema.optional().safeParse(sampling);
     if(!parsedSampling.success)throw Error("Check candidate inference settings. Temperature must be 0–1, top-p greater than 0 and at most 1, and top-k a positive 32-bit integer.");
@@ -661,7 +665,11 @@ export class Bench {
     if(workbenchDraftId && (!z.uuid().safeParse(workbenchDraftId).success || !dispatchRequest))throw Error("A saved draft needs its original draft and launch IDs.");
     const acceptedRequest=()=>{
       if(!dispatchRequest)return;
+      // Candidate IDs already bind lane types in the historical request hash. Keep
+      // acknowledged pre-upgrade retries idempotent, including after a release retires.
       const previous=this.series.previousRepeat(dispatchRequest,fingerprint);
+      if(previous && requestedScope && runLineup(this.db,previous)?.candidateScope!==requestedScope)
+        throw Error("This launch request belongs to a different setup. Reopen the saved run.");
       if(previous && workbenchDraftId)advanceLaunchedDraft(this.db,workbenchDraftId,dispatchRequest,previous,mode,!!repeatOf);
       return previous;
     };
@@ -713,11 +721,26 @@ export class Bench {
       const c = all.find((x) => x.id === id);
       if (!c)
         throw Error(id.startsWith("hermes/") ? "This agent registration is no longer available. Choose an available deployment from Agents." : "Refresh local runtimes and select an available model.");
+      return c;
+    });
+    const scope=scopeForKinds(candidates.map(c=>c.kind));
+    if(repeat && repeat.manifest.candidateScope!==scope)
+      throw Error("An exact repeat uses the source evaluation’s candidate type. Start a new evaluation to change the workbench.");
+    if(requestedScope && requestedScope!==scope)throw Error(requestedScope==="agents" ?
+      "Agent EvalBench accepts deployed agents. Choose an agent or two agent versions." :
+      "This lineup belongs to a different workflow. Choose models for Quick compare or open Agent EvalBench to evaluate an agent.");
+    if((scope==="legacy-mixed" && (mode==="quick" || requestedScope)) || (scope==="agents" && mode==="quick" && !requestedScope)){
+      const source=repeat?.manifest;
+      const saved=source ? {mode:source.mode,datasetId:source.datasetId,lanes:source.candidates.map(c=>c.id),candidateScope:source.candidateScope} :
+        runLineup(this.db,parentId ?? lineageParentId);
+      if(!sameLineup(saved,mode,datasetId,candidateIds,scope) && !sameLineup(savedDraftLineup(this.db,workbenchDraftId),mode,datasetId,candidateIds,scope))
+        throw Error("Open Agent EvalBench to evaluate agents. A mixed model and agent lineup can only repeat its saved evaluation.");
+    }
+    for(const c of candidates){
       if (c.kind==="agent" && c.flow && !c.flow.available)throw Error("The selected agent revision is no longer available. Refresh its versions and choose an available deployment.");
       if (c.kind==="agent" && c.needsKey) throw Error("Reconnect "+c.model+" with its agent profile key before starting.");
       if (c.provider==="compatible" && c.needsKey) throw Error("Enter the session key for " + c.model + " before starting.");
-      return c;
-    });
+    }
     const hasAgent=candidates.some(c=>c.kind==="agent");
     const generationLanes=candidates.filter(c=>c.kind!=="agent" && c.provider!=="d1-omni");
     const observesActions=candidates.every(c=>c.kind==="agent" && c.toolEvents);
@@ -885,6 +908,7 @@ export class Bench {
     const id = randomUUID();
     const manifest:CurrentManifest = {
       format: 2,
+      candidateScope:scope,
       executionMode:candidates.length===2 ? "parallel-lanes" : "single-lane",
       ...(inspectionOnly && {inspectionOnly}),
       id,
@@ -1581,7 +1605,8 @@ export class Bench {
     ])] : undefined;
     const lineage=this.series.lineages.forRun(id);
     const repeatSeriesId=manifest.mode==="quick"?lineage?.seriesId:undefined;
-    return {...detail,...(lineage && {lineage}),...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
+    const feedback=terminal && manifest.candidates.some(c=>c.kind==="agent") ? this.expertLog.feedbackTargets(id) : [];
+    return {...detail,...(feedback.length && {smeFeedbackTargets:feedback}),...(lineage && {lineage}),...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
   }
   exportRun(id:string) {
     const detail=this.detail(id);

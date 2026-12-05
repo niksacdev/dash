@@ -125,6 +125,7 @@ const datasetCaseSource = z.object({
 export type DatasetCaseSource = z.infer<typeof datasetCaseSource>;
 export const calibrationTarget=z.number().min(0).max(1).nullable().optional();
 export const storedAssessment = z.object({
+  source:z.literal("saved-output").optional(),
   calibrationTarget,
   datasetCase:datasetCaseSource.optional(),judgeConflict:z.literal(true).optional(),
   graderId:z.string(),name:z.string(),version:z.number(),category:z.string(),engine:graderType,threshold:z.number(),

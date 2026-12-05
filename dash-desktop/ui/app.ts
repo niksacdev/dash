@@ -55,6 +55,7 @@ const nav = [
   ["home", "Overview", "home"],
   ["compare", "Quick compare", "compare"],
   ["new", "Dataset run", "runs"],
+  ["eval-agent", "Agent EvalBench", "candidate"],
   ["history", "Run history", "case"],
   ["series", "Curated series", "runs"],
   ["drafts", "Drafts", "case"],
@@ -132,7 +133,10 @@ function message(s:string) {
   toastTimer = setTimeout(() => ($("#msg").hidden = true), 6500);
 }
 function trail() {
-  return (visibleHash.slice(1) || "home").split("/");
+  const parts=(visibleHash.slice(1) || "home").split("/");
+  const entry=entryFromHash(visibleHash);
+  if(parts[0]==="eval-agent" && entry)return [entry.mode==="quick"?"compare":"new"];
+  return parts;
 }
 function dataset() {
   const ds = state.datasets.filter((d) => d.pack === packId);
@@ -258,6 +262,7 @@ async function home() {
     overviewStats(power) +
     '<div class="overview-work">' + outcomeTrack() + '<div class="tiles">' +
     tile("compare", "compare", "Quick compare", "Approve a prompt and compare two models") +
+    tile("eval-agent","candidate","Agent EvalBench","Test deployed agent versions and inspect their tool traces") +
     tile("new", "runs", "Dataset run", "Score a versioned set of cases") + '</div>' +
     bar("Recent runs", link("View history →", "history", "link")) +
     '<div class="overview-runs">' + overviewRuns(state.runs.slice(0, 6)) + '</div></div></div>';
@@ -640,6 +645,25 @@ async function runPage(id:string, record:string|undefined, seq:number) {
           (x) => x.case_id === r.caseId,
         )
       : null;
+    const deployment=m.candidates.find(candidate=>candidate.id===r.candidateId);
+    if(isAgentLane(deployment)){
+      const candidates=run.report?.candidates ?? m.candidates.map(c=>({id:c.id,label:c.model}));
+      const lane=candidates.find(candidate=>candidate.id===r.candidateId) ?? {id:r.candidateId,label:r.candidateId};
+      const trace=expertTraceId(r);
+      return '<div class="row trace-navigation">'+link("← Run detail","run/"+encodeURIComponent(id),"link")+
+        (record.startsWith("trace-") && trace?link("Expert Log for this trace",expertListPath({status:"pending",trace,page:0}),"link"):"")+'</div>'+
+        heading("Agent EvalBench",r.caseId)+
+        caseResponseCard(run,lane,candidates,r.caseId,true)+
+        '<section class="agent-followup"><h2>Evaluate a change</h2>'+
+        '<details class="card"><summary>Re-grade this saved output</summary>'+caseGrading(run,r,responseIndex,row,true)+'</details>'+
+        ((!["queued","running"].includes(run.status) && repeatRunButton(m))?'<div><h3>Test another agent release</h3><p>Choose a release for a new run on the same cases.</p>'+repeatRunButton(m)+'</div>':"")+'</section>'+
+        '<details class="card spacer"><summary>Case record and measurements</summary>'+
+        (row?datasetCaseDetails(row,m.pack):"")+(r.error && r.output?box("Runtime error",r.error):"")+
+        (r.gradingError?box("Grading error",r.gradingError):"")+
+        (r.score?box("Scenario score",r.score):"")+workflowCaseSummary(m,r)+responseTimings(r.telemetry)+
+        box("Trace",r.trace)+box("Collected telemetry",r.telemetry)+guardrailDetails(r.guardrail)+'</details>'+
+        (m.datasetId?btn("Rerun case","rerun"):"");
+    }
     return (
       '<div class="row trace-navigation">' + link("← Run detail", "run/" + id, "link") +
       (record.startsWith("trace-") ? link("Expert Log for this trace","expert-log/pending/"+encodeURIComponent(record.slice(6)),"link") : "")+ '</div>' +
@@ -668,8 +692,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
       (r.error ? box(observationLabel(r) ?? "Runtime error", r.error) : "") +
       (r.gradingError ? '<p class="note">'+esc(r.gradingError)+'</p>' : "") +
       (r.score ? box("Score explanation", r.score) : "") +
-      '</div></div>'+agentTracePanel(r.agent,m.candidates.find(candidate=>candidate.id===r.candidateId))+
-      (r.agent && r.dispatchedMessages?'<details class="card spacer"><summary>Public input sent to Hermes</summary>'+box("Request",r.dispatchedMessages)+'</details>':"")+
+      '</div></div>'+
       '<details class="card spacer"><summary>Case trace and telemetry</summary>' +
       box("Trace", r.trace) +
       box("Collected telemetry", r.telemetry) +
@@ -681,9 +704,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
     heading(
       m.fixture
         ? "Grader test · saved answers"
-        : m.mode === "quick"
-          ? "Quick compare"
-          : "Dataset run",
+        : entryName(m.mode,manifestScope(m)),
       m.title,
       displayTime(m.created) + " · " + id.slice(0, 8),
     ) +
@@ -907,6 +928,8 @@ async function render(discardEdits=false) {
     const latest = await api.list();
     if (seq !== token) return;
     state = latest;
+    migrateLegacyLineups();
+    const entry=entryFromHash(place);if(entry)activateScope(entry.mode,entry.scope);
     readQuickSession();
     const editingRun=currentDraftMode(place);
     if(editingRun){await recoverNamedDraft(editingRun,()=>seq===token);if(seq!==token)return;}
@@ -914,11 +937,11 @@ async function render(discardEdits=false) {
     if(pendingQuickLineup && state.servers.length && workflows.quick.approved?.id===pendingQuickLineup) recoverQuickLineup(workflows.quick.approved);
     if (route==="compare" || runAgentCatalogMode(place)==="quick") restoreActiveQuick();
     $("#machine").textContent = state.device;
-    const navRoute = route === "run" ? "history" : route;
+    const navRoute = route === "run" ? "history" : place.startsWith("#eval-agent/")?"eval-agent":route;
     const items = nav.map(
       ([key, label, ico]) =>
         '<a href="#' +
-        (key==="graders" && (route==="compare" || route==="new" || runLibraryRoute())?runLibraryPath(runLibraryRoute()?.mode ?? (route==="new"?"dataset":"quick")):key==="agents" && editingRun?runAgentCatalogPath(editingRun):key) +
+        (key==="graders" && (route==="compare" || route==="new" || runLibraryRoute())?runLibraryPath(runLibraryRoute()?.mode ?? (route==="new"?"dataset":"quick")):key==="agents" && editingRun && activeScopes[editingRun]==="agents"?runAgentCatalogPath(editingRun):key) +
         '" ' +
         (key==="graders"?'data-workspace-graders ':"")+(key === navRoute ? 'aria-current="page"' : "") +
         ">" +
@@ -926,14 +949,14 @@ async function render(discardEdits=false) {
         esc(label) +
         "</a>",
     );
-    $("#work").innerHTML = items.slice(0, 7).join("");
-    $("#env").innerHTML = items.slice(7).join("");
+    $("#work").innerHTML = items.slice(0, 8).join("");
+    $("#env").innerHTML = items.slice(8).join("");
     $("#crumb").textContent =
       route === "run"
         ? rec === undefined
           ? "Run detail"
           : "Case detail"
-        : nav.find((r) => r[0] === route)?.[1] || "Overview";
+        : nav.find((r) => r[0] === navRoute)?.[1] || "Overview";
     let html;
     switch (route) {
       case "compare":
@@ -965,6 +988,7 @@ async function render(discardEdits=false) {
       case "prompts":
         html = promptCatalogPage();
         break;
+      case "eval-agent": html=agentEvalWorkbench();break;
       case "agents": html=agentCatalogPage();break;
       case "roles":
         html = domainRolesPage();
@@ -1004,7 +1028,7 @@ async function render(discardEdits=false) {
         html=await seriesPage(id,segment);
         break;
       case "history":
-        html = await historyPage(id,seq,segment);
+        html = id==="agents"?await historyPage(segment,seq,index,true):await historyPage(id,seq,segment);
         break;
       case "run":
         html = await runPage(id, rec, seq);
@@ -1030,7 +1054,7 @@ async function render(discardEdits=false) {
       return;
     }
     paintWorkspace(screen,html,renderedLocation===place && !discardEdits);
-    if(route==="agents")syncAgentCatalog();
+    if(route==="agents" || route==="eval-agent")syncAgentCatalog();
     if(route==="history" && replacing)revealHistorySelection(screen,Boolean(selectedFromList));
     if(route==="expert-log" && replacing)screen.querySelector<HTMLElement>("[data-expert-title]")?.focus();
     renderedLocation=place;

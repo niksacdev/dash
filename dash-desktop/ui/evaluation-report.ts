@@ -151,91 +151,104 @@ function racerHeader(run:UiRunDetail,c:UiReportCandidate,candidates:UiReportCand
   else if (!result) resultLabel="No saved response";
   else if (typeof score==="number" && Number.isFinite(score)) resultLabel=scorePercent(score)+" weighted score"+(gateFailed?" · mandatory check failed":"");
   else if (grades.length) resultLabel=grades.filter(g=>g?.pass===true).length+" / "+grades.length+" checks passed"+(missing?" · "+missing+" unscored":"");
-  const name=model?.flow?candidateName(model):reportCandidateLabel(c,candidates);
+  const flow=model?.flow;
+  const duplicateLabel=flow && run.manifest.candidates.some(other=>other.id!==c.id && other.flow?.name===flow.name && other.flow.label===flow.label);
+  const name=flow && !duplicateLabel ? flow.name+" · "+flow.label : isAgentLane(model)?candidateName(model):reportCandidateLabel(c,candidates);
   return '<header class="racer-header" data-livery="'+(lane===1?'teal':'scarlet')+'"><div class="racer-identity">'+
     '<span class="racer-lane">'+(lane<0?'Candidate':'Lane '+String(lane+1).padStart(2,"0"))+(runtime?' · '+esc(runtime):'')+'</span>'+
     '<h3>'+esc(name)+'</h3><p>This case · <strong>'+esc(resultLabel)+'</strong></p></div></header>';
 }
 
-function responseComparison(run:UiRunDetail) {
-  const report=run.report,ids=run.manifest.caseIds;
-  const candidates=report?.candidates ?? run.manifest.candidates.map(c=>({id:c.id,label:c.model}));
-  if(!ids.length || !candidates.length)return "";
-  const index=responseCase?.runId===run.manifest.id && responseCase.index<ids.length ? responseCase.index : 0;
-  const caseId=ids[index];
+function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiReportCandidate[],caseId:string,detail=false) {
+  const report=run.report;
   const rows=(report?.metrics ?? []).filter(metric=>!metric.informational).map(metric=>({
     metric,values:metric.caseScores?.find(row=>row.caseId===caseId)?.values,
     pin:run.manifest.graders.find(g=>g.id===metric.id),
     measures:run.manifest.measureGraders?.filter(row=>row.graderId===metric.id) ?? [],
   }));
   const reviews=run.savedReviews?.filter(r=>r.caseId===caseId) ?? [];
-  const cards=candidates.map(c=>{
-    const responseIndex=run.results.findIndex(r=>r.candidateId===c.id && r.caseId===caseId);
-    const result=run.results[responseIndex];
-    const observed=result && observationLabel(result);
-    const partial=!!result?.dispatchState;
-    const outputLabel=partial?"Partial candidate output":result?.error?"Output saved before the error":"Saved candidate response";
-    const checks=rows.map(({metric,values,pin,measures})=>{
-      const grade=values?.find(v=>v.candidateId===c.id);
-      const judged=metric.method!=="deterministic",decision=grade?.decision;
-      const observed=decision?.actualModel,requested=decision?.requestedModel ?? pin?.judge?.model ?? metric.judge;
-      const alsoCandidate=judged && run.manifest.candidates.some(other=>{
-        if(observed) {
-          if(decision?.provider==="openrouter")return other.model===observed && (other.provider==="openrouter" || other.provider==="compatible" && other.endpoint?.startsWith("https://openrouter.ai/"));
-          return other.model===observed && (["lmstudio","ollama","local"].includes(other.provider) ||
-            (!!pin?.decision?.endpoint && other.provider==="compatible" && other.endpoint===pin.decision.endpoint));
-        }
-        return !!pin?.judge && (other.id===pin.judge.id || (other.provider===pin.judge.provider && other.model===pin.judge.model &&
-          (!other.revision || !pin.judge.revision || other.revision===pin.judge.revision)));
-      });
-      const judgeIdentity=observed ? "Serving judge · "+observed+(requested && requested!==observed?" · Requested "+requested:"")+
-        (decision?.fallbackReason?" · Alternate model used":"") : requested?"Pinned judge · "+requested:"";
-      const required=pin ? [needsGraderReference(pin)?"held-out reference":"",pin.requiredEvidence?.includes("trajectory") || pin.type==="trajectory"?"observed agent steps":""].filter(Boolean) : [];
-      const reference=run.manifest.mode==="quick" && run.hasQuickExpectedAnswer!==undefined ?
-        (run.hasQuickExpectedAnswer?" · A held-out answer was saved for this run.":" · No held-out answer was saved for this run.") : "";
-      const score=grade?.score;
-      const credit=score==null ? missingGradeLabel(grade?.reason) : gradeCreditLabel(score,
-        metric.method==="opik-judge" || metric.method==="llm-judge" || !!grade?.completeness);
-      const verdict=score==null || grade?.pass==null ? "" : grade.pass ? "Passed" : "Below threshold";
-      return '<li class="er-result"><div class="er-result-title"><h5>'+esc(metric.label+(pin?" v"+pin.version:""))+'</h5>'+
-        '<div class="er-grade-number"><span>'+esc(judged?"Judge score":"Rule score")+'</span><strong>'+esc(credit)+'</strong></div></div>'+
-        '<div class="er-grade-meta">'+(verdict?'<strong data-verdict="'+(grade?.pass?"passed":"below")+'">'+verdict+'</strong>':'')+
-        '<span>Pass threshold · '+esc(scorePercent(metric.threshold))+'</span></div>'+
-        (measures.length?'<div class="er-grade-copy"><h6>Expected</h6>'+measures.map(row=>'<p>'+esc(row.criterion || row.metric)+'</p>').join('')+'</div>':'')+
-        (grade?.reason?'<div class="er-grade-copy er-grade-evidence"><h6>'+esc(judged?"Recorded judge reason":"Recorded rule result")+'</h6><p>'+esc(gradingExplanation(grade.reason))+'</p></div>':'')+
-        requestedItemEvidence(grade?.completeness)+
-        (judgeIdentity?'<small class="er-judge-identity">'+esc(judgeIdentity)+(alsoCandidate?' · also a candidate in this run':'')+'</small>':'')+
-        (alsoCandidate ? '<p>A candidate also judged this comparison. Choose an independent grader to review the saved responses.</p>' :
-          judged && pin && run.conflictingReviewGraderIds?.includes(pin.id) ? '<p>The pinned judge configuration includes a candidate. Choose an independent grader to review the saved responses.</p>' : '')+
-        (pin?'<details class="er-original-rule"><summary>Original scoring rule</summary>'+
-          '<small>'+esc(required.length?'Requires '+required.join(" and "):pin.evidenceView==="answer-only"?"Uses candidate answer only":"No extra evidence required")+esc(reference)+'</small>'+
-          (pin.taskIntroduction?'<h6>Judge task introduction</h6><pre>'+esc(pin.taskIntroduction)+'</pre><h6>Evaluation criteria</h6>':'')+'<pre>'+esc(pin.criteria)+'</pre>'+checkpointList(pin.checkpoints)+'</details>':'')+
-        expertReceiptLink(run,result,metric,grade)+'</li>';
-    }).join("");
-    const later=reviews.map(r=>{
-      const receipt=r.grades.find(g=>g.candidate===c.id);
-      return '<li class="er-result"><div class="er-result-title"><h5>'+esc(r.graderName+" v"+r.version)+'</h5><strong>'+esc(scorePercent(receipt?.value))+'</strong></div>'+
-        (receipt?.pass!=null?' · '+(receipt.pass?"Passed":"Below threshold"):'')+
-        '<small>'+esc(r.source+' · '+r.status)+'</small>'+
-        (receipt?.reason?'<p>'+esc(gradingExplanation(receipt.reason))+'</p>':'')+requestedItemEvidence(receipt?.completeness)+'</li>';
-    }).join("");
-    const traced=expertTraceId(result);
-    const below=rows.some(({metric,values})=>values?.some(v=>v.candidateId===c.id && v.pass===false && typeof v.score==="number" && v.score<metric.threshold));
-    const actions=(responseIndex>=0?link(run.manifest.candidates.some(m=>m.id===c.id && isAgentLane(m))?"Open agent output and tool trace":"Open response and trace","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex,"link"):"")+
-      (traced && result?.output?.trim() && !result.error && !result.dispatchState && !run.manifest.fixture && below?
-        link("Review in Expert Log",expertListPath({status:"pending",trace:traced,page:0}),"link"):"");
-    return '<article class="er-response-card">'+racerHeader(run,c,candidates,caseId,result)+
-      '<section class="er-answer-section"><h4>'+(run.manifest.candidates.find(lane=>lane.id===c.id)?.provider==="hermes"?"Agent response":"Model response")+'</h4>'+
-      (partial?'<p><strong>'+esc(observed || "Final response unconfirmed")+'</strong> · Only the observed output is available.</p>':'')+
-      (!partial && !result?.error ? candidateDecision(run.manifest.approvedPrompt?.schemaReview?.decisionField,result?.output) : "")+
-      (result?.output?'<pre tabindex="0" aria-label="'+outputLabel+'">'+esc(result.output)+'</pre>':'<p>No final answer was saved.</p>')+
-      (result?.error?'<p>'+esc(result.error)+'</p>':'')+
-      (!run.manifest.fixture ? responseTimings(result?.telemetry) : "")+
-      (actions?'<div class="er-response-actions">'+actions+'</div>':'')+'</section>'+
-      '<section class="er-grades-section"><h4>Original grader results</h4>'+
-      (checks?'<ul class="er-result-list">'+checks+'</ul>':report?'<p>No business grader was pinned.</p>':'<p>Scores are unavailable for this saved response.</p>')+'</section>'+
-      (later?'<section class="er-grades-section"><h4>Saved-answer review</h4><ul class="er-result-list">'+later+'</ul></section>':'')+'</article>';
+  const responseIndex=run.results.findIndex(r=>r.candidateId===c.id && r.caseId===caseId);
+  const result=run.results[responseIndex];
+  const deployment=run.manifest.candidates.find(lane=>lane.id===c.id);
+  const agent=isAgentLane(deployment);
+  const observed=result && observationLabel(result);
+  const partial=!!result?.dispatchState;
+  const outputLabel=partial?"Partial candidate output":result?.error?"Output saved before the error":"Saved candidate response";
+  const checks=rows.map(({metric,values,pin,measures})=>{
+    const grade=values?.find(v=>v.candidateId===c.id);
+    const judged=metric.method==="llm-judge" || metric.method==="opik-judge" || metric.method==="decision-model",decision=grade?.decision;
+    const checkKind=judged?"LLM judge":pin?.type==="trajectory"?"Agent action check":pin && needsGraderReference(pin)?"Reference check":metric.method==="opik-metric"?"Opik metric":"Rule check";
+    const observed=decision?.actualModel,requested=decision?.requestedModel ?? pin?.judge?.model ?? metric.judge;
+    const alsoCandidate=judged && run.manifest.candidates.some(other=>{
+      if(observed) {
+        if(decision?.provider==="openrouter")return other.model===observed && (other.provider==="openrouter" || other.provider==="compatible" && other.endpoint?.startsWith("https://openrouter.ai/"));
+        return other.model===observed && (["lmstudio","ollama","local"].includes(other.provider) ||
+          (!!pin?.decision?.endpoint && other.provider==="compatible" && other.endpoint===pin.decision.endpoint));
+      }
+      return !!pin?.judge && (other.id===pin.judge.id || (other.provider===pin.judge.provider && other.model===pin.judge.model &&
+        (!other.revision || !pin.judge.revision || other.revision===pin.judge.revision)));
+    });
+    const judgeIdentity=observed ? "Serving judge · "+observed+(requested && requested!==observed?" · Requested "+requested:"")+
+      (decision?.fallbackReason?" · Alternate model used":"") : requested?"Pinned judge · "+requested:"";
+    const required=pin ? [needsGraderReference(pin)?"held-out reference":"",pin.requiredEvidence?.includes("trajectory") || pin.type==="trajectory"?"observed agent steps":""].filter(Boolean) : [];
+    const reference=run.manifest.mode==="quick" && run.hasQuickExpectedAnswer!==undefined ?
+      (run.hasQuickExpectedAnswer?" · A held-out answer was saved for this run.":" · No held-out answer was saved for this run.") : "";
+    const score=grade?.score;
+    const credit=score==null ? missingGradeLabel(grade?.reason) : gradeCreditLabel(score,
+      metric.method==="opik-judge" || metric.method==="llm-judge" || !!grade?.completeness);
+    const verdict=score==null || grade?.pass==null ? "" : grade.pass ? "Passed" : "Below threshold";
+    return '<li class="er-result">'+(agent?'<small class="agent-check-kind">'+esc(checkKind)+'</small>':'')+'<div class="er-result-title"><h5>'+esc(metric.label+(pin?" v"+pin.version:""))+'</h5>'+
+      '<div class="er-grade-number"><span>'+esc(judged?"Judge score":metric.method==="opik-metric"?"Metric score":"Rule score")+'</span><strong>'+esc(credit)+'</strong></div></div>'+
+      '<div class="er-grade-meta">'+(verdict?'<strong data-verdict="'+(grade?.pass?"passed":"below")+'">'+verdict+'</strong>':'')+
+      '<span>Pass threshold · '+esc(scorePercent(metric.threshold))+'</span></div>'+
+      (measures.length?'<div class="er-grade-copy"><h6>Expected</h6>'+measures.map(row=>'<p>'+esc(row.criterion || row.metric)+'</p>').join('')+'</div>':'')+
+      (grade?.reason?'<div class="er-grade-copy er-grade-evidence"><h6>'+esc(judged?"Recorded judge reason":"Recorded rule result")+'</h6><p>'+esc(gradingExplanation(grade.reason))+'</p></div>':'')+
+      (agent?agentCheckedField(pin):"")+requestedItemEvidence(grade?.completeness)+
+      (judgeIdentity?'<small class="er-judge-identity">'+esc(judgeIdentity)+(alsoCandidate?' · also a candidate in this run':'')+'</small>':'')+
+      (alsoCandidate ? '<p>A candidate also judged this comparison. Choose an independent grader to review the saved responses.</p>' :
+        judged && pin && run.conflictingReviewGraderIds?.includes(pin.id) ? '<p>The pinned judge configuration includes a candidate. Choose an independent grader to review the saved responses.</p>' : '')+
+      (pin?'<details class="er-original-rule"><summary>Original scoring rule</summary>'+
+        '<small>'+esc(required.length?'Requires '+required.join(" and "):pin.evidenceView==="answer-only"?"Uses candidate answer only":"No extra evidence required")+esc(reference)+'</small>'+
+        (pin.taskIntroduction?'<h6>Judge task introduction</h6><pre>'+esc(pin.taskIntroduction)+'</pre><h6>Evaluation criteria</h6>':'')+'<pre>'+esc(pin.criteria)+'</pre>'+checkpointList(pin.checkpoints)+'</details>':'')+
+      expertReceiptLink(run,result,metric,grade)+'</li>';
   }).join("");
+  const later=reviews.map(r=>{
+    const receipt=r.grades.find(g=>g.candidate===c.id);
+    return '<li class="er-result"><div class="er-result-title"><h5>'+esc(r.graderName+" v"+r.version)+'</h5><strong>'+esc(scorePercent(receipt?.value))+'</strong></div>'+
+      (receipt?.pass!=null?' · '+(receipt.pass?"Passed":"Below threshold"):'')+
+      '<small>'+esc(r.source+' · '+r.status)+'</small>'+
+      (receipt?.reason?'<p>'+esc(gradingExplanation(receipt.reason))+'</p>':'')+requestedItemEvidence(receipt?.completeness)+'</li>';
+  }).join("");
+  const traced=expertTraceId(result);
+  const below=rows.some(({metric,values})=>values?.some(v=>v.candidateId===c.id && v.pass===false && typeof v.score==="number" && v.score<metric.threshold));
+  const actions=!detail && ((responseIndex>=0?link(run.manifest.candidates.some(m=>m.id===c.id && isAgentLane(m))?"Open agent output and tool trace":"Open response and trace","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex,"link"):"")+
+    (traced && result?.output?.trim() && !result.error && !result.dispatchState && !run.manifest.fixture && below?
+      link("Review in Expert Log",expertListPath({status:"pending",trace:traced,page:0}),"link"):""));
+  return '<article class="er-response-card'+(detail?' agent-case-card':'')+'">'+racerHeader(run,c,candidates,caseId,result)+
+    (detail?'<div class="agent-case-columns"><div class="agent-observations">':'')+
+    (agent?agentPublicRequest(result,detail):"")+
+    '<section class="er-answer-section"><h4>'+(agent?"Agent response":"Model response")+'</h4>'+
+    (partial?'<p><strong>'+esc(observed || "Final response unconfirmed")+'</strong> · Only the observed output is available.</p>':'')+
+    (!partial && !result?.error ? candidateDecision(run.manifest.approvedPrompt?.schemaReview?.decisionField,result?.output) : "")+
+    (result?.output?agent?savedAgentAnswer(result.output,outputLabel):'<pre tabindex="0" aria-label="'+outputLabel+'">'+esc(result.output)+'</pre>':'<p>No final answer was saved.</p>')+
+    (result?.error?'<p>'+esc(result.error)+'</p>':'')+
+    (!agent && !run.manifest.fixture ? responseTimings(result?.telemetry) : "")+
+    (actions?'<div class="er-response-actions">'+actions+'</div>':'')+'</section>'+
+    (agent?agentTracePanel(result?.agent,deployment):"")+
+    (detail?'</div><div class="agent-case-grades">':'')+
+    (agent?agentFormatCheck(run.manifest.approvedPrompt,result):'')+
+    '<section class="er-grades-section"><h4>Original grader results</h4>'+
+    (checks?'<ul class="er-result-list">'+checks+'</ul>':report?'<p>No business grader was pinned.</p>':'<p>Scores are unavailable for this saved response.</p>')+'</section>'+
+    (later?'<section class="er-grades-section"><h4>Saved-answer review</h4><ul class="er-result-list">'+later+'</ul></section>' :'')+(detail?'</div></div>':'')+'</article>';
+}
+function responseComparison(run:UiRunDetail) {
+  const report=run.report,ids=run.manifest.caseIds;
+  const candidates=report?.candidates ?? run.manifest.candidates.map(c=>({id:c.id,label:c.model}));
+  if(!ids.length || !candidates.length)return "";
+  const index=responseCase?.runId===run.manifest.id && responseCase.index<ids.length ? responseCase.index : 0;
+  const caseId=ids[index];
+  const reviews=run.savedReviews?.filter(r=>r.caseId===caseId) ?? [];
+  const cards=candidates.map(c=>caseResponseCard(run,c,candidates,caseId)).join("");
   const picker=ids.length>1?'<form data-response-pager><button type="button" aria-label="Previous case" data-case-step="-1" '+(index===0?'disabled':'')+'>←</button>'+
     '<label>Case <input type="number" name="caseNumber" aria-label="Case number" min="1" max="'+ids.length+'" value="'+(index+1)+'" required> of '+ids.length+'</label>'+
     '<button type="submit">Go to case</button><button type="button" aria-label="Next case" data-case-step="1" '+(index===ids.length-1?'disabled':'')+'>→</button></form>':'';

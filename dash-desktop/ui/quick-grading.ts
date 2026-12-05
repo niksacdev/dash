@@ -1,6 +1,6 @@
 "use strict";
 
-const quickGradingPlans = new Map<string,UiQuickPlan>();
+let quickGradingPlans = new Map<string,UiQuickPlan>();
 function newQuickGradingPlan(id:string):UiQuickPlan {
   const attachment=readGraderAttachment("prompt:"+id);
   return {inspectionOnly:quickSession.lineups.find(l=>l.promptId===id)?.inspectionOnly===true,expectedAnswer:"",options:null,saved:new Set(attachment?.ids),designed:!!attachment && !attachment.generic,measures:new Map(),error:"",recovery:"retry",sequence:0};
@@ -89,16 +89,19 @@ function quickGraderFailure(plan:UiQuickPlan) {
 }
 async function loadQuickGrading(approved:UiApproved|null) {
   if (!approved) return;
-  const plan=quickGradingPlans.get(approved.id) || newQuickGradingPlan(approved.id);
-  quickGradingPlans.set(approved.id,plan);
-  for (const other of quickGradingPlans.values()) if (other!==plan){other.expectedAnswer="";other.inspectionDraft="";}
+  const plans=quickGradingPlans,scope=activeScopes.quick;
+  const plan=plans.get(approved.id) || newQuickGradingPlan(approved.id);
+  plans.set(approved.id,plan);
+  for (const other of plans.values()) if (other!==plan){other.expectedAnswer="";other.inspectionDraft="";}
   const sequence=++plan.sequence;
+  const current=()=>plans===quickGradingPlans && scope===activeScopes.quick &&
+    plans.get(approved.id)===plan && sequence===plan.sequence;
   try {
     if (typeof api.quickGraderOptions!=="function") {
       plan.recovery="restart";plan.error="Restart DASH to choose graders.";return;
     }
-    const options=await api.quickGraderOptions(approved.id);
-    if (sequence!==plan.sequence) return;
+    const options=await api.quickGraderOptions(approved.id,scope);
+    if (!current()) return;
     const format=graderReplyFormat(options,approved);
     if (format==="legacy") {
       plan.recovery="restart";
@@ -141,7 +144,7 @@ async function loadQuickGrading(approved:UiApproved|null) {
     plan.options=options.catalogueOnly?.length?{...options,available:[...options.available,...options.catalogueOnly]}:options;
     refreshQuickDefaults(plan);plan.error="";plan.recovery="retry";
   } catch (error) {
-    if(sequence!==plan.sequence) return;
+    if(!current()) return;
     const reason=errorText(error);
     const missing=staleDesktopMethod(error) || reason.startsWith("This action is unavailable in the running version of DASH.");
     plan.recovery=missing?"restart":"retry";

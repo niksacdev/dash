@@ -23,9 +23,11 @@ docker compose -f examples/hermes/versions.compose.yaml up --build --wait -d
 node examples/hermes/demo.mts --versions
 ```
 
-The launcher opens **Workspace → Agents** in a separate demo workspace. Choose one release for a baseline or check **v1** and **v2**, then choose **Quick compare** or **Dataset run**. The launcher prepares the commissioning snapshot and two grader versions. In Dataset run, select the snapshot and attach the disposition and lookup graders before dispatch. Opening the catalogue alone runs zero model queries. The flow endpoint is `http://127.0.0.1:18652/v1`.
+The launcher opens **Agent EvalBench** in a separate demo workspace. Choose one release for a baseline or check **v1** and **v2**, then choose a single task or a dataset. The launcher prepares the commissioning snapshot and two grader versions. Under **Agent EvalBench → Dataset**, select the snapshot and attach the disposition and lookup graders before dispatch. Opening the catalogue alone runs zero model queries. The flow endpoint is `http://127.0.0.1:18652/v1`.
 
 The sample owner publishes `packet-review-vN.md` releases from its build. Add a new numbered file, retain the earlier files, and rebuild the versioned service to expose another instruction revision. An optional matching file such as `packet-review-v3.note.md` describes the change in the catalogue. Editing a release note alone keeps its digest. Use **Refresh versions** in DASH. A shared change to the tool or the configured model changes the release digests. To rerun an exact historical release, its owner must continue to serve the original deployment. Stop this versioned sample with `docker compose -f examples/hermes/versions.compose.yaml down`. [Select agent versions and inspect traces](agents.md)
+
+The sample keeps register evidence for up to 2,048 case sessions per owner process. If new cases stop showing register fields after that limit or a storage error, restart the versioned Docker service before the next run. Earlier DASH reports retain the evidence they already recorded.
 
 ## Open the single-agent evaluation
 
@@ -46,11 +48,11 @@ The profile is **packet-review-v2** at `http://127.0.0.1:18651/v1`. On macOS, th
 docker compose -f examples/hermes/compose.yaml exec -T agent cat /var/lib/packet-agent/profile-key | pbcopy
 ```
 
-Open **Workspace → Local runtimes → Connect an external agent**, enter the profile URL and deployment revision, paste the key, and choose **Discover and connect**. The same profile is now available in the Model and agent roster in both workflows. After quitting DASH, reconnect with the same key. To stop the sample, run `docker compose -f examples/hermes/compose.yaml down`.
+Open **Workspace → Local runtimes → Connect an external agent**, enter the profile URL and deployment revision, paste the key, and choose **Discover and connect**. The same profile is now available in the Agent EvalBench roster. After quitting DASH, reconnect with the same key. To stop the sample, run `docker compose -f examples/hermes/compose.yaml down`.
 
 ### Test three cases
 
-[Download the commissioning packets dataset](commissioning-packets.jsonl). Import it under **Datasets → Prompt and reference evaluation**, save it as a Manufacturing snapshot, and select it in **Dataset run**. Choose the connected agent in the roster.
+[Download the commissioning packets dataset](commissioning-packets.jsonl). Import it under **Datasets → Prompt and reference evaluation**, save it as a Manufacturing snapshot, then open **Agent EvalBench → Dataset**. Select the snapshot and choose the connected agent in the roster.
 
 | Packet | Expected disposition | Evidence to look for in the handoff |
 | --- | --- | --- |
@@ -92,7 +94,7 @@ After each launcher prints **Ready**, open **Workspace → Local runtimes → Co
 
 ## Compare the handoffs
 
-Use this public task for both candidates in Quick compare or as a dataset input.
+Use this public task for both candidates as a single task in Agent EvalBench or as a dataset input.
 
 > Check commissioning packet RC-17 for cell 4. Can the coordinator close it today? Tell us what to request if it stays open and cite the records that support your decision.
 

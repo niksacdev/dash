@@ -16,6 +16,10 @@ The [grader library screenshot](grader-library.png) shows the shipped Financial 
 
 The [original prototype](DASH_Design_Prototype.html), [approved preview](DASH_Design_Preview.png), and [in-progress animation](DASH_Run_Animation.gif) document the first design. The [logo concept sheet](archive/Eval_Bench_Logo_Concepts.png) is archived exploration.
 
+## Action buttons
+
+In light mode, primary actions use a solid racing-yellow fill with dark lettering. Disabled actions use a cool neutral surface. A separate teal ring marks keyboard focus, and the system high-contrast theme supplies control boundaries when enabled. Selection cards keep their checked state and labels. [Shared control styles](../../dash-desktop/ui/style.css)
+
 ## Industry photographs
 
 The opening slide pairs each domain with its own locally bundled editorial photograph. The images were generated using OpenAI ImageGen and exported as JPEGs for offline use. All slides share a graphite-to-garnet ground. Feather the photographs at their edges and keep their centers clear. Captions sit below the photographs and identify the shipped examples and the Automotive roadmap. See the [desktop view](industry-overview.png) and [phone-width view](industry-overview-mobile.png) captured from Electron.

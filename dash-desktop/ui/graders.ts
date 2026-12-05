@@ -7,7 +7,7 @@ function graderSelectionButton(attribute:"data-qc-toggle"|"data-qc-extra-remove"
   return '<button type="button" class="grader-selection-action" '+attribute+'="'+esc(value)+'" aria-label="'+label+'" title="'+label+'">'+
     (action==="Remove"?'<span aria-hidden="true">×</span>':action)+'</button>';
 }
-const datasetGradeSelections=new Map<string,Set<string>>();
+let datasetGradeSelections=new Map<string,Set<string>>();
 function datasetGradeSelection(scope:string) {
   const selected=datasetGradeSelections.get(scope) ?? new Set(readGraderAttachment(scope)?.ids);
   datasetGradeSelections.set(scope,selected);
@@ -780,7 +780,7 @@ function activeCaseForm(form:HTMLFormElement):HTMLFormElement|null{
   const currentForm=dashElement("#grade-case",HTMLFormElement);
   return currentForm && currentForm.dataset.id===form.dataset.id && currentForm.dataset.index===form.dataset.index ? currentForm : null;
 }
-function caseGrading(run:UiRunDetail,r:UiResult,index:number,row?:UiCase|null){
+function caseGrading(run:UiRunDetail,r:UiResult,index:number,row?:UiCase|null,followUp=false){
   const expected=row?.reference ?? row?.gold;
   const hasExpected=run.hasQuickExpectedAnswer===true || evidencePresent(expected);
   const fieldGraders=run.manifest.mode==="quick" ? run.quickFieldGraderIds ?? [] : state.graders.filter(g=>{
@@ -788,8 +788,17 @@ function caseGrading(run:UiRunDetail,r:UiResult,index:number,row?:UiCase|null){
     return path && includesJsonField(expected,path);
   }).map(g=>g.id);
   const rows=(run.assessments||[]).filter(a=>a.caseId===r.caseId && a.candidate===r.candidateId);
+  // Report metrics come from the first recorded assessment for each original pin.
+  // Show later assessments here, including an explicit re-grade on the same version.
+  const original=new Map(run.report?.metrics.map(m=>[m.id,m.caseScores?.find(row=>row.caseId===r.caseId)?.values.find(v=>v.candidateId===r.candidateId)]));
+  const remaining=followUp?rows.filter(a=>{
+    const cell=a.graderId && original.get(a.graderId);
+    if(a.source==="saved-output" || !a.graderId || !cell || cell.score!==a.value || cell.pass!==a.pass || cell.reason!==a.reason)return true;
+    original.delete(a.graderId);
+    return false;
+  }):rows;
   const pending=pendingCaseGrades.get(run.manifest.id+"/"+index);
-  return bar("Grader evaluations")+'<div class="panel">'+scoreRows(rows)+(!r.error?'<form id="grade-case" '+(pending?'aria-busy="true" ':'')+'data-id="'+esc(run.manifest.id)+'" data-index="'+index+'" data-expected="'+hasExpected+'" data-field-graders="'+esc(JSON.stringify(fieldGraders))+'">'+
+  return (followUp?'<p>Apply a grader to the recorded answer. The original grades stay available above.</p>':bar("Grader evaluations"))+'<div class="panel">'+(remaining.length || !followUp?scoreRows(remaining):"")+(!r.error?'<form id="grade-case" '+(pending?'aria-busy="true" ':'')+'data-id="'+esc(run.manifest.id)+'" data-index="'+index+'" data-expected="'+hasExpected+'" data-field-graders="'+esc(JSON.stringify(fieldGraders))+'">'+
     formField("Apply a saved grader",gradeSelect(pending,false,!!pending))+'<button type="submit" disabled>'+(pending?'Grading…':'Grade this output')+'</button><p data-grade-case-help role="status"></p></form>':'')+'</div>';
 }
 document.addEventListener("change",e=>{

@@ -40,16 +40,16 @@ const activeScorecards:Partial<Record<UiMode,{scope:string;value:DraftWeights|nu
 function installScorecardDraft(mode:UiMode,scope:string,value:DraftWeights|null){
   activeScorecards[mode]={scope,value};
   try{
-    if(value)localStorage.setItem("dash.weights.1."+scope,JSON.stringify(value));
-    else localStorage.removeItem("dash.weights.1."+scope);
+    if(value)localStorage.setItem(scopedStorage("dash.weights.1."+scope,mode),JSON.stringify(value));
+    else localStorage.removeItem(scopedStorage("dash.weights.1."+scope,mode));
     return true;
   }catch{return false;}
 }
 function draftCard(mode:UiMode,criteria=scoreCriteria(mode)):DraftWeights{
-  const scope=cardScope(mode),initial=apportion(criteria,cardSuggestions.get(scope));
+  const scope=cardScope(mode),initial=apportion(criteria,cardSuggestions.get(graderRunKey(scope,mode)));
   try{
     const active=activeScorecards[mode];
-    const raw:unknown=active?.scope===scope?active.value:JSON.parse(localStorage.getItem("dash.weights.1."+scope) ?? "null");
+    const raw:unknown=active?.scope===scope?active.value:JSON.parse(localStorage.getItem(scopedStorage("dash.weights.1."+scope,mode)) ?? "null");
     if(isRecord(raw) && Array.isArray(raw.rows) && typeof raw.enabled==="boolean"){
       const saved=raw.rows.filter((r:unknown):r is UiWeights[number]=>isRecord(r) && typeof r.key==="string" && typeof r.weight==="number" && Number.isInteger(r.weight) &&
         r.weight>=0 && r.weight<=100 && typeof r.mandatory==="boolean");
@@ -83,7 +83,7 @@ function weightFields(criteria:ScoreCriterion[],rows:UiWeights){
   }).join("");
 }
 function launchScorecard(mode:UiMode){
-  const criteria=scoreCriteria(mode),d=draftCard(mode,criteria),hints=cardSuggestions.get(cardScope(mode));
+  const criteria=scoreCriteria(mode),d=draftCard(mode,criteria),hints=cardSuggestions.get(graderRunKey(cardScope(mode),mode));
   return '<section class="panel sc-panel" data-card-mode="'+mode+'"><div class="setup-help-heading"><label><input type="checkbox" data-weight-toggle '+(d.enabled?'checked':'')+'> Weighted scenario rubric</label>'+setupHelp(mode+"-weight","Explain grader weights and pass thresholds","A grader worth 40 points contributes 30 points when it earns 75% credit. With an 80% pass threshold the check still falls short. A mandatory check must pass on every case.")+'</div>'+
     (d.enabled?'<p>Allocate 100 points. A mandatory check must pass on every case.</p>'+weightFields(criteria,d.rows)+
       '<p role="status">'+esc(scorecardIssue(mode) || "100 points allocated")+'</p>'+
@@ -98,7 +98,7 @@ function changeCard(el:HTMLInputElement|HTMLButtonElement){
   const host=el.closest<HTMLElement>("[data-card-mode]");
   if(!host || !isRunMode(host.dataset.cardMode))return;
   const mode=host.dataset.cardMode,scope=cardScope(mode),criteria=scoreCriteria(mode),d=draftCard(mode,criteria);
-  if(el.matches("[data-weight-reset]"))d.rows=apportion(criteria,cardSuggestions.get(scope));
+  if(el.matches("[data-weight-reset]"))d.rows=apportion(criteria,cardSuggestions.get(graderRunKey(scope,mode)));
   else if(el instanceof HTMLInputElement && el.matches("[data-weight-toggle]"))d.enabled=el.checked;
   else if(el instanceof HTMLInputElement){
     const r=d.rows.find(v=>v.key===el.closest<HTMLElement>("[data-weight-key]")?.dataset.weightKey);

@@ -1,3 +1,4 @@
+import type {CandidateScope} from "./candidate-scope.cjs";
 import type {PinnedVisualCase,VisualCaseLink} from "./visual-cases.cjs";
 import type {CandidateSampling} from "./candidate-sampling.cjs";
 import type { StructuredOutputCheck } from "./quick-structure.cjs";
@@ -53,6 +54,7 @@ export interface RunLaneCursor {candidateId:string;caseId:string;offset:number;u
 export type RunLaneProgress={kind:"refresh"}|{kind:"lanes";updates:{candidateId:string;caseId:string;text?:string;usage?:CandidateUsageSample}[]};
 export interface SharedDevicePower {scope:"Whole device";source:string|null;samples:number;average_w:number|null;peak_w:number|null;sampled_seconds:number;estimated_energy_j:number|null}
 export interface RunManifest {
+  candidateScope?:CandidateScope;
   visualEvidence?:PinnedVisualCase[];
   executionMode?:"single-lane"|"parallel-lanes";sharedDevicePower?:SharedDevicePower;
   format:number; id:string; created:string; mode:RunMode; fixture:boolean; title:string; hostedDecisionApproved?:boolean;
@@ -77,8 +79,9 @@ export interface RunManifest {
 }
 export type CurrentManifest = RunManifest & {tokenBudget:{inputCap:number|null;outputCap:number|null}};
 export interface RunData {status:RunStatus;manifest:RunManifest;results:RunResult[];assessments:RecordedAssessment[];partial:RunPartial|null}
-export interface RunDetail extends RunData {lineage?:import("./run-lineage.cjs").RunLineage;repeatSeriesId?:string;scorecardReviews?:ReturnType<import("./run-report.cjs").RunReports["reviews"]>["scorecardReviews"];scorecardReviewIssue?:string;conflictingReviewGraderIds?:string[];hasSourcedInspectionDecision?:boolean;hasInspectionReference?:boolean;hasInspectionRangeReference?:boolean;liveLaneProgressVersion?:1;candidatePartials?:RunCandidatePartial[];decisionReviewTargets?:Record<string,import("./saved-score-review.cjs").DecisionReviewTarget>;savedReviews?:import('./saved-score-review.cjs').SavedReview[];reviewedVerdict?:import('./saved-score-review.cjs').ReviewSummary;quickFieldGraderIds?:string[];hasPrivateQuickEvidence?:boolean;hasQuickExpectedAnswer?:boolean;liveUsageVersion?:1;report:RunReport|null;liveRevision:number|null}
+export interface RunDetail extends RunData {smeFeedbackTargets?:ReturnType<import("./expert-log.cjs").ExpertLog["feedbackTargets"]>;lineage?:import("./run-lineage.cjs").RunLineage;repeatSeriesId?:string;scorecardReviews?:ReturnType<import("./run-report.cjs").RunReports["reviews"]>["scorecardReviews"];scorecardReviewIssue?:string;conflictingReviewGraderIds?:string[];hasSourcedInspectionDecision?:boolean;hasInspectionReference?:boolean;hasInspectionRangeReference?:boolean;liveLaneProgressVersion?:1;candidatePartials?:RunCandidatePartial[];decisionReviewTargets?:Record<string,import("./saved-score-review.cjs").DecisionReviewTarget>;savedReviews?:import('./saved-score-review.cjs').SavedReview[];reviewedVerdict?:import('./saved-score-review.cjs').ReviewSummary;quickFieldGraderIds?:string[];hasPrivateQuickEvidence?:boolean;hasQuickExpectedAnswer?:boolean;liveUsageVersion?:1;report:RunReport|null;liveRevision:number|null}
 export interface StartRun {
+  candidateScope?:CandidateScope;
   visualEvidence?:VisualCaseLink[];
   sampling?:CandidateSampling;
   lineageParentId?:string; launchRequestId?:string; workbenchDraftId?:string;

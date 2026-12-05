@@ -760,7 +760,10 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   agentSaved.manifest={...agentSaved.manifest,candidates:[versioned],parameters:{}};
   agentSaved.results=[{...source,candidateId:candidate.id,trace:{...source.trace,candidateId:candidate.id,runId:agentSaved.manifest.id},
     agent:{provider:"hermes",sessionKey:"secret-session-handle",servedRevision:deploymentDigest,remoteRunId:"secret-host-handle",status:"completed",traceCoverage:"complete",runtime:{provider:"lmstudio",model:"test-3b"},
-      actions:[{seq:1,tool:"lookup",phase:"started"},{seq:2,tool:"lookup",phase:"completed",at:"2026-01-01T00:00:00.080Z",durationMs:40}]} } ];
+      actions:[{seq:1,callId:"observed-call",tool:"lookup_packet",phase:"started"},{seq:2,callId:"observed-call",tool:"lookup_packet",phase:"completed",at:"2026-01-01T00:00:00.080Z",durationMs:40,
+        evidence:{kind:"commissioning-packet",status:"found",packetId:"RC-982341",requiredSignedRevision:"C",signedRevisions:["B"]}}]} } ];
+  assert.ok(JSON.stringify(agentSaved.results).includes("RC-982341"));
+  assert.doesNotMatch(JSON.stringify(exportDiagnostics(agentSaved)),/RC-982341|signedRevisions/);
   const nativeAgent=await new OpikExperiments(bench(db,agentSaved),{env}).sync(agentSaved.manifest.id);
   const agentLink=present([...links.values()].find(link=>link.experiment_id===nativeAgent.experiments[0].id));
   const trace=present(traces.get(agentLink.trace_id));
@@ -774,7 +777,8 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   const recordedSpans=[...spans.values()].filter(span=>span.trace_id===trace.id);
   const agentSpan=present(recordedSpans.find(span=>span.type==="general")),toolSpan=present(recordedSpans.find(span=>span.type==="tool"));
   assert.equal(toolSpan.parent_span_id,agentSpan.id);
-  assert.equal(toolSpan.name,"lookup");assert.equal(toolSpan.start_time,"2026-01-01T00:00:00.040Z");
+  assert.doesNotMatch(JSON.stringify({trace,recordedSpans}),/RC-982341|signedRevisions/);
+  assert.equal(toolSpan.name,"lookup_packet");assert.equal(toolSpan.start_time,"2026-01-01T00:00:00.040Z");
   assert.equal(toolSpan.end_time,"2026-01-01T00:00:00.080Z");
   assert.equal(recordedSpans.length,2);
   const privateProfile="/Users/synthetic-owner/agents/reviewer",privateCheckpoint="/Users/synthetic-owner/models/test-3b.gguf";

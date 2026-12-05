@@ -133,7 +133,9 @@ export function exportDiagnostics(run:Pick<RunDetail,"manifest"|"results"|"repor
   // Several assessments may exist for one case and grader. Change only a matching diagnostic copy.
   const replacements=new Map<string,string>();
   const key=(candidate:string,caseId:string,grader:string|null,reason:string)=>JSON.stringify([candidate,caseId,grader,reason]);
-  const results=run.results.map(result=>{
+  const results=run.results.map(source=>{
+    // The owner authorizes the typed tool projection for local trace inspection.
+    const result=source.agent ? {...source,agent:{...source.agent,actions:source.agent.actions.map(({evidence:_evidence,...action})=>action)}} : source;
     if (!result.error || fixtures.has(result.candidateId)) return result;
     const error=publicProviderError(result.error);
     if(error===result.error) return result;

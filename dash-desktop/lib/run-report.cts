@@ -77,7 +77,7 @@ function pinnedJudge(grader:GraderSpec) {
   return grader.type === "decision" ? grader.decision.model : grader.judge?.id ?? null;
 }
 function matchesGrader(grader:GraderSpec|undefined, a:RecordedAssessment) {
-  return grader && a.version === grader.version && a.engine === grader.type && a.judge === pinnedJudge(grader);
+  return a.source!=="saved-output" && grader && a.version === grader.version && a.engine === grader.type && a.judge === pinnedJudge(grader);
 }
 type DecisionGrader = Extract<GraderSpec,{type:"decision"}>;
 function decisionPolicyFor(grader:DecisionGrader) {

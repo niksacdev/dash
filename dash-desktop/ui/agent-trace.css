@@ -1,0 +1,40 @@
+.agent-trace,.agent-case-input {min-width:0;padding:16px 20px;color:var(--ink);border-top:1px solid var(--border)}
+.agent-trace h3,.agent-case-input h3,.agent-followup h2,.agent-followup h3 {margin:0;font-size:1rem;line-height:1.4}
+.agent-trace p,.agent-followup p {margin:5px 0;line-height:1.5}
+.agent-coverage,.agent-check-kind,.agent-tool-operation small {color:var(--muted);font-size:.82rem}
+.agent-case-input pre,.agent-case-card .er-answer-section pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:22rem;overflow:auto;line-height:1.6}
+.agent-case-input pre {margin:6px 0 0;background:transparent;border:0;padding:0;font:inherit}
+.agent-trace ol {padding:0;list-style:none;margin:10px 0}
+.agent-tool-operation {padding:10px 12px;margin:6px 0;border-inline-start:3px solid var(--accent);background:var(--surface-soft);overflow-wrap:anywhere}
+.agent-tool-operation[data-tool-outcome=failed] {border-color:var(--danger)}
+.agent-tool-operation div {display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.agent-tool-operation strong {font:600 .88rem/1.4 var(--mono)}
+.agent-tool-operation span,.agent-tool-evidence {font-size:.875rem}
+.agent-runtime-details {margin-top:12px;color:var(--muted);font-size:.85rem}
+.agent-runtime-details summary,.agent-followup summary {cursor:pointer}
+.agent-runtime-details dl {display:grid;gap:6px;margin:.7rem 0}
+.agent-runtime-details dl>div {display:grid;grid-template-columns:minmax(7rem,1fr) 2fr;gap:.5rem}
+.agent-runtime-details dd {margin:0;color:var(--ink);overflow-wrap:anywhere}
+.agent-case-card {margin-top:16px;background:var(--panel)}
+.agent-case-card .agent-case-columns {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.agent-case-card .agent-case-grades {border-inline-start:1px solid var(--border)}
+.agent-case-card .agent-case-grades,.agent-case-card .agent-observations {min-width:0}
+.agent-case-card .racer-header {padding:16px 20px}
+.agent-followup {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));align-items:start;gap:12px;margin:18px 0}
+.agent-followup h2 {grid-column:1/-1}
+.agent-followup>div,.agent-followup>details {border:1px solid var(--border);border-radius:6px;background:var(--panel);padding:12px}
+.agent-followup button {margin-top:8px}
+@media(max-width:840px){.agent-case-card .agent-case-columns{grid-template-columns:minmax(0,1fr)}.agent-case-card .agent-case-grades{border-inline-start:0}}
+@media(max-width:520px){.agent-trace,.agent-case-input{padding:12px}.agent-runtime-details dl>div{grid-template-columns:1fr}}
+.agent-admission,.agent-input-turn small,.agent-format-check small {color:var(--muted);font-size:.8rem}
+.agent-answer-fields {display:grid;margin:0;gap:10px}
+.agent-answer-fields dt {text-transform:capitalize;font-size:.79rem;font-weight:600;color:var(--muted)}
+.agent-answer-fields dd {margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.agent-answer-fields ul {margin:0;padding-inline-start:1.2rem}
+.agent-raw-answer {margin-top:12px;font-size:.85rem}
+.agent-case-card .racer-header,.agent-case-card .racer-header[data-livery=teal] {min-height:0;background:var(--surface-soft);color:var(--ink);border:1px solid var(--border);border-inline-start:4px solid var(--accent);margin:0;padding:12px 18px}
+.agent-case-card .racer-header::before {display:none}
+.agent-case-card .racer-header h3,.agent-case-card .racer-header p {color:var(--ink);text-shadow:none}
+.agent-case-card .racer-header h3 {font-size:1.32rem;margin:.3rem 0}
+.agent-case-card .racer-lane {color:var(--accent)}
+@media(max-width:540px){body:has(.agent-case-card) header {height:auto;min-height:unset}body:has(.agent-case-card) .app-version{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}

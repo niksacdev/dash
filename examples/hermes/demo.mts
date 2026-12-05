@@ -77,14 +77,14 @@ async function desktop(root: string, directory: string) {
       if (window.isMinimized()) window.restore();
       window.show(); window.focus();
     }
-    console.log(versions ? "The agent version catalogue is already open." : "The demo is already open. Close its window before starting an explicit --next iteration.");
+    console.log(versions ? "Agent EvalBench is already open." : "The demo is already open. Close its window before starting an explicit --next iteration.");
   });
   app.on("window-all-closed", () => app.quit());
   await app.whenReady();
 
   const { Bench }: { Bench: typeof DashBench } = require(join(root, "dist/lib/bench.cjs"));
   const ui: { openWindow: typeof openDashWindow; openWorkspaceWindow?: typeof openWorkspaceWindow } = require(join(root, "dist/desktop.cjs"));
-  if (versions && !ui.openWorkspaceWindow) throw Error("Build the current DASH desktop to open its agent version catalogue.");
+  if (versions && !ui.openWorkspaceWindow) throw Error("Build the current DASH desktop to open Agent EvalBench.");
   const bench = new Bench(join(directory, "dash.sqlite"));
   let runId: string | undefined, incident: string | undefined;
   try {
@@ -142,15 +142,15 @@ async function desktop(root: string, directory: string) {
   }
   window ??= await ui.openWindow();
   window.on("page-title-updated", event => event.preventDefault());
-  window.setTitle(versions ? "DASH · Agent version comparison" : "DASH · Commissioning agent demo");
+  window.setTitle(versions ? "DASH · Agent EvalBench" : "DASH · Commissioning agent demo");
   if (versions || runId) {
     if (runId && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(runId)) throw Error("The saved commissioning run ID is invalid.");
     if (window.webContents.getURL().split("#")[0] !== pathToFileURL(join(root, "dist/ui/index.html")).href) {
       throw Error("DASH could not verify its local report page.");
     }
     // Use DASH’s in-document report route. A second file navigation is blocked by the desktop window.
-    await window.webContents.executeJavaScript("location.hash=" + JSON.stringify(versions ? "agents" : "run/" + runId));
-    console.log(versions ? "Agent version catalogue · " + directory : "Commissioning run " + runId + " · " + directory);
+    await window.webContents.executeJavaScript("location.hash=" + JSON.stringify(versions ? "eval-agent" : "run/" + runId));
+    console.log(versions ? "Agent EvalBench · " + directory : "Commissioning run " + runId + " · " + directory);
   }
   if (incident) {
     console.error(incident);
@@ -160,7 +160,7 @@ async function desktop(root: string, directory: string) {
 }
 
 async function launch() {
-  if (versions && process.argv.includes("--next")) throw Error("Use --versions to open the catalogue and choose a comparison there. Use --next by itself for a commissioning iteration.");
+  if (versions && process.argv.includes("--next")) throw Error("Use --versions to open Agent EvalBench and choose a comparison there. Use --next by itself for a commissioning iteration.");
   const directory = process.versions.electron ? acquireDemoProfile() : undefined;
   if (process.versions.electron && !directory) return;
   const root = await findDemoRuntime(resolve(example, "../../dash-desktop"), { versions });

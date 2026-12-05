@@ -46,7 +46,7 @@ async function toolFiles(fixture: string, directory: string): Promise<string[]> 
 }
 
 export async function releaseDigest(fixture: string, label: string, config: object, harnessCommit: string): Promise<string> {
-  const sourceFiles = ["Dockerfile", "serve.ts", "tool-scope.ts", "owner.ts", "release.ts",
+  const sourceFiles = ["Dockerfile", "serve.ts", "tool-scope.ts", "owner.ts", "packet-evidence.ts", "release.ts",
     "packet-review-" + label + ".md", ...await toolFiles(fixture, "packet-register")];
   const files = await Promise.all(sourceFiles.map(async name => [
     name, createHash("sha256").update(await readFile(join(fixture, name))).digest("hex"),

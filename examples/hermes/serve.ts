@@ -7,6 +7,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { packetToolsReady } from "./tool-scope.ts";
+import { PacketEvidenceStore } from "./packet-evidence.ts";
 import { ownerServer, type ServedRelease } from "./owner.ts";
 import { packetRevisions, releaseDigest, releaseNote } from "./release.ts";
 
@@ -146,7 +147,10 @@ try {
       releases.push({ label, model:name, digest, nativeKey, description:await releaseNote(fixture,label) });
     }
   } else { await installProfile(profile, revision); }
+  const evidencePath = join(privateRoot, "public-evidence.sqlite");
+  const evidence = versionHost ? new PacketEvidenceStore(evidencePath) : undefined;
   const environment = {
+    ...(evidence && {DASH_PACKET_EVIDENCE_DB:evidencePath}),
     PATH: [dirname(python), "/usr/bin", "/bin"].join(delimiter),
     TMPDIR: scratch, HOME: osHome, HERMES_HOME: profile, PYTHONPATH: source,
     PYTHONNOUSERSITE: "1", PYTHONDONTWRITEBYTECODE: "1", PYTHONUNBUFFERED: "1", LANG: "en_US.UTF-8",
@@ -170,7 +174,8 @@ try {
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
-  const server = versionHost ? ownerServer(origin, key, releases) : undefined;
+  const server = versionHost ? ownerServer(origin, key, releases, evidence) : undefined;
+  server?.once("close", () => evidence?.close());
   try {
     await confirmToolScope(() => !stopped, gateway.pid, nativeKey);
     if (server) {

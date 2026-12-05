@@ -33,7 +33,7 @@ function caseJudgePicker(w:UiWorkflow) {
     caseJudgeOptions(w)+'</select></label><small>The judge scores the answer against each case and explains its decision. A score of 0.80 passes.</small>';
 }
 
-const datasetScorerChoices=new Map<string,string>();
+let datasetScorerChoices=new Map<string,string>();
 function datasetScoringMethod(d:UiDataset) {
   const chosen=datasetScorerChoices.get(d.id);
   if (chosen) return chosen;
@@ -137,19 +137,19 @@ function datasetScorerControl() {
 }
 function datasetRunPage(w:UiWorkflow) {
   const d=dataset(), scenario=pack(), reference=scenario?.kind==="reference";
-  if (!d || !scenario) return '<section class="wf-page"><h1>Dataset run</h1>'+link("Import a dataset →","datasets")+'</section>';
+  if (!d || !scenario) return '<section class="wf-page"><h1>'+entryName("dataset",activeScopes.dataset)+'</h1>'+link("Import a dataset →","datasets")+'</section>';
   const error=w.error?'<p class="wf-error" role="alert">'+esc(w.error)+'</p>':'';
-  return '<section class="wf-page"><div class="wf-title"><h1>Dataset run</h1></div>'+error+
+  return '<section class="wf-page"><div class="wf-title"><h1>'+entryName("dataset",activeScopes.dataset)+'</h1></div>'+error+
     '<form id="dataset-run-form" class="qc-workbench"><div class="dataset-case-setup"><h2>Evaluate saved cases</h2>'+pickers()+
     '<div class="wf-section-head"><p>'+esc(d.metadata.family)+' · '+esc(d.metadata.industry)+' · '+esc(d.count)+' cases</p>'+
     link("Inspect prompts and references →","datasets/"+encodeURIComponent(d.id),"link")+'</div>'+
-    '<p>'+esc(reference ? "Each model receives the prompt or conversation saved with each case." : "Each model receives the scenario instructions and the input saved with each case.")+
-    (d.casesWithoutReference ? " This snapshot includes input-only cases. These need a grader with its own success criteria.</p>" : " The grader can use the held-out evidence after the model answers.</p>")+
+    '<p>'+esc(reference ? "Each candidate receives the prompt or conversation saved with each case." : "Each candidate receives the scenario instructions and the input saved with each case.")+
+    (d.casesWithoutReference ? " This snapshot includes input-only cases. These need a grader with its own success criteria.</p>" : " The grader can use the held-out evidence after the candidate answers.</p>")+
     '<details class="wf-options"><summary>Token limits</summary><div class="cols">'+
     '<label class="field"><span>Max input tokens</span><input name="inputCap" type="number" min="1" max="1000000" value="'+esc(w.inputCap)+'" placeholder="Automatic"></label>'+
     '<label class="field"><span>Max output tokens</span><input name="outputCap" type="number" min="1" max="1000000" value="'+esc(w.outputCap)+'" placeholder="Automatic"></label></div></details>'+
     (!rosterModels().some(m=>!m.needsKey)?'<p class="wf-hint">Connect a candidate in '+link("Local runtimes","providers","link")+' or use Connect a model endpoint below to start this run.</p>':"")+
-    '</div>'+runSetupControls("dataset")+'</form>'+endpointForm()+
+    '</div>'+runSetupControls("dataset")+'</form>'+endpointForm("dataset")+
     (reference ? '' : '<div class="wf-actions"><button id="wf-variant" type="button">Test a prompt variant</button><small>Draft an alternate instruction for the same saved cases.</small></div>')+
     fixtureControl(w)+'</section>';
 }
@@ -197,6 +197,7 @@ async function openNextDatasetVersion(id:string) {
   const allowed=active?await confirmNavigationLoss("the current dataset setup","Open dataset version","dataset"):
     await allowPageReplacement("Open dataset version",unapprovedWorkflowLoss(prior));
   if(!allowed || !stillHere() || workflows.dataset!==prior)return;
+  activateScope("dataset",manifestScope(m));
   if(m.approvedPrompt){
     if(!useWorkflowPrompt(m.approvedPrompt,false,id))return;
   } else workflows.dataset=plannerState("dataset");
@@ -216,7 +217,7 @@ async function openNextDatasetVersion(id:string) {
   const scope=activeDatasetGraderScope();
   datasetGradeSelections.set(scope,new Set(ids));writeGraderAttachment(scope,ids);
   installScorecardDraft("dataset",scope,m.scorecard?{enabled:true,rows:m.scorecard.rows.map(row=>({...row,key:row.key===caseJudge?.id?"@case":row.key}))}:null);
-  detachWorkbenchDraft("dataset");rememberDatasetSetup();navigateAfterDecision("new");
+  detachWorkbenchDraft("dataset");rememberDatasetSetup();navigateAfterDecision(modeRoute("dataset"));
 }
 document.addEventListener("click",async e=>{
   if (!(e.target instanceof Element)) return;
@@ -229,8 +230,8 @@ document.addEventListener("click",async e=>{
     finally{next.disabled=false;}
     return;
   }
-  if(e.target.closest("[data-new-dataset-setup]")){await startFreshRun("dataset");return;}
-  if(e.target.closest("#dataset-native")){await startFreshRun("dataset","dataset-instructions");return;}
+  if(e.target.closest("[data-new-dataset-setup]")){await startFreshRun("dataset","new",[],activeScopes.dataset);return;}
+  if(e.target.closest("#dataset-native")){await startFreshRun("dataset","dataset-instructions",[],activeScopes.dataset);return;}
   if (e.target.closest("#wf-variant")) { workflows.dataset.variant=true; workflows.dataset.error=""; await render(); }
 });
 document.addEventListener("input",e=>{

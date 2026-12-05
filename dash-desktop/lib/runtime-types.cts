@@ -65,6 +65,14 @@ export interface AgentCandidate extends CandidateIdentity {
 }
 const agentIdentifier=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const hostModel=z.string().min(1).max(240).regex(/^[^\u0000-\u001f\u007f]+$/);
+const signedRevision=z.string().regex(/^[A-Z]$/);
+export const packetToolEvidence=z.discriminatedUnion("status",[
+  z.strictObject({kind:z.literal("commissioning-packet"),status:z.literal("not_found")}),
+  z.strictObject({kind:z.literal("commissioning-packet"),status:z.literal("found"),packetId:z.string().regex(/^RC-\d{1,6}$/),
+    requiredSignedRevision:signedRevision,signedRevisions:z.array(signedRevision).max(8)}),
+]);
+export const agentEvidenceEnvelope=z.strictObject({schema:z.literal(1),digest:agentDigest,runId:agentIdentifier,sessionId:agentIdentifier,
+  actions:z.array(z.strictObject({callId:agentIdentifier,tool:z.literal("lookup_packet"),evidence:packetToolEvidence})).max(32)});
 export const agentRunReceiptSchema=z.strictObject({
   provider:z.literal("hermes"),
   servedRevision:agentDigest.optional(),
@@ -75,9 +83,16 @@ export const agentRunReceiptSchema=z.strictObject({
     seq:z.number().int().nonnegative(),tool:agentIdentifier,
     phase:z.enum(["started","completed","failed"]),
     at:z.iso.datetime().optional(),durationMs:z.number().nonnegative().finite().optional(),callId:agentIdentifier.optional(),
+    durationSource:z.enum(["native","event-interval"]).optional(),evidence:packetToolEvidence.optional(),
   })).max(256),
   runtime:z.strictObject({provider:hostModel,model:hostModel}).optional(),
-});
+}).refine(receipt=>receipt.actions.every(action=>{
+  if(!action.evidence)return true;
+  const pair=receipt.actions.filter(row=>row.callId===action.callId);
+  return !!receipt.remoteRunId && !!receipt.servedRevision && receipt.traceCoverage==="complete" && receipt.status==="completed" &&
+    !!action.callId && action.phase==="completed" && action.tool==="lookup_packet" && pair.length===2 && pair[0].phase==="started" &&
+    pair[0].tool===action.tool && pair[0].seq<action.seq;
+}),"Public tool evidence requires an attributable, successful pinned lookup.");
 export type AgentRunReceipt=z.infer<typeof agentRunReceiptSchema>;
 export interface AgentInvokeOptions {
   signal:AbortSignal;

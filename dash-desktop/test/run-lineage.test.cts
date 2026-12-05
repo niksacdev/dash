@@ -33,8 +33,9 @@ test("first Dataset dispatch is a baseline, branching and subset reruns share ve
   assert.ok(bench.series.get(first.seriesId).entries.every(l=>l.lineage?.version===1));
   const restored=drafts.open(draftId),copy=drafts.open(copyId);
   assert.equal(restored.info.revision,2);assert.equal(restored.body.lineageParentId,root);
-  assert.notEqual(restored.body.launchRequestId,request.launchRequestId);assert.deepEqual(copy.body,setup);
-  assert.deepEqual({...restored.body,launchRequestId:request.launchRequestId,lineageParentId:undefined},{...setup,lineageParentId:undefined});
+  const modelSetup={...setup,candidateScope:"models"};
+  assert.notEqual(restored.body.launchRequestId,request.launchRequestId);assert.deepEqual(copy.body,modelSetup);
+  assert.deepEqual({...restored.body,launchRequestId:request.launchRequestId,lineageParentId:undefined},{...modelSetup,lineageParentId:undefined});
   const again=bench.start({...named,lineageParentId:restored.body.lineageParentId,launchRequestId:restored.body.launchRequestId});await present(bench.active).done;
   const subset=bench.start({...request,caseId:"bearing",parentId:root,launchRequestId:randomUUID()});await present(bench.active).done;
   assert.deepEqual(bench.detail(subset).lineage,{...first,version:3,parentRunId:root});

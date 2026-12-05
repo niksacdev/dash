@@ -8,7 +8,7 @@ import {executeAgentCase} from "../lib/agent-case.cjs";
 import type {RunResult} from "../lib/run-types.cjs";
 import {checkHermesAgent,invokeHermes} from "../lib/hermes-provider.cjs";
 import {agentVersionCatalog,type AgentVersionCatalog} from "../lib/agent-versions.cjs";
-import {isCandidate,type AgentCandidate,type AgentRunReceipt} from "../lib/runtime-types.cjs";
+import {agentRunReceiptSchema,isCandidate,type AgentCandidate,type AgentRunReceipt} from "../lib/runtime-types.cjs";
 
 const key="synthetic-version-suite-key";
 const v1={digest:"1".repeat(64),label:"v1",model:"inspection-reader"};
@@ -17,15 +17,15 @@ const v2={...v1,digest:"2".repeat(64),label:"v2"};
 const catalog:AgentVersionCatalog={schema:1,flowId:"inspection",name:"Inspection reviewer",description:"Review a fictional packet.",versions:[v2,v1]};
 const caps={platform:"hermes-agent",object:"hermes.api_server.capabilities",auth:{required:true},
   features:{run_submission:true,run_status:true,run_stop:true}};
-async function owner(t:TestContext){
-  const state={catalog:structuredClone(catalog),model:"inspection-reader",marker:"",ack:"",posts:[] as {digest:string;input:string;session_id:string}[],stops:0};
+async function owner(t:TestContext,evidenceFixture=false){
+  const state={catalog:structuredClone(catalog),model:"inspection-reader",marker:"",ack:"",posts:[] as {digest:string;input:string;session_id:string}[],stops:0,evidenceReads:0,evidenceCase:"valid",onEvidenceRead:()=>{}};
   const server=createServer((req,res)=>{
     if(req.headers.authorization!=="Bearer "+key){res.writeHead(401).end();return;}
     if(req.url==="/v1/capabilities"){res.end(JSON.stringify({...caps,dash_agent_versions:state.catalog}));return;}
     const match=/^\/p\/([0-9a-f]{64})\/v1\/(.*)$/.exec(req.url ?? "");
     if(!match){res.writeHead(404).end();return;}
     const [,digest,route]=match;
-    if(route==="capabilities")return void res.end(JSON.stringify({...caps,dash_agent_version:{schema:1,flowId:"inspection",digest:state.marker || digest}}));
+    if(route==="capabilities")return void res.end(JSON.stringify({...caps,...(evidenceFixture && {features:{...caps.features,run_events_sse:true,tool_progress_events:true},dash_tool_evidence:{schema:1,kinds:["commissioning-packet"]}}),dash_agent_version:{schema:1,flowId:"inspection",digest:state.marker || digest}}));
     if(route==="models")return void res.end(JSON.stringify({data:[{id:state.model,owned_by:"hermes"}]}));
     if(route==="runs" && req.method==="POST"){
       const body:Buffer[]=[];
@@ -38,6 +38,26 @@ async function owner(t:TestContext){
       return;
     }
     if(req.method==="POST" && route.endsWith("/stop")){state.stops++;res.end("{}");return;}
+    if(evidenceFixture && route.endsWith("/events")){
+      const runId=route.split("/")[1],call="native-call";
+      const event=(seq:number,event:string,body:object)=>"data: "+JSON.stringify({seq,event,run_id:runId,timestamp:1700000000+seq,...body})+"\n\n";
+      return void res.writeHead(200,{"Content-Type":"text/event-stream"}).end(
+        event(0,"tool.started",{tool:"lookup_packet",tool_call_id:call})+
+        event(1,"tool.completed",{tool:"lookup_packet",tool_call_id:call,duration:0,error:false})+
+        event(2,"run.completed",{output:"Checked the register.",usage:{input_tokens:9,output_tokens:4},runtime:{provider:"local",model:"agent-model"}}));
+    }
+    if(evidenceFixture && route.endsWith("/tool-evidence")){
+      state.onEvidenceRead();
+      state.evidenceReads++;
+      if(state.evidenceCase==="failed")return void res.writeHead(503).end();
+      const runId=route.split("/")[1], session=runId.slice(4);
+      const action={callId:state.evidenceCase==="wrong-call"?"unrelated":"native-call",tool:"lookup_packet",
+        evidence:{kind:"commissioning-packet",status:"found",packetId:"RC-90354",requiredSignedRevision:"C",signedRevisions:["B"],
+          ...(state.evidenceCase==="malformed" && {raw:"private native preview"})}};
+      return void res.writeHead(200,{"X-Dash-Agent-Version":state.evidenceCase==="wrong-header"?v1.digest:digest}).end(JSON.stringify({
+        schema:1,digest:state.evidenceCase==="wrong-digest"?v1.digest:digest,runId:state.evidenceCase==="wrong-run"?"elsewhere":runId,
+        sessionId:state.evidenceCase==="wrong-session"?"elsewhere":session,actions:state.evidenceCase==="duplicated"?[action,action]:[action]}));
+    }
     const saved=state.posts.find(p=>p.digest===digest && route==="runs/run-"+p.session_id);
     if(saved)return void res.end(JSON.stringify({run_id:"run-"+saved.session_id,session_id:saved.session_id,status:"completed",output:"Revision "+digest.slice(0,1)+" inspected packet.",usage:{input_tokens:9,output_tokens:4}}));
     res.writeHead(404).end();
@@ -191,4 +211,39 @@ test("upgrading a stock root and profile removes their selectable registrations 
   assert.deepEqual(registry.list().map(x=>x.id).sort(),[other,upgraded].sort());
   assert.deepEqual([...registry.keys.keys()].sort(),[other,upgraded].sort());
   assert.equal(historical?.revision,"manual-release");assert.equal(historical?.flow,undefined);
+});
+
+test("owner evidence is optional, correlated and only requested after the public answer checkpoint",async t=>{
+  const {registry,state}=await owner(t,true);
+  const candidate=registry.list()[0];
+  for(const scenario of ["valid","wrong-header","wrong-digest","wrong-run","wrong-session","wrong-call","duplicated","malformed","failed"]){
+    let checkpoint:AgentRunReceipt|undefined;
+    state.evidenceCase=scenario;
+    state.onEvidenceRead=()=>assert.equal(checkpoint?.status,"completed");
+    const result=await invokeHermes(candidate,"Inspect the public packet.",{apiKey:key,signal:AbortSignal.timeout(5000),
+      sessionKey:"case-"+scenario,idempotencyKey:"attempt-"+scenario,onReceipt:()=>{},
+      onConfirmedAnswer:(_answer,receipt)=>{checkpoint=receipt;}});
+    assert.equal(result.output,"Checked the register.");
+    assert.equal(result.agent.actions[1]?.durationSource,"event-interval");
+    assert.equal(result.agent.actions[1]?.durationMs,1000);
+    assert.equal(result.agent.actions[1]?.evidence?.status,scenario==="valid"?"found":undefined,scenario);
+    assert.equal(checkpoint?.actions[1]?.evidence,undefined,"confirmed snapshots are immutable");
+    assert.equal(agentRunReceiptSchema.safeParse(result.agent).success,true);
+    if(scenario==="valid"){
+      assert.equal(agentRunReceiptSchema.safeParse({...result.agent,actions:[result.agent.actions[1]]}).success,false);
+      assert.equal(agentRunReceiptSchema.safeParse({...result.agent,servedRevision:undefined}).success,false);
+    }
+  }
+  assert.equal(state.evidenceReads,9);
+  assert.equal(state.posts.length,9,"failed optional reads never re-submit the case");
+  const stop=new AbortController();
+  state.evidenceCase="valid";
+  state.onEvidenceRead=()=>stop.abort();
+  const stopped=await invokeHermes(candidate,"Inspect the public packet.",{apiKey:key,signal:stop.signal,
+    sessionKey:"cancelled-enrichment",idempotencyKey:"cancelled-enrichment",onReceipt:()=>{}});
+  assert.equal(stopped.output,"Checked the register.");
+  assert.equal(stopped.agent.status,"completed");
+  assert.equal(stopped.agent.actions[1]?.evidence,undefined);
+  assert.equal(state.posts.length,10);
+  assert.equal(state.stops,0,"cancelling an optional read does not stop a completed remote run");
 });

@@ -23,7 +23,7 @@ function readQuickSession() {
   if(quickSessionLoaded)return;
   quickSessionLoaded=true;
   try {
-    const stored:unknown=JSON.parse(localStorage.getItem(quickSessionKey) || "null");
+    const stored:unknown=JSON.parse(localStorage.getItem(scopedStorage(quickSessionKey,"quick")) || "null");
     if (isRecord(stored) && Array.isArray(stored.lineups)) {
       for (const entry of stored.lineups.slice(-12)) {
         if (isRecord(entry) && typeof entry.promptId==="string" && entry.promptId.length<=128 &&
@@ -39,7 +39,7 @@ function readQuickSession() {
   } catch { /* Navigation still works for the lifetime of this renderer. */ }
 }
 function persistQuickSession() {
-  try {localStorage.setItem(quickSessionKey,JSON.stringify(quickSession));} catch { /* In-memory fallback. */ }
+  try {localStorage.setItem(scopedStorage(quickSessionKey,"quick"),JSON.stringify(quickSession));} catch { /* In-memory fallback. */ }
 }
 function rememberQuickLineup(lanesChanged=false) {
   const id=workflows.quick.approved?.id;
@@ -105,7 +105,7 @@ let readDatasetSetup=false;
 let currentDatasetScope:string|null=null;
 let missingDatasetSetup=false;
 function resetDatasetSetupReceipt() {
-  try {localStorage.removeItem(datasetSetupKey);} catch { /* The active form remains usable. */ }
+  try {localStorage.removeItem(scopedStorage(datasetSetupKey,"dataset"));} catch { /* The active form remains usable. */ }
   missingDatasetSetup=false;currentDatasetScope=null;
 }
 function rememberDatasetSetup() {
@@ -114,7 +114,7 @@ function rememberDatasetSetup() {
   currentDatasetScope=activeDatasetGraderScope();
   const record:DatasetSetupDraft={snapshot:d.id,...visualLaunchFields(w),sampling:w.sampling,variant:w.approved?.id ?? null,lineageParentId:w.lineageParentId,launchRequestId:w.launchRequestId,lanes:[...modelSelections.dataset.lanes],
     scorer:datasetScorerChoices.get(d.id) ?? null,judge:w.caseJudgeId || "",inputCap:w.inputCap,outputCap:w.outputCap};
-  try {localStorage.setItem(datasetSetupKey,JSON.stringify(record));} catch { /* The active form remains usable. */ }
+  try {localStorage.setItem(scopedStorage(datasetSetupKey,"dataset"),JSON.stringify(record));} catch { /* The active form remains usable. */ }
 }
 function recoverDatasetSetup() {
   if(readDatasetSetup || (trail()[0]!=="new" && runLibraryRoute()?.mode!=="dataset" && runAgentCatalogMode()!=="dataset"))return;
@@ -122,7 +122,7 @@ function recoverDatasetSetup() {
   // An explicit catalogue launch has already selected its snapshot or variant.
   if(datasetId || workflows.dataset.datasetId || workflows.dataset.approved)return;
   try {
-    const value:unknown=JSON.parse(localStorage.getItem(datasetSetupKey) || "null");
+    const value:unknown=JSON.parse(localStorage.getItem(scopedStorage(datasetSetupKey,"dataset")) || "null");
     if(!isRecord(value) || typeof value.snapshot!=="string" || !(value.variant===null || typeof value.variant==="string") ||
       !Array.isArray(value.lanes) || value.lanes.length!==2 || !value.lanes.every(id=>id===null || typeof id==="string" && id.length<=500) ||
       (value.lanes[0] && value.lanes[0]===value.lanes[1]))return;
@@ -147,14 +147,15 @@ function runLibraryPath(mode:UiMode) {
   const w=workflows[mode];
   if(mode==="quick") {
     const id=w.approved?.id || quickSession.active;
-    return id?"graders/quick/"+encodeURIComponent(id):"graders";
+    return id?"graders/"+entrySegment(mode)+"/"+encodeURIComponent(id):"graders";
   }
   const id=w.approved?.datasetId || dataset()?.id;
-  return id?"graders/dataset/"+encodeURIComponent(id)+(w.approved?"/"+encodeURIComponent(w.approved.id):""):"graders";
+  return id?"graders/"+entrySegment(mode)+"/"+encodeURIComponent(id)+(w.approved?"/"+encodeURIComponent(w.approved.id):""):"graders";
 }
 function runLibraryRoute():{mode:UiMode;id:string;variant:string|null}|null {
-  const [page,mode,key,variant]=visibleHash.slice(1).split("?")[0].split("/");
-  if(page!=="graders" || !isRunMode(mode))return null;
+  const [page,,key,variant]=visibleHash.slice(1).split("?")[0].split("/");
+  const mode=entryFromHash(visibleHash)?.mode;
+  if(page!=="graders" || !mode)return null;
   try{return {mode,id:decodeURIComponent(key || ""),variant:variant ? decodeURIComponent(variant):null};}catch{return {mode,id:"",variant:null};}
 }
 function quickLibraryPrompt() {
@@ -269,7 +270,7 @@ function runAssignmentChoices(ctx:RunGraderContext,g:UiGrader) {
   return (quick?formField("Apply "+g.name+" v"+g.version+" to",'<select data-quick-assignment>'+opt("extra","Additional check for both answers",selected<0?"extra":String(selected))+
     measures.map((m,i)=>m.criterion && !m.reason && !measureReferenceIssue(m,g) && (!g.presetId || m.canMapRequestedItems)?opt(String(i),m.metric,String(selected)):"").join("")+'</select>'):'<p>'+esc(g.name)+' v'+esc(g.version)+' will assess every selected model on all '+ctx.snapshot.count+' cases.</p>')+
     (selected<0?"":'<small>Moving this grader leaves its previous measure unscored.</small>')+
-    '<button type="button" data-quick-stay>Attach</button> <button type="button" data-quick-confirm>Attach and return to '+(quick?'Quick compare':'Dataset run')+'</button> '+
+    '<button type="button" data-quick-stay>Attach</button> <button type="button" data-quick-confirm>Attach and return to '+entryName(ctx.mode,activeScopes[ctx.mode])+'</button> '+
     '<button type="button" data-quick-cancel>Cancel</button>';
 }
 function attachQuickVersion(ctx:Extract<RunGraderContext,{mode:"quick"}>,g:UiGrader,value:string,replace:string|null=null) {

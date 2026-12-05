@@ -1,3 +1,4 @@
+import {candidateScope} from "./lib/candidate-scope.cjs";
 import {judgeReadinessReasons} from "./lib/judge-readiness.cjs";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, shell } from "electron";
 import * as path from "node:path";
@@ -56,6 +57,7 @@ const idSchema=z.string().min(1).max(200);
 const modelId=z.string().min(1).max(400);
 const tokenCap=z.number().int().min(1).max(1_000_000).nullish();
 const startRequest=z.object({
+  candidateScope:candidateScope.optional(),
   visualEvidence:visualCaseLinks.optional(),
   sampling:samplingSchema.optional(),
   mode:z.enum(["quick","dataset"]), candidateIds:z.array(modelId).min(1).max(2),
@@ -190,7 +192,7 @@ function initialize(prepared?:Bench):void {
   bind("datasetGraderOptions", (id,prompt)=>bench.datasetGraderOptions(identifier(id),prompt===undefined ? undefined : identifier(prompt)));
   bind("graderRuns", id=>bench.graderRuns(identifier(id)));
   bind("setGeneralGraderDefault",(id,enabled)=>bench.setGeneralGraderDefault(identifier(id),z.boolean().parse(enabled)));
-  bind("quickGraderOptions",value=>bench.quickGraderOptions(identifier(value)));
+  bind("quickGraderOptions",(value,scope)=>bench.quickGraderOptions(identifier(value),candidateScope.optional().parse(scope)));
   bind("quickRepeatReadiness",id=>bench.quickRepeatReadiness(identifier(id)));
   bind("previewQuickBudget",(value,candidates)=>bench.previewQuickBudget(identifier(value),z.array(modelId).max(2).parse(candidates)));
   bind("graderSamples",()=>bench.graders.recent());
@@ -204,7 +206,7 @@ function initialize(prepared?:Bench):void {
     const saved=caseAssessment.safeParse(value);
     let evidence:GraderEvidence, graderId:string, comparison:JudgeComparison|undefined;
     let allowHostedDecision = false;
-    let where:{run?:string;candidate?:string;caseId?:string;calibrationTarget?:number|null}={};
+    let where:{source?:"saved-output";run?:string;candidate?:string;caseId?:string;calibrationTarget?:number|null}={};
     if (saved.success) {
       const {grader,run,index}=saved.data;
       allowHostedDecision = saved.data.allowHostedDecision === true;
@@ -216,7 +218,7 @@ function initialize(prepared?:Bench):void {
       evidence=graderEvidence(manifest,row ?? {case_id:result.caseId},result,selected.type==="catalog",grader);
       if (manifest.mode==="quick" && graderRequiredEvidence(selected).includes("reference"))
         evidence.reference=quickGradingReference(selected,bench.quickExpectedAnswer(run,selected));
-      graderId=grader;where={run,candidate:result.candidateId,caseId:result.caseId};
+      graderId=grader;where={run,candidate:result.candidateId,caseId:result.caseId,source:"saved-output"};
     } else {
       const sample=sampleAssessment.safeParse(value);
       if (!sample.success) throw Error("Provide an output and an optional JSON array of agent steps.");
@@ -259,7 +261,8 @@ function initialize(prepared?:Bench):void {
     if (!parsed.success) {
       const field=parsed.error.issues[0]?.path[0];
       const guidance:Record<string,string>={
-        mode:"Open Quick compare or Dataset run to select a run type.",
+        mode:"Open Quick compare, Dataset run or Agent EvalBench to select a run type.",
+        candidateScope:"Reopen the evaluation setup to choose the intended model or agent workflow.",
         candidateIds:"Choose a supported model or agent lineup from the current roster.",
         datasetId:"Select the dataset snapshot again.",
         approvedPromptId:"Choose an approved prompt version.",
