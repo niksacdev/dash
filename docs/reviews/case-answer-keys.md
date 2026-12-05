@@ -8,7 +8,7 @@ An operator wants two candidates to summarize the same inspection. The range gra
 - Dataset keys belong to individual rows. A grader’s rubric can be reused across rows and future runs.
 - Keep grader actions stationary while the pointer crosses a card. The former hover expansion displaced Use in Run by 138 pixels at 1280 × 850 and by 199 pixels at 390 × 720. Verify inspection details by click, keyboard and touch. Verify moving from Device power to Business outcome still reaches the link.
 - After launching a run, navigate to the grader catalogue while the desktop runner is still acknowledging the launch. Exercise the real save/discard decision. A late acknowledgement must preserve the chosen destination and any draft the operator chose to save. With no competing navigation, the acknowledgement opens the report.
-- Verify the hosting illustrations render in the Overview carousel and that all run setup paths retain their functional controls and individual hosting badges.
+- Verify the hosting illustrations render on the hosting slide of the Overview tour and that all run setup paths retain their functional controls and individual hosting badges.
 
 
 ## Draft a reference for review

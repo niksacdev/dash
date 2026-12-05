@@ -111,6 +111,7 @@ const bridge:DashBridge = {
   refreshAgentVersions: endpoint => invoke("refreshAgentVersions", endpoint),
   saveEndpoint: (request) => invoke("saveEndpoint", request),
   openRepository: () => invoke("openRepository"),
+  openGettingStartedGuide: () => invoke("openGettingStartedGuide"),
   openCacheGuide: () => invoke("openCacheGuide"),
   designGraders: (request) => invoke("designGraders", request),
   confirmGraders: (definitions) => invoke("confirmGraders", definitions),

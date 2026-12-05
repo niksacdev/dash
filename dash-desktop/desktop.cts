@@ -184,6 +184,10 @@ function initialize(prepared?:Bench):void {
     try { await shell.openExternal("https://github.com/niksacdev/dash"); }
     catch { throw Error("DASH could not open GitHub in your default browser. Visit https://github.com/niksacdev/dash."); }
   });
+  bind("openGettingStartedGuide",async()=>{
+    try { await shell.openExternal("https://niksacdev.github.io/dash/first-run.html"); }
+    catch { throw Error("DASH could not open the guide in your default browser. Visit https://niksacdev.github.io/dash/first-run.html."); }
+  });
   bind("openCacheGuide",async()=>{
     try { await shell.openExternal(scenarioCacheSupport.guideUrl); }
     catch { throw Error("DASH could not open the OpenRouter caching guide. Check your default browser."); }

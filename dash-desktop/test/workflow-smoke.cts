@@ -631,7 +631,7 @@ async function smoke() {
     await wait(()=>js("!document.querySelector('#workspace-sidebar').hasAttribute('popover')"),"Restore desktop navigation");
     await click('#work a[href="#drafts"]');
     failWorkbenchSave=true;
-    await click('dialog button[value=save]');await wait(()=>js("document.querySelector('dialog [role=alert]')?.textContent.includes('Synthetic draft save')"),"A failed save keeps the original form");
+    await click('dialog button[value=save]');await wait(()=>js("document.querySelector('dialog.navigation-decision[open] [role=alert]')?.textContent.includes('Synthetic draft save')"),"A failed save keeps the original form");
     assert.equal(await text("location.hash"),"#compare");assert.equal(await text("document.querySelector('#wf-objective').value"),"Grade the receiving inspection handoff.");
     failWorkbenchSave=false;await click('dialog button[value=save]');
     await wait(()=>exists("[data-open-run-draft]"),"Saved Quick setup appears in Workbench Drafts");
@@ -684,7 +684,7 @@ async function smoke() {
     let referenceId:string;
     try{referenceId=await text("window.dash.import('reference').then(d=>window.dash.commitImport(d.token,"+q({industry:"Manufacturing",family:"Draft judges",category:"Receiving",tags:[],source:"Synthetic",changeNote:"",parentId:null})+"))");}
     finally{file.mock.restore();}
-    await route("home");await wait(()=>exists(".hero"),"New snapshot registered");await route("new");await fill("#pack","reference");await fill("#ds",referenceId);
+    await route("home");await wait(()=>exists(".overview-work"),"New snapshot registered");await route("new");await fill("#pack","reference");await fill("#ds",referenceId);
     await wait(()=>exists("[name=caseJudgeId]"),"Default G-Eval judge available");
     const defaultJudge=await text("datasetCaseJudge(workflows.dataset)");assert.ok(defaultJudge);
     await click("[data-save-run-draft]");await wait(()=>js("!document.querySelector('[data-save-run-draft]').disabled"),"Case judge saved");
@@ -918,7 +918,7 @@ async function smoke() {
     const thin="Test our robot",initialPrompts=records().length;
     async function leaveGenerated(){
       await click('#work a[href="#home"]');await click('dialog button[value=leave]');
-      await wait(()=>exists(".hero"),"Leave the unapproved prompt for the next case");
+      await wait(()=>exists(".overview-work"),"Leave the unapproved prompt for the next case");
     }
     function assertPlanningOnly(start:number){
       assert.equal(roleCount(),initialRuns);assert.equal(records().length,initialPrompts);
@@ -1031,7 +1031,7 @@ async function smoke() {
       await fill("#wf-prompt",draft.replace(/^[^?]+\?/,"Which details in the record need a second look?"));
       assert.ok(await exists("#wf-generate-criteria:enabled"));
       assert.equal(roleCount(),initialRuns);assert.equal(records().length,initialPrompts);
-      await click('#work a[href="#home"]');await click('dialog button[value=leave]');await wait(()=>exists(".hero"),"Leave the editable draft");
+      await click('#work a[href="#home"]');await click('dialog button[value=leave]');await wait(()=>exists(".overview-work"),"Leave the editable draft");
     }
     await click('#work a[href="#eval-agent"]');await click('[data-agent-launch="quick"]');
     await wait(()=>js("location.hash==='#eval-agent/single' && !!document.querySelector('#wf-objective')"),"Start a single-case evaluation from Agent EvalBench");
@@ -1321,7 +1321,7 @@ async function smoke() {
       await js("window.heldSimulation=workflows.quick");
       await click("#wf-design");await wait(held.pending,"A generated distraction awaits delivery");
       await click('#work a[href="#home"]');await click("dialog button[value=leave]");
-      await wait(()=>exists(".hero"),"Discard the simulated request before it is shown");
+      await wait(()=>exists(".overview-work"),"Discard the simulated request before it is shown");
       await chooseNewRun("quick");await fill("#wf-objective","Review a different work order.");
       held.release();await wait(()=>js("!window.heldSimulation.busy && planningRequests.size===0"),"Discarded simulation reply settles");
       assert.equal(await value("#wf-objective"),"Review a different work order.");
@@ -1329,7 +1329,7 @@ async function smoke() {
       assert.equal(records().length,approvedCount);
       assert.deepEqual(calls.slice(before).map(c=>c.stage),["scene-plan","implementer","implementer","noise-review"]);
       await click('#work a[href="#home"]');await click("dialog button[value=leave]");
-      await wait(()=>exists(".hero"),"Leave the separate draft after checking late delivery");
+      await wait(()=>exists(".overview-work"),"Leave the separate draft after checking late delivery");
     }finally{held.release();}
   }
   async function verifyStructuredQuick() {
@@ -1460,7 +1460,16 @@ async function smoke() {
     await wait(()=>exists("#wf-objective"),"Blocked lane opens a revision of its approved task");
     assert.equal(await text("document.querySelector('#wf-objective').value"),approved.objective);
   }
-  await wait(() => exists(".hero"), "Overview");
+  await wait(() => exists(".overview-work"), "Overview");
+  const tour="#overview-tour:modal";
+  if(restartPhase==="read" || journeyPhase==="read"){
+    assert.equal(await js("localStorage.getItem('dash.overviewTour.seen')"),"1","The first process recorded its tour in this profile");
+    assert.equal(await exists(tour),false,"A new Electron process on the same profile opens directly into Overview");
+  }else{
+    await wait(()=>exists(tour),"First Overview offers its welcome tour");
+    await click(tour+" [data-tour-action=close]");
+    await wait(async()=>!await exists(tour),"Dismiss welcome to begin the independent workflow");
+  }
   if(restartPhase){
     try{
       const reviewed="Write the receiving decision and cite the measurement for lot R.";
@@ -1576,129 +1585,7 @@ async function smoke() {
   }
   const wc = win.webContents;
   wc.setBackgroundThrottling(false);
-  wc.debugger.attach("1.3");
-  const motion = (value:"no-preference"|"reduce") => wc.debugger.sendCommand("Emulation.setEmulatedMedia", {
-    features: [{name:"prefers-reduced-motion", value}],
-  });
-  await motion("no-preference");
-  const scene = () => js("document.querySelector('.capability-reel').dataset.scene");
-  const caption = () => text("document.querySelector('.capability-frame h2').textContent");
-  const previous = '[data-carousel="previous"]', next = '[data-carousel="next"]', playback = '[data-carousel="playback"]';
-  const slideCount = await js("Number(document.querySelector('.capability-position').textContent.split('/')[1])");
-  assert.equal(slideCount, 7);
-  const isPlaying = () => js("document.querySelector('.capability-reel').dataset.playing === 'true'");
-  const bannerHeight = await js("document.querySelector('.hero').offsetHeight");
-  assert.equal(await scene(), "0");
-  assert.equal(await caption(), "Run domain-specific use cases");
-  assert.equal(await js("document.querySelector('.capability-context').textContent"), "Domain scenarios");
-  assert.deepEqual(await js("Array.from(document.querySelectorAll('.industry-examples strong'), e => e.textContent)"),
-    ["Financial Services", "Manufacturing", "Automotive"]);
-  assert.match(await text("document.querySelector('.industry-examples figure:last-child small').textContent"), /Planned/);
-  assert.ok(await js(`Promise.all(Array.from(document.querySelectorAll('.industry-examples img'), async img => {
-    await img.decode();
-    return img.currentSrc.startsWith('file:') && img.naturalWidth > 0 && img.checkVisibility({visibilityProperty:true});
-  })).then(values => values.length === 3 && values.every(Boolean))`));
-  assert.equal(await js("document.querySelector('.hero').offsetHeight"), bannerHeight);
-  await click(previous);
-  assert.equal(await scene(), String(slideCount - 1));
-  assert.equal(await caption(), "Where models run");
-  assert.match(await text("document.querySelector('.capability-announcement').textContent"), /Slide 7 of 7.*Where models run/);
-  await click(previous);
-  assert.equal(await caption(), "Hardware in the Loop");
-  assert.equal(await js("document.querySelector('.capability-context').textContent"), "FUTURES");
-  assert.deepEqual(await js("Array.from(document.querySelectorAll('.flow-diagram text'), t => t.textContent)"),
-    ["PHYSICAL", "Controller", "SIMULATED", "Motor", "Drive command", "Speed feedback"]);
-  assert.equal(await isPlaying(), false);
-  await click(next);
-  await click(next);
-  assert.equal(await scene(), "0");
-  await click(playback);
-  assert.equal(await isPlaying(), true);
-  await js("document.querySelector('.capability-frame').getAnimations()[0].updatePlaybackRate(20)");
-  for (const index of ["1", "2", "3", "4", "5", "6", "0", "1", "2"])
-    await wait(async () => await scene() === index, "Automatic slide " + index);
-  await click(playback);
-  assert.equal(await isPlaying(), false);
-  assert.equal(await caption(), "Compare and benchmark multiple models");
-  assert.equal(await js("document.querySelector('.capability-illustration').childElementCount"), 0);
-  assert.ok(await js(`(async () => {
-    const art = getComputedStyle(document.querySelector('.capability-reel'), '::before').backgroundImage;
-    const source = art.match(/url\\("([^"]+)"\\)/)?.[1];
-    if (!source || !source.endsWith('/scarlet-circuit.jpg')) return false;
-    const image = new Image(); image.src = source; await image.decode();
-    return image.naturalWidth > 0;
-  })()`));
-  await js("document.querySelector('[data-carousel=next]').focus()");
-  wc.sendInputEvent({type:"keyDown", keyCode:"Right"});
-  wc.sendInputEvent({type:"keyUp", keyCode:"Right"});
-  await wait(async () => await scene() === "3", "Keyboard next slide");
-  assert.equal(await caption(), "Grade each answer against your rubric");
-  assert.ok(await js("Array.from(document.querySelectorAll('.flow-diagram text'), t => t.textContent).includes('AI Industry Graders')"));
-  assert.equal(await js("document.querySelector('.hero').offsetHeight"), bannerHeight);
-  await motion("reduce");
-  await wait(() => js("!document.querySelector('.capability-reel').getAnimations({subtree:true}).length"), "Static reduced-motion carousel");
-  await click(next);
-  assert.equal(await caption(), "See why an answer passed or failed");
-  assert.equal(await js("document.querySelector('.capability-context').textContent"), "Traceability and Observability");
-  await click(next);
-  await click(next);
-  assert.equal(await caption(), "Where models run");
-  await click(next);
-  assert.equal(await caption(), "Run domain-specific use cases");
-  win.setMinimumSize(320,480);
-  win.setContentSize(390,720);
-  await wait(() => js("innerWidth <= 400"), "Phone-width carousel");
-  assert.ok(await js("document.documentElement.scrollWidth <= innerWidth + 1"));
-  assert.ok(await js("document.querySelector('[data-carousel=next]').getBoundingClientRect().width >= 44"));
-  for (const width of [390, 780, 1310]) {
-    await wc.debugger.sendCommand("Emulation.setDeviceMetricsOverride", {width, height:850, deviceScaleFactor:1, mobile:false});
-    const height = await js("document.querySelector('.hero').offsetHeight");
-    assert.equal(await js("document.documentElement.scrollWidth <= innerWidth + 1"), true);
-    for (const theme of ["light", "dark"]) {
-      await js("document.querySelector('#appearance input[value=" + theme + "]').closest('label').click()");
-      assert.ok(await js("Array.from(document.querySelectorAll('.industry-examples figcaption')).every(c => c.checkVisibility({visibilityProperty:true}) && c.scrollWidth <= c.clientWidth + 1)"));
-      // Start and end on the approved industry slide. Inspect the actual visible art at each step.
-      for (const visual of ["industries", "objective", "race", "grading", "report", "hardware", "hosting"]) {
-        assert.equal(await js("document.querySelector('.capability-reel').dataset.visual"), visual);
-        assert.equal(await js("getComputedStyle(document.querySelector('.capability-reel')).backgroundColor"),"rgb(34, 30, 37)","Slide "+visual+" has a dark surface behind light captions in "+theme);
-        const background = await text("getComputedStyle(document.querySelector('.capability-reel'), '::before').backgroundImage");
-        assert.equal(background.includes("scarlet-circuit.jpg"), visual === "race");
-        if (visual === "objective") {
-          assert.equal(await caption(), "Task Objective, Success Metrics (AI Optimized)");
-          assert.deepEqual(await js("Array.from(document.querySelectorAll('.flow-diagram .diagram-value'), t => t.textContent)"),
-            ["Flag out-of-spec", "bearings", "Defects caught (%)", "Good parts flagged (%)"]);
-        }
-        assert.equal(await js("document.querySelector('.hosting-view').checkVisibility({visibilityProperty:true})"), visual === "hosting");
-        if (visual === "hosting") {
-          assert.deepEqual(await js("Array.from(document.querySelectorAll('.hosting-view strong'), el=>el.textContent)"),
-            ["Local", "Frontier closed API", "Private hosted"]);
-          assert.ok(await js(`Promise.all(Array.from(document.querySelectorAll('.hosting-view figure'), async figure => {
-            const img=figure.querySelector('img'), caption=figure.querySelector('figcaption');
-            await img.decode();
-            return img.naturalWidth > 0 && img.getBoundingClientRect().width > 0 && caption.scrollWidth <= caption.clientWidth + 1;
-          })).then(values=>values.length===3 && values.every(Boolean))`));
-        }
-        const diagram = visual !== "race" && visual !== "industries" && visual !== "hosting";
-        assert.equal(await exists(".capability-illustration .flow-diagram[role=img][aria-label]"), diagram);
-        assert.equal(await js("document.querySelector('.hero').offsetHeight"), height);
-        if (diagram) assert.ok(await js(`Array.from(document.querySelectorAll('.flow-diagram text')).every(t => {
-          const r = t.getBoundingClientRect(), svg = t.closest('svg').getBoundingClientRect();
-          return r.width > 0 && r.left >= svg.left - 1 && r.right <= svg.right + 1;
-        })`), "Readable diagram at " + width + "px: " + visual);
-        if (process.env.DASH_ART_PREVIEW_DIR) {
-          const shot = z.object({data:z.string()}).parse(await wc.debugger.sendCommand("Page.captureScreenshot", {format:"png"}));
-          writeFileSync(path.join(process.env.DASH_ART_PREVIEW_DIR, visual + "-" + width + "-" + theme + ".png"), Buffer.from(shot.data, "base64"));
-        }
-        await click(next);
-      }
-    }
-    await click(next);
-    assert.equal(await js("document.querySelector('.hero').offsetHeight"), height);
-    await click(previous);
-  }
-  await wc.debugger.sendCommand("Emulation.clearDeviceMetricsOverride");
-  await motion("no-preference");
-  wc.debugger.detach();
+  // The eight manual capability scenes are exercised by overview-tour-smoke through the desktop entry.
   await route("compare");
   win.setMinimumSize(320, 480);
   win.setContentSize(390, 720);

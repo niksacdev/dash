@@ -23,3 +23,5 @@ A denser permanent icon rail saved horizontal space but left several destination
 ## Evidence and verification
 
 Review launch order, stored scores, case evidence, named navigation and focus return in the real Electron renderer in both themes. A compact case compare reads the same saved score, eligibility and missingness as its full lane. [Desktop entry-point checks](../../dash-desktop/test/desktop-smoke.cts) and [operator guide](../reader/src/index.md).
+
+[0087](0087-overview-welcome-tour.md) moves the capability introduction into the Overview welcome dialog and replaces its photographic presentation with animated diagrams.

@@ -8,9 +8,9 @@
 
 ## Capabilities
 
-| Overview slide | What you can do |
+| Capability | What you can do |
 | --- | --- |
-| **1. Run domain-specific use cases** | Check a reported earnings figure in Financial Services. In Manufacturing, compare an inspected part with its drawing or review a robot commissioning packet against its sign-off index. Automotive is planned. [Replay an earnings case](https://niksacdev.github.io/dash/first-run.html) · [Import a Manufacturing dataset](https://niksacdev.github.io/dash/datasets.html) |
+| **1. Run domain-specific use cases** | Check a reported earnings figure in Financial Services. In Manufacturing, compare an inspected part with its drawing or review a robot commissioning packet against its sign-off index. The automotive visual inspection example scores door-panel defects against verified observations. [Replay an earnings case](https://niksacdev.github.io/dash/first-run.html) · [Import a Manufacturing dataset](https://niksacdev.github.io/dash/datasets.html) |
 | **2. Task Objective, Success Metrics (AI Optimized)** | Describe a task such as flagging out-of-tolerance bearings. Review AI-suggested metrics for the share of defective parts caught and the share of good parts incorrectly flagged. In Quick compare, enter your own task or start with earnings publication, shaft inspection or a robot commissioning packet. Have the implementer write ambiguity, workflow noise or a source-grounded false premise for your own case. Inspect the highlighted wording and edit the candidate prompt. Then have the domain expert propose success criteria for the original business decision. Approve and choose your models and graders. [Simulate Real World](https://niksacdev.github.io/dash/models.html#simulate-real-world) · [See an annotated request](docs/design/simulated-request-review.png) · [Prepare a Quick compare](https://niksacdev.github.io/dash/models.html#try-one-objective-in-quick-compare) |
 | **3. Compare and benchmark multiple models** | Test two models on the same prompt and rubric. Start the next iteration with revised sampling settings and compare against the baseline. Run a local model on your device or on-premises, or connect a closed model through an OpenAI-compatible API. [Connect models](https://niksacdev.github.io/dash/models.html) |
 | **4. Grade each answer against your rubric** | Choose reusable **AI Industry Graders** or review a grader drafted from your criteria. Quick compare and Dataset run use the same Starting line, Model roster and grader picker. Allocate 100 points across criteria, set mandatory checks, and reweight saved scores without rerunning models. [Choose graders](https://niksacdev.github.io/dash/graders.html) · [Run a dataset](https://niksacdev.github.io/dash/dataset-runs.html) |
@@ -18,7 +18,7 @@
 | **6. Hardware in the Loop · FUTURES** | The planned test connects a physical controller to a simulated motor. Drive commands go to the simulator and speed feedback returns to the controller. |
 | **7. Where models run** | Identify where a selected model receives the task. DASH distinguishes models running on your device, at a closed API provider, and on private infrastructure. |
 
-[Preview the first six slides](docs/design/overview-capabilities.png) · [Read the DASH Operator Guide](https://niksacdev.github.io/dash/)
+The illustrated **Overview tour** opens once per local profile and can be reopened from the top right of Overview. Its final slide links to the [repository](https://github.com/niksacdev/dash) and the [getting-started walkthrough](https://niksacdev.github.io/dash/first-run.html).
 
 ## Run it locally
 

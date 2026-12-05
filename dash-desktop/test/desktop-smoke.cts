@@ -1,3 +1,4 @@
+import {checkOverviewTour} from "./overview-tour-smoke.cjs";
 import {checkRerunSharing} from "./rerun-sharing-smoke.cjs";
 import * as providers from "../lib/providers.cjs";
 import {checkExpertLog} from "./expert-log-smoke.cjs";
@@ -439,14 +440,14 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
         readout: fill(document.querySelector('.device-stat')),
         selected: fill(document.querySelector('#appearance input:checked + span')),
         idle: fill(document.querySelector('#appearance input:not(:checked) + span')),
-        carousel: Array.from(document.querySelectorAll('[data-carousel]'), fill),
+        tour: fill(document.querySelector('#tour-open')),
       };
     })()`);
-    const palette = z.object({action:z.string(), actionBorder:z.string(), appearance:z.enum(["light","dark"]), readout:z.string(), selected:z.string(), idle:z.string(), carousel:z.array(z.string()).length(3)}).parse(colors);
+    const palette = z.object({action:z.string(), actionBorder:z.string(), appearance:z.enum(["light","dark"]), readout:z.string(), selected:z.string(), idle:z.string(), tour:z.string()}).parse(colors);
     assert.equal(palette.action, "rgb(255, 207, 0)");
     if (palette.appearance === "light") assert.equal(palette.actionBorder, "rgba(0, 0, 0, 0)", "The light primary action has a solid fill and no dark resting stroke");
     assert.notEqual(palette.selected, palette.idle, "The selected theme has a distinct surface");
-    for (const fill of [palette.readout, palette.selected, palette.idle, ...palette.carousel])
+    for (const fill of [palette.readout, palette.selected, palette.idle, palette.tour])
       assert.notEqual(fill, palette.action, "Presentation controls have a separate style from New run");
   }
   const open = "document.querySelector('#device-details').matches(':popover-open')";
@@ -473,8 +474,7 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
     assert.equal(await js("Promise.all(Array.from(document.querySelectorAll('.brand img'), img => img.decode())).then(() => document.querySelectorAll('.brand img').length)"), 1);
 
 
-    assert.equal(await js("document.querySelector('.capability-reel').dataset.visual"), "industries");
-    assert.equal(await js("document.querySelector('.industry-view h2').textContent"), "Run domain-specific use cases");
+    assert.equal(await js("!!document.querySelector('.capability-reel, #overview-tour:modal')"),false,"Overview stays clear after dismissing the tour");
     await checkControlColors();
     await captureScreenshot(client,"overview-light.png");
     const lightCanvas = await js("getComputedStyle(document.documentElement).backgroundColor");
@@ -500,7 +500,7 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
     await send("Input.dispatchMouseEvent", {type:"mouseMoved", ...device});
     await wait("!" + open);
     assert.ok(await js("document.querySelector('.device-stat').title.includes('RAM')"),"Hover exposes a native device summary");
-    const quickLink = await point('.outcome-track a[href="#compare"]');
+    const quickLink = await point('.tiles a[href="#compare"]');
     await send("Input.dispatchMouseEvent",{type:"mouseMoved",...quickLink});
     assert.equal(await js("document.elementFromPoint("+quickLink.x+","+quickLink.y+")?.closest('a')?.hash"),"#compare",
       "Moving across device stats leaves the workflow link reachable");
@@ -525,7 +525,7 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
         const order=(a,b)=>Boolean(document.querySelector(a).compareDocumentPosition(document.querySelector(b)) & Node.DOCUMENT_POSITION_FOLLOWING);
         return {overflow:document.documentElement.scrollWidth-viewport,namedNav:menu.width>0 && menu.left>=0,
           controlsFit:actions.every(r=>r.width>0 && r.left>=0 && r.right<=viewport),
-          launchesFirst:order('.tiles','.overview-runs') && order('.overview-runs','.capability-reel')};
+          launchesFirst:order('.tiles','.overview-runs') && !document.querySelector('.capability-reel')};
       })()`);
       assert.deepEqual(bounds,{overflow:0,namedNav:true,controlsFit:true,launchesFirst:true},"Overview controls at "+width+" px");
     }
@@ -594,7 +594,10 @@ app
     process.env.OPIK_WORKSPACE="rerun-workspace";process.env.OPIK_PROJECT_NAME="rerun-tests";
     delete process.env.OPIK_API_KEY;delete process.env.DASH_OPIK_UI_URL;
     const bench=new Bench(path.join(temporary,"dash.sqlite"),{...providers});
+    // A new profile can start on Developer. Its first successful Overview visit still owns the welcome tour.
+    process.argv.push("--developer");
     const window = await (await import("../desktop.cjs")).openWorkspaceWindow(bench);
+    process.argv.pop();
     const js:RendererEval = async source => {
       try { return await window.webContents.executeJavaScript(source); }
       catch (error) { throw new Error("Renderer assertion failed: " + source, {cause:error}); }
@@ -611,6 +614,11 @@ app
           (await js("document.body.innerText.slice(-1200)")),
       );
     };
+    await wait("location.hash==='#developer' && document.querySelector('h1')?.textContent==='Developer'");
+    assert.equal(await js("localStorage.getItem('dash.overviewTour.seen')"),null);
+    assert.equal(await js("!!document.querySelector('#overview-tour:modal,#tour-open:not([hidden])')"),false);
+    await js("location.hash='home'");
+    await checkOverviewTour(window,js,wait);
     await wait("document.querySelector('.overview-work h1')?.textContent==='Overview'");
     await wait("document.querySelector('#overview-total-runs')?.textContent === '0'");
     await checkIpc(window);
