@@ -151,6 +151,8 @@ function initialize():void {
   try {bench.visualEvidence.pruneUnusedOnStartup();}
   catch {console.warn("Unused visual attachments could not be reclaimed during this startup.");}
   bind("expertLog",filter=>bench.expertLog.list(filter,id=>bench.detail(id)));
+  bind("expertReceipt",request=>bench.expertReceipt(request));
+  bind("saveExpertFeedback",request=>bench.saveExpertFeedback(request));
   bind("reviewExpertObservation",request=>bench.expertLog.decide(request));
   bind("copyExpertObservations",filter=>{
     const text=bench.expertLog.approvedText(filter);

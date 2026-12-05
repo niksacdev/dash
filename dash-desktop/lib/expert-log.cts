@@ -6,7 +6,8 @@ import {isInspectionDecision} from "./inspection-decision.cjs";
 import {selectLocalPlanner} from "./planner-routing.cjs";
 import {hash} from "./packs.cjs";
 import {analyzeOutputs} from "./run-report.cjs";
-import type {RunData,RunResult} from "./run-types.cjs";
+import {jsonText,type CaseRow,type RunData,type RunResult} from "./run-types.cjs";
+import {expertReceiptProjection,expertTargets} from "./expert-receipt.cjs";
 import {graderRequiredEvidence,type GraderSpec} from "./grader-types.cjs";
 import type {RuntimeAdapters,RuntimeInventory} from "./runtime-types.cjs";
 import {isCompleteness} from "./semantic-completeness.cjs";
@@ -15,11 +16,23 @@ const categories=z.enum(["Decision policy","Source grounding","Deliverable cover
 const filters=z.strictObject({status:z.enum(["pending","approved","dismissed"]),category:categories.optional(),
   trace:z.string().min(1).max(150).optional(),retryUnavailable:z.literal(true).optional(),page:z.number().int().nonnegative().max(1000000).optional()});
 const review=z.strictObject({decision:z.enum(["approved","dismissed"]),category:categories,focus:z.string().trim().min(1).max(1200),at:z.string()});
+const targetKind=z.enum(["model","agent","prompt","judge","grader"]);
+const improvement=z.object({target:targetKind,identity:z.string(),observation:z.string(),change:z.string(),retest:z.string()});
+const receiptRef=z.strictObject({run:z.string().min(1).max(200),trace:z.string().min(1).max(150),grader:z.string().min(1).max(250)});
+const noteFields=z.strictObject({target:targetKind,reviewer:z.string().trim().min(1).max(120),
+  reason:z.string().trim().min(1).max(1200),expectedScore:z.number().min(0).max(1).optional(),
+  nextTest:z.string().trim().min(1).max(1200).optional()});
+const noteRequest=noteFields.extend({ref:receiptRef}).refine(note=>(note.target!=="judge" && note.target!=="grader") || note.expectedScore!==undefined,
+  {message:"Enter the score you expected from this check, from 0 to 1.",path:["expectedScore"]});
+const storedNote=noteFields.extend({identity:z.string(),at:z.iso.datetime()});
+const maxNotes=100;
+type ReadRun=(id:string)=>RunData;
+type ReadCase=(run:RunData,caseId:string,graderId:string)=>CaseRow|undefined;
 const entry=z.object({id:z.string(),run:z.string(),created:z.string(),trace:z.string(),caseId:z.string(),candidateId:z.string(),model:z.string(),
   revision:z.string().nullable(),industry:z.string(),scenario:z.string(),mode:z.enum(["quick","dataset"]),metric:z.string(),grader:z.string(),
   graderVersion:z.string().nullable(),score:z.number().min(0).max(1),threshold:z.number(),observation:z.string(),
   evidence:z.array(z.object({id:z.string(),source:z.string(),fact:z.string()})),citations:z.array(z.string()),
-  category:categories,focus:z.string(),source:z.string(),expertRevision:z.string().nullable(),review:review.nullable()});
+  category:categories,focus:z.string(),source:z.string(),expertRevision:z.string().nullable(),review:review.nullable(),improvement:improvement.optional()});
 const focus:Record<ExpertCategory,string>={
   "Decision policy":"Test whether the response applies the controlling rule and states the required decision when a similar case falls on the other side of the boundary.",
   "Source grounding":"Check the answer against the controlling record. Test whether changing a source value changes the corresponding claim.",
@@ -40,7 +53,7 @@ function choicesFor(grader:GraderSpec|undefined,result:RunResult,builtIn:boolean
   if(!options.length)options.push("Grader calibration","Deliverable coverage","Source grounding");
   return [...new Set<ExpertCategory>([...options,"Grader calibration"])];
 }
-type Flag={entry:ExpertObservation;choices:ExpertCategory[]};
+type Flag={entry:ExpertObservation;choices:ExpertCategory[];targets:ExpertImprovement[];hasDispatchInput:boolean;trajectory?:{coverage:"complete"|"partial"|"unavailable";count:number}};
 export function flaggedCases(run:RunData):Flag[] {
   const m=run.manifest;
   if(m.fixture || run.status==="running" || run.status==="queued")return [];
@@ -55,6 +68,7 @@ export function flaggedCases(run:RunData):Flag[] {
       if(!r || !candidate || !r.trace.id || r.dispatchState || r.error || !r.output?.trim() || !r.trace.finished ||
          r.trace.runId!==m.id || r.trace.caseId!==row.caseId || r.trace.candidateId!==v.candidateId)continue;
       const choices=choicesFor(pins.get(metric.id),r,metric.builtIn);
+      const targets=expertTargets(m,candidate,r,metric,{...v,score:v.score,pass:v.pass},pins.get(metric.id));
       const version=metric.version===null ? null : String(metric.version);
       const evidence:ExpertObservation["evidence"]=[
         {id:"grade",source:"Grader "+metric.id+" · "+(version ?? "unreported revision"),fact:metric.label+" scored "+v.score+" against a pass threshold of "+metric.threshold+"."},
@@ -71,6 +85,9 @@ export function flaggedCases(run:RunData):Flag[] {
         else continue;
         if(!evidence.some(item=>item.id===id))evidence.push({id,source:"Case trace "+r.trace.id+" · step "+(index+1),fact});
       }
+      const trajectory=candidate.kind==="agent" && r.agent?.remoteRunId ? {coverage:r.agent.traceCoverage,count:r.agent.actions.length} : undefined;
+      if(trajectory)evidence.push({id:"trajectory",source:"Agent receipt · case trace "+r.trace.id,
+        fact:"The agent receipt reports "+trajectory.coverage+" tool-event coverage and contains "+trajectory.count+" recorded events."});
       if(r.structuredOutputCheck)evidence.push({id:"format",source:"Approved output contract · trace "+r.trace.id,
         fact:r.structuredOutputCheck.valid?"The approved output contract passed.":"The approved output contract failed."});
       if(r.score?.falseAccept)evidence.push({id:"disposition",source:"Scenario scorer "+(m.policyHash || m.pack?.scorer || "unreported revision"),
@@ -78,7 +95,7 @@ export function flaggedCases(run:RunData):Flag[] {
       const category=choices[0],citations=evidence.map(item=>item.id);
       const target=(metric.builtIn ? m.title+" · " : "")+metric.label;
       const proposal="Investigate “"+target+"” for case "+row.caseId+". "+focus[category]+(!r.score?.falseAccept && !r.structuredOutputCheck?" The score alone cannot identify a cause.":"");
-      flags.push({choices,entry:{id:hash([m.id,v.candidateId,row.caseId,metric.id,metric.version]),run:m.id,
+      flags.push({choices,targets,hasDispatchInput:!!r.dispatchedMessages?.length,trajectory,entry:{improvement:targets[0],id:hash([m.id,v.candidateId,row.caseId,metric.id,metric.version]),run:m.id,
         created:m.created,trace:r.trace.id,caseId:row.caseId,candidateId:v.candidateId,model:candidate.model,
         revision:candidate.revision ?? null,industry:m.industry || m.approvedPrompt?.domain || m.datasetMetadata?.industry || "Unrecorded",
         scenario:m.approvedPrompt?.title || m.title,mode:m.mode,metric:metric.label,grader:metric.id,
@@ -90,46 +107,30 @@ export function flaggedCases(run:RunData):Flag[] {
   return flags;
 }
 
-// Each selected dimension describes a future controlled experiment. It cannot assert facts about a past run.
-const variations={
-  source:"one verified source value",authority:"which source is current",missing:"whether a required record is present",
-  wording:"the wording of one requirement",anchor:"one rubric anchor in a separately graded copy",
-  limit:"whether a test measurement is just inside or outside the documented limit",revision:"the applicable instruction revision",
-  basis:"whether the reference figure is reported or adjusted",period:"the reporting period on a source record",
-};
-const comparisons={
-  reference:"compare the candidate decision with an independently labeled answer",
-  citation:"compare the supporting citation with the controlling source",
-  coverage:"check whether each requested deliverable is present",verdict:"compare the grader verdict with an independent review",
-  format:"compare the validated response fields with the requested contract",
-};
-function allowedVariations(domain:string):string[]{
-  return ["source","authority","missing","wording","anchor",...(domain==="Manufacturing"?["limit","revision"]:domain==="Financial Services"?["basis","period"]:[])];
+const evidenceIds=z.enum(["grade","response","format","disposition","capacity","dispatch","contract","scenario","trajectory"]);
+const recommended=z.strictObject({id:z.number().int().nonnegative(),target:targetKind,
+  citations:z.array(evidenceIds).min(1).max(9),investigation:z.string().trim().min(1).max(360)});
+function eligibleExpertTargets(flag:Flag) {
+  return flag.targets.filter(item=>item.target!=="prompt" || flag.hasDispatchInput);
 }
-const variation=z.enum(["source","authority","missing","wording","anchor","limit","revision","basis","period"]);
-const comparison=z.enum(["reference","citation","coverage","verdict","format"]);
-const evidenceIds=z.enum(["grade","response","format","disposition","capacity","dispatch","contract","scenario"]);
-const recommended=z.strictObject({id:z.number().int().nonnegative(),option:z.number().int().nonnegative(),
-  variation,comparison,citations:z.array(evidenceIds).min(1).max(8),
-  investigation:z.string().trim().max(240).transform(text=>text.match(/^.+?[.!?](?=\s+[A-Z]|$)/)?.[0] ?? text).optional()});
-const advice=z.strictObject({findings:z.array(recommended).min(1).max(8)});
-function proposedInvestigation(flag:Flag,d:z.infer<typeof recommended>):string|undefined {
-  if(!flag.choices[d.option] || !d.citations.includes("grade") || new Set(d.citations).size!==d.citations.length ||
-    !d.citations.every(id=>flag.entry.evidence.some(e=>e.id===id)) || !allowedVariations(flag.entry.industry).includes(d.variation) ||
-    (d.comparison==="format" && !d.citations.includes("format")))return;
-  const experiment="Vary "+variations[d.variation]+" in a paired case and "+comparisons[d.comparison]+".";
-  if(!d.investigation)return experiment;
-  // The author proposes one test. Actual failures, identities, values and locations come from
-  // the typed observations instead of being re-created in generated text.
-  const q=d.investigation;
-  const numbers=(value:string)=>value.match(/(?<![\w.])-?(?:\d+(?:\.\d+)?|\.\d+)%?/g) ?? [];
-  const supported=new Set(flag.entry.evidence.filter(item=>d.citations.some(id=>id===item.id)).flatMap(item=>numbers(item.fact)));
-  if(numbers(q).some(number=>!supported.has(number)))return experiment;
-  const usable=/^(?:Test whether|Check whether|Compare|Verify whether|Retest) /i.test(q) &&
+function proposedInvestigation(flag:Flag,d:z.infer<typeof recommended>,instructions:string) {
+  const target=eligibleExpertTargets(flag).find(item=>item.target===d.target);
+  if(!target || !d.citations.includes("grade") || new Set(d.citations).size!==d.citations.length ||
+    !d.citations.every(id=>flag.entry.evidence.some(e=>e.id===id)))return;
+  const category=d.target==="judge" || d.target==="grader" ? "Grader calibration" :
+    flag.choices.find(item=>item!=="Grader calibration") ?? flag.choices[0];
+  // Preserve the first complete, verbatim proposal when the small local model appends another sentence.
+  const q=d.investigation.match(/^.+?[.!?](?=\s+[A-Z]|$)/)?.[0] ?? d.investigation;
+  // Numbers are validated against typed measurements, never arbitrary case or metric labels.
+  const numbers=q.match(/(?<![\w.])-?(?:\d+(?:\.\d+)?|\.\d+)%?/g) ?? [];
+  const supported=[flag.entry.score,flag.entry.threshold,...(d.citations.includes("trajectory") && flag.trajectory?[flag.trajectory.count]:[])].map(String);
+  const asksCandidateToGrade=(d.target==="model" || d.target==="agent" || d.target==="prompt") && /(?:model|candidate|agent).{0,70}(?:grader|grade|scor|threshold)|higher capacity|case id/i.test(q);
+  const authored=q.length<=240 && !asksCandidateToGrade && !instructions.toLowerCase().includes(q.toLowerCase()) && /[.!?]$/.test(q) && numbers.every(n=>supported.includes(n)) && /^(?:Test whether|Check whether|Compare|Verify whether|Retest) /i.test(q) &&
     !/[@<>\/\[\]{}:\n\r\x00-\x1f]/.test(q) && !/https?|www\.|candidate.{0,40}(?:scor|grad)|caused by|because|due to|proved|proves|root cause|secret|password|credential/i.test(q) &&
-    !/\b(?:was|were|had|omitted|ignored|chose|missed|rejected|accepted|skipped|failed)\b|the decision to|based on (?:a|the|its) (?:false|wrong)/i.test(q) &&
-    !/[.!?]\s+\S/.test(q) && !/\btool|\bexecuted|\bcalled an? |\binvoked/i.test(q);
-  return usable?experiment+" "+q:experiment;
+    !/\b(?:was|were|had|omitted|ignored|chose|missed|rejected|accepted|skipped|failed)\b|based on (?:a|the|its) (?:false|wrong)/i.test(q) &&
+    !/[;“”]|\b(?:lot|part|characteristic) [XYZ]\b|[.!?]\s+\S/.test(q) && !/\btool|\bexecuted|\bcalled an? |\binvoked/i.test(q);
+  const retest=authored?target.retest+" "+q:target.retest;
+  return {category,improvement:{...target,retest},retest,authored};
 }
 export async function consultExpert(flags:Flag[],roles:DomainRole[],inventory:RuntimeInventory[],adapters:RuntimeAdapters,signal:AbortSignal):Promise<void> {
   const first=flags[0];
@@ -141,44 +142,98 @@ export async function consultExpert(flags:Flag[],roles:DomainRole[],inventory:Ru
   // shown to the model may be attributed to the expert.
   const sample=flags.slice(0,8);
   const schema={type:"object",additionalProperties:false,required:["findings"],properties:{findings:{type:"array",minItems:1,maxItems:sample.length,
-    items:{type:"object",additionalProperties:false,required:["id","option","variation","comparison","citations"],properties:{id:{type:"integer",minimum:0,maximum:sample.length-1},
-      variation:{type:"string",enum:allowedVariations(first.entry.industry)},comparison:{type:"string",enum:comparison.options},
-      option:{type:"integer",minimum:0,maximum:5},citations:{type:"array",minItems:1,maxItems:8,items:{type:"string",enum:evidenceIds.options}},
-      investigation:{type:"string",minLength:18,maxLength:220}}}}}};
-  const payload=sample.map((f,id)=>({id,measure:f.entry.metric.slice(0,180),score:f.entry.score,threshold:f.entry.threshold,
-    evidence:f.entry.evidence.map(({id:ref,fact})=>({ref,fact})),
-    options:f.choices.map((category,option)=>({option,category}))}));
+    items:{type:"object",additionalProperties:false,required:["id","target","citations","investigation"],properties:{id:{type:"integer",minimum:0,maximum:sample.length-1},
+      target:{type:"string",enum:[...new Set(sample.flatMap(flag=>eligibleExpertTargets(flag).map(item=>item.target)))]},
+      citations:{type:"array",minItems:1,maxItems:9,items:{type:"string",enum:evidenceIds.options}},
+      investigation:{type:"string",minLength:18,maxLength:360}}}}}};
+  // A custom rubric name, source field or provider identity can contain private case material.
+  // The local expert sees typed signals and anonymous roles. The saved receipt supplies their identities.
+  const payload=sample.map((f,id)=>{
+    const has=(ref:string)=>f.entry.evidence.some(item=>item.id===ref);
+    const testInputs=has("disposition") && f.entry.industry==="Manufacturing" ? ["one verified value on each side of the active acceptance limit","an independent expected disposition for each value"] :
+      f.choices.includes("Source grounding") ? ["two source records differing in one verified field","the independently labeled claim for each record"] :
+      ["the saved response and a near miss","an independently labeled outcome for each response"];
+    return {id,grade:{score:f.entry.score,threshold:f.entry.threshold},testInputs,
+      targets:eligibleExpertTargets(f).map(item=>item.target),
+      citations:f.entry.evidence.map(item=>item.id).filter(id=>evidenceIds.safeParse(id).success),
+      checks:f.choices.filter(category=>category!=="Grader calibration"),
+      ...(has("disposition") && {disposition:"The scenario scorer flagged a false acceptance."}),
+      ...(has("format") && {format:f.choices.includes("Output contract")?"The output contract failed.":"The output contract passed."}),
+      ...(f.trajectory && {trajectory:f.trajectory}),
+    };
+  });
+  const instructions=expert.instructions+"\n\n"+profile.instructions;
   const bounded=AbortSignal.any([signal,AbortSignal.timeout(12000)]);
   try{
-    const result=await adapters.expertLogStage(model,[{role:"system",content:expert.instructions+"\n\n"+profile.instructions},
-      {role:"user",content:JSON.stringify({cases:payload,variations:Object.fromEntries(Object.entries(variations).filter(([id])=>allowedVariations(first.entry.industry).includes(id))),comparisons})}],{signal:bounded,structured:schema,maxTokens:1000});
+    const result=await adapters.expertLogStage(model,[{role:"system",content:instructions},
+      {role:"user",content:JSON.stringify({cases:payload})}],{signal:bounded,structured:schema,maxTokens:1000});
     bounded.throwIfAborted();
     if(result.finishReason==="length" || typeof result.output!=="string" || result.output.length>8000)return;
-    const decisions=advice.parse(JSON.parse(result.output)).findings;
-    const ids=decisions.map(d=>d.id);
+    // An invalid finding must not discard independent, valid findings from the batch.
+    const {findings}=z.strictObject({findings:z.array(z.unknown()).min(1).max(sample.length)}).parse(JSON.parse(result.output));
+    const ids=findings.map(item=>z.object({id:z.number().int()}).safeParse(item).data?.id);
     const pin=agentPin(profile);
-    for(const d of decisions){
-      const {id,option,citations}=d,flag=sample[id];
-      if(!flag || ids.indexOf(id)!==ids.lastIndexOf(id))continue;
-      const investigation=proposedInvestigation(flag,d);
-      if(!investigation)continue;
-      const category=flag.choices[option];
-      Object.assign(flag.entry,{category,citations,focus:"For “"+flag.entry.metric+"” on case "+flag.entry.caseId+": "+investigation,source:expert.domain+" expert · "+model.model,
+    for(const raw of findings){
+      const decoded=recommended.safeParse(raw);
+      if(!decoded.success)continue;
+      const d=decoded.data,flag=sample[d.id];
+      if(!flag || ids.indexOf(d.id)!==ids.lastIndexOf(d.id))continue;
+      const proposal=proposedInvestigation(flag,d,instructions);
+      if(!proposal)continue;
+      Object.assign(flag.entry,{category:proposal.category,citations:d.citations,improvement:proposal.improvement,
+        focus:"For “"+flag.entry.metric+"” on case "+flag.entry.caseId+": "+proposal.retest,
+        source:expert.domain+" expert · "+model.model+(proposal.authored?" · model-authored investigation":" · model-selected target, receipt-based retest"),
         expertRevision:expert.domain+" expert v"+expert.version+" · "+expert.hash+" · "+pin.id+" v"+pin.version+" · "+pin.hash+" · "+model.provider+"/"+model.model+" · "+(model.revision||"model revision unreported")});
     }
   }catch{ /* Keep the grounded policy suggestion; model output is optional and never a score. */ }
 }
-function decode(raw:unknown,rawReview:unknown):ExpertObservation {
+function decode(raw:unknown,rawReview:unknown,count:unknown=0):ExpertObservation {
   if(typeof raw!=="string" || (rawReview!==null && typeof rawReview!=="string"))throw Error("This Expert Log entry could not be read.");
-  return {...entry.parse(JSON.parse(raw)),review:rawReview===null?null:review.parse(JSON.parse(rawReview))};
+  const e=entry.parse(JSON.parse(raw));
+  // Older summaries do not identify the candidate kind or the judge runtime. The pinned check is known.
+  const legacy:ExpertImprovement={target:"grader",identity:e.grader+" · "+(e.graderVersion ?? "version unreported"),
+    observation:e.metric+" returned "+e.score+" against a threshold of "+e.threshold+" for case "+e.caseId+".",
+    change:"Check the pinned rule against an independent human label for this case.",
+    retest:"Apply the same rule to a known pass and a near miss and compare the scores with the human labels."};
+  return {...e,improvement:e.improvement ?? legacy,feedbackCount:Number(count),
+    review:rawReview===null?null:review.parse(JSON.parse(rawReview))};
 }
+function openReceipt(ref:ExpertReceiptRef,read:ReadRun,caseRead:ReadCase) {
+  const run=read(ref.run),matches=run.results.filter(result=>result.trace.id===ref.trace);
+  const result=matches[0],candidate=run.manifest.candidates.find(c=>c.id===result?.candidateId);
+  if(run.manifest.id!==ref.run || matches.length!==1 || !candidate || result.trace.runId!==ref.run ||
+    result.trace.candidateId!==candidate.id || result.trace.caseId!==result.caseId || !run.manifest.caseIds.includes(result.caseId))
+    throw Error("The selected receipt does not match a recorded case trace.");
+  const projection=expertReceiptProjection(run,ref,caseRead(run,result.caseId,ref.grader));
+  return {run,result,candidate,...projection};
+}
+function feedbackObservation({run,result,candidate,view}:ReturnType<typeof openReceipt>,target:ExpertImprovement,id:string,at:string):ExpertObservation {
+  const m=run.manifest;
+  const category:ExpertCategory=target.target==="grader" || target.target==="judge" ? "Grader calibration" :
+    choicesFor(m.graders.find(g=>g.id===view.ref.grader),result,view.ref.grader.startsWith("scenario/"))[0];
+  const grade=view.metric+" returned "+view.score+" against a pass threshold of "+view.threshold+".";
+  return {id,run:m.id,created:at,trace:result.trace.id,caseId:result.caseId,candidateId:candidate.id,model:candidate.model,
+    revision:candidate.revision ?? null,industry:m.industry || m.approvedPrompt?.domain || m.datasetMetadata?.industry || "Unrecorded",
+    scenario:m.approvedPrompt?.title || m.title,mode:m.mode,metric:view.metric,grader:view.ref.grader,graderVersion:view.graderVersion,
+    score:view.score,threshold:view.threshold,observation:grade+" A reviewer submitted local SME feedback about this receipt.",
+    category,focus:target.change+" "+target.retest,improvement:target,source:"SME feedback on saved receipt",expertRevision:null,review:null,
+    evidence:[{id:"grade",source:"Pinned check "+view.ref.grader+" · "+(view.graderVersion ?? "version unreported"),fact:grade}],citations:["grade"]};
+}
+// Reuse the same expression in the bounded page query and its index, including pre-feedback records.
+const domainOrder="trim(CASE WHEN json_valid(body) THEN json_extract(body,'$.industry') END) COLLATE NOCASE";
+const countNotes="(SELECT COUNT(*) FROM expert_sme_feedback f WHERE f.observation=expert_observations.id) AS notes";
 export class ExpertLog {
   constructor(private readonly db:DatabaseSync){
     db.exec(`CREATE TABLE IF NOT EXISTS expert_log_runs(run TEXT PRIMARY KEY,state TEXT NOT NULL,retry_count INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS expert_observations(id TEXT PRIMARY KEY,run TEXT NOT NULL,trace TEXT NOT NULL,created TEXT NOT NULL,
         category TEXT NOT NULL,status TEXT NOT NULL,body TEXT NOT NULL,review TEXT);
       CREATE INDEX IF NOT EXISTS expert_observation_status ON expert_observations(status,created DESC,id);
-      CREATE INDEX IF NOT EXISTS expert_observation_trace ON expert_observations(trace,status);`);
+      CREATE INDEX IF NOT EXISTS expert_observation_trace ON expert_observations(trace,status);
+      CREATE INDEX IF NOT EXISTS expert_observation_domain ON expert_observations(status,${domainOrder},created DESC,id);
+      CREATE TABLE IF NOT EXISTS expert_sme_feedback(id TEXT PRIMARY KEY,observation TEXT NOT NULL REFERENCES expert_observations(id),
+        run TEXT NOT NULL,trace TEXT NOT NULL,grader TEXT NOT NULL,body TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS expert_feedback_observation ON expert_sme_feedback(observation);
+      CREATE INDEX IF NOT EXISTS expert_feedback_receipt ON expert_sme_feedback(run,trace,grader);`);
     if(!db.prepare("SELECT 1 FROM pragma_table_info('expert_log_runs') WHERE name='retry_count'").get())
       db.exec("ALTER TABLE expert_log_runs ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0");
   }
@@ -187,6 +242,52 @@ export class ExpertLog {
       const insert=this.db.prepare("INSERT OR IGNORE INTO expert_observations VALUES(?,?,?,?,?,'pending',?,NULL)");
       for(const {entry:e} of flags)insert.run(e.id,run,e.trace,e.created,e.category,JSON.stringify(e));
       this.db.prepare("INSERT INTO expert_log_runs(run,state) VALUES(?,'indexed') ON CONFLICT(run) DO UPDATE SET state='indexed'").run(run);
+    });
+  }
+  private latest(ref:ExpertReceiptRef):ExpertObservation|undefined {
+    const row=this.db.prepare(`SELECT body,review,${countNotes} FROM expert_observations WHERE run=? AND trace=?
+      AND json_extract(body,'$.grader')=? ORDER BY (status='pending') DESC,created DESC,rowid DESC LIMIT 1`).get(ref.run,ref.trace,ref.grader);
+    return row && decode(row.body,row.review,row.notes);
+  }
+  private withFeedback(view:Omit<ExpertReceiptView,"feedback">):ExpertReceiptView {
+    const {run,trace,grader}=view.ref;
+    const rows=this.db.prepare("SELECT body FROM expert_sme_feedback WHERE run=? AND trace=? AND grader=? ORDER BY rowid LIMIT ?")
+      .all(run,trace,grader,maxNotes+1);
+    if(rows.length>maxNotes)throw Error("The saved feedback exceeds the receipt limit.");
+    return {...view,observation:this.latest(view.ref),feedback:rows.map(row=>storedNote.parse(jsonText(row.body)))};
+  }
+  receipt(raw:unknown,read:ReadRun,caseRead:ReadCase):ExpertReceiptView {
+    const {view}=openReceipt(receiptRef.parse(raw),read,caseRead);
+    return this.withFeedback(view);
+  }
+  saveFeedback(raw:unknown,read:ReadRun,caseRead:ReadCase):ExpertReceiptView {
+    const {ref,...fields}=noteRequest.parse(raw);
+    const opened=openReceipt(ref,read,caseRead),{view,run,result}=opened;
+    // The open card can quote local evidence. Only its separately projected public target may enter an observation.
+    const target=opened.publicTargets.find(t=>t.target===fields.target);
+    if(!target)throw Error("Choose an improvement target recorded for this receipt.");
+    const noteId=hash([ref.run,ref.trace,ref.grader,result.caseId,result.candidateId,view.graderVersion,target.identity,
+      fields.target,fields.reviewer,fields.reason,fields.expectedScore ?? null,fields.nextTest ?? null]);
+    return transaction(this.db,()=>{
+      if(this.db.prepare("SELECT 1 FROM expert_sme_feedback WHERE id=?").get(noteId))return this.withFeedback(view);
+      const count=this.db.prepare("SELECT COUNT(*) AS n FROM expert_sme_feedback WHERE run=? AND trace=? AND grader=?")
+        .get(ref.run,ref.trace,ref.grader);
+      if(Number(count?.n)>=maxNotes)throw Error("This receipt already contains "+maxNotes+" SME notes.");
+      const at=new Date().toISOString(),prior=this.latest(ref);
+      let observationId:string;
+      if(!prior || prior.review){
+        // Match the existing automatic observation key during historical backfill. Once reviewed,
+        // a new note gets a separate pending follow-up without modifying the terminal observation.
+        const version=run.manifest.graders.find(g=>g.id===ref.grader)?.version ?? view.graderVersion;
+        observationId=prior ? hash(["sme-follow-up",noteId]) : hash([ref.run,result.candidateId,result.caseId,ref.grader,version]);
+        const e=feedbackObservation(opened,target,observationId,at);
+        this.db.prepare("INSERT INTO expert_observations(id,run,trace,created,category,status,body,review) VALUES(?,?,?,?,?,'pending',?,NULL)")
+          .run(e.id,e.run,e.trace,e.created,e.category,JSON.stringify(e));
+      }else{observationId=prior.id;}
+      const note:ExpertSmeNote={...fields,identity:target.identity,at};
+      this.db.prepare("INSERT INTO expert_sme_feedback(id,observation,run,trace,grader,body) VALUES(?,?,?,?,?,?)")
+        .run(noteId,observationId,ref.run,ref.trace,ref.grader,JSON.stringify(note));
+      return this.withFeedback(view);
     });
   }
   private recover(read:(id:string)=>RunData,trace?:string,retryUnavailable=false){
@@ -212,8 +313,8 @@ export class ExpertLog {
     const args=[f.status,...(f.category?[f.category]:[]),...(f.trace?[f.trace]:[])];
     const total=Number(this.db.prepare("SELECT COUNT(*) AS n FROM expert_observations "+where).get(...args)?.n);
     const page=Math.min(f.page ?? 0,Math.max(0,Math.ceil(total/20)-1));
-    const entries=this.db.prepare("SELECT body,review FROM expert_observations "+where+" ORDER BY created DESC,id LIMIT 20 OFFSET ?")
-      .all(...args,page*20).map(r=>decode(r.body,r.review));
+    const entries=this.db.prepare("SELECT body,review,"+countNotes+" FROM expert_observations "+where+" ORDER BY "+domainOrder+",created DESC,id LIMIT 20 OFFSET ?")
+      .all(...args,page*20).map(r=>decode(r.body,r.review,r.notes));
     const unreadable=Number(this.db.prepare("SELECT COUNT(*) AS n FROM expert_log_runs WHERE state='unreadable'").get()?.n);
     return {entries,total,page,indexing,unreadable};
   }
@@ -237,7 +338,7 @@ export class ExpertLog {
       (filter.trace?" AND trace=?":"")+" ORDER BY created DESC,id LIMIT 501").all(...(filter.category?[filter.category]:[]),...(filter.trace?[filter.trace]:[]));
     if(rows.length>500)throw Error("Choose an improvement category or an individual trace to copy up to 500 approved observations.");
     return rows.map(r=>{const e=decode(r.body,r.review),d=e.review;if(!d)return "";
-      return [e.industry+" · "+e.scenario,e.model+(e.revision?" · "+e.revision:"")+" · case "+e.caseId,e.observation,"Pinned check "+e.grader+" · "+(e.graderVersion ?? "version unreported"),"Approved investigation · "+d.category+" · "+d.focus,
+      return [e.industry+" · "+e.scenario,e.model+(e.revision?" · "+e.revision:"")+" · case "+e.caseId,e.observation,"Pinned check "+e.grader+" · "+(e.graderVersion ?? "version unreported"),...(e.improvement?["Improvement target · "+e.improvement.target+" · "+e.improvement.identity,"Suggested change · "+e.improvement.change,"Verification · "+e.improvement.retest]:[]),"Approved investigation · "+d.category+" · "+d.focus,
         "Case trace #run/"+encodeURIComponent(e.run)+"/trace-"+encodeURIComponent(e.trace)+" · reviewed "+d.at].join("\n");}).join("\n\n");
   }
 }

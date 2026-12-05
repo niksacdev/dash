@@ -209,7 +209,8 @@ function responseComparison(run:UiRunDetail) {
           judged && pin && run.conflictingReviewGraderIds?.includes(pin.id) ? '<p>The pinned judge configuration includes a candidate. Choose an independent grader to review the saved responses.</p>' : '')+
         (pin?'<details class="er-original-rule"><summary>Original scoring rule</summary>'+
           '<small>'+esc(required.length?'Requires '+required.join(" and "):pin.evidenceView==="answer-only"?"Uses candidate answer only":"No extra evidence required")+esc(reference)+'</small>'+
-          (pin.taskIntroduction?'<h6>Judge task introduction</h6><pre>'+esc(pin.taskIntroduction)+'</pre><h6>Evaluation criteria</h6>':'')+'<pre>'+esc(pin.criteria)+'</pre>'+checkpointList(pin.checkpoints)+'</details>':'')+'</li>';
+          (pin.taskIntroduction?'<h6>Judge task introduction</h6><pre>'+esc(pin.taskIntroduction)+'</pre><h6>Evaluation criteria</h6>':'')+'<pre>'+esc(pin.criteria)+'</pre>'+checkpointList(pin.checkpoints)+'</details>':'')+
+        expertReceiptLink(run,result,metric,grade)+'</li>';
     }).join("");
     const later=reviews.map(r=>{
       const receipt=r.grades.find(g=>g.candidate===c.id);
@@ -218,8 +219,11 @@ function responseComparison(run:UiRunDetail) {
         '<small>'+esc(r.source+' · '+r.status)+'</small>'+
         (receipt?.reason?'<p>'+esc(gradingExplanation(receipt.reason))+'</p>':'')+requestedItemEvidence(receipt?.completeness)+'</li>';
     }).join("");
+    const traced=expertTraceId(result);
+    const below=rows.some(({metric,values})=>values?.some(v=>v.candidateId===c.id && v.pass===false && typeof v.score==="number" && v.score<metric.threshold));
     const actions=(responseIndex>=0?link("Open response and trace","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex,"link"):"")+
-      expertTraceLink(result,rows.some(({metric,values})=>!metric.informational && values?.some(v=>v.candidateId===c.id && v.pass===false && typeof v.score==="number" && v.score<metric.threshold)),run.manifest.fixture);
+      (traced && result?.output?.trim() && !result.error && !result.dispatchState && !run.manifest.fixture && below?
+        link("Review in Expert Log",expertListPath({status:"pending",trace:traced,page:0}),"link"):"");
     return '<article class="er-response-card">'+racerHeader(run,c,candidates,caseId,result)+
       '<section class="er-answer-section"><h4>'+(run.manifest.candidates.find(lane=>lane.id===c.id)?.provider==="hermes"?"Agent response":"Model response")+'</h4>'+
       (partial?'<p><strong>'+esc(observed || "Final response unconfirmed")+'</strong> · Only the observed output is available.</p>':'')+
@@ -469,7 +473,8 @@ document.addEventListener("toggle",e=>{
     const rubric=metric.method==="opik-judge" || metric.method==="llm-judge" || !!v.completeness;
     return gradeReceipt(labels.get(v.candidateId) || v.candidateId,'<small>Case · '+caseLink+'</small>',
       gradeCreditLabel(v.score,rubric),receipt?.status==="review"?"Judge abstained":v.pass==null?"":v.pass?"Passed":"Below threshold",
-      metric.threshold,v.pass==null?gradingExplanation(v.reason || ""):v.reason || "",nativeEvidence+evidence+requestedItemEvidence(v.completeness));
+      metric.threshold,v.pass==null?gradingExplanation(v.reason || ""):v.reason || "",nativeEvidence+evidence+requestedItemEvidence(v.completeness)+
+      expertReceiptLink(run,index===undefined?undefined:run.results[index],metric,v));
   }));
   const target = details.querySelector("div");
   if (!target) return;
