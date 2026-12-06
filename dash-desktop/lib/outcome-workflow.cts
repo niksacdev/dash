@@ -2,6 +2,7 @@ import {draftCaseAnswer} from "./case-answer-drafter.cjs";
 import {approvedBusiness,criteriaBasis,criteriaRequest,inheritedBusiness,retainsSource,withinPublishedBasis} from "./objective-criteria.cjs";
 import {evidencedAudit,scenarioBusiness,simulationAuditSchema,scorableSuggestion,businessRows,challengeRows,combineMeasures,fallbackBusiness,reviewedPairs,simulationMeasures,validateReviewedMeasures,type SimulationMeasure,type SimulationResult} from "./simulation-measures.cjs";
 import {applyPlanningAnswers,planningAnswers,SceneVariations,clarification,obviousClarification,hasDraftFocus,explicitVisualRequest,planPublicScene,sceneBelongsToCase,type Scene,type SimulationClarification} from "./simulation-scene.cjs";
+import {authorCaseVariation,type VariationKind,type PublicVariationTask} from "./occupational-variation.cjs";
 import {writeSimulation,conflictingFacts,difficulties,exactSimulation,requireSimulationSource,simulationSource,type SimulationProposal} from "./quick-simulation.cjs";
 import {asksForDecision,decisionField,proposeDecisionField,withDecisionEvidence} from "./quick-decision.cjs";
 import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
@@ -15,7 +16,7 @@ import {OccupationalProfiles} from "./occupational-profiles.cjs";
 import {ExpertKnowledge} from "./expert-knowledge.cjs";
 import {listOccupationalExperts,selectOccupationalExpert,occupationalExpertInstructions,type OccupationalExpertRoute} from "./occupational-experts.cjs";
 import {consultDomainExpert,type ExpertLookupReceipt,type ExpertSearch} from "./expert-lookup.cjs";
-import {expertInstructionsFor,RoleStore,transaction,type DomainRole} from "./domain-profiles.cjs";
+import {expertInstructionsFor,reviewedLessonInstructions,selectReviewedLessons,RoleStore,transaction,type DomainRole} from "./domain-profiles.cjs";
 import {bundledAgents,agentPin,isRecord,isDomain,type Domain,type AgentRegistry} from "../agents/registry.cjs";
 import {isExternalOutcomeMetric,externalOutcomeAudit,instructionEcho,knownScorer,proposals,pairSelection,revisedDomainSelection,metricsAuditSchema,validateMetricAudit,type MetricAudit} from "./metric-audit.cjs";
 import {candidateGuidance,inspectionCheck} from "./prompt-fidelity.cjs";
@@ -559,6 +560,32 @@ export class OutcomeWorkflow {
       return structuredClone(result);
     }finally{this.controllers.delete(controller);}
   }
+  async withVariationRequest<T>(requestId:string,shutdown:AbortSignal,prepare:(signal:AbortSignal)=>Promise<T>):Promise<T>{
+    const controller=new AbortController();
+    this.controllers.set(controller,requestId);
+    try{
+      const signal=AbortSignal.any([controller.signal,shutdown,AbortSignal.timeout(180000)]);
+      signal.throwIfAborted();
+      return await prepare(signal);
+    }finally{this.controllers.delete(controller);}
+  }
+  async proposeCaseVariation(task:PublicVariationTask,kind:VariationKind,requestId:string,signal:AbortSignal){
+    const role=this.roles().find(role=>role.domain===task.domain && role.role==="expert");
+    const expert=selectOccupationalExpert({domain:task.domain,objective:task.request,verifiedOccupation:task.occupation,role},this.registry,this.occupationalProfiles);
+    if(!expert || expert.occupation!==task.occupation)throw Error("No occupational agent is registered for "+task.occupation+". Use the original GDPval task.");
+    // A reviewed practice can itself have been learned from this evaluation task's held-out criteria.
+    // Use only practices with recorded adoption from a different task in the same occupation.
+    if(role?.knowledge?.length && expert.knowledge){
+      const eligible=new Set(this.knowledge.list(task.domain).filter(lesson=>lesson.status==="adopted" &&
+        lesson.occupation===task.occupation && lesson.taskId!==task.taskId).map(lesson=>lesson.id));
+      const transferRole={...role,knowledge:role.knowledge.filter(lesson=>eligible.has(lesson.id))};
+      expert.knowledge.appliedLessonIds=selectReviewedLessons(transferRole,task.occupation,task.request);
+    }
+    signal.throwIfAborted();
+    const route=await PlanningRoute.start(this.adapters,this.planning,signal,()=>{},requestId);
+    return authorCaseVariation(task,kind,expert,route,this.registry,this.occupationalProfiles,this.expertSearch,signal,
+      role?reviewedLessonInstructions(role,expert.occupation,expert.knowledge?.appliedLessonIds ?? []):"");
+  }
   async generateSimulation(raw:unknown,context:DesignContext={},promptOnly=false):Promise<SimulationResult> {
     if(!isRecord(raw) || raw.mode!=="quick")throw Error("Create simulated requests in Quick compare.");
     const request=decodeRequest(raw,"simulate"),requested=difficulties.parse(raw.difficulties);
@@ -850,7 +877,7 @@ export class OutcomeWorkflow {
       const proposal:SimulationProposal=selected && simulation && implementer ? await writeSimulation(route,previous.domain,previous.objective,
         simulation.brief,simulation.source,selected,facts,
         [[implementer.origin==="local" ? implementer.instructions : implementer.instructions.split("\n\nSimulate Real World\n").at(-1) || implementer.instructions,speciality].filter(Boolean).join("\n"),editor.instructions],
-        [editor.instructions,implementer.instructions,...(speciality?[speciality]:[])],optional(raw.revisionInstruction,"Wording preference",600),scene,variation,allowPartial,statedTask,{writer,scope:planningActor(editor)}) :
+        [editor.instructions,implementer.instructions,...(speciality?[speciality]:[])],optional(raw.revisionInstruction,"Wording preference",600),scene,variation,allowPartial,statedTask,{writer,scope:planningActor(editor)},this.registry) :
         await route.ask("Optimize reviewed prompt",[editor.instructions,speciality].filter(Boolean).join("\n"),
         {domain:previous.domain,currentInstruction:brief,requiredResponseFields:schema?.required,
           assignment:"Revise the wording of the requested deliverable within the approved response fields. For a decision, ask for the recommendation and its basis. For extraction, ask for the requested facts."},
@@ -880,7 +907,7 @@ export class OutcomeWorkflow {
       return {draft:structuredClone(draft),reason:proposal.reason};
     } finally {this.controllers.delete(controller);}
   }
-  approve(input:unknown):ApprovedPrompt {
+  approve(input:unknown,recordApproval?:()=>void):ApprovedPrompt {
     if (!isRecord(input)) throw Error('Invalid prompt approval.');
     const {draftId,prompt,metrics}=input;
     const draftKey = required(draftId, "Draft ID", 128);
@@ -915,6 +942,7 @@ export class OutcomeWorkflow {
             (taggedChecks && JSON.stringify(taggedChecks.map(({metric,criterion,kind})=>[metric,criterion,kind]))!==JSON.stringify(entry.simulationMeasures?.map(({metric,criterion,kind})=>[metric,criterion,kind]))) ||
             previous.approval_hash !== hash({ prompt:approvedText, metrics:approvedMetrics ?? entry.metrics, outputSchema:approvedSchema(entry.outputSchema), input:approvedInput(entry) }))
           throw Error("This draft was already approved with different edits. Create a revision to save your changes.");
+        recordApproval?.();
         return entry;
       }
       const draft = this.drafts.get(draftKey);
@@ -999,6 +1027,7 @@ export class OutcomeWorkflow {
       };
       this.db.prepare("INSERT INTO outcome_prompts VALUES(?,?,?,?,?,?)")
         .run(id, entry.familyId, entry.version, draftKey, hash({ prompt:entry.prompt, metrics:entry.metrics, outputSchema:entry.outputSchema, input:entry.input }), JSON.stringify(entry));
+      recordApproval?.();
       return entry;
     });
     this.drafts.delete(draftKey);

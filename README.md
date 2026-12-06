@@ -17,7 +17,7 @@ Other tasks have directly verifiable answers. In the recorded earnings example, 
 | Topic | Where to start |
 | --- | --- |
 | Evaluation method | [Replay the earnings case and install DASH](https://niksacdev.github.io/dash/first-run.html) |
-| Models and datasets | [Compare models on a manufacturing decision](https://niksacdev.github.io/dash/models.html) · [Choose a GDPval task](https://niksacdev.github.io/dash/datasets.html#try-a-published-gdpval-task) · [Inspect automotive defects](https://niksacdev.github.io/dash/visual-evaluation.html) |
+| Models and datasets | [Compare models on a manufacturing decision](https://niksacdev.github.io/dash/models.html) · [Choose a GDPval task](https://niksacdev.github.io/dash/datasets.html#try-a-published-gdpval-task) · [Test robustness to wording](https://niksacdev.github.io/dash/datasets.html#test-wording-on-one-task-at-a-time) · [Inspect automotive defects](https://niksacdev.github.io/dash/visual-evaluation.html) |
 | Agent evaluation | [Test an agent and follow its tool calls](https://niksacdev.github.io/dash/agents.html) |
 | Grading and improvement | [Calibrate a rubric](https://niksacdev.github.io/dash/graders.html) · [Compare results against a baseline](https://niksacdev.github.io/dash/results.html#track-improvement-across-runs) · [Review what goes to Opik](https://niksacdev.github.io/dash/opik.html#control-automatic-sync) |
 

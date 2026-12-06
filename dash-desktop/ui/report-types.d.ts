@@ -54,6 +54,7 @@ interface UiReportStage {
 }
 
 interface UiReport {
+  variationScores?:{taskId:string;title:string;occupation:string;condition:UiVariationKind;candidateId:string;control:number|null;variation:number|null;delta:number|null}[];
   caseCount:number;
   scorecard?:UiScorecard;
   cacheIssue?: string;

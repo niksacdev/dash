@@ -17,7 +17,9 @@ Give both models the same evidence and judge them by the same rule. Consider a s
 
 A receiving clerk might mention that the paperwork from the previous lot is still on screen. Can the model follow the current lot’s record? **Noise** adds incidental context, **Ambiguity** leaves part of the request implicit, and **False premise** introduces a mistaken belief that the evidence can resolve. With no modifiers, you can test the clean request first.
 
-Inspect the highlighted additions and edit them before approval. Keep the verified facts and success criteria fixed when testing wording. If the task contains too little evidence for a false premise, add a relevant fact to the original objective or proceed with the available conditions.
+For a routed occupational task, the specialist supplies the wording. Inspect the highlighted additions and edit them before approval. Keep the verified facts and success criteria fixed when testing wording. If the task contains too little evidence for a false premise, add a relevant fact to the original objective or proceed with the available conditions.
+
+For a published GDPval assignment, compare the original with a separately reviewed variation. [Test a wording change on a published task](datasets.md#test-wording-on-one-task-at-a-time)
 
 ## Inspect a proposed measure
 

@@ -527,7 +527,7 @@ function workflowReady(w:UiWorkflow) {
     const responseFormat=fields ? '<span>JSON response · '+fields+(fields===1?' field':' fields')+'</span>' : '';
     return stageSurface(w,"input",'<section class="qc-brief" aria-label="Approved task"><div class="qc-brief-top"><span>Approved task · v'+esc(p.version)+'</span><span>'+esc(p.domain)+'</span>'+responseFormat+'</div>'+
       '<h2>'+esc(p.title || p.objective)+'</h2>'+(p.title && p.title!==p.objective ? '<p class="qc-objective">'+esc(p.objective)+'</p>' : '')+
-      (p.gdpvalSource?'<p class="wf-hint" data-gdpval-attribution>OpenAI GDPval · '+esc(p.gdpvalSource.occupation)+'<br>'+esc(p.gdpvalSource.scope)+'</p>':"")+
+      (p.gdpvalSource?'<p class="wf-hint" data-gdpval-attribution>'+ (p.gdpvalVariationId?'DASH wording variation · Source: OpenAI GDPval':'OpenAI GDPval')+' · '+esc(p.gdpvalSource.occupation)+'<br>'+esc(p.gdpvalSource.scope)+'</p>':"")+
       '<details class="qc-brief-details"><summary>Inspect approved task</summary><div>'+reviewedPromptContent(p)+metricList(p.metrics)+
       '<small>'+esc(capLabel(p))+'</small>'+planningDetails(p)+
       '<button class="wf-new" type="button" data-wf-reset>New outcome</button></div></details>'+promptActions(p,{reviseLabel:"Revise prompt",runId:w.repeat?.sourceId ?? w.sourceRunId,lineageParentId:w.repeat?.sourceId ?? w.lineageParentId ?? w.sourceRunId})+'</section>')+setupQuick();

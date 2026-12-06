@@ -50,6 +50,16 @@
       ]
     },
     {
+      "id": "case-variation-assignment",
+      "version": 1,
+      "path": "prompts/case-variation-assignment-v1.md"
+    },
+    {
+      "id": "case-variation-reviewer",
+      "version": 1,
+      "path": "prompts/case-variation-reviewer-v1.md"
+    },
+    {
       "id": "expert-gdpval-search",
       "version": 1,
       "path": "prompts/expert-gdpval-search-v1.md"

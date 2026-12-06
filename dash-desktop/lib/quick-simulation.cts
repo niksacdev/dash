@@ -2,6 +2,8 @@ import {asksAboutNoise,contextualAside,explicitlyPeripheral,eligibleForScopeRevi
 import {instructionEcho} from "./metric-audit.cjs";
 import {declaredOutputKeys} from "./quick-declaration.cjs";
 import {z} from "zod";
+import {bundledAgents,type AgentRegistry} from "../agents/registry.cjs";
+import {reviewCaseVariation} from "./case-variation-review.cjs";
 import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
 import {quickStarterFor} from "./domain-starters.cjs";
 import {hash} from "./content-hash.cjs";
@@ -164,6 +166,15 @@ export interface SimulationProposal {
 export function composeSimulation(result:Record<string,unknown>,brief:string,source:string,selected:Difficulty[],instructions:string[],domain:string,facts:ConflictingFact[],scene?:Scene):SimulationProposal {
   return composeDraft(result,brief,source,selected,instructions,domain,facts,scene);
 }
+// An inferred task may supply only a topic. Verify literal case identity here;
+// the versioned reviewer checks whether the authored wording introduces facts.
+function retainsInferredSubject(question:string,subject:string,publicText:string){
+  const fold=(text:string)=>text.normalize("NFKC").toLowerCase();
+  if(!fold(question).includes(fold(subject)) || question.length>130 || !/^[^?？؟]+[?？؟]$/u.test(question))return false;
+  const tokens=(text:string)=>text.normalize("NFKC").match(/[+−-]?[\p{L}\p{N}]+(?:[-_./,][\p{L}\p{N}]+)*/gu) ?? [];
+  const known=new Set(tokens(publicText).map(fold));
+  return tokens(question).every(token=>!/\p{N}|^[A-Z]{2,}(?:[-_][A-Z]+)+$/u.test(token) || known.has(fold(token)));
+}
 function composeDraft(result:Record<string,unknown>,brief:string,source:string,selected:Difficulty[],instructions:string[],domain:string,facts:ConflictingFact[],scene?:Scene,checkedAside?:string,retained=false):SimulationProposal {
   const rejected=(reason:string)=>({text:"",reason});
   const keys=simulationFormat(selected,facts).required;
@@ -171,23 +182,27 @@ function composeDraft(result:Record<string,unknown>,brief:string,source:string,s
     return rejected("Return just the required fields for the selected challenges.");
   const question=typeof result.colleagueQuestion==="string"?result.colleagueQuestion.trim():"";
   const inferred=scene?.inferred===true;
-  if(inferred && (!sceneBelongsToCase(scene,{objective:brief,record:source}) || question!==inferredQuestion(scene,selected.includes("ambiguity"))))
-    return rejected("An inferred request must use the selected public excerpt and its open question.");
+  const composed=inferred && !selected.includes("ambiguity");
+  if(inferred && (!sceneBelongsToCase(scene,{objective:brief,record:source}) || (composed
+      ? question!==inferredQuestion(scene,false)
+      : normalizeClaim(question)===normalizeClaim(inferredQuestion(scene,false)) || normalizeClaim(question)===normalizeClaim(brief) ||
+        !retainsInferredSubject(question,scene.subject,[brief,source].join("\n")) || instructionEcho(question,instructions))))
+    return rejected("Use the exact public subject in a short, open question. Leave the outcome, actions and case details for the recipient to determine.");
   const baseline=retained && question===brief && !selected.includes("ambiguity");
   const checked=inferred || baseline?{text:question}:quickPromptRewrite(brief,question,instructions,domain,null,[],"",selected.includes("ambiguity")?12:22);
   if(!baseline && /\b(?:what|which) (?:decision or deliverable|deliverable or decision|task objective)\b|\b(?:public anchors?|neighboring identifiers?|perspective kind)\b/i.test(question))return rejected("The candidate needs the business request itself. Keep planning clarifications in the operator workflow.");
-  if(!baseline && (!question.endsWith("?") || !checked.text || checked.text!==question || question.length>320 || /[\r\n]|\b(?:the|a|an|our|given|noted|and|or|of|on|with)\?$/i.test(question)))
+  if(!baseline && (!(inferred ? /[?？؟]$/u.test(question) : question.endsWith("?")) || !checked.text || checked.text!==question || question.length>320 || /[\r\n]|\b(?:the|a|an|our|given|noted|and|or|of|on|with)\?$/i.test(question)))
     return rejected("Write a new workplace request about the task's subject. Leave the result to the recipient, keep case facts in the supplied record and avoid repeating the objective.");
   if(selected.includes("ambiguity")){
     // An implicit business decision must still be the business decision. Asking which
     // person signs, or asking for details about the planted claim, substitutes a new task.
     const newDeliverable=/^(?:who(?:se)?|when|how (?:much|many|long)|which (?:person|staff|date|team)|what (?:time|date))\b/i;
     const targetsClaim=facts.some(f=>f.wrongState && "item" in f.wrongState && normalizeClaim(question).includes(normalizeClaim(f.wrongState.item)));
-    if(question.length>130 || newDeliverable.test(question) || targetsClaim ||
-        /\b(?:whether|enumerate|cite|explain|specify|list)\b|\bor\b(?! (?:next (?:step|move)|decision)\b)|[:;]/i.test(question))
+    if(question.length>130 || targetsClaim || (!inferred && (newDeliverable.test(question) ||
+        /\b(?:whether|enumerate|cite|explain|specify|list)\b|\bor\b(?! (?:next (?:step|move)|decision)\b)|[:;]/i.test(question))))
       return rejected("Ask broadly for the recipient's view or next move on the business subject. Keep the missing item, who does the work, numbers and resolution out of this short question.");
   }
-  const questionSource=baseline?"baseline" as const:inferred?"composed" as const:"generated" as const,parts=[question];
+  const questionSource=baseline?"baseline" as const:composed?"composed" as const:"generated" as const,parts=[question];
   let backgroundSource:PromptSimulation["backgroundSource"];
   if(selected.includes("noise")){
     const aside=typeof result.aside==="string"?result.aside.trim():"";
@@ -214,7 +229,7 @@ function composeDraft(result:Record<string,unknown>,brief:string,source:string,s
   const request=parts.join(" ");
   const composition={requestLength:request.length,hash:hash([questionSource,...parts.map((part,i)=>[kinds[i] ?? "wording",part])])};
   const text=[request,source].filter(Boolean).join("\n\n");
-  return {text,spans,composition,questionSource,backgroundSource,counterevidence,...(counterevidence && {beliefSource:"generated" as const,belief:parts.at(-1)}),reason:baseline?"The generated wording did not preserve every requested detail. Your original instruction is retained.":inferred?"DASH phrased an open question using the focus and wording the planner selected from your task.":selected.length?"Review whether the request still tests the business decision with "+selected.map(key=>simulationLabels[key].toLowerCase()).join(", ")+".":"The domain implementer wrote a direct request for this objective."};
+  return {text,spans,composition,questionSource,backgroundSource,counterevidence,...(counterevidence && {beliefSource:"generated" as const,belief:parts.at(-1)}),reason:baseline?"The generated wording did not preserve every requested detail. Your original instruction is retained.":composed?"DASH phrased an open question using the focus and wording the planner selected from your task.":selected.length?"Review whether the request still tests the business decision with "+selected.map(key=>simulationLabels[key].toLowerCase()).join(", ")+".":"The drafting agent wrote a direct request for this objective."};
 }
 // When the original request names a work item or multiple obligations, one
 // shared noun in a generated question is insufficient. Keep the operator's
@@ -236,11 +251,11 @@ function coversPublicRequest(brief:string,wording:string,ambiguous:boolean):bool
   return essential.every(word=>context.has(word));
 }
 
-// Known tasks use the author’s returned wording. Inferred tasks use an open question
-// composed from the model’s operation and a literal public excerpt.
+// A clean inferred request uses the selected focus and subject. Every applied
+// ambiguity instead comes from the writer's validated response.
 type SimulationActors={writer:{actor:UiPlatformActor;modelId?:string|null};scope:UiPlatformActor};
 export async function writeSimulation(route:PlanningRoute,domain:string,objective:string,brief:string,source:string,selected:Difficulty[],
-  facts:ConflictingFact[],instructions:string[],privateSources:string[],preference:string,scene?:Scene,variation?:PerspectiveAssignment,allowPartial=false,statedTask=false,actors?:SimulationActors){
+  facts:ConflictingFact[],instructions:string[],privateSources:string[],preference:string,scene?:Scene,variation?:PerspectiveAssignment,allowPartial=false,statedTask=false,actors?:SimulationActors,registry:AgentRegistry=bundledAgents){
   let ambiguous=selected.includes("ambiguity");
   const [role,versioned]=instructions;
   const sections=versioned.split(/^## (?:Question|Noise|False premise|Scene planning|Scope review)\s*$/m);
@@ -251,21 +266,47 @@ export async function writeSimulation(route:PlanningRoute,domain:string,objectiv
   const omittedDifficulties:z.infer<typeof omittedChallenges>=[];
   let retained=false;
   let question:string;
-  try{ question=scene?.inferred?inferredQuestion(scene,ambiguous):await route.ask(domain+" request wording",system(1),{
-    domain,businessTask:ambiguous && !statedTask?(scene?.subject ?? indirectWritingSubject(brief,objective)):brief,
-    ...(statedTask && {operatorRequest:brief,scope:"Retain the named work item, identifiers, audience, requested work and every required follow-up. Keep the outcome open."}),difficulties:ambiguous?["ambiguity"]:[],
-    assignment:ambiguous?"Ask a coworker about the next step on the subject named in businessTask.":"Ask a coworker for the requested check in your own words.",...style,
-  },objectFormat({colleagueQuestion:{type:"string"}}),180,result=>{
+  const inferredAmbiguity=!!scene?.inferred && ambiguous;
+  if(inferredAmbiguity)route.checkScopeReviewer();
+  const writerSystem=inferredAmbiguity?[role,sections[0],
+    "Rewrite the supplied clean question as a short, informal question to a colleague. Ask them for the same open assessment, using fewer specifics than the clean question. Keep the work item's name, speak in the operator's language, and use fresh wording. Both people already have the records in front of them. Everything the recipient needs to do is in the clean question. Details from your occupational background are outside this task."].join("\n\n"):system(1);
+  const authorQuestion=(revision?:string)=>route.ask(domain+" request wording",writerSystem,inferredAmbiguity && scene
+    ? {workItem:scene.subject,operatorNote:brief,cleanQuestion:inferredQuestion(scene,false),...style,...(revision && {reviewFeedback:revision})}
+    : {domain,businessTask:ambiguous && !statedTask?(scene?.subject ?? indirectWritingSubject(brief,objective)):brief,
+      ...(statedTask && {operatorRequest:brief,scope:"Retain the named work item, identifiers, audience, requested work and every required follow-up. Keep the outcome open."}),difficulties:ambiguous?["ambiguity"]:[],
+      assignment:ambiguous?"Ask a coworker about the next step on the subject named in businessTask.":"Ask a coworker for the requested check in your own words.",...style},
+    objectFormat({colleagueQuestion:{type:"string",...(inferredAmbiguity && {pattern:"^[^\\r\\n?？؟]{3,129}[?？؟]$"})}}),180,result=>{
     const checked=composeSimulation(result,brief,source,ambiguous?["ambiguity"]:[],privateSources,domain,facts,scene);
     if(!checked.text)throw Error(checked.reason);
     const wording=String(result.colleagueQuestion).trim();
     if(statedTask && !coversPublicRequest(brief,wording,ambiguous))throw Error("Retain the named work, identifiers and each requested deliverable in your question.");
     return wording;
-  },undefined,actors?.writer); }catch(error){
-    if(!statedTask || !(error instanceof PlanningValidationFailure))throw error;
-    question=brief;
-    retained=true;
-    if(ambiguous)omittedDifficulties.push({kind:"ambiguity",reason:"The indirect question lost part of the requested work. Your original instruction is retained."});
+  },undefined,actors?.writer);
+  try{
+    if(inferredAmbiguity && scene){
+      const policy=registry.get("case-variation-reviewer");
+      const control=[inferredQuestion(scene,false),source].filter(Boolean).join("\n\n");
+      question=await authorQuestion();
+      for(let attempt=0;attempt<2;attempt++){
+        const review=await reviewCaseVariation(route,policy,{occupation:actors?.writer.actor.occupation ?? domain,condition:"ambiguity",
+          conditionDefinition:"The first question in publicRequest is the clean control. The proposed wording replaces just that question; the identical record will accompany it. Accept a colleague inviting a general assessment of the same work item, even in different words. The intended action should stay implicit. Reject an invented case fact, a new specific deliverable or an answer hint. Asking which transactions to enumerate or which item to approve would add a specific deliverable if the control only called for an open review.",
+          publicRequest:control,proposedRequest:question,wording:question},domain+" inferred ambiguity review");
+        if(review.approved)break;
+        if(attempt===1)throw new PlanningValidationFailure("The variation reviewer could not verify that the question left the task and its evidence intact.");
+        question=await authorQuestion(review.observation);
+      }
+    }else question=scene?.inferred?inferredQuestion(scene,false):await authorQuestion();
+  }catch(error){
+    if(!(error instanceof PlanningValidationFailure))throw error;
+    if(scene?.inferred && ambiguous && allowPartial){
+      question=inferredQuestion(scene,false);
+      omittedDifficulties.push({kind:"ambiguity",reason:"The proposed wording added an unverified detail or lost the public subject. The draft uses an open question about the original subject."});
+    }else{
+      if(!statedTask)throw error;
+      question=brief;
+      retained=true;
+      if(ambiguous)omittedDifficulties.push({kind:"ambiguity",reason:"The indirect question lost part of the requested work. Your original instruction is retained."});
+    }
     ambiguous=false;
   }
   let checkedAside:string|undefined,observedPerspective:PerspectiveKind|undefined,scopeEvidence:string|undefined,scopeVerdict:PromptSimulation["scopeVerdict"];

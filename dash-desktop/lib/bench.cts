@@ -1,6 +1,6 @@
 import {knowledgeRequest,type ReviewedKnowledge} from "./expert-knowledge-contract.cjs";
 import {gdpvalBootstrapDirectory,gdpvalTaskPins,loadGdpvalTask} from "./gdpval-source.cjs";
-import {loadGdpvalExample,savedGdpvalTask,gdpvalPlannerCases,setupGdpvalSources,verifyGdpvalSnapshot,quickGdpvalRow} from "./gdpval-example.cjs";
+import {loadGdpvalExample,prepareGdpvalVariation,verifiedVariationSet,savedGdpvalTask,gdpvalPlannerCases,setupGdpvalSources,verifyGdpvalSnapshot,quickGdpvalRow} from "./gdpval-example.cjs";
 import {isGdpvalJudge,readGdpvalRubric} from "./gdpval-grading.cjs";
 import {join,dirname} from "node:path";
 import {searchGdpvalKnowledge} from "./gdpval-knowledge-search.cjs";
@@ -274,6 +274,9 @@ export class Bench {
     return this.withPromptPlanning(()=>this.workflow.prepareQuickPrompt(prompt,{onStage,
       ...(visualEvidenceId!==undefined && {hasVerifiedVisualEvidence:true}),
       ...(request.sourceRunId && {priorRun:this.refinementEvidence(request.sourceRunId,request.parentId)})}));
+  }
+  prepareGdpvalVariation(raw:unknown,cache:string,read:typeof loadGdpvalTask=loadGdpvalTask){
+    return this.withPromptPlanning(()=>prepareGdpvalVariation(this,raw,cache,read,this.exitSignal.signal));
   }
   async extractExpertKnowledge(raw:unknown,cache:string,read:typeof loadGdpvalTask=loadGdpvalTask) {
     const parsed=knowledgeRequest.safeParse(raw);
@@ -555,7 +558,7 @@ export class Bench {
   list() {
     const datasets = this.db
       .prepare(
-        "SELECT d.id,d.pack,d.name,json_array_length(d.rows) AS count, CASE WHEN d.pack='reference' THEN (SELECT COUNT(*) FROM json_each(d.rows) item WHERE json_extract(item.value,'$.reference') IS NULL AND json_extract(item.value,'$.rubric') IS NULL) ELSE 0 END AS casesWithoutReference, CASE WHEN d.pack='reference' THEN (SELECT COUNT(*) FROM json_each(d.rows) item WHERE json_extract(item.value,'$.rubric') IS NOT NULL) ELSE 0 END AS casesWithRubric,c.version,c.split,c.metadata,c.origin,EXISTS(SELECT 1 FROM gdpval_snapshots g WHERE g.dataset_id=d.id) AS publishedGdpval FROM datasets d JOIN dataset_catalog c ON c.dataset_id=d.id ORDER BY d.rowid",
+        "SELECT d.id,d.pack,d.name,json_array_length(d.rows) AS count, CASE WHEN d.pack='reference' THEN (SELECT COUNT(*) FROM json_each(d.rows) item WHERE json_extract(item.value,'$.reference') IS NULL AND json_extract(item.value,'$.rubric') IS NULL) ELSE 0 END AS casesWithoutReference, CASE WHEN d.pack='reference' THEN (SELECT COUNT(*) FROM json_each(d.rows) item WHERE json_extract(item.value,'$.rubric') IS NOT NULL) ELSE 0 END AS casesWithRubric,c.version,c.split,c.metadata,c.origin,EXISTS(SELECT 1 FROM gdpval_snapshots g WHERE g.dataset_id=d.id) AS publishedGdpval,EXISTS(SELECT 1 FROM gdpval_variation_sets v WHERE v.dataset_id=d.id) AS derivedGdpval FROM datasets d JOIN dataset_catalog c ON c.dataset_id=d.id ORDER BY d.rowid",
       )
       .all();
     const runs = this.db
@@ -882,7 +885,9 @@ export class Bench {
         throw Error("Enter a prompt up to 24,000 characters.");
       rows = [{ case_id: "prompt", input: { text: prompt } }];
     }
-    const gdpvalDataset=dataset ? verifyGdpvalSnapshot(this.db,dataset) : false;
+    const publishedGdpval=dataset && verifyGdpvalSnapshot(this.db,dataset);
+    const variationPairs=dataset && !publishedGdpval ? verifiedVariationSet(this,dataset)?.filter(pair=>!caseId || pair.controlCaseId===caseId || pair.variationCaseId===caseId) : undefined;
+    const gdpvalDataset=!!publishedGdpval || !!variationPairs;
     if(gdpvalDataset)for(const row of rows)readGdpvalRubric(row.reference);
     if((quickGdpval || gdpvalDataset) && !original && !inspectionOnly && !caseJudgeId)
       throw Error("Choose an independent local judge for the published GDPval content criteria before running.");
@@ -1017,6 +1022,7 @@ export class Bench {
       datasetVersion: rows[0].dataset_version ?? null,
       split: rows[0].split ?? null,
       caseIds: rows.map((r) => r.case_id),
+      ...(variationPairs?.length && {gdpvalVariationPairs:variationPairs}),
       candidates,
       policyHash: original ? original.policyHash : pack ? hash([pack, scorerDigest, datasetScorer, pinnedGraders.map(g=>g.id)]) : null,
       ...(pinnedVisual.length && {visualEvidence:pinnedVisual}),

@@ -1,3 +1,5 @@
+import {isGdpvalJudge} from "./gdpval-grading.cjs";
+import {variationKinds} from "./gdpval-variation-pairs.cjs";
 import {skippedJudgeReason,type JudgeIssue} from "./judge-readiness.cjs";
 import { z } from "opik";
 import type { RunData, RunResult, ScenarioPack } from "./run-types.cjs";
@@ -25,6 +27,8 @@ const gradedCase = z.object({caseId:z.string(),values:z.array(scoreValue)});
 const method = z.enum(["deterministic","llm-judge","opik-judge","opik-metric","decision-model"]);
 const lineage = graderLibrary.pick({scope:true,familyId:true,parentRevisionId:true});
 const metricSpec = z.object({id:z.string(),label:z.string(),version:z.union([z.number(),z.string()]).nullable(),method,threshold:z.number(),judge:z.string().nullable(),builtIn:z.boolean(),decisionPolicy:decisionPolicy.optional(),lineage:lineage.optional(),informational:z.boolean().optional()});
+const variationScore=z.object({taskId:z.string(),title:z.string(),occupation:z.string(),condition:z.enum(variationKinds),
+  candidateId:z.string(),control:z.number().nullable(),variation:z.number().nullable(),delta:z.number().nullable()});
 const reportMetric = metricSpec.extend({
   comparisonIssue:z.string().optional(),totalCases:z.number(), pairedCases:z.number(), caseScores:z.array(gradedCase), values:z.array(z.object({
     candidateId:z.string(),score:z.number().nullable(),passes:z.number(),scoredCases:z.number(),availableCases:z.number(),
@@ -43,6 +47,7 @@ const assistanceSchema = z.object({analyzer:stage,reporter:stage,reason:z.string
 }))});
 export type Assistance = z.infer<typeof assistanceSchema>;
 export const reportSchema = z.object({version:z.literal(1),analyzer:attribution,reporter:attribution,decisionRule:z.string(),
+  variationScores:z.array(variationScore).optional(),
   caseCount:z.number(),candidates:z.array(reportCandidate),metrics:z.array(reportMetric),targets:z.array(z.string()),summary:z.string(),
   winnerId:z.string().nullable(),verdict,assistance:assistanceSchema.optional(),cacheIssue:z.string().optional(),scorecard:scorecardResult.optional(),
   observedOutcomes:z.array(z.object({label:z.string(),field:z.enum(["ready","falseAccept","review"]).optional(),
@@ -214,6 +219,21 @@ function domainOutcomes(pack:ScenarioPack|null, cases:string[], candidates:Candi
   }));
 }
 
+function variationScores(manifest:RunData["manifest"],metrics:Metric[]) {
+  const pairs=manifest.gdpvalVariationPairs;
+  if(!pairs?.length)return undefined;
+  const judges=manifest.graders.filter(isGdpvalJudge);
+  const metric=judges.length===1 ? metrics.find(m=>m.id===judges[0]?.id) : undefined;
+  const scores=new Map(metric?.caseScores.flatMap(row=>row.values.map(value=>
+    [coordinate(value.candidateId,row.caseId),value.score] as const)));
+  return pairs.flatMap(pair=>manifest.candidates.map(candidate=>{
+    const control=scores.get(coordinate(candidate.id,pair.controlCaseId)) ?? null;
+    const variation=scores.get(coordinate(candidate.id,pair.variationCaseId)) ?? null;
+    return {taskId:pair.taskId,title:pair.title,occupation:pair.occupation,condition:pair.condition,
+      candidateId:candidate.id,control,variation,delta:control===null || variation===null ? null : variation-control};
+  }));
+}
+
 // Work only with the case IDs, output records and grader revisions pinned to this run.
 export function analyzeOutputs({ manifest, results, assessments }:Pick<RunData,"manifest"|"results"|"assessments">,verifyThreshold=!!manifest.scorecard) {
   const candidates = (manifest.candidates || []).map(c => ({ id: c.id, label: c.kind==="agent" && c.flow ? c.flow.name+" · "+c.flow.label+" · "+c.flow.digest.slice(0,8) : c.model || c.id }));
@@ -243,7 +263,9 @@ export function analyzeOutputs({ manifest, results, assessments }:Pick<RunData,"
     if (map && !map.has(key)) map.set(key, a);
   }
   const metrics = specs.map(spec => analyzeMetric(spec, cases, candidates, byCase, judgments.get(spec.id), pinned.get(spec.id),manifest.deliverableChecklistHashes,verifyThreshold,manifest.skippedJudges?.find(skip=>skip.graderId===spec.id)?.issue));
+  const pairs=variationScores(manifest,metrics);
   return {
+    ...(pairs && {variationScores:pairs}),
     analyzer: { name: "Output Analyzer", method: "deterministic" },
     caseCount: cases.length, candidates, metrics, targets: manifest.approvedPrompt?.metrics || [],
     observedOutcomes: manifest.datasetScorer==="selected-graders" ? [] : domainOutcomes(manifest.pack, cases, candidates, byCase),
@@ -352,7 +374,7 @@ export class RunReports {
       const key = JSON.stringify([a.graderId, a.candidate, a.caseId]);
       if (!ids.has(key)) ids.set(key, a.judgeConflict ? a.id+":non-independent" : a.id);
     }
-    return createHash("sha256").update(JSON.stringify([run.manifest.candidates.some(c=>c.kind==="agent")?3:2, run.status, run.results.length, [...ids.values()],...(run.manifest.scorecard?[run.manifest.scorecard.id]:[])])).digest("hex");
+    return createHash("sha256").update(JSON.stringify([run.manifest.candidates.some(c=>c.kind==="agent")?3:2, run.status, run.results.length, [...ids.values()],...(run.manifest.scorecard?[run.manifest.scorecard.id]:[]),...(run.manifest.gdpvalVariationPairs?[run.manifest.gdpvalVariationPairs]:[])])).digest("hex");
   }
   save(run:RunData, report:RunReport|null, signature = this.signature(run)) {
     try {

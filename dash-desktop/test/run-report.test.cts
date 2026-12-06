@@ -11,7 +11,8 @@ import {inspectionRuleId} from "../lib/inspection-decision.cjs";
 import {RunSeries} from "../lib/run-series.cjs";
 import { Bench } from "../lib/bench.cjs";
 import { loadPacks } from "../lib/packs.cjs";
-import { referencePack } from "../lib/evaluation-cases.cjs";
+import {decodeManifest} from "../lib/run-decode.cjs";
+import {gdpvalJudgeSpec, referencePack } from "../lib/evaluation-cases.cjs";
 import type { RunData, RunResult } from "../lib/run-types.cjs";
 import { isRecord, type ChatTurn, type LocalCandidate } from "../lib/runtime-types.cjs";
 import type { GraderSpec } from "../lib/grader-types.cjs";
@@ -51,6 +52,32 @@ function run(scores = [.9, .7, .6, .4]): RunData {
     })),
   };
 }
+
+test("paired GDPval reports compare the same candidate and published rubric on each approved source task after reopen",()=>{
+  const sample=run(),grader=gdpvalJudgeSpec(judge.judge);
+  const tasks=["cb32bd6e-5515-4128-93f5-1faa4549c723","5a591396-73cd-4f68-a174-f7b94b31c9da"];
+  const pairs=tasks.map((taskId,i)=>({taskId,title:"Task "+(i+1),occupation:"Financial analyst",condition:"noise" as const,
+    sourceDatasetId:"reference-"+"a".repeat(64),sourceRevision:"d".repeat(40),variationId:tasks[1-i]!,
+    controlCaseId:taskId+"/control",variationCaseId:taskId+"/variant"}));
+  sample.manifest={...sample.manifest,datasetScorer:"selected-graders",pack:referencePack,graders:[judge,grader],gdpvalVariationPairs:pairs,
+    caseIds:pairs.flatMap(p=>[p.controlCaseId,p.variationCaseId])};
+  sample.manifest=decodeManifest(JSON.stringify(sample.manifest));
+  assert.deepEqual(sample.manifest.gdpvalVariationPairs,pairs);
+  assert.throws(()=>decodeManifest(JSON.stringify({...sample.manifest,gdpvalVariationPairs:[{...pairs[0],variationCaseId:pairs[1]!.variationCaseId}]})));
+  sample.results=candidates.flatMap(c=>sample.manifest.caseIds.map(caseId=>({...results[0]!,candidateId:c.id,caseId})));
+  const inputs=[1,.75,.5,0,0,1,.25,null];
+  sample.assessments=sample.results.flatMap((r,i)=>{
+    const value=inputs[i];
+    const extra={...sample.assessments[0]!,id:"extra-"+i,candidate:r.candidateId,caseId:r.caseId,value:1,pass:true};
+    return [extra,...(value==null ? [] : [{...extra,id:"original-"+i,graderId:grader.id,engine:grader.type,version:grader.version,
+      judge:grader.judge!.id,threshold:grader.threshold,value,pass:value>=grader.threshold}])];
+  }).reverse();
+  const report=present(buildReport(sample)),reopened=reportSchema.parse(JSON.parse(JSON.stringify(report)));
+  assert.deepEqual(reopened.variationScores?.map(v=>[v.taskId,v.candidateId,v.control,v.variation,v.delta]),[
+    [tasks[0],"a",1,.75,-.25],[tasks[0],"b",0,1,1],[tasks[1],"a",.5,0,-.5],[tasks[1],"b",.25,null,null]]);
+  delete sample.manifest.gdpvalVariationPairs;
+  assert.equal(buildReport(sample)?.variationScores,undefined,"Historical runs and unregistered lookalike case IDs have no paired comparison");
+});
 
 test("terminal report counts recorded answers with answer-quality scores across candidate cases",()=>{
   const sample=run(),last=sample.results.at(-1)!;

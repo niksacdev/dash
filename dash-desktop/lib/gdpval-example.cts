@@ -1,4 +1,8 @@
 import {z} from "zod";
+import type {GdpvalVariationPair} from "./gdpval-variation-pairs.cjs";
+import {applyVariation,variationKinds,type VariationKind} from "./occupational-variation.cjs";
+import {occupationalExpertRoute} from "./occupational-experts.cjs";
+import {expertLookupReceipt} from "./expert-lookup.cjs";
 import type {DatabaseSync} from "node:sqlite";
 import {selectOccupationalExpert} from "./occupational-experts.cjs";
 import type {Bench} from "./bench.cjs";
@@ -30,7 +34,9 @@ type Collection=(typeof gdpvalCollections)[number];
 export function setupGdpvalSources(db:DatabaseSync):void {
   db.exec(`CREATE TABLE IF NOT EXISTS gdpval_snapshots (
     dataset_id TEXT PRIMARY KEY REFERENCES datasets(id), collection_id TEXT NOT NULL,
-    revision TEXT NOT NULL, projection TEXT NOT NULL, UNIQUE(collection_id,revision,projection))`);
+    revision TEXT NOT NULL, projection TEXT NOT NULL, UNIQUE(collection_id,revision,projection));
+    CREATE TABLE IF NOT EXISTS gdpval_variations (id TEXT PRIMARY KEY,receipt TEXT NOT NULL,approved INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS gdpval_variation_sets (dataset_id TEXT PRIMARY KEY REFERENCES datasets(id), members TEXT NOT NULL)`);
 }
 
 export function gdpvalCatalog():UiGdpvalCollection[] {
@@ -45,7 +51,7 @@ function publishedCollection(collectionId:string,taskId?:string):Collection {
   return collection;
 }
 
-function getTask(locatorId:string,rows:CaseRow[]) {
+function getTask<T extends CaseRow>(locatorId:string,rows:T[]) {
   const row=rows.find(r=>r.case_id===locatorId);
   const source=locator.safeParse(row?.source_locator);
   if(!row?.prompt || !source.success || source.data.taskId!==locatorId || source.data.originalLength>row.prompt.length)
@@ -94,7 +100,10 @@ export function quickGdpvalRow(bench:Bench,approved:ApprovedPrompt|null):CaseRow
   const snapshot=bench.dataset(bound.datasetId);
   if(!verifyGdpvalSnapshot(bench.db,snapshot))throw Error("This Quick compare needs its verified GDPval source snapshot.");
   const {row,source}=getTask(bound.taskId,snapshot.rows);
-  if(approved.outputSchema || approved.input || approved.prompt!==row.prompt || snapshot.metadata.industry!==approved.domain ||
+  const variation=approved.gdpvalVariationId===undefined?undefined:storedVariation(bench,z.uuid().parse(approved.gdpvalVariationId),true);
+  const candidate=variation?variationRequest(bench,variation):row.prompt;
+  if((variation && (variation.datasetId!==snapshot.id || variation.taskId!==bound.taskId)) ||
+     approved.outputSchema || approved.input || approved.prompt!==candidate || snapshot.metadata.industry!==approved.domain ||
      source.revision!==bound.revision || source.scope!==bound.scope || source.occupation!==bound.occupation || source.sourceUrl!==bound.sourceUrl)
     throw Error("This prompt differs from the verified GDPval task. Reopen the published task or use a custom evaluation.");
   return row;
@@ -149,18 +158,22 @@ export async function loadGdpvalExample(bench:Bench,raw:unknown,cache:string,rea
   }
   const datasetId=dataset.id,graderIds:string[]=[];
   if(request.mode==="dataset")return {mode:"dataset",datasetId,graderIds};
-  const {row,source}=getTask(request.taskId,dataset.rows);
-  const prompt=caseMessages({pack:referencePack},row)[0]!.content;
+  return approveSourcePrompt(bench,dataset,request.taskId);
+}
+function approveSourcePrompt(bench:Bench,dataset:DatasetSnapshot,taskId:string,variation?:VariationReceipt,recordApproval?:()=>void):UiGdpvalExample {
+  const {row,source}=getTask(taskId,dataset.rows),datasetId=dataset.id,graderIds:string[]=[];
+  const collection=publishedCollection(source.collectionId,taskId);
+  const prompt=variation?variationRequest(bench,variation):caseMessages({pack:referencePack},row)[0]!.content;
   const gdpvalSource={datasetId,taskId:source.taskId,revision:source.revision,scope:source.scope,sourceUrl:source.sourceUrl,occupation:source.occupation};
-  const title="GDPval · "+source.title;
+  const title=(variation?"DASH variation · "+variation.kind+" · ":"GDPval · ")+source.title;
   const rubric=readGdpvalRubric(row.reference);
   const metricCriteria=[{metric:"Published content criteria",criterion:"Earn at least 80% of the selected "+rubric.items.length+" published criteria’s positive points in the written response. The complete task has "+rubric.totalItems+" rubric items."}];
-  const occupationalExpert=selectOccupationalExpert({domain:collection.industry,objective:prompt,verifiedOccupation:source.occupation,
+  const occupationalExpert=variation?.expert ?? selectOccupationalExpert({domain:collection.industry,objective:prompt,verifiedOccupation:source.occupation,
     role:bench.workflow.roles().find(role=>role.domain===collection.industry && role.role==="expert")},undefined,bench.workflow.occupationalProfiles);
-  const draftId="gdpval-"+hash([datasetId,source.taskId,metricCriteria,occupationalExpert]);
-  bench.workflow.restorePrepared({mode:"quick",draftId,occupationalExpert,parentId:null,title,domain:collection.industry,domainSource:"starter",gdpvalSource,
-    objective:prompt.slice(0,source.originalLength),prompt,metrics:metricCriteria.map(m=>m.metric),requirements:metricCriteria.map(m=>m.criterion),metricCriteria},draftId,"quick","");
-  const approved=bench.workflow.approve({draftId,prompt,metricCriteria});
+  const draftId="gdpval-"+hash([datasetId,source.taskId,metricCriteria,occupationalExpert,...(variation?[variation.id]:[])]);
+  bench.workflow.restorePrepared({mode:"quick",draftId,occupationalExpert,parentId:null,title,domain:collection.industry,domainSource:"starter",gdpvalSource,...(variation && {gdpvalVariationId:variation.id}),
+    objective:row.prompt!.slice(0,source.originalLength),prompt,metrics:metricCriteria.map(m=>m.metric),requirements:metricCriteria.map(m=>m.criterion),metricCriteria},draftId,"quick","");
+  const approved=bench.workflow.approve({draftId,prompt,metricCriteria},recordApproval);
   return {mode:"quick",datasetId,graderIds,approved};
 }
 
@@ -173,4 +186,109 @@ export function gdpvalPlannerCases(db:DatabaseSync,snapshot:DatasetSnapshot,task
     return {taskId:row.case_id,revision:source.revision,sector:source.sector,occupation:source.occupation,title:source.title,
       originalRequest:row.prompt!.slice(0,source.originalLength),scope:source.scope,criteria:rubric.items};
   });
+}
+
+const variationModel=z.object({provider:id,model:z.string().min(1).max(500),revision:z.string().nullable()});
+const agentRevision=z.object({id,version:z.int().positive(),path:id,hash:z.hash("sha256")});
+const variationReceipt=z.object({
+  id:z.uuid(),datasetId:id,taskId:z.uuid(),sourceHash:z.hash("sha256"),promptHash:z.hash("sha256"),kind:z.enum(variationKinds),
+  edit:z.object({anchor:z.string().min(2).max(400),wording:z.string().min(5).max(400)}),
+  expert:occupationalExpertRoute,assignment:agentRevision,authorModel:variationModel,reviewer:agentRevision,
+  reviewModel:variationModel,observation:z.string().min(5).max(400),lookup:expertLookupReceipt.optional(),
+});
+type VariationReceipt=z.infer<typeof variationReceipt>;
+const memberIds=z.array(z.uuid()).min(1).max(8).refine(ids=>new Set(ids).size===ids.length);
+const variationLoad=z.strictObject({mode:z.enum(["quick","dataset"]),ids:memberIds});
+
+function storedVariation(bench:Bench,id:string,approved:boolean){
+  const row=bench.db.prepare("SELECT receipt,approved FROM gdpval_variations WHERE id=?").get(id);
+  if(typeof row?.receipt!=="string" || (approved && row.approved!==1))throw Error("Review and approve this variation before running.");
+  const stored=variationReceipt.parse(JSON.parse(row.receipt));
+  if(stored.id!==id)throw Error("The saved variation identity does not match. Generate another variation.");
+  return stored;
+}
+function variationSource(bench:Bench,receipt:VariationReceipt){
+  const snapshot=bench.dataset(receipt.datasetId);
+  if(!verifyGdpvalSnapshot(bench.db,snapshot))throw Error("This variation requires its verified source snapshot.");
+  const {source,row}=getTask(receipt.taskId,snapshot.rows);
+  if(source.sha256!==receipt.sourceHash || receipt.expert.occupation!==source.occupation)throw Error("The original task differs from the occupational variation.");
+  return {source,row};
+}
+function variationRequest(bench:Bench,receipt:VariationReceipt){
+  const {row,source}=variationSource(bench,receipt),original=row.prompt!;
+  const changed=applyVariation(original.slice(0,source.originalLength),receipt.kind,receipt.edit).request+original.slice(source.originalLength);
+  if(hash(changed)!==receipt.promptHash)throw Error("The reviewed variation differs from the saved input.");
+  return changed;
+}
+function reviewPreview(bench:Bench,receipt:VariationReceipt):UiGdpvalVariation{
+  const {source,row}=variationSource(bench,receipt);
+  const original=row.prompt!.slice(0,source.originalLength);
+  const {request,start,end}=applyVariation(original,receipt.kind,receipt.edit);
+  if(hash(request+row.prompt!.slice(source.originalLength))!==receipt.promptHash)throw Error("The saved wording failed verification. Generate a new variation.");
+  return {id:receipt.id,taskId:source.taskId,title:source.title,occupation:source.occupation,kind:receipt.kind,original,request,start,end,
+    observation:receipt.observation,author:receipt.expert.id,authorVersion:receipt.expert.version,
+    authorModel:receipt.authorModel.model,reviewer:receipt.reviewer.id,reviewModel:receipt.reviewModel.model};
+}
+export async function prepareGdpvalVariation(bench:Bench,raw:unknown,cache:string,read:SourceReader,shutdown:AbortSignal):Promise<UiGdpvalVariation>{
+  const input=selection.extend({kind:z.enum(variationKinds),requestId:z.uuid()}).parse(raw);
+  const collection=publishedCollection(input.collectionId,input.taskId);
+  if(bench.db.prepare("SELECT 1 FROM gdpval_variations WHERE id=?").get(input.requestId)){
+    const saved=storedVariation(bench,input.requestId,false);
+    if(saved.taskId!==input.taskId || saved.kind!==input.kind)throw Error("This request ID belongs to a different variation.");
+    return reviewPreview(bench,saved);
+  }
+  return bench.workflow.withVariationRequest(input.requestId,shutdown,async signal=>{
+    const baseline=await loadGdpvalExample(bench,{mode:"dataset",collectionId:collection.id},cache,(id,dir)=>read(id,dir,{signal}));
+    signal.throwIfAborted();
+    const snapshot=bench.dataset(baseline.datasetId),{row,source}=getTask(input.taskId,snapshot.rows);
+    const original=row.prompt!.slice(0,source.originalLength);
+    const generated=await bench.workflow.proposeCaseVariation({taskId:source.taskId,request:original,domain:collection.industry,occupation:source.occupation},input.kind,input.requestId,signal);
+    signal.throwIfAborted();
+    const candidateRequest=generated.request+row.prompt!.slice(source.originalLength);
+    if(candidateRequest.length>24000)throw Error("The proposed change exceeds the case input limit. Choose a shorter variation.");
+    const receipt=variationReceipt.parse({...generated,id:input.requestId,datasetId:snapshot.id,taskId:source.taskId,kind:input.kind,
+      sourceHash:source.sha256,promptHash:hash(candidateRequest)});
+    bench.db.prepare("INSERT INTO gdpval_variations(id,receipt) VALUES(?,?)").run(receipt.id,JSON.stringify(receipt));
+    return reviewPreview(bench,receipt);
+  });
+}
+function variationCases(bench:Bench,receipts:VariationReceipt[]) {
+  return receipts.map(receipt=>{
+    const {row,source}=variationSource(bench,receipt);
+    const locator={kind:"dash-gdpval-variation-v1",taskId:source.taskId,sourceDatasetId:receipt.datasetId,variationId:receipt.id,
+      occupation:source.occupation,revision:source.revision,condition:receipt.kind};
+    const pair:GdpvalVariationPair={taskId:source.taskId,title:source.title,occupation:source.occupation,condition:receipt.kind,
+      sourceDatasetId:receipt.datasetId,sourceRevision:source.revision,variationId:receipt.id,
+      controlCaseId:source.taskId+"/control",variationCaseId:source.taskId+"/variant"};
+    const rows:DatasetCase[]=(["control","variant"] as const).map(arm=>({...row,case_id:arm==="control"?pair.controlCaseId:pair.variationCaseId,
+      dataset_version:"dash-variation-v1",source_locator:{...locator,arm},prompt:arm==="control"?row.prompt:variationRequest(bench,receipt)}));
+    return {pair,rows};
+  });
+}
+export function verifiedVariationSet(bench:Bench,snapshot:DatasetSnapshot):GdpvalVariationPair[]|undefined{
+  const reg=bench.db.prepare("SELECT members FROM gdpval_variation_sets WHERE dataset_id=?").get(snapshot.id);
+  const claims=snapshot.rows.some(r=>r.source_locator && typeof r.source_locator==="object" && "kind" in r.source_locator && r.source_locator.kind==="dash-gdpval-variation-v1");
+  if(!reg && !claims)return undefined;
+  if(typeof reg?.members!=="string" || snapshot.pack!=="reference")throw Error("This variation dataset lacks its approved source binding.");
+  const receipts=memberIds.parse(JSON.parse(reg.members)).map(id=>storedVariation(bench,id,true));
+  const verified=variationCases(bench,receipts), digest=hash(snapshot.rows);
+  if(snapshot.id!=="reference-"+digest || hash(verified.flatMap(v=>v.rows))!==digest)throw Error("The paired cases no longer match the reviewed variations.");
+  return verified.map(v=>v.pair);
+}
+export function useGdpvalVariations(bench:Bench,raw:unknown):UiGdpvalExample{
+  const {mode,ids}=variationLoad.parse(raw);
+  const receipts=ids.map(id=>storedVariation(bench,id,false));
+  if(new Set(receipts.map(r=>r.taskId)).size!==receipts.length || (mode==="quick" && receipts.length!==1))
+    throw Error("Use one variation per task in each comparison.");
+  const approve=()=>{const accept=bench.db.prepare("UPDATE gdpval_variations SET approved=1 WHERE id=?");for(const id of ids)accept.run(id);};
+  const first=receipts[0];
+  if(mode==="quick")return approveSourcePrompt(bench,bench.dataset(first.datasetId),first.taskId,first,approve);
+  const rows=variationCases(bench,receipts).flatMap(v=>v.rows);
+  const title="DASH robustness test · "+receipts.map(r=>r.expert.occupation).filter((v,i,a)=>a.indexOf(v)===i).join(", ");
+  const domain=receipts.every(r=>r.expert.domain===first.expert.domain)?first.expert.domain:"Cross-industry";
+  const datasetId=bench.importRows("reference",title,rows,{family:title,industry:domain,category:"Paired wording variations",
+    source:gdpvalSourceUrl,tags:["GDPval source","DASH variation"],changeNote:"Each source case is paired with one human-approved variation and scored against the same published written-content criteria."},
+    id=>{approve();bench.db.prepare("INSERT INTO gdpval_variation_sets VALUES(?,?) ON CONFLICT(dataset_id) DO NOTHING").run(id,JSON.stringify(ids));
+      verifiedVariationSet(bench,bench.dataset(id));});
+  return {mode,datasetId,graderIds:[]};
 }

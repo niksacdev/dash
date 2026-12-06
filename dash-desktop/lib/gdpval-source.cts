@@ -130,6 +130,7 @@ export async function readGdpvalCache<T>(path:string,decode:(value:unknown)=>T):
 export const gdpvalBootstrapDirectory=join(__dirname,"..","bootstrap","gdpval-source");
 
 export interface GdpvalLoadOptions {
+  signal?:AbortSignal;
   fetch?:typeof fetch;
   bootstrapDirectory?:string;
   offline?:boolean;
@@ -156,7 +157,7 @@ export async function loadGdpvalTask(taskId:string,cacheDirectory:string,options
   const target=join(cacheDirectory,relative);
   const cached=await findGdpvalCache(cacheDirectory,relative,row=>verifyGdpvalRow(pin,row),options);
   if(cached)return cached;
-  const entry=await readGdpvalRow(pin.rowIndex,options.fetch??fetch);
+  const entry=await readGdpvalRow(pin.rowIndex,options.fetch??fetch,options.signal);
   const parsed=rowSchema.safeParse(entry.row);
   if(entry.truncated_cells.length||!parsed.success)throw Error(integrityMessage);
   const task=verifyGdpvalRow(pin,parsed.data);

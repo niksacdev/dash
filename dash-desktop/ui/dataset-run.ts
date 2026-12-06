@@ -5,8 +5,12 @@ function datasetCaseDetails(row:UiCase,pack?:UiPack|null,snapshot?:UiDataset) {
     box("Case prompt", row.prompt) : box("Shared scenario instruction", pack?.system || "");
   const answer = row.reference ?? row.gold;
   const source=row.source_locator;
-  const attribution=gdpvalSnapshot(snapshot) && isRecord(source) && source.kind==="gdpval-content-v1" && typeof source.occupation==="string" && typeof source.taskId==="string"
-    ? '<p class="wf-hint">OpenAI GDPval · '+esc(source.occupation)+' · '+esc(source.taskId)+'</p>' : "";
+  let attribution="";
+  if(gdpvalSnapshot(snapshot) && isRecord(source) && typeof source.occupation==="string" && typeof source.taskId==="string"){
+    const label=source.kind==="gdpval-content-v1"?"OpenAI GDPval":source.kind==="dash-gdpval-variation-v1"?
+      (source.arm==="control"?"Published control":"Reviewed wording variation · "+String(source.condition)):"";
+    if(label)attribution='<p class="wf-hint">'+esc(label)+' · '+esc(source.occupation)+' · '+esc(source.taskId)+'</p>';
+  }
   return attribution+prompt + (row.input != null ? box("Case input",row.input) : "") +
     (answer == null && !row.rubric && !row.sme_rationale ? '<p class="muted">The selected grader defines success for this case.</p>' : '<details class="wf-options"><summary>Held-out grading evidence</summary><div class="wf-options-body">' +
     (answer != null ? box("Expected response",answer) : "") +

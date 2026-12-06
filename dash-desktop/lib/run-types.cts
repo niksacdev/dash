@@ -54,6 +54,7 @@ export interface RunLaneCursor {candidateId:string;caseId:string;offset:number;u
 export type RunLaneProgress={kind:"refresh"}|{kind:"lanes";updates:{candidateId:string;caseId:string;text?:string;usage?:CandidateUsageSample}[]};
 export interface SharedDevicePower {scope:"Whole device";source:string|null;samples:number;average_w:number|null;peak_w:number|null;sampled_seconds:number;estimated_energy_j:number|null}
 export interface RunManifest {
+  gdpvalVariationPairs?:import("./gdpval-variation-pairs.cjs").GdpvalVariationPair[];
   candidateScope?:CandidateScope;
   visualEvidence?:PinnedVisualCase[];
   executionMode?:"single-lane"|"parallel-lanes";sharedDevicePower?:SharedDevicePower;

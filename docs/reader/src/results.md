@@ -19,6 +19,10 @@ In **Responses and grader results**, select the same case for both candidates. R
 | Unscored | The check produced no usable result. Inspect missing references, judge availability or the recorded reason. |
 | Equal grades | The selected rules awarded equal credit. Check whether they actually distinguish the decisions you care about. |
 
+## Compare a control with its wording variation
+
+In a paired GDPval dataset report, find the **Source task**, **Condition** and **Candidate** in **Control and variation scores**. Read across the row to compare the candidate’s **Control** and **Variation** scores against the same published written-content criteria. A control score of 100% and a variation score of 75% produce a **Change** of −25 percentage points. Inspect both answers and their grader receipts to find which criterion lost credit. If either grade is **Unscored**, the change is **Unavailable**.
+
 ## Read a weighted result
 
 The **Approved scorecard** gives points out of 100, the contribution of each criterion and the mandatory checks that failed. Cases have equal weight. A high average can coexist with a disqualifying false release. Open **Points by case** to find it. **Reweight saved scores** tests different priorities on the existing grades. To change what a criterion measures, use a new grader revision. [Choose weights and mandatory checks](graders.md#weight-a-scenario-rubric)
