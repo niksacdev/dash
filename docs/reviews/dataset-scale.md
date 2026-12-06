@@ -6,13 +6,15 @@ An operator-selected JSONL file can be up to 2 GiB and each line can contain up 
 
 The [parallel queue benchmark](../../packages/service/scripts/benchmark-parallel-queue.mts) submits two comparisons to the same workspace dispatcher. Each comparison consumes every case through two simulated agent versions, one returning the expected disposition and one returning the opposite. It exercises the production Effect queue, workspace permits and SQLite claims. A temporary SQLite table stores compact receipts with a unique run, candidate and case key. After the writer closes, a new read-only connection checks coverage, answers and grades across all four lanes. Real provider calls, trace storage and report generation require separate measurements.
 
-Run from the repository root after building the service. The first argument is the number of cases in each comparison. The second sets a wall-clock deadline in seconds. The benchmark stops if the temporary database family grows above 2 GiB or the volume has less than 2 GiB free. It removes its temporary data on exit.
+Run from the repository root after building the service. The first argument is the number of cases in each comparison. The second sets a wall-clock deadline in seconds. Its default is two hours and its maximum is four hours. The benchmark stops if the temporary database family grows above 2 GiB or the volume has less than 2 GiB free. It removes its temporary data on exit.
 
 ```sh
 npm run build --workspace @dash/service
 node packages/service/dist/scripts/benchmark-parallel-queue.mjs 500 75
-node packages/service/dist/scripts/benchmark-parallel-queue.mjs 300001 2100
+node packages/service/dist/scripts/benchmark-parallel-queue.mjs 300001 7200
 ```
+
+With 300,001 assigned cases per comparison, the original 35-minute budget expired after 670,376 committed candidate receipts, split evenly across both runs. The first answers arrived at 208 and 210 ms, four execution slots overlapped, and peak process RSS was 413 MiB. The whole-workload offline validation did not execute before the timeout. At the observed 319 receipts per second, 1,200,004 completions would take approximately 63 minutes. The revised two-hour default also allows time for host contention and the final checks.
 
 At 500 cases per comparison, the earlier queue opened independent SQLite migration and write transactions for both runs. The concurrent start failed after 5.29 seconds with a database lock and zero cases dispatched. Sharing the queue runtime and offering a bounded page per lane let both comparisons start. Their first synthetic answers arrived after 51 and 53 ms. The run produced all 2,000 unique receipts in 1.87 seconds with four calls in flight at peak.
 
@@ -31,7 +33,7 @@ On the earlier 300,001-case run, the stream imported in 8.69 seconds. By 54.58 s
 
 A separate live check used a temporary DASH workspace and the two releases of the local Docker Pi commissioning reviewer. DASH sent the same synthetic RC-17 packet to v1 (`e291c052`) and v2 (`a0033870`). The two provider requests overlapped for 130.816 seconds. Both releases returned an answer, identified their served revision, and reported the start and completion of `lookup_packet`. This measures overlap at the Pi inference endpoint. The probe did not measure GPU scheduling or verify numerical grades for these two live answers.
 
-On the live 300,001-case profile with about 944 saved results in one run, a read-only query returned the first 50 candidate rows in a median 16.1 ms (8,616 JSON bytes), 50 waiting rows in the middle in 15.2 ms (8,764 bytes), and the two waiting rows on the final page in 17.6 ms (797 bytes). Each median covers five reads through the production page reader.
+On the live 300,001-case profile with about 944 saved results in one run, a read-only query returned the first 50 candidate rows in a median 16.1 ms (8,616 JSON bytes), 50 waiting rows in the middle in 15.2 ms (8,764 bytes), and the two waiting rows on the final page in 17.6 ms (797 bytes). Each median covers five reads through the production page reader. At 65,252 persisted rows in the same run during concurrent regression tests, page zero took 107.03 ms (8,620 bytes), populated page 1,044 took 87.70 ms (8,793 bytes), and the final waiting page took 97.31 ms (801 bytes). The first two pages each had 50 observed responses.
 
 The 501- and 1,501-case completed profiles used 13,880,640 and 40,072,656 bytes respectively after reopening. The difference is approximately 6,548 bytes per additional simulated invocation, including all run storage. This estimates a disk budget. A measurement of a fully completed larger job must include terminal summaries and review records.
 

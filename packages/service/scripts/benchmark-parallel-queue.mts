@@ -10,9 +10,9 @@ import {setImmediate as nextTurn} from "node:timers/promises";
 import {CaseQueueWorkspace,runCaseQueue} from "../lib/effect-case-queue.mjs";
 
 const cases=Number(process.argv[2] ?? 300_001);
-const seconds=Number(process.argv[3] ?? 2100);
+const seconds=Number(process.argv[3] ?? 7200);
 assert.ok(Number.isSafeInteger(cases) && cases>=1 && cases<=350_000,"Choose 1–350,000 cases per run.");
-assert.ok(Number.isSafeInteger(seconds) && seconds>=1 && seconds<=3600,"Choose a deadline of 1–3,600 seconds.");
+assert.ok(Number.isSafeInteger(seconds) && seconds>=1 && seconds<=14_400,"Choose a deadline of 1–14,400 seconds.");
 const directory=mkdtempSync(join(tmpdir(),"dash-parallel-queue-"));
 const file=join(directory,"benchmark.sqlite");
 const stop=new AbortController();

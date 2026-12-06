@@ -2508,7 +2508,7 @@ async function smoke() {
     wc.debugger.attach("1.3");
     try{
       for(const width of [1280,390]) {
-        win.setContentSize(width,720);
+        await wc.debugger.sendCommand("Emulation.setDeviceMetricsOverride",{width,height:720,deviceScaleFactor:1,mobile:false});
         await wait(()=>js("innerWidth==="+width),"Catalogue width "+width);
         await wc.debugger.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",x:0,y:0});
         const button=firstCard+" [data-grade-run]";
@@ -2538,7 +2538,10 @@ async function smoke() {
         await wait(expanded,"Touch opens the grader details");
       }finally{await wc.debugger.sendCommand("Emulation.setTouchEmulationEnabled",{enabled:false});}
       await keyboard("Escape");
-    }finally{wc.debugger.detach();}
+    }finally{
+      await wc.debugger.sendCommand("Emulation.clearDeviceMetricsOverride");
+      wc.debugger.detach();
+    }
 
     win.setContentSize(1280,850);
     const gridTracks=(selector:string)=>js("getComputedStyle(document.querySelector("+q(selector)+")).gridTemplateColumns.split(' ').length");

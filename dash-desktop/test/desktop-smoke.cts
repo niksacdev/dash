@@ -803,6 +803,7 @@ app
     process.argv.pop();
     // The smoke navigates and reloads before the first compositor frame can
     // fire ready-to-show on Xvfb. Map the loaded test window before those actions.
+    window.webContents.setBackgroundThrottling(false);
     window.showInactive();
     const js:RendererEval = async source => {
       try { return await window.webContents.executeJavaScript(source); }
