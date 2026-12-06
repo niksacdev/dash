@@ -11,6 +11,7 @@ const missing=process.argv.includes("--missing-catalog");
 const damaged=process.argv.includes("--damaged-catalog");
 const profile=freshSmokeProfile("startup");
 app.setPath("userData",profile);
+delete process.env.DASH_OTLP_ENDPOINT;
 app.dock?.hide();
 const dist=join(__dirname,"..");
 let entry=join(dist,"main.cjs");

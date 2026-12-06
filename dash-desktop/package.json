@@ -34,13 +34,14 @@
   "devDependencies": {
     "@types/node": "22.20.5",
     "@types/ws": "8.18.1",
-    "effect": "4.1.7",
     "electron": "^44.0.0",
     "typescript": "7.0.2",
     "ws": "8.23.0"
   },
   "dependencies": {
     "@lmstudio/sdk": "2.1.0",
+    "effect": "4.1.7",
+    "electron-log": "5.4.4",
     "opik": "2.2.144",
     "zod": "4.6.6"
   },

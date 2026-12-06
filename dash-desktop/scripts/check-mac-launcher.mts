@@ -54,6 +54,7 @@ try {
     fs.renameSync(${JSON.stringify(pidFile + ".tmp")}, ${JSON.stringify(pidFile)});
     setTimeout(() => app.exit(1), 30_000).unref();
     app.setPath("userData", ${JSON.stringify(profile)});
+    delete process.env.DASH_OTLP_ENDPOINT;
     app.on("browser-window-created", (_, win) => {
       win.show = () => {};
       win.webContents.once("did-finish-load", async () => {

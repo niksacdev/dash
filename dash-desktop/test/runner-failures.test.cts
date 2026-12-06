@@ -1,3 +1,4 @@
+import {operationCounts} from "./monitor-observations.cjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
@@ -122,6 +123,7 @@ test("truncated, malformed, failed and canceled judge responses stay unscored wi
   const db=new DatabaseSync(":memory:");t.after(()=>db.close());
   const graders=new Graders(db);
   const grader=graders.get(graders.save({name:"Color judge",industry:"General",category:"Content",type:"judge",judgeId:model.id,criteria:"Check the color.",threshold:1},[model]));
+  const evaluated=operationCounts("grader.evaluate");
   const verdict='{"score":1,"reason":"Matched."}';
   for(const failure of ["length","content_filter","malformed","schema","transport","canceled"] as const){
     const controller=new AbortController();
@@ -141,6 +143,10 @@ test("truncated, malformed, failed and canceled judge responses stay unscored wi
     assert.match(entry.reason,/judge|Grading canceled/);
     assert.ok(!JSON.stringify(graders.recent()).includes(sentinel));
   }
+  assert.deepEqual(operationCounts("grader.evaluate"),{...evaluated,failed:evaluated.failed+5,canceled:evaluated.canceled+1});
+  const negative=await graders.assess(grader,sample,{...runtime(),invoke:async()=>reply('{"score":0,"reason":"Incorrect color."}',{},"stop")},new AbortController().signal);
+  assert.equal(negative.pass,false);
+  assert.equal(operationCounts("grader.evaluate").completed,evaluated.completed+1);
 });
 
 test("when all terminal writes fail, readable checkpoints remain available and the job stops appearing active",async t=>{

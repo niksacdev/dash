@@ -39,3 +39,15 @@ In **Run history → Opik experiments**, verify the destination and disclosure, 
 ## Start the local service
 
 With Docker running and Compose 2.24.4 or later, run `npm run setup:local` from `dash-desktop/`. Wait for the dashboard and API to become ready. Use `npm run opik:status` to check them. [Opik’s self-hosting guide](https://www.comet.com/docs/opik/self-host/local_deployment) · [Local Opik setup and recovery](https://github.com/niksacdev/dash/blob/main/docs/guides/local-opik.md)
+
+## Find a slow or failed DASH operation
+
+Open **Developer → Application monitoring** and select **Refresh monitoring**. If an answer arrived but the report is delayed, compare inference, grading and publication with **Save case record**. This operation counts writes of dispatch progress, answers and later case updates. A matched agent answer completes inference when DASH saves it, even if optional usage or trace reads fail afterward. An operation can complete successfully and still give the candidate a failing business grade. The session counts start again when DASH restarts. **Open log folder** opens the logs directory inside the local DASH profile. While the log is opening, session counts are available. Select **Refresh monitoring** to see when disk logging is active. The current file is `operations.log`, with one rotated `operations.old.log` at approximately 1 MiB each. Keep the run report for the original answer, grade and evaluation trace.
+
+For central monitoring, point `DASH_OTLP_ENDPOINT` at an OpenTelemetry Collector base URL before starting DASH. For example, use `http://127.0.0.1:4318` for a local collector. Remote endpoints require HTTPS. DASH sends application logs, spans and metrics through OTLP/HTTP. Leaving the variable unset keeps application monitoring local. The collector can forward different signals to multiple destinations and controls retention and access for exported telemetry. [OpenTelemetry Collector configuration](https://opentelemetry.io/docs/collector/configuration/)
+
+| Destination | Collector route |
+| --- | --- |
+| Seq | Send logs and spans through an HTTP/protobuf or gRPC exporter. For Seq HTTP use its `/ingest/otlp` base and configure its API key on the collector. The collector translates DASH’s OTLP/HTTP JSON into the encoding Seq accepts. [Seq OTLP ingestion](https://datalust.co/docs/ingestion-with-opentelemetry) |
+| Grafana Cloud | Use the OTLP endpoint and credentials for the Grafana stack on the collector. Route logs, traces and metrics through that exporter. [Grafana Cloud OTLP](https://grafana.com/docs/grafana-cloud/send-data/otlp/send-data-otlp/) |
+| Application Insights | Use the Collector Contrib Azure Monitor exporter and supply its Application Insights connection string at the collector. This exporter documents beta support for all three signals. [Azure Monitor exporter](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/azuremonitorexporter/README.md) |

@@ -6,6 +6,7 @@ import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {setTimeout as delay} from "node:timers/promises";
 import {Bench} from "../lib/bench.cjs";
+import {launchEvaluation} from "../lib/evaluation-launch.cjs";
 import {startPower} from "../lib/power.cjs";
 import type {LocalCandidate,RuntimeAdapters} from "../lib/runtime-types.cjs";
 
@@ -58,7 +59,7 @@ async function scan(directory:string,storage:"memory"|"wal",snapshots:boolean,pr
     const run=async()=>{
       calls=0;maxActive=0;candidateWait=0;
       const start=performance.now();
-      const id=bench.start({mode:"dataset",datasetId,datasetScorer:"exact-reference",candidateIds});
+      const id=await launchEvaluation(bench,{mode:"dataset",datasetId,datasetScorer:"exact-reference",candidateIds});
       assert.ok(bench.active);
       await bench.active.done;
       const wall=performance.now()-start;

@@ -1,3 +1,4 @@
+import {appMonitor} from "./application-monitor.cjs";
 import type {OccupationalJudgeLens} from "./occupational-experts.cjs";
 import {isDefaultChatJudge,agentJudgeConflict,judgeMatchesAgentRuntime,independentJudgeIssue,servedJudgeConflict,type JudgeComparison} from "./judge-independence.cjs";
 import {activation,assessCompleteness,completenessPreset,isCompleteness} from "./semantic-completeness.cjs";
@@ -606,7 +607,7 @@ export class Graders {
       }};
     }
     const base:Omit<GraderAssessment,"reason"|"value"|"pass">={graderId:g.id,name:g.name,version:g.version,category:g.category,engine:g.type,threshold:g.threshold,judge:g.type==="decision" ? g.decision.model : g.judge?.id || null,...(e.inputSource && {inputSource:e.inputSource})};
-    try {
+    const evaluate=async():Promise<GraderAssessment>=>{
       signal.throwIfAborted();
       const runtimes=comparison?.agentRuntimes ?? (e.agentRuntime?[e.agentRuntime]:[]);
       if(runtimes.some(runtime=>judgeMatchesAgentRuntime(g,runtime)))return {...base,value:null,pass:null,judgeConflict:true,reason:agentJudgeConflict};
@@ -721,6 +722,11 @@ export class Graders {
       signal.throwIfAborted();
       if(typeof value!=="number" || !Number.isFinite(value) || value<0 || value>1 || typeof reason!=="string" || !reason.trim())throw new GradingIssue("Judge returned an invalid score or rationale.");
       return {...base,value,reason:reason.slice(0,6000),pass:value>=g.threshold};
+    };
+    try {
+      // A negative score or a judge abstention is a completed evaluation. Provider errors
+      // are measured before the public API turns them into an unscored receipt.
+      return await appMonitor.async("grader.evaluate",evaluate,undefined,signal);
     } catch (err) {
       const reason=gradingReason(err,signal,!!g.judge);
       return {...base, value:null, pass:null, reason,

@@ -272,21 +272,51 @@ function developerMetric(value:unknown, unit = "") {
     ? esc(value.toLocaleString(undefined, { maximumFractionDigits: 2 }) + unit)
     : "—";
 }
-async function developerPage(id?:string) {
-  const platformTraces=platformTraceCollection();
-  let server = state.servers.find((s) => s.provider === "lmstudio"),inventoryFailure="";
-  if (!server || Date.now() - Date.parse(server.checkedAt) > 15_000) {
-    try{const fresh=await api.refresh();server=fresh.find(s=>s.provider==="lmstudio");}
-    catch(error){inventoryFailure=readFailure("Couldn’t refresh the LM Studio session inventory",error,"Retry session check");}
+const operationLabels:Record<UiMonitorSnapshot["rows"][number]["operation"],string>={
+  "workspace.open":"Open workspace", "catalog.refresh":"Refresh runtime inventory", "prompt.prepare":"Prepare candidate prompt",
+  "run.admit":"Accept run", "run.execute":"Execute run", "model.infer":"Model inference", "agent.infer":"Agent inference",
+  "case.checkpoint":"Save case record", "grader.evaluate":"Evaluate grader", "expert.review":"Review evidence", "opik.sync":"Publish to Opik",
+};
+const exportLabels:Record<UiMonitorSnapshot["exportStatus"],string>={
+  local:"External export is off.", starting:"External export is starting.", enabled:"External export is configured.",
+  invalid:"The external export configuration is invalid.", unavailable:"The external collector is unavailable.", stopped:"External export has stopped.",
+};
+async function readApplicationMonitoring():Promise<{html:string;ok:boolean}> {
+  const restart="<p>Quit DASH completely and reopen it to load application monitoring.</p>";
+  if(typeof api.applicationMonitoring!=="function")return {html:restart,ok:false};
+  try {
+    const snapshot=await api.applicationMonitoring();
+    const rows=snapshot.rows.filter(row=>row.active+row.completed+row.failed+row.canceled>0);
+    const observed=rows.length ? table(["Operation","Active","Succeeded","Failed","Canceled","Last","Longest"],rows.map(row=>[
+      esc(operationLabels[row.operation]),developerMetric(row.active),developerMetric(row.completed),developerMetric(row.failed),developerMetric(row.canceled),
+      row.lastMs===null?"—":esc(timingDuration(row.lastMs)),row.lastMs===null?"—":esc(timingDuration(row.maxMs)),
+    ])) : "<p>No monitored operations have started in this session.</p>";
+    const outcomes={success:"Succeeded",failed:"Failed",canceled:"Canceled"};
+    const recent=snapshot.recent.length ? '<details><summary>Recent operations</summary>'+
+      table(["Most recent first","Outcome","Duration"],snapshot.recent.map(event=>[
+        esc(operationLabels[event.operation]),outcomes[event.outcome],esc(timingDuration(event.durationMs)),
+      ]))+"</details>" : "";
+    const logStatus={starting:"DASH is opening the local operations log. Select Refresh monitoring to check its status.",
+      active:"The local operations log saves completed stages, outcomes and durations across restarts.",
+      unavailable:"The local operations log is unavailable. Session counts are still available here.",disabled:"The local operations log is off for this session."};
+    return {ok:true,html:"<p>Counts since "+esc(displayTime(snapshot.since))+". "+exportLabels[snapshot.exportStatus]+
+      (snapshot.dropped?" Dropped export records: "+developerMetric(snapshot.dropped)+".":"")+"</p>"+observed+recent+
+      "<p>"+logStatus[snapshot.localPersistence]+(snapshot.localPersistence==="active"?" DASH keeps <code>operations.log</code> and one backup, about 1 MiB each.":"")+
+      (snapshot.localDropped?" Dropped local log entries: "+developerMetric(snapshot.localDropped)+".":"")+"</p>"};
+  } catch(error) {
+    const incompatible=staleDesktopMethod(error) || (error instanceof Error && error.message.includes("unavailable in the running version of DASH"));
+    return {ok:false,html:incompatible?restart:"<p>Couldn’t read monitoring for this session. Refresh monitoring to try again.</p>"};
   }
-  const instances = server?.instances;
-  let out =
-    heading(
-      "Workspace",
-      "Developer",
-      "Inspect local model sessions and the traces saved by DASH.",
-    ) +
-    developerTraceSettings()+await platformTraces+bar("LM Studio sessions", btn("Refresh sessions", "refresh")) + inventoryFailure +
+}
+function applicationMonitoringPanel(content:string) {
+  return '<section id="application-monitoring" class="panel" aria-labelledby="application-monitoring-title">'+
+    '<div class="bar"><h2 id="application-monitoring-title">Application monitoring</h2>'+btn("Refresh monitoring","refresh-monitoring")+'</div>'+
+    '<div data-monitor-summary>'+content+'</div><span data-monitor-announcement class="visually-hidden" role="status"></span>'+
+    btn("Open log folder","open-monitoring-folder")+'</section>';
+}
+function developerRuntimeInventory(server:UiServer|undefined) {
+  const instances=server?.instances;
+  return (
     '<section class="panel">' +
     '<div class="row">' +
     tag(server?.online ? "Connected" : server ? "Offline" : "Checking") +
@@ -309,7 +339,30 @@ async function developerPage(id?:string) {
           )
         : "<p>No model instances are loaded.</p>"
       : "<p>Loaded-instance inventory is unavailable.</p>") +
-    "</section>";
+    "</section>"
+  );
+}
+async function refreshDeveloperInventory(panel:HTMLElement) {
+  panel.setAttribute("aria-busy","true");
+  try {
+    const servers=await api.refresh();
+    if(panel.isConnected)panel.innerHTML=developerRuntimeInventory(servers.find(server=>server.provider==="lmstudio"));
+  } catch(error) {
+    if(panel.isConnected)panel.insertAdjacentHTML("afterbegin",readFailure("Couldn’t refresh the LM Studio session inventory",error,"Retry session check"));
+  } finally {panel.removeAttribute("aria-busy");}
+}
+async function developerPage(id?:string) {
+  const [platformTraces,monitoring]=await Promise.all([platformTraceCollection(),readApplicationMonitoring()]);
+  const server=state.servers.find(server=>server.provider==="lmstudio");
+  const checkInventory=!server || Date.now()-Date.parse(server.checkedAt)>15_000;
+  let out =
+    heading(
+      "Workspace",
+      "Developer",
+      "Inspect local model sessions and the traces saved by DASH.",
+    ) +
+    applicationMonitoringPanel(monitoring.html)+developerTraceSettings()+platformTraces+bar("LM Studio sessions",btn("Refresh sessions","refresh"))+
+    "<div"+(checkInventory?" data-check-inventory":"")+">"+developerRuntimeInventory(server)+"</div>";
   if (!state.runs.length)
     return (
       out +
@@ -1078,6 +1131,8 @@ async function render(discardEdits=false) {
     }
     const tracePanel=screen.querySelector<HTMLElement>("[data-trace-processing]");
     if(tracePanel?.dataset.traceProcessing)void paintTraceStatus(tracePanel,tracePanel.dataset.traceProcessing);
+    const inventory=screen.querySelector<HTMLElement>("[data-check-inventory]");
+    if(inventory)void refreshDeveloperInventory(inventory);
     const connectionForm=screen.querySelector<HTMLFormElement>("#agent-endpoint-form");
     if(connectionForm)syncLocalPiAction(connectionForm);
     if(route==="agents" || route==="eval-agent")syncAgentCatalog();
@@ -1237,8 +1292,27 @@ document.addEventListener("click", async (e) => {
   const act = el.dataset.act;
   const [, id, rec] = trail();
   const stillHere=currentVisit();
+  if(act==="refresh-monitoring"){
+    const panel=el.closest("#application-monitoring"),body=panel?.querySelector<HTMLElement>("[data-monitor-summary]");
+    const announcement=panel?.querySelector<HTMLElement>("[data-monitor-announcement]");
+    if(!body || !announcement || el.getAttribute("aria-disabled")==="true")return;
+    el.setAttribute("aria-disabled","true");
+    body.setAttribute("aria-busy","true");
+    announcement.textContent="Refreshing monitoring.";
+    try {
+      const refreshed=await readApplicationMonitoring();
+      if(!body.isConnected)return;
+      const detailsOpen=body.querySelector("details")?.open;
+      body.innerHTML=refreshed.html;
+      const details=body.querySelector("details");
+      if(detailsOpen && details)details.open=true;
+      announcement.textContent=refreshed.ok?"Monitoring refreshed.":"Monitoring could not be refreshed.";
+    } finally {el.removeAttribute("aria-disabled");body.removeAttribute("aria-busy");}
+    return;
+  }
   el.disabled = true;
   try {
+    if(act==="open-monitoring-folder"){await api.openMonitoringFolder();return;}
     if(act==="retry-read"){await render();return;}
     if (act==="load-local-model" && el.dataset.key && !loadingModelKey) {
       const key=el.dataset.key;

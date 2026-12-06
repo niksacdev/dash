@@ -1,4 +1,6 @@
 import {checkKeyboardWindow} from "./keyboard-window.cjs";
+import {launchEvaluation,type EvaluationLaunchRequest} from "../lib/evaluation-launch.cjs";
+import {operationCounts} from "./monitor-observations.cjs";
 import {checkPlatformTraceWindow} from "./platform-traces-window-smoke.cjs";
 import {checkKnowledgeWindow} from "./expert-knowledge-window-smoke.cjs";
 import {checkProviderReasoning} from "./provider-reasoning-smoke.cjs";
@@ -8,19 +10,21 @@ import {checkOverviewTour} from "./overview-tour-smoke.cjs";
 import {checkRerunSharing} from "./rerun-sharing-smoke.cjs";
 import * as providers from "../lib/providers.cjs";
 import {checkExpertLog} from "./expert-log-smoke.cjs";
-import {app, BrowserWindow, shell} from "electron";
+import {app, BrowserWindow, ipcMain, shell} from "electron";
 import {once} from "node:events";
-import {existsSync, mkdtempSync, readFileSync, writeFileSync} from "node:fs";
+import {existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync} from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import assert from "node:assert/strict";
 import {mock} from "node:test";
 import {z} from "zod";
 import loadTransport = require("../lib/lmstudio-load.cjs");
-import {Bench} from "../lib/bench.cjs";
+import {Bench,replayCandidate} from "../lib/bench.cjs";
+import {appMonitor} from "../lib/application-monitor.cjs";
 import {Graders} from "../lib/graders.cjs";
 import {OpikExperiments} from "../lib/opik-experiments.cjs";
 import power = require("../lib/power.cjs");
+import journal = require("../lib/operations-log.cjs");
 import deviceStats = require("../lib/device-stats.cjs");
 
 type RendererEval = (source:string)=>Promise<unknown>;
@@ -29,12 +33,22 @@ const sizeShape=z.object({width:z.number(),height:z.number()});
 const rectShape=sizeShape.extend({left:z.number(),right:z.number(),top:z.number(),bottom:z.number()});
 const temporary = mkdtempSync(path.join(os.tmpdir(), "dash-desktop-smoke-"));
 app.setPath("userData", temporary);
+delete process.env.DASH_OTLP_ENDPOINT;
 app.dock?.hide();
 // Map the test window so the native compositor can capture it without activating the app.
 app.on("browser-window-created", (_event, win) => { win.show = () => win.showInactive(); });
 globalThis.fetch = async () => { throw Error("Offline replay test"); };
 mock.method(power,"readPower",async ():ReturnType<typeof power.readPower>=>({watts:null,source:"QA",at:new Date().toISOString()}));
 
+// Delay only the first readiness observation; the native worker still opens and writes its journal.
+const startJournal=journal.startOperationsLog;
+let confirmJournal:()=>Promise<void>=async()=>{throw Error("The desktop did not start its operations journal.");};
+mock.method(journal,"startOperationsLog",(directory:string)=>{
+  const sink=startJournal(directory);
+  const pending=mock.getter(sink,"starting",()=>true);
+  confirmJournal=async()=>{assert.equal(await sink.ready,true);pending.mock.restore();};
+  return sink;
+});
 const actualSampler = deviceStats.createDeviceSampler;
 let detailedSamples = 0;
 const countedSampler:typeof actualSampler = options => {
@@ -44,11 +58,79 @@ const countedSampler:typeof actualSampler = options => {
 mock.method(deviceStats,"createDeviceSampler",countedSampler);
 const delay = (ms:number) => new Promise(resolve => setTimeout(resolve, ms));
 
+async function checkMonitoring(window:BrowserWindow,js:RendererEval,wait:(check:string)=>Promise<void>) {
+  const panel="document.querySelector('#application-monitoring')";
+  const refresh=panel+".querySelector('[data-act=refresh-monitoring]')";
+  const announcement=panel+".querySelector('[data-monitor-announcement]')";
+  assert.equal(await js("window.dash.list().then(s=>s.runs.length)"),0);
+  await wait(panel+"?.innerText.includes('External export is off.') && "+panel+".innerText.includes('opening the local operations log')");
+  await confirmJournal();
+  // Exercise a real preparation IPC failure before any candidate runs.
+  const failureCount=()=>appMonitor.snapshot().rows.find(row=>row.operation==="prompt.prepare")!.failed;
+  const prior=failureCount();
+  assert.equal(await js("window.dash.generatePrompt({mode:'private-monitoring-fixture'}).then(()=>false,()=>true)"),true);
+  assert.equal(failureCount(),prior+1);
+  const before=appMonitor.snapshot().recent;
+  const client=window.webContents.debugger;
+  client.attach("1.3");
+  try {
+    await client.sendCommand("Emulation.setFocusEmulationEnabled",{enabled:true});
+    await js(refresh+".focus()");
+    for(const type of ["keyDown","keyUp"])await client.sendCommand("Input.dispatchKeyEvent",{
+      type,key:"Enter",code:"Enter",windowsVirtualKeyCode:13,...(type==="keyDown" && {text:"\r"}),
+    });
+    await wait(announcement+".textContent==='Monitoring refreshed.'");
+    await wait(panel+".innerText.includes('across restarts')");
+    assert.equal(await js("document.activeElement==="+refresh),true);
+  } finally {client.detach();}
+  assert.deepEqual(appMonitor.snapshot().recent,before,"Reading the monitor must not add operations to its log");
+  assert.equal(await js("Array.from("+panel+".querySelectorAll('tbody tr')).some(r=>r.cells[0].textContent==='Prepare candidate prompt' && r.cells[3]?.textContent==='1')"),true);
+  assert.doesNotMatch(z.string().parse(await js(panel+".textContent")),/private-monitoring-fixture|127\.0\.0\.1/);
+  const folder=mock.method(shell,"openPath",async(_directory:string)=>"");
+  try {
+    await js(panel+".querySelector('[data-act=open-monitoring-folder]').click()");
+    for(let i=0;i<30 && !folder.mock.callCount();i++)await delay(20);
+    assert.deepEqual(folder.mock.calls.map(call=>realpathSync(call.arguments[0])),[realpathSync(path.join(temporary,"logs"))]);
+  } finally {folder.mock.restore();}
+  const failed=mock.method(appMonitor,"snapshot",()=>{throw Error("private local profile");});
+  try {
+    await js(refresh+".click()");
+    await wait(panel+".innerText.includes('Refresh monitoring to try again')");
+    assert.doesNotMatch(z.string().parse(await js(panel+".textContent")),/private local profile/);
+  } finally {failed.mock.restore();}
+  await js(refresh+".click()");
+  await wait(announcement+".textContent==='Monitoring refreshed.' && "+panel+".innerText.includes('Prepare candidate prompt')");
+}
+
+async function checkLaunchChannels(window:BrowserWindow,bench:Bench) {
+  const snapshot=bench.list().datasets.find(item=>item.pack==="earnings");
+  assert.ok(snapshot);
+  const request={mode:"dataset",candidateIds:[replayCandidate.id],datasetId:snapshot.id,caseId:"eps-gaap"} satisfies EvaluationLaunchRequest;
+  const before=operationCounts("run.admit").completed;
+  const desktopId=z.string().parse(await window.webContents.executeJavaScript("window.dash.start("+JSON.stringify(request)+")"));
+  await bench.active?.done;
+  const headlessId=await launchEvaluation(bench,request);
+  await bench.active?.done;
+  const desktop=bench.detail(desktopId),headless=bench.detail(headlessId);
+  assert.notEqual(desktopId,headlessId);
+  assert.equal(desktop.status,"completed");
+  assert.equal(headless.status,"completed");
+  assert.equal(headless.manifest.caseSetHash,desktop.manifest.caseSetHash);
+  assert.equal(headless.manifest.promptHash,desktop.manifest.promptHash);
+  assert.deepEqual(headless.manifest.graders,desktop.manifest.graders);
+  assert.equal(desktop.results.length,1);
+  assert.equal(headless.results.length,1);
+  assert.ok(desktop.results[0].output && desktop.results[0].score);
+  assert.equal(headless.results[0].output,desktop.results[0].output);
+  assert.deepEqual(headless.results[0].score,desktop.results[0].score);
+  assert.equal(operationCounts("run.admit").completed-before,2);
+}
+
 async function checkIpc(window:BrowserWindow) {
   const contents = window.webContents;
   assert.equal(await contents.executeJavaScript("typeof window.dash.invoke"), "undefined");
   assert.equal(await contents.executeJavaScript("typeof window.require"), "undefined");
-  await assert.rejects(contents.executeJavaScript("window.dash.start({mode:'quick',candidateIds:[0,'other']})"), /Invalid run configuration/);
+  await assert.rejects(contents.executeJavaScript("window.dash.start({mode:'quick',candidateIds:[0,'other']})"), /Invalid run configuration\. Choose a supported model or agent lineup/);
   await assert.rejects(contents.executeJavaScript("window.dash.power('all')"), /measurement scope/);
   const foreign = new BrowserWindow({show:false,webPreferences:{
     preload:path.join(__dirname,"../preload.cjs"),sandbox:true,contextIsolation:true,nodeIntegration:false
@@ -601,6 +683,12 @@ app
     process.env.OPIK_WORKSPACE="rerun-workspace";process.env.OPIK_PROJECT_NAME="rerun-tests";
     delete process.env.OPIK_API_KEY;delete process.env.DASH_OPIK_UI_URL;
     const bench=new Bench(path.join(temporary,"dash.sqlite"),{...providers});
+    // On the full smoke path, hold the first runtime scan while the operator opens monitoring.
+    const fullSmoke=process.argv.slice(2).length===0;
+    let releaseInventory=()=>{};
+    const inventoryGate=new Promise<void>(resolve=>{releaseInventory=resolve;});
+    const refresh=bench.refresh.bind(bench);
+    const heldInventory=fullSmoke?mock.method(bench,"refresh",async()=>{await inventoryGate;return refresh();}):null;
     // A new profile can start on Developer. Its first successful Overview visit still owns the welcome tour.
     process.argv.push("--developer");
     const window = await (await import("../desktop.cjs")).openWorkspaceWindow(bench);
@@ -624,6 +712,11 @@ app
           (await js("document.body.innerText.slice(-1200)")),
       );
     };
+    if(process.argv.includes("--shared-launch")){
+      await wait("document.querySelector('#application-monitoring')?.innerText.includes('Open workspace')");
+      await checkLaunchChannels(window,bench);
+      console.log("Desktop IPC and headless launch confirmed identical saved case, rule and result.");app.exit(0);return;
+    }
     if(process.argv.includes("--platform-traces")){
       await checkProviderReasoning(path.join(temporary,"dash.sqlite"),bench,js,wait);
       await checkPlatformTraceWindow(bench,window,js,wait,temporary);
@@ -639,6 +732,10 @@ app
       await checkGdpvalWindow(bench,js,wait);console.log("GDPval window smoke passed");app.exit(0);return;
     }
     await wait("location.hash==='#developer' && document.querySelector('h1')?.textContent==='Developer'");
+    try {
+      if(heldInventory)await wait("document.querySelector('[data-check-inventory]')?.getAttribute('aria-busy')==='true'");
+      await checkMonitoring(window,js,wait);
+    } finally {releaseInventory();heldInventory?.mock.restore();}
     assert.equal(await js("localStorage.getItem('dash.overviewTour.seen')"),null);
     assert.equal(await js("!!document.querySelector('#overview-tour:modal,#tour-open:not([hidden])')"),false);
     await js("location.hash='home'");
@@ -741,6 +838,7 @@ app
     await checkActionSpacing(window,js,"#grade-create .gc-actions","form");
     await js("location.hash='developer'");
     await wait("document.querySelector('h1')?.textContent==='Developer' && document.querySelector('.stack details summary')");
+    await wait("document.querySelector('#application-monitoring')?.innerText.includes('Execute run') && document.querySelector('#application-monitoring').innerText.includes('Save case record')");
     await wait("document.querySelector('[data-automatic-opik]')?.checked===true");
     await js("document.querySelector('[data-automatic-opik]').click()");
     await wait("document.querySelector('#opik-sharing-scope')?.textContent.includes('sync is off')");
@@ -768,6 +866,13 @@ app
     await checkGdpvalWindow(bench,js,wait);
     await checkDatasetSourceEntry(bench,js,wait);
     await checkKnowledgeWindow(bench,js,wait);
+    await checkLaunchChannels(window,bench);
+    // The last shipped main process had no monitoring IPC. Keep the rest of Developer readable.
+    ipcMain.removeHandler("dash:applicationMonitoring");
+    await js("location.hash='developer'");
+    await wait("document.querySelector('dialog[open] button[value=leave], #application-monitoring')");
+    await js("document.querySelector('dialog[open] button[value=leave]')?.click()");
+    await wait("document.querySelector('#application-monitoring')?.innerText.includes('Quit DASH completely') && !!document.querySelector('#developer-run')");
     console.log("Light/dark Overview previews: "+temporary);
     console.log(
       "Desktop smoke passed: home, new dataset run, failed EPS case, rerun and history. Screenshot: " +

@@ -1,3 +1,4 @@
+import {appMonitor} from "./application-monitor.cjs";
 import {knowledgeRequest,type ReviewedKnowledge} from "./expert-knowledge-contract.cjs";
 import {gdpvalBootstrapDirectory,gdpvalTaskPins,loadGdpvalTask} from "./gdpval-source.cjs";
 import {loadGdpvalExample,prepareGdpvalVariation,verifiedVariationSet,savedGdpvalTask,gdpvalPlannerCases,setupGdpvalSources,verifyGdpvalSnapshot,quickGdpvalRow} from "./gdpval-example.cjs";
@@ -654,6 +655,9 @@ export class Bench {
   }
   private reviewingLaunch=false;
   async startReviewed(request:StartRun,decide:(issues:JudgeWarning[])=>Promise<boolean>):Promise<string> {
+    return appMonitor.async("run.admit",()=>this.admitReviewed(request,decide));
+  }
+  private async admitReviewed(request:StartRun,decide:(issues:JudgeWarning[])=>Promise<boolean>):Promise<string> {
     if(this.reviewingLaunch)throw Error("Finish the pending judge check before starting another evaluation.");
     this.reviewingLaunch=true;
     try{
@@ -680,11 +684,13 @@ export class Bench {
     }finally{this.reviewingLaunch=false;}
   }
   start(request:StartRun):string {
-    if(this.reviewingLaunch)throw Error("Finish the pending judge check before starting another evaluation.");
-    // Direct headless callers cannot yield. The desktop IPC uses startReviewed to yield between batches.
-    if(request.approvedPromptId || request.parentId || request.repeatOf || request.lineageParentId)
-      while(this.series.lineages.restoreBatch()){ /* Each committed batch resumes from its durable cursor. */ }
-    return this.prepareLaunch(request,false);
+    return appMonitor.sync("run.admit",()=>{
+      if(this.reviewingLaunch)throw Error("Finish the pending judge check before starting another evaluation.");
+      // Direct headless callers cannot yield. The desktop IPC uses startReviewed to yield between batches.
+      if(request.approvedPromptId || request.parentId || request.repeatOf || request.lineageParentId)
+        while(this.series.lineages.restoreBatch()){ /* Each committed batch resumes from its durable cursor. */ }
+      return this.prepareLaunch(request,false);
+    });
   }
   private async verifyVisualFrames(visuals:readonly PinnedVisualCase[],signal:AbortSignal){
     // Validate all bundles before either lane spends tokens, without retaining pixels.
@@ -1238,7 +1244,11 @@ export class Bench {
       .finally(() => { this.active = null; this.postRun?.wake(); });
     return id;
   }
-  async execute(job:Job, m:CurrentManifest, rows:CaseRow[], replay:Record<string,unknown>,judgesChecked=false) {
+  async execute(job:Job, m:CurrentManifest, rows:CaseRow[], replay:Record<string,unknown>,judgesChecked=false):Promise<void> {
+    await appMonitor.async("run.execute",()=>this.executeRun(job,m,rows,replay,judgesChecked),
+      status=>status==="completed"?"success":status==="canceled"?"canceled":"failed");
+  }
+  private async executeRun(job:Job, m:CurrentManifest, rows:CaseRow[], replay:Record<string,unknown>,judgesChecked:boolean) {
     const comparison:JudgeComparison={candidates:m.candidates,inventory:this.servers.flatMap(s=>s.models)};
     const fatal=new AbortController();
     const signal=AbortSignal.any([job.controller.signal,fatal.signal]);
@@ -1260,7 +1270,7 @@ export class Bench {
         try {
           // Case links use numeric indices. An earlier pending dispatch must not displace a visible result.
           if(m.executionMode==="parallel-lanes" && result.dispatchState!=="pending")result.finalizedIndex ??= nextResultIndex++;
-          writeResult.run(m.id,result.candidateId,result.caseId,JSON.stringify(result));
+          appMonitor.sync("case.checkpoint",()=>writeResult.run(m.id,result.candidateId,result.caseId,JSON.stringify(result)));
           if (result.dispatchState!=="pending") job.revision++;
         } catch (cause) {
           const error=new RunCheckpointError("Could not persist a case checkpoint. The job stopped.",{cause});fail(error);throw error;
@@ -1402,7 +1412,7 @@ export class Bench {
                 rec.dispatchedMessages = messages;
                 rec.dispatchState = "pending";
                 saveResult(rec);
-                const response = await this.adapters.invoke(c, messages, {
+                const response = await appMonitor.async("model.infer",()=>this.adapters.invoke(c, messages, {
                   observeStart: true,
                   ...(visualFrames && {visualFrames}),
                   ...(c.provider!=="alpamayo" && c.provider!=="d1-omni" && {sampling:savedSampling(m.parameters)}),
@@ -1443,7 +1453,7 @@ export class Bench {
                     return {...confirmed,telemetry:{...confirmed.telemetry,input_count_difference_within_budget:true as const}};
                   rec.error=error.message;
                   return confirmed;
-                });
+                }),result=>rec.error || !result.output.trim()?"failed":"success",job.controller.signal);
                 checkpointAbort.signal.throwIfAborted();
                 observing=false;
                 trace.finished=now();
@@ -1502,8 +1512,9 @@ export class Bench {
             }
             if (!signal.aborted && rec.output!==null && m.pack && m.datasetScorer !== "selected-graders") {
               try {
-                if (m.datasetScorer === "exact-reference") rec.score = await exactReference(row,rec.output);
-                else if(m.pack.kind !== "reference") rec.score = grade(m.pack,row,rec.output);
+                const output=rec.output, pack=m.pack;
+                if (m.datasetScorer === "exact-reference") rec.score = await appMonitor.async("grader.evaluate",()=>exactReference(row,output));
+                else if(pack.kind !== "reference") rec.score = appMonitor.sync("grader.evaluate",()=>grade(pack,row,output));
                 trace.steps.push({at:now(),action:"Grade with " + m.pack.scorer});
               } catch {
                 rec.gradingError="The pinned dataset scorer could not evaluate this case. Check the reference and scorer revision.";
@@ -1613,6 +1624,7 @@ export class Bench {
     catch{console.error("Expert Log indexing is pending. Open Expert Log to recover saved scores.");}
     try {this.series.completeRepeat(m.id);}
     catch {console.error("DASH saved the run; its version score receipts are pending.");}
+    return terminal.status;
   }
   private legacyPartial(job:Job):RunPartial|null {
     if(job.partial)return job.partial;

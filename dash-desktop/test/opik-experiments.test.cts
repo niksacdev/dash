@@ -1,4 +1,5 @@
 import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
+import {operationCounts} from "./monitor-observations.cjs";
 import { test } from "node:test";
 import assert = require("node:assert/strict");
 import * as http from "node:http";
@@ -322,13 +323,17 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   const beforeSync=svc.status(saved.manifest.id);assert.ok(beforeSync.configured);
   assert.equal(beforeSync.state,"ready");
   assert.equal(requests.length,0);
+  const publication=operationCounts("opik.sync");
   const first=svc.sync(saved.manifest.id);
   assert.equal(svc.sync(saved.manifest.id),first);
   await assert.rejects(first,/503/);
   const afterFailure=svc.status(saved.manifest.id);assert.ok(afterFailure.configured);
   assert.equal(afterFailure.state,"partial");
+  assert.deepEqual(operationCounts("opik.sync"),{...publication,failed:publication.failed+1});
   db.close();db=new DatabaseSync(file);svc=new OpikExperiments(bench(db,saved),{env});
   const receipt=await svc.sync(saved.manifest.id);
+  assert.deepEqual(await svc.sync(saved.manifest.id),receipt);
+  assert.deepEqual(operationCounts("opik.sync"),{...publication,failed:publication.failed+1,completed:publication.completed+1});
   assert.deepEqual(failures,[]);
   const firstVersion=historyFor(receipt.datasetId)[0],version=firstVersion.id,items=rowsFor(receipt.datasetId);
   assert.equal(receipt.versionId,version);assert.equal(receipt.experiments.length,2);
@@ -806,9 +811,13 @@ test("turning off automatic delivery aborts the outstanding official SDK request
   db.prepare("INSERT INTO runs VALUES(?,?,'queued',?)").run(run.manifest.id,run.manifest.created,JSON.stringify(run.manifest));
   db.prepare("INSERT INTO results VALUES(?)").run(run.manifest.id);
   db.exec("UPDATE runs SET status='completed'");
-  auto.start();await arrived;auto.setEnabled(false);
+  const publication=operationCounts("opik.sync");
+  auto.start();await arrived;
+  assert.equal(operationCounts("opik.sync").active,publication.active+1);
+  auto.setEnabled(false);
   await Promise.all([auto.stop(),closed]);
   assert.equal(requests,1);assert.equal(auto.status(run.manifest.id).state,"paused");
   await assert.rejects(sync.sync(run.manifest.id),/403/);
   assert.equal(requests,2);assert.equal(auto.settings().enabled,false);
+  assert.deepEqual(operationCounts("opik.sync"),{...publication,canceled:publication.canceled+1,failed:publication.failed+1});
 });

@@ -1,4 +1,6 @@
 import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
+import {operationCounts} from "./monitor-observations.cjs";
+import {appMonitor} from "../lib/application-monitor.cjs";
 import {test} from "node:test";
 import {spawnSync} from "node:child_process";
 import assert from "node:assert/strict";
@@ -47,9 +49,12 @@ test("paired agents receive the same public case, produce independent receipts a
   assert.throws(()=>bench.start({...options,inputCap:32}),/host controls its token limits/);
   assert.throws(()=>bench.start({...options,sampling:{temperature:0.4}}),/override/);
   assert.equal(sessions.size,0);
+  const attempted=operationCounts("agent.infer"),models=operationCounts("model.infer");
   const id=bench.start(options);await present(bench.active).done;
   assert.equal(bench.detail(id).status,"completed");
   assert.equal(sessions.size,4);assert.equal(attempts.size,4);
+  assert.deepEqual(operationCounts("agent.infer"),{...attempted,completed:attempted.completed+4});
+  assert.deepEqual(operationCounts("model.infer"),models);
   assert.deepEqual(inputs.get(profiles[0].id),inputs.get(profiles[1].id));
   bench.db.close();bench=new Bench(file,adapters,withoutPower);
   const run=bench.detail(id);
@@ -108,6 +113,65 @@ test("an abrupt process exit during optional status enrichment preserves the con
   assert.equal(row.agent?.remoteRunId,"durable-8");assert.equal(row.agent.status,"completed");assert.equal(row.telemetry,null);
 });
 
+test("agent inference succeeds when its saved answer precedes failed optional enrichment",async t=>{
+  const before=operationCounts("agent.infer");
+  let submissions=0,notifySaved=()=>{},release=()=>{};
+  let lateCheckpointParent:number|null|undefined;
+  const saved=new Promise<void>(resolve=>{notifySaved=resolve;});
+  const enrichment=new Promise<void>(resolve=>{release=resolve;});
+  const bench=new Bench(":memory:",{discover:async()=>[],invoke:async()=>assert.fail("unexpected model"),
+    invokeAgent:async(_candidate,_input,options)=>{
+      submissions++;
+      const receipt:AgentRunReceipt={provider:"hermes",remoteRunId:"ticket-1",sessionKey:options.sessionKey,status:"completed",traceCoverage:"partial",actions:[]};
+      options.onConfirmedAnswer?.("HOLD",receipt);
+      notifySaved();
+      await enrichment;
+      options.onReceipt(receipt);
+      const latest=appMonitor.snapshot().recent[0];
+      assert.equal(latest.operation,"case.checkpoint");
+      lateCheckpointParent=latest.parent;
+      throw Error("Private enrichment failure");
+    }},withoutPower);
+  t.after(()=>bench.db.close());
+  t.mock.method(bench.agentEndpoints,"list",()=>profiles);
+  const datasetId=bench.importRows("reference","Review ticket",[{case_id:"A",prompt:"Review this ticket",reference:"HOLD",dataset_version:"1",split:"development"}]);
+  const id=bench.start({mode:"dataset",datasetScorer:"exact-reference",datasetId,candidateIds:[profiles[0].id]});
+  const finished=present(bench.active).done;
+  try {
+    await saved;
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    assert.equal(bench.detail(id).results[0].output,"HOLD");
+    assert.deepEqual(operationCounts("agent.infer"),{...before,completed:before.completed+1});
+  } finally {release();await finished;}
+  const run=bench.detail(id),row=run.results[0];
+  assert.equal(run.status,"completed");assert.equal(row.error,null);assert.equal(row.score?.pass,true);
+  assert.equal(row.agent?.remoteRunId,"ticket-1");assert.equal(row.telemetry,null);
+  assert.equal(lateCheckpointParent,present(appMonitor.snapshot().recent.find(event=>event.operation==="run.execute")).sequence);
+  assert.deepEqual(operationCounts("agent.infer"),{...before,completed:before.completed+1});
+  assert.equal(submissions,1);
+});
+
+test("agent inference fails for a completed answer returned under a different session",async t=>{
+  const before=operationCounts("agent.infer");
+  let submissions=0;
+  const bench=new Bench(":memory:",{discover:async()=>[],invoke:async()=>assert.fail("unexpected model"),
+    invokeAgent:async(_candidate,_input,options)=>{
+      submissions++;
+      options.onReceipt({provider:"hermes",remoteRunId:"ticket-2",sessionKey:options.sessionKey,status:"running",traceCoverage:"partial",actions:[]});
+      return {...reply("Answer from another session",{},"completed"),agent:{provider:"hermes",remoteRunId:"ticket-2",sessionKey:randomUUID(),status:"completed",traceCoverage:"complete",actions:[]}};
+    }},withoutPower);
+  t.after(()=>bench.db.close());
+  t.mock.method(bench.agentEndpoints,"list",()=>profiles);
+  const datasetId=bench.importRows("reference","Review ticket",[{case_id:"B",prompt:"Review this ticket",reference:"HOLD",dataset_version:"1",split:"development"}]);
+  const id=bench.start({mode:"dataset",datasetScorer:"exact-reference",datasetId,candidateIds:[profiles[0].id]});
+  await present(bench.active).done;
+  const run=bench.detail(id),row=run.results[0];
+  assert.equal(run.status,"failed");assert.equal(row.output,null);assert.equal(row.score,null);
+  assert.equal(row.dispatchState,"interrupted");assert.equal(row.agent?.remoteRunId,"ticket-2");
+  assert.deepEqual(operationCounts("agent.infer"),{...before,failed:before.failed+1});
+  assert.equal(submissions,1);
+});
+
 test("the public multi-turn case is quoted in one user request to the externally configured deployment",()=>{
   assert.equal(agentCaseInput([{role:"user",content:"Review receipt"}]),"Review receipt");
   const turns=[{role:"system" as const,content:"Report the packet ID."},{role:"assistant" as const,content:"Which packet?"},{role:"user" as const,content:"RC-17"}];
@@ -115,6 +179,7 @@ test("the public multi-turn case is quoted in one user request to the externally
 });
 
 test("an admitted agent with a broken observation is never submitted a second time in recovery",async t=>{
+  const inference=operationCounts("agent.infer");
   const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-agent-receipt-");
   const file=join(dir,"run.db");let calls=0;
   const adapters:RuntimeAdapters={discover:async()=>[],invoke:async()=>assert.fail("unexpected model"),
@@ -129,6 +194,7 @@ test("an admitted agent with a broken observation is never submitted a second ti
   const datasetId=bench.importRows("reference","One case",[{case_id:"C",prompt:"Review this case",reference:"HOLD",dataset_version:"1",split:"development"}]);
   const id=bench.start({mode:"dataset",datasetScorer:"exact-reference",datasetId,candidateIds:[profiles[0].id]});await present(bench.active).done;
   const broken=bench.detail(id).results[0];assert.equal(broken.agent?.remoteRunId,"existing-run-7");
+  assert.deepEqual(operationCounts("agent.infer"),{...inference,failed:inference.failed+1});
   assert.equal(broken.dispatchState,"interrupted");assert.equal(broken.score,null);assert.equal(broken.output,null);
   assert.match(present(broken.error),/host run before starting/);
   assert.ok(!JSON.stringify(bench.exportRun(id)).includes("secret internal"));
@@ -186,13 +252,17 @@ test("stopping a case waiting for human input keeps the last Hermes receipt and 
   t.after(()=>bench.db.close());
   t.mock.method(bench.agentEndpoints,"list",()=>profiles);
   const datasetId=bench.importRows("reference","Clarification",["first","second"].map(case_id=>({case_id,prompt:"Review the packet",reference:"HOLD",dataset_version:"1",split:"development" as const})));
+  const inference=operationCounts("agent.infer");
   const id=bench.start({mode:"dataset",datasetScorer:"exact-reference",datasetId,candidateIds:[profiles[0].id]});
   const job=present(bench.active);
   await admitted;
+  assert.equal(operationCounts("agent.infer").active,inference.active+1);
+  assert.equal(operationCounts("run.execute").active,1);
   assert.equal(bench.detail(id).candidatePartials?.[0]?.agentProgress?.status,"waiting-for-input");
   bench.stop(id);await job.done;
   const run=bench.detail(id);
   assert.equal(run.status,"canceled");assert.equal(submissions,1);
+  assert.deepEqual(operationCounts("agent.infer"),{...inference,canceled:inference.canceled+1});
   const row=run.results[0];assert.equal(row.dispatchState,"canceled");assert.equal(row.output,null);assert.equal(row.score,null);
   assert.equal(row.agent?.remoteRunId,"human-input-4");assert.equal(row.agent.status,"waiting-for-input");
 });

@@ -32,6 +32,7 @@ const restartPhase=process.argv.includes("--workbench-restart-write")?"write":pr
 const journeyPhase=process.argv.includes("--agent-journeys-write")?"write":process.argv.includes("--agent-journeys-read")?"read":null;
 const profile = journeyPhase?z.string().min(1).parse(process.env.DASH_AGENT_JOURNEY_PROFILE):restartPhase?z.string().min(1).parse(process.env.DASH_DRAFT_SMOKE_PROFILE):freshSmokeProfile("workflow");
 app.setPath("userData", profile);
+delete process.env.DASH_OTLP_ENDPOINT;
 let pausedSave:{channel:string;gate:Promise<void>;received:number}|null=null;
 let failWorkbenchSave=false,failSeriesSave=false,previousPromptReply=false;
 let rejectPromptGeneration=false,oldPlanningQuestion=false;
