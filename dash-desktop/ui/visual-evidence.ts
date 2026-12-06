@@ -148,7 +148,7 @@ function visualEditor(w:UiWorkflow,setup=false):string {
   if(setup && w.mode==="quick" && !attached)return "";
   if(w.visualEvidence?.length)queueMicrotask(()=>{void checkVisualRefs(w);});
   if(w.mode==="dataset" && visualAvailable())queueMicrotask(()=>{void visualDatasetCases(w);});
-  const editor='<section class="visual-editor" data-visual-editor="'+w.mode+'" aria-label="Attach case evidence">'+visualEditorContents(w)+'</section>';
+  const editor='<section class="visual-editor" data-visual-editor="'+w.mode+'" aria-label="Attach case evidence">'+visualEditorContents(w)+automotiveExampleControl(w)+'</section>';
   if(!setup)return editor;
   return '<details class="wf-options" data-visual-setup'+(firstMissingVisual(w)?' open':'')+'><summary>'+visualSetupLabel(w)+'</summary>'+editor+'</details>';
 }
@@ -156,7 +156,7 @@ function paintVisualEditor(w:UiWorkflow,updateRoster=false) {
   if(workflows[w.mode]!==w || workflowMode()!==w.mode)return;
   const editor=document.querySelector<HTMLElement>('[data-visual-editor="'+w.mode+'"]');
   if(editor && activeScopes[w.mode]==="models"){
-    editor.innerHTML=visualEditorContents(w);
+    editor.innerHTML=visualEditorContents(w)+automotiveExampleControl(w);
     const disclosure=editor.closest<HTMLDetailsElement>("[data-visual-setup]");
     const summary=disclosure?.querySelector("summary");
     if(summary)summary.textContent=visualSetupLabel(w);

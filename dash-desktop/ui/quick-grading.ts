@@ -196,7 +196,8 @@ function hasQuickKey(plan:UiQuickPlan,g:UiGrader){
   return !!(inspectionDecisionRule(g)?plan.inspectionDraft:plan.expectedAnswer)?.trim();
 }
 interface SampleAnswerReview {
-  plan:UiQuickPlan;
+  plan?:UiQuickPlan;
+  host?:HTMLElement;
   requestId:string;
   pending:boolean;
   reply?:UiAnswerKeyProposal;
@@ -210,8 +211,7 @@ function clearSampleAnswerReview() {
   if(current?.pending)void api.cancelDesign(current.requestId).catch(()=>{});
 }
 
-function sampleAnswerControls(plan:UiQuickPlan) {
-  const current=sampleAnswerReview?.plan===plan?sampleAnswerReview:undefined;
+function sampleAnswerControls(current:SampleAnswerReview|undefined) {
   const proposal=current?.reply;
   const review=proposal?.status==="draft"?
     '<div class="sample-answer-review"><label for="qc-sample-answer">Review the AI draft</label>'+
@@ -225,48 +225,134 @@ function sampleAnswerControls(plan:UiQuickPlan) {
     (current?.pending?'<button type="button" class="link" data-dismiss-sample-answer>Cancel draft</button>':review);
 }
 
-function eligibleSampleAnswer(plan:UiQuickPlan) {
-  const facts=quickKeyUsers(plan).facts;
-  return facts.length>0 && !workflows.quick.visualEvidence?.length && typeof api.draftCaseAnswer==="function" &&
-    !plan.options?.available.some(g=>automotivePanelRule(g) && facts.includes(g.name));
+function quickPanelGrader(plan:UiQuickPlan){
+  const options=plan.options;
+  if(!options)return;
+  const selected=new Set(plan.saved);
+  for(const editor of plan.measures.values())if(editor.choice.startsWith("saved:"))selected.add(editor.choice.slice(6));
+  return [...options.automatic,...options.available.filter(g=>selected.has(g.id))].find(automotivePanelRule);
+}
+function sampleAnswerReason(plan:UiQuickPlan){
+  const {facts,inspection,sourced}=quickKeyUsers(plan);
+  if(quickPanelGrader(plan))return "Verify the zones against the source images below. The answer drafter reads text only.";
+  if(!facts.length){
+    if(inspection.length)return "Verify the inspection measurements and disposition in the fields below.";
+    if(sourced.length)return "This example already supplies verified inspection facts.";
+    return "The selected graders score the task and response directly. To use an answer key, choose a grader that requires a reference.";
+  }
+  if(workflows.quick.visualEvidence?.length)return "Verify the answer against the source frames. The answer drafter reads text only.";
+  if(typeof api.draftCaseAnswer!=="function")return "Restart the updated DASH app to generate a draft, or enter your verified answer below.";
+  return "";
+}
+function answerKeyAction(reason:string,id:string,pending=false){
+  return '<button type="button" class="quiet" data-draft-sample-answer'+(reason?' disabled aria-describedby="'+id+'"':' aria-disabled="'+pending+'"')+'><span aria-hidden="true">✦</span> Generate answer key</button>';
 }
 
+function additionalKeyAction(target:"review"|"sample",grader:UiGrader,run?:UiRunDetail,caseId?:string){
+  const promptId=run?.manifest.approvedPrompt?.id ?? run?.manifest.approvedPromptId;
+  const reason=automotivePanelRule(grader) || run?.manifest.visualEvidence?.some(item=>item.caseId===caseId)?
+    "Verify the key against the source frames. The answer drafter reads text only.":
+    referenceFieldFor(grader) || inspectionDecisionRule(grader)?"Verify the individual fields against the case record.":
+    target==="sample"?"Enter the verified answer from your case record. This standalone output test has no approved source prompt.":
+    run?.manifest.mode!=="quick"?"Use the verified reference for this dataset row, or enter case-specific facts for this review.":
+    !promptId || caseId!=="prompt"?"This saved case has no approved source prompt for the answer drafter.":
+    run.manifest.approvedPrompt?.gdpvalSource?"This task uses the published GDPval rubric.":
+    typeof api.draftCaseAnswer!=="function"?"Restart the updated DASH app to generate a draft, or enter your verified answer.":"";
+  const id="case-key-reason-"+target;
+  return '<div data-key-generator="'+target+'"'+(!reason?' data-approved="'+esc(promptId)+'"':'')+'>'+
+    answerKeyAction(reason,id)+(reason?'<small id="'+id+'">'+esc(reason)+'</small>':'<div data-generated-key-review></div>')+'</div>';
+}
+async function savedKeyAction(host:HTMLElement,button:HTMLButtonElement){
+  const id=host.dataset.approved;
+  const editor=host.closest("form")?.querySelector<HTMLTextAreaElement>('[name="reviewReference"]');
+  const controls=host.querySelector<HTMLElement>("[data-generated-key-review]");
+  if(!id || !editor || !controls || button.disabled)return;
+  const trigger=requireElement("[data-draft-sample-answer]",HTMLButtonElement,host);
+  const renderReview=()=>{
+    const active=sampleAnswerReview?.host===host?sampleAnswerReview:undefined;
+    controls.innerHTML=sampleAnswerControls(active);
+    trigger.setAttribute("aria-disabled",String(!!active?.pending));
+  };
+  if(button.hasAttribute("data-draft-sample-answer")){
+    if(sampleAnswerReview?.host===host && sampleAnswerReview.pending)return;
+    clearSampleAnswerReview();
+    const review:SampleAnswerReview={host,requestId:crypto.randomUUID(),pending:true};
+    sampleAnswerReview=review;renderReview();
+    await readSampleAnswer(id,review);
+    if(!host.isConnected || sampleAnswerReview!==review)return;
+    renderReview();
+    if(document.activeElement===trigger)controls.querySelector<HTMLElement>("#qc-sample-answer")?.focus({preventScroll:true});
+    return;
+  }
+  const review=sampleAnswerReview;
+  if(review?.host!==host)return;
+  if(button.hasAttribute("data-dismiss-sample-answer")){
+    clearSampleAnswerReview();renderReview();trigger.focus();return;
+  }
+  const answer=controls.querySelector<HTMLTextAreaElement>("#qc-sample-answer")?.value.trim();
+  if(review.reply?.status!=="draft" || !answer)return;
+  clearSampleAnswerReview();renderReview();
+  editor.value=answer;editor.dispatchEvent(new Event("input",{bubbles:true}));editor.focus();
+}
+document.addEventListener("input",e=>{
+  const field=e.target;
+  if(!(field instanceof HTMLTextAreaElement))return;
+  const host=sampleAnswerReview?.host;
+  if(!host?.isConnected)return;
+  if(field.id==="qc-sample-answer" && host.contains(field)){
+    const accept=host.querySelector<HTMLButtonElement>("[data-use-sample-answer]");
+    if(accept)accept.disabled=!field.value.trim();
+  }else if(field.name==="reviewReference" && host.closest("form")===field.form){
+    clearSampleAnswerReview();
+    host.querySelector("[data-generated-key-review]")?.replaceChildren();
+    host.querySelector("[data-draft-sample-answer]")?.setAttribute("aria-disabled","false");
+  }
+});
 function paintSampleAnswerControls(plan:UiQuickPlan,focus?:string) {
   const controls=document.querySelector<HTMLElement>("[data-sample-answer-controls]");
   if(!controls || quickGradePlan()!==plan)return;
-  controls.innerHTML=sampleAnswerControls(plan);
+  controls.innerHTML=sampleAnswerControls(sampleAnswerReview?.plan===plan?sampleAnswerReview:undefined);
   document.querySelector("[data-draft-sample-answer]")?.setAttribute("aria-disabled",String(!!sampleAnswerReview?.pending));
   updateQuickGradingControls();
   if(focus)document.querySelector<HTMLElement>(focus)?.focus({preventScroll:true});
 }
 
+async function readSampleAnswer(id:string,review:SampleAnswerReview){
+  try {review.reply=await api.draftCaseAnswer(id,review.requestId);}
+  catch(error){review.message=errorText(error);}
+  finally {review.pending=false;}
+}
 async function requestSampleAnswer(plan:UiQuickPlan) {
   const id=workflows.quick.approved?.id;
-  if(!id || !eligibleSampleAnswer(plan) || sampleAnswerReview?.pending)return;
+  if(!id || sampleAnswerReason(plan) || sampleAnswerReview?.pending)return;
   const stillHere=currentVisit();
   const review:SampleAnswerReview={requestId:crypto.randomUUID(),plan,pending:true};
   sampleAnswerReview=review;
   paintSampleAnswerControls(plan,"[data-draft-sample-answer]");
-  try {review.reply=await api.draftCaseAnswer(id,review.requestId);}
-  catch(error){review.message=errorText(error);}
-  finally {review.pending=false;}
-  if(sampleAnswerReview!==review || !stillHere() || quickGradePlan()!==plan || workflows.quick.approved?.id!==id || !eligibleSampleAnswer(plan))return;
+  await readSampleAnswer(id,review);
+  if(sampleAnswerReview!==review || !stillHere() || quickGradePlan()!==plan || workflows.quick.approved?.id!==id || sampleAnswerReason(plan))return;
   const focus=document.activeElement?.matches("[data-draft-sample-answer],[data-dismiss-sample-answer]") ?
     (review.reply?.status==="draft"?"#qc-sample-answer":"[data-draft-sample-answer]"):undefined;
   paintSampleAnswerControls(plan,focus);
 }
 
+function quickCaseKeyShape(plan:UiQuickPlan){
+  const {facts,inspection,sourced}=quickKeyUsers(plan);
+  return JSON.stringify([facts,inspection.map(g=>g.id),sourced.map(g=>g.id),quickPanelGrader(plan)?.id,sampleAnswerReason(plan),panelEditBasis()]);
+}
 function quickCaseKeyPanel(plan:UiQuickPlan){
-  const {facts,inspection,sourced}=quickKeyUsers(plan),signature=JSON.stringify([facts,inspection.map(g=>g.id),sourced.map(g=>g.id)]);
-  const automotive=plan.options?.available.find(g=>automotivePanelRule(g) && facts.includes(g.name));
-  const sample=eligibleSampleAnswer(plan);
+  const {facts,inspection,sourced}=quickKeyUsers(plan),signature=quickCaseKeyShape(plan);
+  const automotive=quickPanelGrader(plan),reason=sampleAnswerReason(plan);
   const users=(names:string[])=>'<small>Used by '+esc(names.join(" · "))+'</small>';
-  return '<section class="qc-expected" data-qc-expected data-key-shape="'+esc(signature)+'" '+(facts.length || inspection.length || sourced.length?'':'hidden')+'><div class="sample-answer-heading"><h3>Answer key for this case</h3>'+
-    (sample?'<button type="button" class="quiet" data-draft-sample-answer aria-disabled="'+(sampleAnswerReview?.plan===plan && sampleAnswerReview.pending)+'"><span aria-hidden="true">✦</span> Draft sample answer</button>':'')+'</div>'+
-    '<p>Graders use this private key after the candidate answers are saved.</p>'+
+  return '<section class="qc-expected" data-qc-expected data-key-shape="'+esc(signature)+'"><div class="sample-answer-heading"><h3>Answer key for this case</h3>'+
+    answerKeyAction(reason,"qc-answer-key-reason",sampleAnswerReview?.plan===plan && sampleAnswerReview.pending)+'</div>'+
+    (reason?'<p id="qc-answer-key-reason" class="wf-hint">'+esc(reason)+'</p>':'')+
+    (facts.length || inspection.length?'<p>Only graders receive this private key.</p>':'')+
     (sourced.length?'<p>Inspection facts already supplied by the verified Manufacturing sample.</p>'+users(sourced.map(g=>g.name)):'')+
-    '<div '+(facts.length?'':'hidden')+'><label for="qc-expected-answer">What should a correct answer say?</label>'+users(facts)+(automotive?'<small>'+esc(expectedAnswerHelp(automotive))+'</small>':'')+
-    '<textarea id="qc-expected-answer" rows="3" maxlength="12000" placeholder="Write the verified answer in your own words." '+(facts.length?'required':'disabled')+'>'+esc(plan.expectedAnswer)+'</textarea>'+(sample?'<div data-sample-answer-controls>'+sampleAnswerControls(plan)+'</div>':'')+'</div>'+
+    '<div '+(facts.length?'':'hidden')+'>'+ (automotive?users(facts)+inventoryEditor("quick",plan.expectedAnswer,true,plan):
+      '<label for="qc-expected-answer">What should a correct answer say?</label>'+users(facts)+
+      '<textarea id="qc-expected-answer" rows="3" maxlength="12000" placeholder="Write the verified answer in your own words." '+(facts.length?'required':'disabled')+'>'+esc(plan.expectedAnswer)+'</textarea>')+
+    (!reason?'<div data-sample-answer-controls>'+sampleAnswerControls(sampleAnswerReview?.plan===plan?sampleAnswerReview:undefined)+'</div>':'')+'</div>'+
     (inspection.length?'<h4>Verified inspection facts</h4>'+users(inspection.map(g=>g.name))+guidedKey("quick",inspection,plan.inspectionDraft ?? "",true):'')+'</section>';
 }
 interface ScoreSetupCheck {label:string;correction?:string}
@@ -349,57 +435,64 @@ function quickGradePayload(plan?:UiQuickPlan):Pick<UiStartRun,"caseJudgeId"|"ins
 function quickGraderCount(payload:ReturnType<typeof quickGradePayload>) {
   return payload.graderIds.length+(payload.measureGraders?.filter(r=>r.kind==="rubric").length ?? 0)+Number(!!payload.outcomeRubric);
 }
-function quickGradeIssue(plan?:UiQuickPlan) {
-  if (!plan?.options || plan.error) return plan?.error || "Loading grader options.";
-  if(sampleAnswerReview?.plan===plan && sampleAnswerReview.reply?.status==="draft" && eligibleSampleAnswer(plan))
-    return "Review the suggested answer and choose Use reviewed answer or Discard suggestion.";
-  if(plan.options.scoringVersion!==1)return "Quit and reopen DASH to verify scoring readiness before running.";
+function quickGradingProblem(plan?:UiQuickPlan):SetupProblem|null {
+  if (!plan?.options || plan.error) return graderProblem(plan?.error || "Loading grader options.");
+  if(sampleAnswerReview?.plan===plan && sampleAnswerReview.reply?.status==="draft" && !sampleAnswerReason(plan))
+    return graderProblem("Review the suggested answer and choose Use reviewed answer or Discard suggestion.","#qc-sample-answer","Review proposed answer");
+  if(plan.options.scoringVersion!==1)return graderProblem("Quit and reopen DASH to verify scoring readiness before running.");
   const {graderIds,measureGraders=[],outcomeRubric}=quickGradePayload(plan);
   if(outcomeRubric || measureGraders.some(row=>row.kind==="rubric")){
-    const upgrade=judgeInstructionsUpgrade();if(upgrade)return upgrade;
+    const upgrade=judgeInstructionsUpgrade();if(upgrade)return graderProblem(upgrade);
   }
   const unavailable=[...plan.options.automatic.map(g=>g.id),...graderIds].map(id=>plan.options?.setupIssues?.[id]).find(Boolean);
-  if(unavailable)return unavailable;
+  if(unavailable)return graderProblem(unavailable);
   for(const g of [...plan.options.automatic,...plan.options.available.filter(grader=>graderIds.includes(grader.id))]){
     const issue=savedJudgeIssue("quick",plan.options,g);
-    if(issue)return g.name+" · "+issue;
+    if(issue)return graderProblem(g.name+" · "+issue);
   }
-  if (graderIds.some(id=>!plan.options?.available.some(g=>g.id===id))) return "A selected grader version is unavailable. Refresh grading options or change the selection.";
+  if (graderIds.some(id=>!plan.options?.available.some(g=>g.id===id))) return graderProblem("A selected grader version is unavailable. Refresh grading options or change the selection.");
   if (quickReferenceChecks(plan).length) {
-    if (plan.options.expectedAnswerVersion!==1) return "Quit and reopen DASH to supply an expected answer before running this grader.";
-    if(plan.options.caseAnswerKeyVersion!==1)return "Restart the updated DASH app to use the case answer key.";
+    if (plan.options.expectedAnswerVersion!==1) return graderProblem("Quit and reopen DASH to supply an expected answer before running this grader.");
+    if(plan.options.caseAnswerKeyVersion!==1)return graderProblem("Restart the updated DASH app to use the case answer key.");
     const users=quickKeyUsers(plan);
-    if(users.facts.length && !plan.expectedAnswer.trim())return "Enter the verified answer in your own words under Answer key for this case.";
-    if(users.inspection.length && !plan.inspectionDraft?.trim())return "Complete the verified inspection facts for this case.";
+    const panel=[...plan.options.automatic,...plan.options.available.filter(g=>graderIds.includes(g.id))].find(automotivePanelRule);
+    if(panel && !hasQuickKey(plan,panel))return graderProblem("Verify the visible defects and obscured zones for "+panel.name+".","[data-panel-inventory]","Review panel inventory");
+    if(users.facts.length && !plan.expectedAnswer.trim())return graderProblem("Enter the verified answer in your own words under Answer key for this case.","#qc-expected-answer","Edit answer key");
+    if(users.inspection.length && !plan.inspectionDraft?.trim())return graderProblem("Complete the verified inspection facts for this case.","#qc-inspection-key","Edit inspection facts");
   }
   const mapped=new Set<string>();
   const assignments = outcomeRubric ? [{...outcomeRubric,metric:"Combined outcome rubric",kind:"rubric" as const}] : measureGraders;
   for (const row of assignments) {
     if (row.kind==="saved") {
-      if (mapped.has(row.graderId)) return "Assign a different grader to each measure to get independent scores.";
+      if (mapped.has(row.graderId)) return graderProblem("Assign a different grader to each measure to get independent scores.");
       mapped.add(row.graderId);
     } else if (row.kind==="rubric") {
+      const index=quickGradingRows(plan.options).findIndex(item=>item.metric===row.metric);
+      const field=(name:string)=>'[data-qc-measure="'+index+'"] [data-qc-field="'+name+'"]';
       const conflict=judgeOverlap("quick",plan.options.modelCandidateConflicts,row.judgeId);
-      if(conflict)return row.metric+" · "+conflict;
-      if (!plan.options.judges.some(j=>j.id===row.judgeId)) return "Choose a connected judge for "+row.metric+".";
-      if (row.taskIntroduction==="") return "Enter the judge task introduction for "+row.metric+".";
+      if(conflict)return graderProblem(row.metric+" · "+conflict,field("judgeId"),"Choose judge");
+      if (!plan.options.judges.some(j=>j.id===row.judgeId)) return graderProblem("Choose a connected judge for "+row.metric+".",field("judgeId"),"Choose judge");
+      if (row.taskIntroduction==="") return graderProblem("Enter the judge task introduction for "+row.metric+".",field("taskIntroduction"),"Edit judge instructions");
       if ("checkpoints" in row && row.checkpoints){
         const issue=checkpointIssue(row.checkpoints);
-        if(issue)return row.metric+" · "+issue;
+        if(issue)return graderProblem(row.metric+" · "+issue,field("checkpointText"),"Edit checkpoints");
       }
-      if (!row.criteria) return "Enter the scoring rubric for "+row.metric+".";
-      if (!(row.threshold>0 && row.threshold<=1)) return "Set a pass threshold above 0 and at most 1 for "+row.metric+".";
+      if (!row.criteria) return graderProblem("Enter the scoring rubric for "+row.metric+".",field("criteria"),"Edit rubric");
+      if (!(row.threshold>0 && row.threshold<=1)) return graderProblem("Set a pass threshold above 0 and at most 1 for "+row.metric+".",field("threshold"),"Edit threshold");
     }
   }
-  if(quickGraderCount({graderIds,measureGraders,outcomeRubric})>8)return "Choose up to eight distinct graders.";
-  if(plan.inspectionOnly)return "";
+  if(quickGraderCount({graderIds,measureGraders,outcomeRubric})>8)return graderProblem("Choose up to eight distinct graders.");
+  if(plan.inspectionOnly)return null;
   if(workflows.quick.approved?.gdpvalSource){
     const judge=datasetCaseJudge(workflows.quick);
-    return judge && localChatJudges().some(m=>m.loaded && m.id===judge)?judgeOverlap("quick",plan.options.modelCandidateConflicts,judge):
+    const issue=judge && localChatJudges().some(m=>m.loaded && m.id===judge)?judgeOverlap("quick",plan.options.modelCandidateConflicts,judge):
       "Choose an independent local judge for the GDPval text rubric or inspect the answers without a quality verdict.";
+    return issue?graderProblem(issue,'[name="caseJudgeId"]',"Choose judge"):null;
   }
-  return quickCoverageIssue(plan);
+  const coverage=quickCoverageIssue(plan);
+  return coverage?graderProblem(coverage):null;
 }
+function quickGradeIssue(plan?:UiQuickPlan) {return quickGradingProblem(plan)?.message ?? "";}
 function quickGradeSummary() {
   const plan=quickGradePlan(),issue=quickGradeIssue(plan);
   if (!plan?.options || issue) return {workload:issue,coverage:""};
@@ -487,6 +580,18 @@ function quickSelectedVersions(plan:UiQuickPlan) {
   for (const [metric,editor] of plan.measures) if(editor.choice.startsWith("saved:")) mapped.set(editor.choice.slice(6),metric);
   return selectedRunGraders("quick","prompt:"+workflows.quick.approved?.id,[...plan.saved,...mapped.keys()],mapped);
 }
+function graderNotice(problem:SetupProblem|null) {
+  return '<button type="button" class="setup-recovery" data-fix-grader'+(problem?.field && problem.field!=="#qc-grading"?'':' hidden')+'>'+esc(problem?.action ?? "Review grader")+' →</button>';
+}
+function refreshGraderNotice(problem:SetupProblem|null) {
+  const status=document.getElementById("qc-grade-status");
+  if(status)status.classList.toggle("grader-blocked",!!problem);
+  const button=document.querySelector<HTMLButtonElement>("[data-fix-grader]");
+  if(button){
+    button.hidden=!problem?.field || problem.field==="#qc-grading";
+    button.textContent=(problem?.action ?? "Review grader")+" →";
+  }
+}
 function quickGradePicker() {
   const plan=quickGradePlan(),options=plan?.options;
   const scope="prompt:"+workflows.quick.approved?.id;
@@ -495,7 +600,7 @@ function quickGradePicker() {
   if(workflows.quick.approved?.gdpvalSource){
     const controls='<h3 class="qc-line-label">GDPval text assessment</h3><label class="choice"><input type="checkbox" data-qc-inspect '+
       (plan.inspectionOnly?'checked':'')+'>Inspect answers without a quality verdict</label>'+
-      '<div data-gdpval-judge>'+ (plan.inspectionOnly?'':caseJudgePicker(workflows.quick))+'</div><p id="qc-grade-status">'+esc(quickGradeSummary().workload)+'</p>';
+      '<div data-gdpval-judge>'+ (plan.inspectionOnly?'':caseJudgePicker(workflows.quick))+'</div><p id="qc-grade-status" class="'+(quickGradingProblem(plan)?'grader-blocked':'')+'">'+esc(quickGradeSummary().workload)+'</p>'+graderNotice(quickGradingProblem(plan));
     return runGraderPanel("quick",scope,quickSelectedVersions(plan),controls,options.automatic);
   }
   const expected=quickCaseKeyPanel(plan);
@@ -504,19 +609,19 @@ function quickGradePicker() {
     quickGradingRows(options).map((m,i)=>quickMeasureRow(m,i,plan,options)).join("")+
     (!options.measures.length?'<p>This prompt version has no individually paired measures and pass conditions. Any combined rubric produces one score per answer.</p>':"")+
     expected+'<div id="qc-score-readiness">'+quickScoreReadiness(plan)+'</div>'+
-    (missing?'<button type="button" data-qc-unavailable>Remove unavailable additional graders</button>':"")+'<p id="qc-grade-status">'+esc(quickGradeSummary().workload)+'</p>';
+    (missing?'<button type="button" data-qc-unavailable>Remove unavailable additional graders</button>':"")+'<p id="qc-grade-status" class="'+(quickGradingProblem(plan)?'grader-blocked':'')+'">'+esc(quickGradeSummary().workload)+'</p>'+graderNotice(quickGradingProblem(plan));
   return runGraderPanel("quick",scope,quickSelectedVersions(plan),controls,options.automatic);
 }
 function updateQuickGradingControls() {
   refreshDraftHints();refreshScorecard("quick");
   const text=document.getElementById("qc-grade-status"),go=dashElement(".qc-launch .go-button",HTMLButtonElement);
-  const status=document.getElementById("qc-launch-state");
   const summary=quickGradeSummary();
   if (text) text.textContent=summary.workload;
   const counts=document.getElementById("qc-setup-counts");
   if(counts)counts.textContent=quickSetupCounts(summary.coverage);
-  const launchIssue=quickLaunchIssue();
-  if (status) status.textContent=launchIssue || quickReadyLabel();
+  const launchIssue=quickSetupProblem();
+  refreshLaunchStatus(launchIssue,quickReadyLabel());
+  refreshGraderNotice(quickGradingProblem(quickGradePlan()));
   if (go) {go.disabled=!!launchIssue;go.innerHTML=quickLaunchLabel()+' <b aria-hidden="true">❯</b>';}
   const plan=quickGradePlan(),attached=document.querySelector(".qc-attached");
   const sourceJudge=document.querySelector("[data-gdpval-judge]");
@@ -532,8 +637,7 @@ function updateQuickGradingControls() {
     attached.innerHTML=quickSelectedVersions(plan);
     const section=document.querySelector<HTMLElement>("[data-qc-expected]");
     if(section){
-      const {facts,inspection,sourced}=quickKeyUsers(plan);
-      const shape=JSON.stringify([facts,inspection.map(g=>g.id),sourced.map(g=>g.id)]);
+      const shape=quickCaseKeyShape(plan);
       if(section.dataset.keyShape!==shape){
         if(sampleAnswerReview?.plan===plan)clearSampleAnswerReview();
         section.outerHTML=quickCaseKeyPanel(plan);
@@ -552,8 +656,10 @@ document.addEventListener("click",async e=>{
   if (!(e.target instanceof Element)) return;
   const action=e.target.closest<HTMLButtonElement>("[data-draft-sample-answer],[data-use-sample-answer],[data-dismiss-sample-answer]");
   if(action){
+    const host=action.closest<HTMLElement>("[data-key-generator]");
+    if(host){await savedKeyAction(host,action);return;}
     const plan=quickGradePlan();
-    if(!plan || !eligibleSampleAnswer(plan))return;
+    if(!plan || sampleAnswerReason(plan))return;
     if(action.hasAttribute("data-draft-sample-answer")){
       await requestSampleAnswer(plan);return;
     }
@@ -595,7 +701,7 @@ document.addEventListener("click",async e=>{
     changeQuickGrader(plan,editor,editor.removedChoice ?? "skip");
     if (previous!=="skip") editor.removedChoice=previous;
     rememberQuickGraders(plan);rememberQuickLineup();
-    host.outerHTML=quickMeasureRow(row,index,plan,plan.options);updateQuickGradingControls();
+    host.outerHTML=quickMeasureRow(row,index,plan,plan.options);updateQuickGradingControls();refreshInlineGraderChoices("quick");
     document.querySelector<HTMLButtonElement>('[data-qc-toggle="'+index+'"]')?.focus({preventScroll:true});return;
   }
   if (e.target.closest("[data-qc-unavailable]")) {
@@ -647,7 +753,7 @@ function handleQuickGradingField(e:Event) {
     }
     else if (field==="choice") changeQuickGrader(plan,editor,target.value);
     if (e.type==="change") {
-      if (field==="choice") rememberQuickGraders(plan);
+      if (field==="choice"){rememberQuickGraders(plan);refreshInlineGraderChoices("quick");}
       rememberQuickLineup();
     }
     if (e.type==="change" && field!=="criteria" && field!=="threshold" && field!=="taskIntroduction" && field!=="checkpointText") {

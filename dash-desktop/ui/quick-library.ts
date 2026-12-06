@@ -178,17 +178,18 @@ function quickLibraryUnavailable(g:UiGrader,options:UiQuickOptions) {
   if (!ids) {ids=new Set(options.available.map(option=>option.id));availableQuickVersions.set(options,ids);}
   if(ids.has(g.id)) return options.setupIssues?.[g.id] || savedJudgeIssue("quick",options,g);
   if (g.library?.automatic) return "Runs automatically when applicable.";
-  if (g.library?.scenario || !["Cross-industry","General","Unclassified",quickLibraryPrompt()?.domain].includes(g.industry))
+  if (g.library?.scenario || !["Cross-industry","General","Unclassified",(quickLibraryPrompt() || workflows.quick.approved)?.domain].includes(g.industry))
     return "Applies to a different scenario or industry.";
   if (g.type==="field") return "Use a dataset with the expected JSON fields for this check.";
   return "This version needs an available judge or a supported Quick scoring method.";
 }
 type RunGraderContext = {mode:"quick";prompt:UiApproved;plan:UiQuickPlan;options:UiQuickOptions} |
   {mode:"dataset";snapshot:UiDataset;scope:string;options:UiGraderOptions};
-function runGraderContext():RunGraderContext|null {
-  const p=quickLibraryPrompt(),plan=p && quickGradingPlans.get(p.id);
+function runGraderContext(mode?:UiMode):RunGraderContext|null {
+  const p=mode ? mode==="quick" && !workflows.quick.repeat && workflows.quick.approved : quickLibraryPrompt();
+  const plan=p?quickGradingPlans.get(p.id):undefined;
   if(p && plan?.options && !plan.error)return {mode:"quick",prompt:p,plan,options:plan.options};
-  const snapshot=libraryDataset();
+  const snapshot=mode ? mode==="dataset" && dataset() : libraryDataset();
   return snapshot && datasetGradingRead.snapshot===snapshot.id && datasetGradingChoices?{mode:"dataset",snapshot,scope:activeDatasetGraderScope(),options:datasetGradingChoices}:null;
 }
 function graderUnavailable(context:RunGraderContext,g:UiGrader) {
@@ -270,7 +271,7 @@ function runLibraryActions(g:UiGrader) {
 }
 function runAssignmentChoices(ctx:RunGraderContext,g:UiGrader) {
   const quick=ctx.mode==="quick";
-  const measures=quick?ctx.options.measures:[];
+  const measures=quick && !ctx.prompt.gdpvalSource?ctx.options.measures:[];
   const from=replacingGrader(ctx) ?? g.id;
   const selected=quick?measures.findIndex(m=>ctx.plan.measures.get(m.metric)?.choice==="saved:"+from):-1;
   return (quick?formField("Apply "+g.name+" v"+g.version+" to",'<select data-quick-assignment>'+opt("extra","Additional check for both answers",selected<0?"extra":String(selected))+
@@ -303,6 +304,22 @@ function attachQuickVersion(ctx:Extract<RunGraderContext,{mode:"quick"}>,g:UiGra
     quickGradingPlans.set(prompt.id,next);
     rememberQuickGraders(next,prompt.id);
 }
+function attachRunVersion(ctx:RunGraderContext,g:UiGrader,mapping="extra",replace:string|null=null) {
+  const issue=graderUnavailable(ctx,g);
+  if(issue)throw Error(issue);
+  if(ctx.mode==="quick") {
+    if(ctx.prompt.gdpvalSource && mapping!=="extra")throw Error("The published GDPval criteria use their pinned content judge. Add this grader as a supplemental check.");
+    attachQuickVersion(ctx,g,mapping,replace);rememberQuickLineup();
+  } else {
+    const picked=datasetGradeSelection(ctx.scope),method=datasetScoringMethod(ctx.snapshot);
+    if(!replace && !picked.has(g.id) && picked.size>=8)throw Error("Choose up to eight distinct graders.");
+    if(replace)picked.delete(replace);
+    picked.add(g.id);writeGraderAttachment(ctx.scope,picked);
+    if(ctx.snapshot.pack==="reference")datasetScorerChoices.set(ctx.snapshot.id,method);
+    rememberDatasetSetup();
+  }
+  lastRemovedGrader=null;
+}
 async function runLibraryAction(button:HTMLButtonElement,host:HTMLElement,g:UiGrader) {
   const scope=host.querySelector<HTMLElement>(".gc-target"),route=runLibraryRoute(),ctx=runGraderContext();
   if(!scope || !route || !ctx)return;
@@ -323,18 +340,9 @@ async function runLibraryAction(button:HTMLButtonElement,host:HTMLElement,g:UiGr
       scope.innerHTML=runAssignmentChoices(fresh,g);scope.querySelector<HTMLElement>("select,button")?.focus();return;
     }
     const replace=replacingGrader(fresh);
-    if(fresh.mode==="quick") {
-      attachQuickVersion(fresh,g,button.hasAttribute("data-quick-extra")?"extra":requireElement("[data-quick-assignment]",HTMLSelectElement,scope).value,replace);
-    }else{
-      const picked=datasetGradeSelection(fresh.scope);
-      const method=datasetScoringMethod(fresh.snapshot);
-      if(!replace && !picked.has(g.id) && picked.size>=8)throw Error("Choose up to eight distinct graders.");
-      if(replace)picked.delete(replace);
-      picked.add(g.id);writeGraderAttachment(fresh.scope,picked);
-      if(fresh.snapshot.pack==="reference")datasetScorerChoices.set(fresh.snapshot.id,method);
-      rememberDatasetSetup();
-    }
-    lastRemovedGrader=null;forgetNavigationEdits(scope);
+    const mapping=fresh.mode==="quick" && !button.hasAttribute("data-quick-extra")?requireElement("[data-quick-assignment]",HTMLSelectElement,scope).value:"extra";
+    attachRunVersion(fresh,g,mapping,replace);
+    forgetNavigationEdits(scope);
     if(button.hasAttribute("data-quick-confirm"))location.hash=modeRoute(fresh.mode);
     else if(replace)location.hash=runLibraryPath(fresh.mode);
     else {await render();document.querySelector<HTMLElement>('[data-use-version="'+CSS.escape(g.id)+'"] [data-quick-attach]')?.focus({preventScroll:true});}
@@ -343,41 +351,50 @@ async function runLibraryAction(button:HTMLButtonElement,host:HTMLElement,g:UiGr
 }
 
 document.addEventListener("click",async event=>{
-  const button=event.target instanceof Element && event.target.closest<HTMLButtonElement>("[data-run-remove],[data-run-restore]");
-  const mode=workflowMode(),id=button && (button.dataset.runRemove || button.dataset.runRestore);
+  const button=event.target instanceof Element && event.target.closest<HTMLButtonElement>("[data-run-remove],[data-run-restore],[data-inline-grader]");
+  const mode=workflowMode(),id=button && (button.dataset.runRemove || button.dataset.runRestore || button.dataset.inlineGrader);
   if(!button || !mode || !id)return;
   const grading=button.closest<HTMLElement>("#qc-grading");
   if(!grading)return;
-  const restoring=!!button.dataset.runRestore;
+  const restoring=!!button.dataset.runRestore,inline=button.hasAttribute("data-inline-grader");
+  const expanded=!!grading.querySelector<HTMLDetailsElement>("[data-other-graders]")?.open;
   try {
-    const scope=mode==="quick"?"prompt:"+workflows.quick.approved?.id:activeDatasetGraderScope();
-    if(restoring && (lastRemovedGrader?.scope!==scope || lastRemovedGrader.id!==id))return;
-    const grade=state.graders.find(g=>g.id===id);
-    if(mode==="quick") {
-      const prompt=workflows.quick.approved,plan=quickGradePlan(),options=plan?.options;
-      if(!prompt || !plan || !options)return;
-      if(restoring){
-        if(!grade || !options.available.some(g=>g.id===id))throw Error("This grader version is unavailable. Choose another version.");
-        const index=options.measures.findIndex(r=>r.metric===lastRemovedGrader?.metric && plan.measures.get(r.metric)?.choice==="skip");
-        attachQuickVersion({mode,prompt,plan,options},grade,index<0?"extra":String(index));
-      } else {
-        const assignment=[...plan.measures].find(([,row])=>row.choice==="saved:"+id);
-        if(assignment){changeQuickGrader(plan,assignment[1],"skip");assignment[1].removedChoice="saved:"+id;}
-        plan.saved.delete(id);rememberQuickGraders(plan);rememberQuickLineup();lastRemovedGrader={scope,id,metric:assignment?.[0]};
-      }
+    if(inline && button.getAttribute("aria-pressed")==="false"){
+      const ctx=runGraderContext(mode),grader=ctx?.options.available.find(g=>g.id===id);
+      if(!ctx || !grader)throw Error("Refresh the grader options for this run.");
+      attachRunVersion(ctx,grader);
     }else{
-      const chosen=datasetGradeSelection(scope);
-      if(restoring){
-        if(!grade || !datasetGradingChoices?.available.some(g=>g.id===id))throw Error("This grader version is unavailable. Choose another version.");
-        const issue=datasetGraderEvidenceIssue(grade,datasetGradingChoices,dataset()?.count ?? 0);
-        if(issue)throw Error(issue);
-        if(chosen.size>=8)throw Error("Choose up to eight distinct graders.");
-        chosen.add(id);
-      }else{chosen.delete(id);lastRemovedGrader={scope,id};}
-      writeGraderAttachment(scope,chosen);rememberDatasetSetup();
+      const scope=mode==="quick"?"prompt:"+workflows.quick.approved?.id:activeDatasetGraderScope();
+      if(restoring && (lastRemovedGrader?.scope!==scope || lastRemovedGrader.id!==id))return;
+      const grade=state.graders.find(g=>g.id===id);
+      if(mode==="quick") {
+        const prompt=workflows.quick.approved,plan=quickGradePlan(),options=plan?.options;
+        if(!prompt || !plan || !options)return;
+        if(restoring){
+          if(!grade || !options.available.some(g=>g.id===id))throw Error("This grader version is unavailable. Choose another version.");
+          const index=options.measures.findIndex(r=>r.metric===lastRemovedGrader?.metric && plan.measures.get(r.metric)?.choice==="skip");
+          attachRunVersion({mode,prompt,plan,options},grade,index<0?"extra":String(index));
+        } else {
+          const assignment=[...plan.measures].find(([,row])=>row.choice==="saved:"+id);
+          if(assignment){changeQuickGrader(plan,assignment[1],"skip");assignment[1].removedChoice="saved:"+id;}
+          plan.saved.delete(id);rememberQuickGraders(plan);rememberQuickLineup();lastRemovedGrader={scope,id,metric:assignment?.[0]};
+        }
+      }else{
+        const chosen=datasetGradeSelection(scope);
+        if(restoring){
+          if(!grade || !datasetGradingChoices?.available.some(g=>g.id===id))throw Error("This grader version is unavailable. Choose another version.");
+          const issue=datasetGraderEvidenceIssue(grade,datasetGradingChoices,dataset()?.count ?? 0);
+          if(issue)throw Error(issue);
+          if(chosen.size>=8)throw Error("Choose up to eight distinct graders.");
+          chosen.add(id);
+        }else{chosen.delete(id);lastRemovedGrader={scope,id};}
+        writeGraderAttachment(scope,chosen);rememberDatasetSetup();
+      }
+      if(restoring)lastRemovedGrader=null;
     }
-    if(restoring)lastRemovedGrader=null;
-    await render();
-    document.querySelector<HTMLElement>(restoring?'[data-run-remove="'+CSS.escape(id)+'"]':'[data-run-restore]')?.focus({preventScroll:true});
+    grading.outerHTML=mode==="quick"?quickGradePicker():graderPicker();
+    if(mode==="quick")updateQuickGradingControls();else {refreshDraftHints();updateDatasetGradingControls();}
+    const details=document.querySelector<HTMLDetailsElement>("[data-other-graders]");if(details && expanded)details.open=true;
+    document.querySelector<HTMLElement>(inline?'[data-inline-grader="'+CSS.escape(id)+'"]':restoring?'[data-run-remove="'+CSS.escape(id)+'"]':'[data-run-restore]')?.focus({preventScroll:true});
   } catch(error){inlineError(grading,error);}
 });

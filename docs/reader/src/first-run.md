@@ -42,7 +42,7 @@ The recorded earnings example is ready after installation. Add a service when yo
 | To do this | What you need |
 | --- | --- |
 | Get fresh answers from a model | Load a model in LM Studio or Ollama, or connect your team’s hosted endpoint. [Model setup](models.md#connect-a-candidate) |
-| Use GDPval examples offline | While connected, run `npm --prefix dash-desktop run bootstrap:gdpval`. Check the downloaded sources with `npm --prefix dash-desktop run bootstrap:gdpval -- --offline`. The public files are in `dash-desktop/dist/bootstrap/gdpval-source/`. |
+| Use GDPval examples offline | While connected, run `npm --prefix dash-desktop run bootstrap:gdpval`. The script fetches five evaluation assignments and 16 separate occupational context excerpts. Verify the downloads with `npm --prefix dash-desktop run bootstrap:gdpval -- --offline`. The public files are in `dash-desktop/dist/bootstrap/gdpval-source/`. |
 | Test the sample agent | Start Docker and a local model that supports tool calls, then run `npm --prefix dash-desktop run agent:pi`. [Commissioning agent setup](agent-fixtures.md#run-the-agent-in-docker) |
 | Share results with an Opik workspace | Review the data that will be sent and choose a destination. For a local service with Docker, run `npm --prefix dash-desktop run setup:local`. [Sharing settings](opik.md#control-automatic-sync) |
 

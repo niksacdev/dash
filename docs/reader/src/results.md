@@ -10,6 +10,8 @@ Two models give opposite instructions for an out-of-limit part. Both responses a
 Read **Candidate outputs** first. Each card identifies the model or deployed agent and shows its saved answer for the selected case. Open **Grader scores and evidence** for a model or **Agent trace and grader evidence** for an agent. The run also groups **Performance and usage**, **Evaluation scores and evidence**, and **Run configuration and telemetry** beneath the verdict.
 
 <a id="read-a-partly-correct-answer"></a><a id="explain-a-failed-case"></a>
+Use **Read full task objective** to inspect the approved assignment behind the run title. For a GDPval run, **Approved source rubric** reopens the criteria and points saved with that case. For a custom run, review the approved measures and pass conditions.
+
 In **Responses and grader results**, select the same case for both candidates. Read the request and each original answer, then compare the expected result, grader version, score and recorded reason. For financial extraction, check the figure, basis and period separately. A model that reports $0.85 adjusted as GAAP has made a substantive error even if it copied the quote correctly.
 
 | What you see | What it means for the decision |

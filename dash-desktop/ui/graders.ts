@@ -98,7 +98,7 @@ function selectedJudgeNotice(chosen:Set<string>) {
 let lastRemovedGrader:{scope:string;id:string;metric?:string}|null=null;
 function runGraderHeader(mode:UiMode) {
   const path=runLibraryPath(mode);
-  return '<div class="qc-section-title"><div class="setup-help-heading"><h2>Graders</h2>'+setupHelp(mode+"-graders","Explain grader selection","Automatic diagnostics can confirm that an answer arrived or parsed. Choose a business grader to check the answer against your success criteria, such as whether a measured part meets the active drawing.")+'</div><a class="link" data-run-choose-graders href="#'+esc(path)+'">Choose graders</a></div>';
+  return '<div class="qc-section-title"><div class="setup-help-heading"><h2>Choose graders</h2>'+setupHelp(mode+"-graders","Explain grader selection","Automatic diagnostics can confirm that an answer arrived or parsed. Choose a business grader to check the answer against your success criteria, such as whether a measured part meets the active drawing.")+'</div><a class="link" data-run-choose-graders href="#'+esc(path)+'">Open grader catalogue</a></div>';
 }
 function selectedRunGraders(mode:UiMode,scope:string,ids:Iterable<string>,mapped:ReadonlyMap<string,string>=new Map()) {
   const chosen=[...new Set(ids)],removed=lastRemovedGrader?.scope===scope?lastRemovedGrader.id:undefined;
@@ -107,15 +107,37 @@ function selectedRunGraders(mode:UiMode,scope:string,ids:Iterable<string>,mapped
     const name=grader?grader.name+" · v"+grader.version:"Unavailable grader · "+id;
     const extra=mode==="quick" && !mapped.has(id)?' data-qc-extra-remove="'+esc(id)+'"':"";
     return '<li><span>'+esc(name)+(mapped.has(id)?'<small>'+esc(mapped.get(id))+'</small>':"")+'</span>'+
-      '<a class="link" href="#'+esc(runLibraryPath(mode)+'?replace='+encodeURIComponent(id))+'" aria-label="'+esc("Change "+name)+'">Change</a><button type="button" class="grader-selection-action" data-run-remove="'+esc(id)+'"'+extra+' aria-label="'+esc("Remove "+name+" from this run")+'"><span aria-hidden="true">×</span></button></li>';
+      '<a class="link" href="#'+esc(runLibraryPath(mode)+'?replace='+encodeURIComponent(id))+'" aria-label="'+esc("Review replacement for "+name)+'">Review replacement</a><button type="button" class="grader-selection-action" data-run-remove="'+esc(id)+'"'+extra+' aria-label="'+esc("Remove "+name+" from this run")+'"><span aria-hidden="true">×</span></button></li>';
   });
   return '<section data-selected-graders><h3 class="qc-line-label">Selected graders</h3>'+
     (items.length?'<ul class="qc-additional-versions">'+items.join("")+'</ul>':'<p class="wf-hint">No saved grader versions attached.</p>')+
     (removed?'<button type="button" data-run-restore="'+esc(removed)+'" class="link">Restore '+esc(state.graders.find(g=>g.id===removed)?.name || "grader")+'</button>':"")+'</section>';
 }
-function runGraderDesign(scope:string,automatic:UiGrader[]) {
-  const checks=automatic.length?automaticChecks(automatic):'<section class="gc-auto"><h3>Automatic checks</h3><p>No automatic checks for this run.</p></section>';
-  return '<div data-run-grader-design>'+checks+gradeDesignerView(scope)+'</div>';
+function inlineGraderChoices(ctx:RunGraderContext) {
+  const {options}=ctx,automatic=new Set(options.automatic.map(g=>g.id));
+  const selected=new Set(ctx.mode==="quick"?quickGradePayload(ctx.plan).graderIds:datasetGradeSelection(ctx.scope));
+  const available=options.available.filter(g=>!automatic.has(g.id));
+  const eligibleIds=new Set(available.filter(g=>!graderUnavailable(ctx,g)).map(g=>g.id));
+  const recommended=(options.recommended ?? []).filter(g=>eligibleIds.has(g.id)).slice(0,3);
+  const top=new Set(recommended.map(g=>g.id));
+  const others=available.filter(g=>!top.has(g.id)).sort((a,b)=>Number(eligibleIds.has(b.id))-Number(eligibleIds.has(a.id)) || a.name.localeCompare(b.name) || b.version-a.version);
+  function item(g:UiGrader,reason?:string) {
+    const picked=selected.has(g.id),issue=graderUnavailable(ctx,g);
+    const note=issue || reason || g.category;
+    return '<li><div><strong>'+esc(g.name)+'</strong><small>v'+esc(g.version)+' · '+esc(graderTypes[g.type])+'</small>'+
+      (note?'<small>'+esc(note)+'</small>':'')+'</div><button type="button" class="quiet" data-inline-grader="'+esc(g.id)+'" aria-pressed="'+picked+'" aria-label="'+
+      esc((picked?"Remove ":"Add ")+g.name+" v"+g.version)+'" '+(issue && !picked?'disabled':'')+'>'+(picked?"Remove":issue?"Unavailable":"Add")+'</button></li>';
+  }
+  return '<section class="inline-graders" data-inline-choices><h3>Recommended graders</h3>'+
+    (recommended.length?'<ul data-recommended-graders>'+recommended.map(g=>item(g,g.reason)).join("")+'</ul>':'<p class="wf-hint">No saved grader matched this task and its available evidence.</p>')+
+    (others.length?'<details data-other-graders><summary>Other graders ('+others.length+')</summary><ul>'+others.map(g=>item(g)).join("")+'</ul></details>':'')+'</section>';
+}
+function refreshInlineGraderChoices(mode:UiMode) {
+  const panel=document.querySelector<HTMLElement>("[data-inline-choices]"),ctx=runGraderContext(mode);
+  if(!panel || !ctx)return;
+  const expanded=!!panel.querySelector<HTMLDetailsElement>("[data-other-graders]")?.open;
+  panel.outerHTML=inlineGraderChoices(ctx);
+  const details=document.querySelector<HTMLDetailsElement>("[data-other-graders]");if(details && expanded)details.open=true;
 }
 function requestedItemsLink(mode:UiMode) {
   if(!state.completenessPreset)return "";
@@ -123,8 +145,11 @@ function requestedItemsLink(mode:UiMode) {
     '">Requested items present · local decision grader</a></p>';
 }
 function runGraderPanel(mode:UiMode,scope:string,versions:string,controls:string,automatic?:UiGrader[]) {
-  return '<section id="qc-grading" class="qc-grading" data-grading-mode="'+mode+'" tabindex="-1" aria-label="Grading plan">'+runGraderHeader(mode)+
-    '<div class="qc-attached">'+versions+'</div>'+(automatic?runGraderDesign(scope,automatic):"")+requestedItemsLink(mode)+controls+'</section>';
+  const ctx=automatic && runGraderContext(mode);
+  const base=automatic?.length?automaticChecks(automatic):automatic?'<section class="gc-auto"><h3>Automatic checks</h3><p>No automatic checks for this run.</p></section>':"";
+  return '<section id="qc-grading" class="qc-grading" data-grading-mode="'+mode+'" tabindex="-1" aria-label="Grading plan">'+runGraderHeader(mode)+base+
+    (automatic?'<div data-run-grader-design>'+gradeDesignerView(scope)+'</div>':"")+
+    (ctx?inlineGraderChoices(ctx):"")+'<div class="qc-attached">'+versions+'</div>'+controls+(automatic?requestedItemsLink(mode):"")+'</section>';
 }
 function graderPicker(){
   const scope=activeDatasetGraderScope(),chosen=datasetGradeSelection(scope),issue=referenceScoringIssue();
@@ -424,7 +449,7 @@ function includesJsonField(reference:unknown,field:string) {
   return reference!==undefined;
 }
 function expectedAnswerHelp(grader:UiGrader|undefined) {
-  if(automotivePanelRule(grader))return 'Use the verified JSON inventory with findings and unassessable_zones. Each finding needs zone (left or right) and defect (contour_deformation, scratch or paint_run). Both arrays are required. A fully visible clean panel has two empty arrays.';
+  if(automotivePanelRule(grader))return "Verify each zone against the source frames, including any zone you cannot assess.";
   if(grader?.ruleKey==="inspection-active-range")return "Use the active drawing revision, its lower and upper limits, and the measured dimension, all in millimetres.";
   if(inspectionDecisionRule(grader))return "Use the approved disposition and any verified recheck requirement for this case.";
   const field=referenceFieldFor(grader);
@@ -432,8 +457,8 @@ function expectedAnswerHelp(grader:UiGrader|undefined) {
 }
 function sampleKey(g:UiGrader|undefined,value=""){
   if(g && !needsGraderReference(g) && ((g.type==="decision" && (!g.decisionView || g.decisionView==="case")) || (["judge","opik"].includes(g.type) && (!g.evidenceView || g.evidenceView==="case"))))
-    return '<p>Optional case facts for '+esc(g.name)+'.</p>'+guidedKey("sample",[g],value,false);
-  return g && needsGraderReference(g)?'<h4>Answer key for this test case</h4><p>'+esc(g.name)+' checks this key against the output you pasted.</p>'+guidedKey("sample",[g],value,true)+'<small id="expected-answer-help">'+esc(expectedAnswerHelp(g))+'</small>':"";
+    return '<p>Optional case facts for '+esc(g.name)+'.</p>'+additionalKeyAction("sample",g)+guidedKey("sample",[g],value,false);
+  return g && needsGraderReference(g)?'<h4>Answer key for this test case</h4><p>'+esc(g.name)+' checks this key against the output you pasted.</p>'+additionalKeyAction("sample",g)+guidedKey("sample",[g],value,true)+'<small id="expected-answer-help">'+esc(expectedAnswerHelp(g))+'</small>':"";
 }
 function sampleExpectedAnswer(raw:string):unknown {
   if (!raw.trim()) return null;

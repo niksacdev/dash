@@ -1,7 +1,7 @@
 interface UiVisualFrame {sha256:string;width?:number;height?:number;timestampMs?:number;camera?:string}
 interface UiVisualEvidence {alpamayoFrameIssue?:string|null;evidenceId:string;kind:"images"|"sampled-video";frames:UiVisualFrame[]}
 interface UiVisualCapture {kind:"images"|"sampled-video";frames:{bytes:Uint8Array;timestampMs?:number;camera?:string}[]}
-interface UiState {visualEvidenceVersion?:1;automotivePanelTask?:string;bundledPanelEvidence?:Record<string,UiVisualRef[]>}
+interface UiState {panelVocabulary?:UiQuickOptions["panelVocabulary"];visualEvidenceVersion?:1;automotivePanelTask?:string;bundledPanelEvidence?:Record<string,UiVisualRef[]>}
 type UiAutomotiveExample =
   | {mode:"quick";approved:UiApproved;expectedAnswer:string;visualEvidence:UiVisualRef[];graderIds:string[]}
   | {mode:"dataset";datasetId:string;visualEvidence:UiVisualRef[];graderIds:string[]};

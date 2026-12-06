@@ -1,17 +1,25 @@
 # Compare two models on one task
 
 <a id="choose-and-connect-models"></a>
-Give both models the same evidence and judge them by the same rule. Consider a shaft that measures **10.04 mm**. Active drawing B permits **9.97–10.03 mm inclusive**. The older drawing would allow the part. A useful answer must tell the shift lead which drawing controls and send the sample to Quality for a signed recheck.
+An automotive buyer wants to revise an electronics sourcing workflow. Can two models produce a plan that meets the buyer’s requirements? DASH can give both the same published GDPval assignment and score their written responses against six of its 51 criteria, worth 11 points. That score measures the selected content. The original assignment also asks for a document. [Published assignment and scoring scope](datasets.md#try-a-published-gdpval-task)
 
-**Models and datasets** · [Try the inspection case](#try-one-objective-in-quick-compare) · [Simulate a real request](#simulate-real-world) · [Connect models](#connect-a-candidate)
+**Models and datasets** · [Try a published case](#try-one-objective-in-quick-compare) · [Write a custom objective](#write-a-custom-objective) · [Connect models](#connect-a-candidate)
 
 ## Try one objective in Quick compare
 
 <a id="try-an-industry-language-model-workflow"></a>
-1. Start **Quick compare** with **Decide a sample’s disposition**, or enter a task and the records a colleague would have. Generate the candidate prompt and edit it until it asks for the work product you want.
-2. Choose **Generate success criteria**. The domain expert works from the original objective and evidence. For this task, score the disposition and the supporting measurements separately.
-3. Approve the prompt and criteria. Select two candidates, attach a grader to each measure, and review the case answer key where needed. Check the actual request and the destination before starting.
-4. Compare both answers. A model can name drawing B correctly and still release the part. Inspect the *disposition* grade when deciding whether either handoff is safe to act on. [Check the result against the drawing](graders.md#verify-an-inspection-handoff-against-the-active-drawing)
+
+1. In **Quick compare → Define outcome**, choose **Revise an automotive electronics sourcing workflow**. Read the buyer’s request, then inspect **What the grader scores**. Expand the full rubric to see which of the 51 published criteria are in scope. **Return to my task** restores the custom draft you were editing.
+2. Choose **Approve source rubric and continue** to use the published case. Choose two models and review the grading plan and judge. Both models receive the same public request. The judge receives each saved answer and the selected weighted criteria.
+3. Under **Execute**, check the destinations and start the comparison. In the report, inspect the answer and the grader’s evidence for each awarded or missed point. [How GDPval text scoring works](graders.md#grade-a-gdpval-response)
+
+![Approved sourcing assignment with the full task available on demand and the selected source criteria and points visible](quick-evaluation-setup.png)
+
+## Write a custom objective
+
+Enter the decision a colleague needs and the records they can use. For example, a shift lead needs a disposition for a shaft measuring 10.04 mm. Active drawing B permits 9.97–10.03 mm inclusive, and the receiving rule sends an out-of-limit sample to Quality for a signed recheck.
+
+Generate and edit the candidate request, then choose **Generate success criteria**. The expert uses your original objective and public evidence. For this case, score the decision and the cited drawing separately. Once the criteria are complete, approve the case and choose the models. The custom rubric records your requirements. [Check the result against the drawing](graders.md#verify-an-inspection-handoff-against-the-active-drawing)
 
 ## Simulate Real World
 
@@ -25,7 +33,7 @@ For a published GDPval assignment, compare the original with a separately review
 
 A measure names what to check. Its pass condition says what earns credit for one answer. “Uses the active drawing and reports the measured diameter with its unit” is observable. Estimating a reduction in warranty costs would require later business records. Edit a suggested measure until a reviewer can identify its evidence.
 
-For the earnings example, check the quarter, basis and figure. For the robot commissioning example, check the signed document revision on file against the index. **Draft sample answer** can propose an answer key. Verify it against the record before using it. Both candidates receive the approved task. Graders can also receive the private reference when their rules require it. [Set up the answer key](graders.md#supply-a-case-answer-key)
+If the expert returns no usable measures, retry the expert or choose **Add business measure**. Give each measure a distinct name and a pass condition that can be checked from the record. Complete or remove any unfinished row. Approval becomes available when at least one complete pair remains. **Generate answer key** can propose an answer key. Verify it against the record before using it. Both candidates receive the approved task. Graders can also receive the private reference when their rules require it. [Set up the answer key](graders.md#supply-a-case-answer-key)
 
 ## Check the planning domain
 
@@ -37,7 +45,7 @@ DASH includes occupational experts for industrial engineering, purchasing, finan
 
 GDPval examples can teach a specialist what matters in a job. A useful lesson for a buyer might be to ask whether a design change affects the price of the entire assembly or just one component. Under **Occupational knowledge**, extract a proposed practice, inspect its cited source criteria, edit its scope and adopt it if it applies. Then test the revised specialist on a different assignment. A lesson inferred from one example still needs that independent test.
 
-A specialist can request a verified excerpt from an index of 16 additional development tasks, including an accounting example about audit sampling. The three evaluation starters are excluded from that index. The actual run uses its approved criteria. [GDPval work samples](datasets.md#try-a-published-gdpval-task) · [DASH’s occupational source selection](https://github.com/niksacdev/dash/blob/31cd2eb855e13af48fe95c877d539afda10aea5a/dash-desktop/bootstrap/sources/gdpval-knowledge.json) · [Inspect the specialist’s trace](results.md#inspect-a-dash-platform-agent)
+A specialist can request a verified excerpt from an index of 16 additional development tasks, including an accounting example about audit sampling. Evaluation tasks are kept separate from this development index. The actual run uses its approved criteria. [GDPval work samples](datasets.md#try-a-published-gdpval-task) · [DASH’s occupational source selection](https://github.com/niksacdev/dash/blob/main/dash-desktop/bootstrap/sources/gdpval-knowledge.json) · [Inspect the specialist’s trace](results.md#inspect-a-dash-platform-agent)
 
 ## Connect a candidate
 
@@ -58,9 +66,8 @@ Review **Business decision** and **Why these response fields?** before approving
 
 ## Finish an approved Quick evaluation
 
-The four stages keep the approved task, candidate lineup and scoring plan together. **Choose input** holds the prompt and success criteria. **Choose models** shows the two runtimes and their inference settings. Under **Choose graders**, attach a saved grader, assign it to the measure, then **Attach and return** to the same setup. **Design graders** can propose a rubric for a new measure. Inspect which checks cover each model before running. Open **Execute** to review the cases, destinations and grading plan, then start the run. Moving between stages preserves the selections. **Inspect answers without a quality verdict** is useful for exploratory reading when you have yet to agree on a rule.
+The four stages keep the approved task, candidate lineup and scoring plan together. **Define outcome** holds the prompt and its scoring criteria. **Choose models** shows the two runtimes and their inference settings. Under **Choose graders**, review the automatic checks. **Design your grader** sits directly below them for measures that need a new rubric. Add a recommended grader or expand **Other graders** to choose a saved version in place. Inspect which checks cover each model before running. Open **Execute** to review the cases, destinations and grading plan, then start the run. Moving between stages preserves the selections. **Inspect answers without a quality verdict** is useful for exploratory reading when you have yet to agree on a rule.
 
-![Choose models for a manufacturing comparison with the four evaluation stages in view](quick-evaluation-setup.png)
 
 ## Save and resume an evaluation
 

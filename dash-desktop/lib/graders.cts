@@ -486,21 +486,24 @@ export class Graders {
     const panelTask=requestsPanelInventory(approved);
     const catalogueOnly=panelTask?[]:compatible.filter(isPanelGrader);
     const available=panelTask?compatible:compatible.filter(grader=>!isPanelGrader(grader));
-    const visible=new Set(available.map(g=>g.id));
-    const briefTerms = terms([approved.objective, approved.title, ...(approved.requirements || []), ...(approved.metrics || [])]);
+    const recommended=this.recommend(available.filter(g=>!g.judge || judges.some(m=>m.id===g.judge?.id)),approved.domain,
+      [approved.objective,approved.title,...(approved.requirements ?? []),...(approved.metrics ?? [])],approved.familyId);
+    return { measures:measureOptions(approved,judges.find(isDefaultChatJudge)?.id ?? null), automatic:this.automatic(false), recommended, available, catalogueOnly, generated:onlyExternalMeasures(approved) ? null : outcomeRubric(approved, judges), judges };
+  }
+  recommend(available:GraderSpec[],industry:string,brief:string[],familyId?:string,scenario?:string) {
+    const visible=new Set(available.map(g=>g.id)),briefTerms=terms(brief);
     const scored = [];
     for (const grader of this.heads().filter(g=>visible.has(g.id))) {
-      if(grader.judge && !judges.some(model=>model.id===grader.judge?.id))continue;
-      const inDomain = grader.industry === approved.domain;
-      if (!inDomain && !["General", "Cross-industry", "Unclassified"].includes(grader.industry)) continue;
+      const inDomain = grader.industry === industry;
       const matched = [...terms([grader.name, grader.category, grader.criteria])].filter(term => briefTerms.has(term));
-      const reused = !!grader.origin?.promptFamilyId && grader.origin.promptFamilyId === approved.familyId;
-      if (!reused && !matched.length) continue;
-      const reason = reused ? "Saved for this prompt family." : "Shares outcome terms: " + matched.slice(0, 4).join(", ") + ".";
-      scored.push({ score:(reused ? 100 : 0) + Math.min(matched.length, 8) + Number(inDomain), grader:{ ...grader, reason } });
+      const reused = !!familyId && grader.origin?.promptFamilyId===familyId;
+      const forScenario=!!scenario && grader.library?.scenario===scenario;
+      if (!reused && !forScenario && !matched.length) continue;
+      const reason = reused ? "Saved for this prompt family." : forScenario ? "Built for this dataset’s scenario." : "Matches “"+matched.slice(0,3).join("”, “")+"” in this task.";
+      scored.push({ score:(reused ? 100 : 0) + (forScenario ? 20 : 0) + Math.min(matched.length, 8) + Number(inDomain), grader:{ ...grader, reason } });
     }
     scored.sort((a,b) => b.score - a.score || a.grader.name.localeCompare(b.grader.name));
-    return { measures:measureOptions(approved,judges.find(isDefaultChatJudge)?.id ?? null), automatic:this.automatic(false), recommended:scored.slice(0,3).map(item => item.grader), available, catalogueOnly, generated:onlyExternalMeasures(approved) ? null : outcomeRubric(approved, judges), judges };
+    return scored.map(item=>item.grader);
   }
   resolveMeasureGraders(approved:ApprovedPrompt,selected:GraderSpec[],raw:unknown,models:ModelCandidate[],agentActions=false) {
     const parsed=measureGraderRequest.safeParse(raw);

@@ -16,7 +16,8 @@ import {decodeApprovedPrompt} from "../lib/outcome-contracts.cjs";
 import {decodeManifest} from "../lib/run-decode.cjs";
 import power = require("../lib/power.cjs");
 import {Bench} from "../lib/bench.cjs";
-import {domainStarters} from "../lib/domain-starters.cjs";
+import {useSavedDataset} from "./runtime-fixtures.cjs";
+import {domainStarters,inspectionDecisionObjective} from "../lib/domain-starters.cjs";
 import {inspectionRuleId,inspectionRangeId} from "../lib/inspection-decision.cjs";
 import {verifyDiscardedSetups} from "./navigation-discard-smoke.cjs";
 import {alpamayoVqa} from "../lib/alpamayo-contract.cjs";
@@ -468,6 +469,17 @@ async function smoke() {
   }
   const selectedGrader=(id:string)=>'[data-selected-graders] [data-run-remove="'+id+'"]';
   const catalogVersion=(id:string)=>'[data-grade-version="'+id+'"] [data-use-version="'+id+'"]';
+  async function verifyInlinePick(id:string) {
+    const selector='[data-inline-grader="'+id+'"]',before=await text("location.hash");
+    await reveal(selector);await click(selector);
+    await wait(()=>exists(selectedGrader(id)),"Inline choice attaches the exact grader version");
+    assert.equal(await text("location.hash"),before);
+    assert.equal(await js("document.activeElement?.dataset.inlineGrader"),id);
+    assert.ok(await exists(selector+'[aria-pressed="true"]'));
+    await click(selector);await wait(()=>exists(selector+'[aria-pressed="false"]'),"Inline removal updates the same choice");
+    assert.equal(await exists(selectedGrader(id)),false);
+    assert.equal(await text("location.hash"),before);
+  }
   async function openDatasetGraderCatalogue(snapshotId:string) {
     const link="[data-run-choose-graders]";
     await click(link);
@@ -505,7 +517,10 @@ async function smoke() {
     for(const control of ["[data-run-choose-graders]","[data-selected-graders]","#qc-grading .gc-auto","[data-gd-scope] > summary"]){
       await wait(()=>js("document.querySelector("+q(form+" "+control)+")?.checkVisibility()"),"Grader setup is visible without opening another panel: "+control);
     }
-    assert.ok(await js("!!(document.querySelector("+q(form+" #qc-grading .gc-auto")+").compareDocumentPosition(document.querySelector("+q(panel)+")) & Node.DOCUMENT_POSITION_FOLLOWING)"),"Design graders follows the automatic checks");
+    const order=await js("Array.from(document.querySelector("+q(form+" #qc-grading")+").querySelectorAll('.gc-auto,[data-inline-choices],[data-selected-graders],[data-run-grader-design]')).map(el=>el.matches('.gc-auto')?'automatic':el.matches('[data-inline-choices]')?'choices':el.matches('[data-selected-graders]')?'selected':'design')");
+    assert.deepEqual(order,["automatic","design","choices","selected"]);
+    assert.ok(await exists(form+" .gc-auto + [data-run-grader-design] > [data-gd-scope]"),"Design your grader is immediately below the automatic checks");
+    assert.ok(Number(await js("document.querySelectorAll('[data-recommended-graders] button').length"))<=3);
     await reveal(panel+"[data-gd-action=design]");
     if (scope.startsWith("dataset:")) {
       await fill(panel+"[data-gd-brief=objective]","Assess the lot disposition and its evidence.");
@@ -586,6 +601,27 @@ async function smoke() {
     }
     await click('#appearance input[value="' + original + '"] + span');
   }
+  async function assertStageContrast(selector:string,theme:string) {
+    const ratios=z.array(z.number()).parse(await js(`(()=>{
+      const elements=Array.from(document.querySelectorAll(${q(selector)})).filter(el=>el.checkVisibility());
+      const canvas=document.createElement("canvas");canvas.width=canvas.height=1;
+      const ctx=canvas.getContext("2d",{willReadFrequently:true});
+      const paint=color=>{ctx.fillStyle=color;ctx.fillRect(0,0,1,1);};
+      const luminance=()=>{
+        const channels=Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3)
+          .map(byte=>byte/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+        return .2126*channels[0]+.7152*channels[1]+.0722*channels[2];
+      };
+      return elements.map(el=>{
+        paint("white");
+        const ancestors=[];for(let parent=el;parent;parent=parent.parentElement)ancestors.push(parent);
+        for(const parent of ancestors.reverse())paint(getComputedStyle(parent).backgroundColor);
+        const bg=luminance();paint(getComputedStyle(el).color);const fg=luminance();
+        return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+      });
+    })()`));
+    assert.ok(ratios.length && ratios.every(value=>value>=4.5),theme+" "+selector+" contrast "+JSON.stringify(ratios));
+  }
   async function fill(selector:string, text:string) {
     await wait(() => exists(selector), "Missing input " + selector);
     await openControlStage(selector);
@@ -596,6 +632,7 @@ async function smoke() {
     // General workflow tests preserve a setup when deliberately switching tasks. Explicit navigation tests drive each choice below.
     await js("new Promise(resolve=>setTimeout(resolve,0)).then(()=>{document.querySelector('.navigation-decision button[value=save]')?.click()})");
   };
+  const chooseSaved=()=>useSavedDataset(js,expression=>wait(()=>js(expression),"Choose the saved dataset for this workflow"));
   const value=(selector:string)=>text("document.querySelector("+q(selector)+").value");
   const businessField=(field:"metric"|"criterion",index:number)=>'[data-business-field="'+field+'"][data-business-index="'+index+'"]';
   async function generateCriteria(){
@@ -606,21 +643,24 @@ async function smoke() {
     const semanticDraft=()=>js("JSON.stringify(captureRunDraft("+q(mode)+"),(key,value)=>key==='runStage'?undefined:value)");
     const before=await semanticDraft();
     const callCount=calls.length;
-    const step=(index:number)=>'.wf-steps [data-wf-step="'+index+'"]';
-    const panel=".wf-past-step";
-    await click(step(0));
-    if(mode==="quick" && stage==="review"){
-      await wait(()=>exists("#wf-objective"),"Quick business objective reopens for editing");
+    assert.equal(await js("document.querySelectorAll('[data-guided-run] nav').length"),1,"Only the four evaluation stages form a navigation rail");
+    const input='.run-stages [data-stage-target="input"]';
+    const candidate='.run-stages [data-stage-target="candidates"]';
+    assert.match(await text("document.querySelector("+q(input)+").textContent"),/Define outcome/);
+    if(stage==="setup")await click(input);else await click('[data-wf-step="0"]');
+    if(stage==="review" && mode==="quick"){
+      await wait(()=>exists("#wf-objective"),"The supplied objective reopens for editing");
       assert.ok((await value("#wf-objective")).length);
+    }else if(stage==="review"){
+      await wait(()=>exists(".wf-past-step .wf-objective"),"Reopen the supplied outcome");
     }else{
-      await wait(()=>exists(panel+" .wf-objective"),"Reopen Business outcome from "+stage);
-      assert.ok(await js("document.querySelector('.wf-objective').textContent.trim().length>0"));
+      await wait(()=>js("document.querySelector('[data-stage-surface=input]')?.checkVisibility()"),"Show the approved outcome");
     }
-    if(stage==="review")assert.equal(await exists(step(2)),false,"Approval still gates setup");
-    await click(step(1));
+    if(stage==="review")assert.equal(await js("document.querySelector("+q(candidate)+").disabled"),true);
+    await click('[data-wf-step="1"]');
     if(stage==="setup"){
-      await wait(()=>exists(panel+" pre"),"Inspect the approved prompt");
-      await click('.run-stages [data-stage-target="candidates"]');await wait(()=>exists("#setup"),"Return to the original setup");
+      await wait(()=>exists(".wf-past-step pre"),"Inspect the approved prompt");
+      await click(candidate);await wait(()=>exists("#setup"),"Return to the original lineup");
     }else await wait(()=>exists("#wf-approval-form"),"Return to the prepared prompt");
     assert.equal(await semanticDraft(),before);
     assert.equal(calls.length,callCount,"Step navigation never calls a model");
@@ -667,7 +707,7 @@ async function smoke() {
     await js("history.back()");await click('dialog button[value=leave]');await click('[data-open-run-draft="'+key+'"]');
     await wait(()=>exists("#wf-objective"),"Discard returns the previously saved Quick objective");
     assert.equal(await text("document.querySelector('#wf-objective').value"),"Grade the receiving inspection handoff.");
-    await route("new");await wait(()=>exists("#dataset-run-form"),"Native dataset setup");
+    await route("new");await chooseSaved();await wait(()=>exists("#dataset-run-form"),"Native dataset setup");
     await fill('#dataset-run-form [name=outputCap]',"245");
     await click("[data-weight-toggle]");await wait(()=>exists("[data-points]"),"Weight the native dataset scenario");
     await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
@@ -699,7 +739,7 @@ async function smoke() {
     let referenceId:string;
     try{referenceId=await text("window.dash.import('reference').then(d=>window.dash.commitImport(d.token,"+q({industry:"Manufacturing",family:"Draft judges",category:"Receiving",tags:[],source:"Synthetic",changeNote:"",parentId:null})+"))");}
     finally{file.mock.restore();}
-    await route("home");await wait(()=>exists(".overview-work"),"New snapshot registered");await route("new");await fill("#pack","reference");await fill("#ds",referenceId);
+    await route("home");await wait(()=>exists(".overview-work"),"New snapshot registered");await route("new");await chooseSaved();await fill("#pack","reference");await fill("#ds",referenceId);
     await wait(()=>exists("[name=caseJudgeId]"),"Default G-Eval judge available");
     const defaultJudge=await text("datasetCaseJudge(workflows.dataset)");assert.ok(defaultJudge);
     await click("[data-save-run-draft]");await wait(()=>js("!document.querySelector('[data-save-run-draft]').disabled"),"Case judge saved");
@@ -758,15 +798,15 @@ async function smoke() {
     await fill("#wf-objective","A separate synthetic draft.");
     await chooseNewRun("dataset");await click('dialog button[value=stay]');
     assert.equal(await text("document.querySelector('#wf-objective').value"),"A separate synthetic draft.");
-    await chooseNewRun("dataset");await click('dialog button[value=save]');
+    await chooseNewRun("dataset");await click('dialog button[value=save]');await chooseSaved();
     await wait(()=>exists("#dataset-run-form"),"New Dataset run opens the dataset's instructions");
     await fill("#dataset-run-form [name=outputCap]","72");
-    await chooseNewRun("dataset");await click('dialog button[value=leave]');
+    await chooseNewRun("dataset");await click('dialog button[value=leave]');await chooseSaved();
     await wait(()=>js("document.querySelector('#dataset-run-form [name=outputCap]')?.value===''"),"A fresh Dataset run clears the old budget");
     assert.equal(await text("location.hash"),"#new");
     await route("drafts");await click('[data-open-run-draft="'+key+'"]');
     await wait(()=>exists("#qc-inspection-key"),"The original named Quick setup is independently resumable");
-    await verifyDiscardedSetups({click,fill,wait,js,exists,text,holdReply,reload:async()=>{
+    await verifyDiscardedSetups({chooseSaved,click,fill,wait,js,exists,text,holdReply,reload:async()=>{
       const finished=once(win.webContents,"did-finish-load");win.webContents.reload();await finished;
     }},key);
   }
@@ -851,7 +891,7 @@ async function smoke() {
       try{datasetId=await text("window.dash.import('reference').then(d=>window.dash.commitImport(d.token,"+
         q({industry:"Manufacturing",family:"Requested item QA",category:"Receiving",tags:[],source:"Synthetic UI fixture",changeNote:"",parentId:null})+"))");}
       finally{file.mock.restore();}
-      await route("new");await fill("#pack","reference");await fill("#ds",datasetId);
+      await route("new");await chooseSaved();await fill("#pack","reference");await fill("#ds",datasetId);
       await fill("[name=caseJudgeId]",judgeId);await click('[data-model="'+judgeId+'"]');
       assert.ok(await js("document.querySelector('[data-picker-submit=dataset]').disabled"));
       assert.match(await text("document.querySelector('#dataset-scoring-issue').textContent"),/independent judge/);
@@ -898,29 +938,13 @@ async function smoke() {
       await wait(()=>js("location.hash==="+q("#run/"+fourth.id)+" && !!document.querySelector('.er-report')"),"An uninterrupted subsequent launch opens its own report");
     }finally{const closed=once(server,"close");server.close();await closed;decisionOrigin="";}
   }
-  async function verifyRoboticsStarter(){
-    const modelsBefore=calls.length;
-    await route("compare");await wait(()=>exists("#wf-objective"),"Quick business outcome");
-    const sample='[data-wf-example="robotics-commissioning"]';
-    const starter=await text("window.dash.list().then(state=>state.packs.find(p=>p.id==='manufacturing').quickExamples.find(e=>e.id==='robotics-commissioning').objective)");
-    assert.equal(await text("document.querySelector("+q(sample)+").textContent"),"Review a robot commissioning packet");
-    await click('[data-wf-example="earnings"]');await click(sample);await click(sample);
-    assert.equal(await value("#wf-objective"),starter,"Repeated selection replaces the entire original sample only once");
+  async function verifyObjectiveEntry(){
+    await route("compare");await wait(()=>exists("#wf-objective"),"Quick task objective");
+    const before=calls.length;
+    await fill("#wf-objective",roboticsObjective);
+    assert.equal(await value("#wf-objective"),roboticsObjective);
     assert.equal(await exists("#wf-prompt,[data-business-field=criterion]"),false);
-    assert.equal(calls.length,modelsBefore,"Selecting a starter neither calls a model nor generates scoring criteria");
-    await fill("#wf-objective","Review a commissioning file from our own factory.");
-    await click(sample);await click('dialog button[value="stay"]');
-    assert.match(await value("#wf-objective"),/our own factory/);
-    await click(sample);await click('dialog button[value="leave"]');
-    await wait(()=>js("document.querySelector('#wf-objective').value==="+q(starter)),"A confirmed replacement selects the Robotics sample");
-    assert.deepEqual(await js(`(()=>{
-      const packs=state.packs;
-      try{
-        state.packs=packs.map(({quickExamples,...legacy})=>legacy);
-        return objectiveExamples("quick").map(example=>example.id).sort();
-      }finally{state.packs=packs;}
-    })()`),["earnings","manufacturing"],"An older runner still offers its original Quick samples");
-    assert.equal(await js('objectiveExamples("dataset").some(example=>example.id==="robotics-commissioning")'),false);
+    assert.equal(calls.length,before,"Entering the operator’s task cannot dispatch a model");
   }
   async function verifyFirstScreenSimulation(){
     const kinds=["ambiguity","noise","false-premise"];
@@ -1075,7 +1099,7 @@ async function smoke() {
     for(const modifiers of [[],kinds]){
       await chooseNewRun("quick");
       if(await exists("dialog.navigation-decision"))await click("dialog button[value=leave]");
-      await click('[data-wf-example="manufacturing"]');
+      await fill("#wf-objective",inspectionDecisionObjective);
       const objective=await value("#wf-objective");
       if(!modifiers.length){
         previousPromptReply=true;
@@ -1211,14 +1235,47 @@ async function smoke() {
         for(let index=0;index<rows;index++)await click("[data-remove-business]");
         assert.equal(await text("document.activeElement.id"),"wf-add-business");
         assert.ok(await js("document.querySelector('.criteria-recovery #wf-retry-criteria').checkVisibility()"));
+        const issue=()=>text("document.getElementById('wf-criteria-issue').textContent");
+        const approveDisabled=()=>js("document.getElementById('wf-approve').disabled");
+        const approvalCount=records().length,callCount=calls.length;
+        assert.equal(await approveDisabled(),true);
+        assert.match(await issue(),/Add a business measure or retry/);
+        await js("document.getElementById('wf-approve').click()");
+        assert.equal(records().length,approvalCount);
+        assert.equal(await exists("#setup"),false);
+        await click("#wf-add-business");
+        assert.equal(await approveDisabled(),true);
+        await fill(businessField("metric",0),"Closure decision");
+        assert.match(await issue(),/passing answer must do for measure 1/);
+        assert.equal(await approveDisabled(),true);
+        await fill(businessField("criterion",0),"The answer cites the outstanding checklist.");
+        assert.equal(await approveDisabled(),false);
+        assert.equal(await js("document.getElementById('wf-criteria-issue').hidden"),true);
+        await click("#wf-add-business");
+        await fill(businessField("metric",1),"ＣＬＯＳＵＲＥ   decision");
+        await fill(businessField("criterion",1),"The answer requests the missing checklist.");
+        assert.match(await issue(),/measure 2 a distinct name/);
+        assert.equal(await approveDisabled(),true);
+        await fill(businessField("metric",1),"Document request");
+        assert.equal(await approveDisabled(),false);
+        await fill(businessField("metric",1),"   ");
+        assert.equal(await approveDisabled(),true);
+        assert.match(await issue(),/measure 2 a name/);
+        await click(".quick-business-row:last-child [data-remove-business]");
+        assert.equal(await approveDisabled(),false);
+        await click("[data-remove-business]");
+        assert.equal(await approveDisabled(),true);
+        assert.equal(calls.length,callCount,"Editing the local scorecard spends no model tokens");
         const reviewedId=await text("workflows.quick.draft.draftId");
         await click("#wf-retry-criteria");
         await wait(()=>js("workflows.quick.draft.draftId!=="+q(reviewedId)+" && !!document.querySelector('.quick-business-row')"),"Retry restores editable measures without approving the evaluation");
+        assert.equal(await approveDisabled(),false);
+        assert.equal(records().length,approvalCount);
         assert.equal(await exists("#setup"),false);
       }
       assert.equal(roleCount(),initialRuns);
       const beforeBack=calls.length;
-      await click('.wf-steps [data-wf-step="1"]');await wait(()=>exists("#wf-prompt"),"Back returns to the same candidate editor");
+      await click('[data-wf-step="1"]');await wait(()=>exists("#wf-prompt"),"Back returns to the same candidate editor");
       assert.equal(await value("#wf-prompt"),submitted);await generateCriteria();
       assert.equal(calls.length,beforeBack,"Walking back through completed criteria does not spend model tokens");
       await click("#wf-approve");await wait(()=>exists("#setup"),"Approve the reviewed prompt and checks before dispatch");
@@ -1330,7 +1387,7 @@ async function smoke() {
     }
     await chooseNewRun("quick");
     if(await exists("dialog.navigation-decision"))await click("dialog button[value=leave]");
-    await click('[data-wf-example="manufacturing"]');await click('[data-difficulty="noise"]');
+    await fill("#wf-objective",inspectionDecisionObjective);await click('[data-difficulty="noise"]');
     const approvedCount=records().length, before=calls.length;
     const held=holdReply("generatePrompt");
     try{
@@ -1354,19 +1411,7 @@ async function smoke() {
     if(await exists("[data-wf-reset]"))await click("[data-wf-reset]");
     await wait(()=>exists("#wf-structured"),"Structured output option");
     assert.equal(await js("document.querySelector('#wf-structured').checked"),false);
-    assert.equal(await text("document.querySelector('.wf-examples small').textContent"),"Language model examples");
-    await click('[data-wf-example="earnings"]');
-    const financeExample=await text("document.querySelector('#wf-objective').value");
-    assert.match(financeExample,/earnings figures the analyst can publish/);
-    assert.match(await text("document.querySelector(\u0027#wf-design\u0027).textContent"),/Generate prompt/);
-    assert.match(financeExample,/Synthetic earnings call/);
-    assert.match(financeExample,/no reconciliation/);
-    await fill("#wf-objective","");
-    await click('[data-wf-example="manufacturing"]');
-    const shiftExample=await text("document.querySelector('#wf-objective').value");
-    assert.match(shiftExample,/sample S1/);
-    assert.match(shiftExample,/Superseded drawing A/);
-    assert.match(shiftExample,/no signed recheck/);
+    await fill("#wf-objective",inspectionDecisionObjective);
     await click("#wf-structured");
     await fill("#wf-objective","Return exactly these fields: decision. "+await text("document.querySelector('#wf-objective').value"));
     await fill("#wf-output-cap","150");
@@ -1390,16 +1435,16 @@ async function smoke() {
     assert.equal(calls.length,beforeInvalid);
     await fill("#wf-json-bindings",JSON.stringify(bindings));
     const beforeModeChange=calls.length;
-    await click('.wf-steps [data-wf-step="0"]');await click("#wf-structured");await click("#wf-design");
+    await click('[data-wf-step="0"]');await click("#wf-structured");await click("#wf-design");
     await wait(()=>exists("dialog.navigation-decision"),"Warn before discarding edited structured fields");
     assert.match(await text("document.querySelector('#nav-dialog-description').textContent"),/edited JSON bindings and response schema/);
     await click('dialog button[value="stay"]');
     await wait(()=>js("!document.querySelector('#wf-design-form fieldset')?.disabled"),"Cancel restored the objective form");
     assert.equal(calls.length,beforeModeChange,"Cancel does not consume a model call");
-    await click("#wf-structured");await click('.wf-steps [data-wf-step="1"]');
+    await click("#wf-structured");await click('[data-wf-step="1"]');
     await wait(()=>exists("#wf-json-bindings"),"Returning to Review prompt restores the structured editors");
     assert.deepEqual(JSON.parse(await value("#wf-json-bindings")),bindings);assert.deepEqual(JSON.parse(await value("#wf-json-schema")),contract);
-    await click('.wf-steps [data-wf-step="0"]');await fill("#wf-output-cap","148");await click("#wf-design");
+    await click('[data-wf-step="0"]');await fill("#wf-output-cap","148");await click("#wf-design");
     await wait(()=>exists("#wf-json-bindings"),"Changing only the candidate cap retains the edited structured request");
     assert.deepEqual(JSON.parse(await value("#wf-json-bindings")),bindings);assert.deepEqual(JSON.parse(await value("#wf-json-schema")),contract);
     assert.equal(await js("workflows.quick.draft.outputCap"),148);assert.equal(await exists("dialog.navigation-decision"),false);
@@ -1407,7 +1452,8 @@ async function smoke() {
     const operatorCriterion="Name the operative drawing and distinguish the measured shaft diameter from its permitted range.";
     await fill(businessField("criterion",0),operatorCriterion);
     const previous=calls.length;
-    await click('.wf-steps [data-wf-step="0"]');await click('[data-difficulty="noise"]');await click("#wf-design");
+    await click('[data-wf-step="1"]');await click('[data-wf-step="0"]');
+    await click('[data-difficulty="noise"]');await click("#wf-design");
     await wait(()=>exists("#wf-json-bindings"),"Regenerate a structured request with different difficulty");
     prompt=await value("#wf-prompt");
     const selectedNoise=await text("document.querySelector('[data-highlight-kind=noise]').textContent");
@@ -1422,7 +1468,7 @@ async function smoke() {
     assert.equal(calls.length,priorToNoiseBinding);
     await fill("#wf-json-bindings",JSON.stringify(bindings));
     await generateCriteria();assert.equal(await value(businessField("criterion",0)),operatorCriterion);
-    await click('.wf-steps [data-wf-step="1"]');
+    await click('[data-wf-step="1"]');
     const currentDraft=await text("workflows.quick.draft.draftId");
     const beforeVariation=calls.length,approvedCount=records().length;
     await click("#wf-another-variation");
@@ -1503,7 +1549,7 @@ async function smoke() {
           return gate.then(()=>options);
         });
         try{
-          await route("new");
+          await route("new");await chooseSaved();
           await wait(()=>exists("[data-pending-dataset-graders]"),"First dataset setup explains the pending grader check");
           assert.equal(await exists("#dataset-run-form"),false,"A new draft cannot accept edits before its baseline exists");
         }finally{release();held.mock.restore();}
@@ -1560,7 +1606,7 @@ async function smoke() {
   }
   if(visual){
     try{
-      await verifyVisualWorkflow({route,click,fill,js,text,wait,exists,generateCriteria,completedRun,profile,
+      await verifyVisualWorkflow({chooseSaved,route,click,fill,js,text,wait,exists,generateCriteria,completedRun,profile,
         resize:width=>{win.setMinimumSize(320,480);win.setContentSize(width,850);},
         reload:async()=>{const loaded=once(win.webContents,"did-finish-load");win.webContents.reload();await loaded;}},visual);
     }finally{visualOrigin="";await visual.close();db.close();}
@@ -1569,7 +1615,7 @@ async function smoke() {
   if(journeyPhase || process.argv.some(arg=>["--external-agents","--pi-agents","--cross-agents"].includes(arg))){
     try{
       const verify=process.argv.includes("--cross-agents")?verifyCrossProviderWorkflow:verifyAgentWorkflow;
-      const tools:Parameters<typeof verify>[0]={route,click,fill,js,text,wait,exists,reveal,generateCriteria,completedRun,profile,holdQuickGraders:()=>holdReply("quickGraderOptions"),
+      const tools:Parameters<typeof verify>[0]={chooseSaved,route,click,fill,js,text,wait,exists,reveal,generateCriteria,completedRun,profile,holdQuickGraders:()=>holdReply("quickGraderOptions"),
         allowOrigin:(...urls)=>{agentOrigins.clear();for(const url of urls)if(url)agentOrigins.add(url);},reload:async()=>{
           const loaded=once(win.webContents,"did-finish-load");win.webContents.reload();await loaded;
         }};
@@ -1589,8 +1635,8 @@ async function smoke() {
     return;
   }
   if(process.argv.includes("--regenerate-structured")){try{await verifyStructuredQuick();}finally{db.close();}return;}
-  if(process.argv.includes("--robotics-starter")){try{await verifyRoboticsStarter();}finally{db.close();}return;}
-  if(process.argv.includes("--simulation-first")){try{await verifyRoboticsStarter();await verifyFirstScreenSimulation();await verifyStructuredQuick();}finally{db.close();}return;}
+  if(process.argv.includes("--robotics-starter")){try{await verifyObjectiveEntry();}finally{db.close();}return;}
+  if(process.argv.includes("--simulation-first")){try{await verifyObjectiveEntry();await verifyFirstScreenSimulation();await verifyStructuredQuick();}finally{db.close();}return;}
   if(process.argv.includes("--workbench-drafts")){try{await checkWorkbenchDrafts();}finally{db.close();}return;}
   if(process.argv.includes("--requested-items")){
     try {await verifyRequestedItems();}finally{db.close();}
@@ -1610,7 +1656,6 @@ async function smoke() {
   await wait(() => exists("#wf-design"), "Phone-width composer");
   assert.ok(await js("document.documentElement.scrollWidth <= innerWidth + 1"), "The outcome form should fit a phone viewport");
   assert.ok(await js("document.querySelector('#wf-design').getBoundingClientRect().height >= 44"), "Touch-size draft button");
-  assert.match(await text("(()=>{const packs=state.packs;try{state.packs=packs.map(({starter,quickExamples,...old})=>old);return outcomeExamples(workflows.quick);}finally{state.packs=packs;}})()"),/Quit and reopen DASH/);
   await js("globalThis.energyQA=[];window.dash.onPlanningStage(c=>{if(c.requestId==='energy-qa')globalThis.energyQA.push([c.usage?.inputTokens,c.energy ?? null]);});true");
   const energyEvent={mode:"quick",requestId:"energy-qa",queryId:"read",provider:"ollama",model:"test",stage:"scope",attempt:1,
     status:"succeeded",usage:{inputTokens:6,outputTokens:2,estimatedCostUsd:null}};
@@ -1620,28 +1665,10 @@ async function smoke() {
   await wait(()=>js("globalThis.energyQA.length===3"),"Historical and optional energy fields in IPC");
   assert.deepEqual(await js("globalThis.energyQA"),[[6,null],[6,null],[6,{scope:"Whole device",source:null,sampled_seconds:1,estimated_energy_j:9}]]);
   const sampleCalls=calls.length;
-  const objectiveValue=()=>text("document.querySelector('#wf-objective').value");
-  const inspectSample='[data-wf-example="manufacturing"]', earningsSample='[data-wf-example="earnings"]';
-  await click(inspectSample);
-  const inspectionObjective=await objectiveValue();
-  assert.match(inspectionObjective,/Synthetic inspection record/);
-  await click(inspectSample);
-  assert.equal(await objectiveValue(),inspectionObjective);
-  await click(earningsSample);
-  const earningsObjective=await objectiveValue();
-  assert.match(earningsObjective,/Synthetic release excerpt/);
-  assert.doesNotMatch(earningsObjective,/Synthetic inspection record/);
-  const edited=earningsObjective+" Check the current period.";
-  await fill("#wf-objective",edited);
-  await click(inspectSample);
-  await click('dialog button[value="stay"]');
-  assert.equal(await objectiveValue(),edited);
-  await click(inspectSample);
-  await click('dialog button[value="leave"]');
-  await wait(()=>js("document.querySelector('#wf-objective').value==="+q(inspectionObjective)),"Replace the edited objective with one sample");
-  assert.equal(calls.length,sampleCalls,"Choosing examples is a local edit");
+  await fill("#wf-objective",quickGoal);
+  assert.equal(await value("#wf-objective"),quickGoal);
+  assert.equal(calls.length,sampleCalls,"Entering an objective is a local edit");
   assert.equal(backgroundReviewCalls.length,0,"Preparing the first run must not invoke a trace reviewer");
-  await fill("#wf-objective", quickGoal);
   await fill("#wf-output-cap", "180");
   assert.equal(await exists("#wf-suggest"),false,"The business objective is prepared before scoring criteria");
   let releaseRouting:()=>void = ()=>{};
@@ -1717,6 +1744,7 @@ async function smoke() {
   const rowA='[data-qc-measure="0"]',rowB='[data-qc-measure="1"]';
   const controls=(selector:string,field:string)=>selector+' [data-qc-field="'+field+'"]';
   await wait(() => exists(controls(rowA,"criteria")), "Grader for each approved measure");
+  await verifyInlinePick(markerGrader);
   assert.equal(await text("document.querySelector("+q(controls(rowA,"choice"))+").value"),"rubric");
   await fill(controls(rowA,"evidence"),"reference");
   assert.ok(await js("document.querySelector('#qc-expected-answer').checkVisibility()"));
@@ -1725,6 +1753,8 @@ async function smoke() {
   assert.equal(await js("document.querySelector("+q(removeA)+").checkVisibility() && document.querySelector("+q(removeA)+").getBoundingClientRect().height >= 44"),true);
   await click(removeA);await click(removeB);
   assert.equal(await js("document.querySelector('#qc-expected-answer').disabled"),true,"Removing all reference graders releases the private-evidence requirement");
+  assert.ok(await exists("[data-draft-sample-answer]:disabled"),"The case panel explains why a draft is unavailable");
+  assert.match(await text("document.getElementById('qc-answer-key-reason').textContent"),/selected graders|inspection facts/);
   assert.match(await text("document.querySelector("+q(removeB)+").getAttribute('aria-label')"),/^Restore grader/);
   assert.equal(await js("document.querySelector('#qc-grading .gc-auto [data-qc-toggle]')"),null,"Automatic checks are separate");
   await click(removeB);await click(removeA);
@@ -1779,6 +1809,38 @@ async function smoke() {
   assert.equal(await js("document.querySelector('#setup .go-button').disabled"),false);
   await fill(controls(rowA,"evidence"),"task-answer");
   assert.equal(await js("document.querySelector('#qc-expected-answer').disabled"),true);
+  const judgeControl=controls(rowA,"judgeId"),approvedJudge=await value(judgeControl);
+  const beforeFix={starts:dispatchedStarts,calls:calls.length};
+  const originalTheme=await text("document.documentElement.dataset.appearance");
+  await fill(judgeControl,"");
+  for(const details of [".qc-rubric-options",".qc-assignment"]){
+    const openSummary=rowA+" "+details+"[open] > summary";
+    if(await exists(openSummary))await click(openSummary);
+  }
+  for(const theme of ["light","dark"]){
+    await click('#appearance input[value="'+theme+'"] + span');
+    await assertStageContrast(".stage-next",theme);
+    await assertStageContrast(".stage-back",theme);
+    await click('.stage-next[data-stage-target="execute"]');
+    await wait(()=>js("document.querySelector('[data-fix-setup]')?.checkVisibility()"),"Execute offers a way to fix its missing local judge");
+    await assertStageContrast('[data-problem-state="blocked"] #qc-launch-state',theme);
+    if(process.env.DASH_QUICK_PREVIEW_DIR){
+      const visible=win.isVisible();win.showInactive();
+      wc.debugger.attach("1.3");
+      try{
+        await js("document.querySelector('[data-fix-setup]').scrollIntoView({block:'center'});document.fonts.ready.then(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))))");
+        await new Promise(resolve=>setTimeout(resolve,300));
+        const shot=z.object({data:z.string()}).parse(await wc.debugger.sendCommand("Page.captureScreenshot",{format:"png",fromSurface:true,captureBeyondViewport:false}));
+        writeFileSync(path.join(process.env.DASH_QUICK_PREVIEW_DIR,"quick-missing-judge-"+theme+".png"),Buffer.from(shot.data,"base64"));
+      }finally{wc.debugger.detach();if(!visible)win.hide();}
+    }
+    await click("[data-fix-setup]");
+    await wait(()=>js("document.activeElement===document.querySelector("+q(judgeControl)+") && document.activeElement.checkVisibility()"),"Fix setup opens the rubric and focuses its missing judge");
+    assert.equal(await js("document.querySelector('.run-stages [aria-current]').dataset.stageTarget"),"graders");
+  }
+  await click('#appearance input[value="'+originalTheme+'"] + span');
+  await fill(judgeControl,approvedJudge);
+  assert.deepEqual({starts:dispatchedStarts,calls:calls.length},beforeFix,"Resolving a judge cannot dispatch inference");
   const stageOrder=["input","candidates","graders","execute"];
   assert.deepEqual(await js("Array.from(document.querySelectorAll('.run-stages button'),b=>b.dataset.stageTarget)"),stageOrder);
   const activity={starts:dispatchedStarts,calls:calls.length};
@@ -1794,6 +1856,7 @@ async function smoke() {
   if(process.env.DASH_QUICK_PREVIEW_DIR) {
     await wait(()=>js("!document.getElementById('msg')?.checkVisibility()"),"Transient notifications dismissed before capturing the workspace");
     const original=await text("document.documentElement.dataset.appearance");
+    const visible=win.isVisible();win.showInactive();
     await wc.debugger.attach("1.3");
     try {
       for(const [theme,width,height] of [["light",1150,850],["dark",1150,850],["light",390,844]] as const){
@@ -1813,7 +1876,7 @@ async function smoke() {
       }
     }finally{
       await wc.debugger.sendCommand("Emulation.clearDeviceMetricsOverride");
-      wc.debugger.detach();
+      wc.debugger.detach();if(!visible)win.hide();
       await click('#appearance input[value="'+original+'"] + span');
     }
   }
@@ -2186,7 +2249,7 @@ async function smoke() {
   assert.ok(calls.filter(c => c.stage === "expert").at(-1)?.body.messages[0].content.includes(roleEdit));
   assert.deepEqual(records()[0], first, "Revision preserves the approved original");
 
-  await route("new");
+  await route("new");await chooseSaved();
   const scenario = z.string().parse(db.prepare("SELECT id FROM datasets WHERE pack='earnings' ORDER BY rowid LIMIT 1").get()?.id);
   await fill("#pack", "earnings");
   await fill("#ds", scenario);
@@ -2206,7 +2269,7 @@ async function smoke() {
   await click(datasetGo);
   await wait(() => exists('[data-guardrail="blocked"]'), "Blocked dataset preflight evidence");
   assert.equal(calls.length,directStart, "Failing preflight must not call the candidate");
-  await route("new");
+  await route("new");await chooseSaved();
   await fill('#dataset-run-form [name="inputCap"]',"");
   if (!await js("document.querySelector(" + q(directChoice) + ").matches('[aria-pressed=true]')")) await click(directChoice);
   // A configured hosted destination uses the same picker and receives only model-visible inputs.
@@ -2270,13 +2333,6 @@ async function smoke() {
   await route("run/"+native.id);await wait(()=>exists(nextDataset),"Open the original run again");
   await click(nextDataset);await wait(()=>exists("#dataset-run-form"),"Restore candidate and grader selections from the source run");
   await click("#wf-variant");
-  await click(earningsSample);
-  const datasetObjective=await objectiveValue();
-  assert.equal(await text("document.querySelector('.wf-examples small').textContent"),"Dataset objective");
-  assert.match(datasetObjective,/analyst review/);
-  assert.doesNotMatch(datasetObjective,/Synthetic release excerpt|CFO|two-sentence|0\.74/);
-  await click(earningsSample);
-  assert.equal(await objectiveValue(),datasetObjective);
   await fill("#wf-objective", "Identify which reported financial facts need analyst verification.");
   const start = calls.length;
   await click("#wf-suggest");
@@ -2414,6 +2470,7 @@ async function smoke() {
     decisionOrigin="http://127.0.0.1:"+address.port;
     await route("graders");
     await wait(()=>exists("#grade-create"),"Grader editor");
+    assert.equal(await exists(".run-stages"),false,"A standalone grader has no evaluation stage rail");
     win.setContentSize(390,720);
     await wait(()=>js("innerWidth<=400"),"Phone-width catalog");
     assert.ok(await js("document.documentElement.scrollWidth<=innerWidth+1"),"Catalog fits a phone viewport");
@@ -2701,7 +2758,7 @@ async function smoke() {
       await fill("#grade-sample [name=input]",input);
       await fill("#grade-sample [name=output]",output);
       if(await exists("#grade-sample [name=reference]")){await reveal("#grade-sample [name=reference]");await fill("#grade-sample [name=reference]",reference);}
-      await click("#grade-sample button");
+      await click("#grade-sample button[type=submit]");
     }
     const manualStart=manualCount();
     await provideSample(localId,"Hold lot B.","");
@@ -2790,7 +2847,7 @@ async function smoke() {
 
     assert.match(confirmation,/OpenRouter/);assert.match(confirmation,/typesafe\/jev-1.14/);assert.match(confirmation,/reference answer/);
     await js("window.allowNextDecision=true");
-    await click("#grade-sample button");
+    await click("#grade-sample button[type=submit]");
     await wait(()=>js("document.querySelector('#grade-sample-scores .grade-receipts')?.innerText.includes('P(yes) 0.91')"),"Consented hosted sample");
     assert.equal(hostedGrades,1);
 
@@ -2850,7 +2907,7 @@ async function smoke() {
     await click("#setup .go-button");
     assert.match(await text("window.consentPrompts.at(-1)"),/Quick comparison/);
     assert.equal(runCount(),beforeHostedRun);
-    await route("new");
+    await route("new");await chooseSaved();
     await fill("#pack","manufacturing");
     await fill("#ds",inspectionId);
     await openDatasetGraderCatalogue(inspectionId);
@@ -2973,11 +3030,11 @@ async function smoke() {
     await wait(()=>exists(defaultButton+'[aria-pressed=true]'),"Enabled the decision family default");
     await route("prompts");await click('[data-wf-use="'+first.id+'"]');
     await wait(()=>js("document.querySelector('#qc-grading .gc-auto')?.innerText.includes("+q(generalDecision)+")"),"Decision default in Quick compare");
-    await route("new");
+    await route("new");await chooseSaved();
     await wait(()=>js("document.querySelector('.gc-auto')?.innerText.includes("+q(generalDecision)+")"),"Decision default in Dataset run");
     await route("graders");await reveal(defaultButton);await click(defaultButton);
     await wait(()=>exists(defaultButton+'[aria-pressed=false]'),"Disabled decision grading for future runs");
-    await route("new");
+    await route("new");await chooseSaved();
     await fill("#pack","earnings");await fill("#ds",scenario);
     await openDatasetGraderCatalogue(scenario);
     const additionalCheck=(id:string)=>catalogVersion(id)+" [data-quick-extra]";
@@ -2991,6 +3048,7 @@ async function smoke() {
     const inspectionRule=shippedId("inspection-reading");
     await wait(()=>exists(selectedGrader(hostedId)),"Previously attached Manufacturing grader restored");
     await click(selectedGrader(hostedId));
+    await verifyInlinePick(markerGrader);
     await openDatasetGraderCatalogue(inspectionId);
     await reveal(additionalCheck(inspectionRule));await click(additionalCheck(inspectionRule));
     await wait(()=>exists(catalogVersion(inspectionRule)+" [data-quick-added]"),"One-click dataset attachment is confirmed in the catalogue");
@@ -3035,7 +3093,7 @@ async function smoke() {
         await wait(()=>loadVersion(alias,3),"Published successor");
         const v3=z.string().parse(loadVersion(alias,3));
         await wait(()=>exists('#grader-receipt [data-use-version="'+v3+'"]'),"The new grader receipt is visible before leaving");
-        await route("new");
+        await route("new");await chooseSaved();
         await wait(()=>exists(selectedGrader(v2)),"Original attached version is still selected");
         assert.equal(await exists(selectedGrader(v3)),false,"Publishing a successor cannot silently change the selected version");
         const change='[data-selected-graders] a[href*="?replace='+encodeURIComponent(v2)+'"]';
@@ -3099,7 +3157,7 @@ async function smoke() {
       inputOnly=await referenceSnapshot("Input-only catalog QA",[onlyInput]);
       mixed=await referenceSnapshot("Mixed rubric QA",[onlyInput,{...onlyInput,case_id:"catalog-rubric",rubric:"Credit a response that cites the lot identifier."}]);
     }finally{pickFile.mock.restore();}
-    await route("new");await wait(()=>exists("#pack"),"Choose another scenario in Dataset run");
+    await route("new");await chooseSaved();await wait(()=>exists("#pack"),"Choose another scenario in Dataset run");
     const packHandoff=await js(`(()=>{
       const select=document.querySelector('#pack');select.value='manufacturing';select.dispatchEvent(new Event('change',{bubbles:true}));
       const snapshot=document.querySelector('#ds').value,expected='#graders/dataset/'+encodeURIComponent(snapshot);
@@ -3119,7 +3177,7 @@ async function smoke() {
     });
     try {
       await click("[data-run-choose-graders]");await wait(()=>Promise.resolve(held),"Hold the first snapshot catalogue read");
-      await route("new");await wait(()=>exists("#ds"),"Return while the catalogue read is pending");
+      await route("new");await chooseSaved();await wait(()=>exists("#ds"),"Return while the catalogue read is pending");
       await fill("#ds",inputOnly);
       await wait(()=>js("datasetGradingChoices?.literalAnswerCount===0"),"Second snapshot has no reference answers");
       releaseLate();await js("new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))");
@@ -3229,7 +3287,7 @@ async function smoke() {
     await click(referenceOnly+" [data-grade-cancel]");
     await click('[data-grade-default="'+relevance+'"]');
     await wait(()=>exists('[data-grade-default="'+relevance+'"][aria-pressed=true]'),"Enable the local semantic default");
-    await route("new");await fill("#ds",mixed);
+    await route("new");await chooseSaved();await fill("#ds",mixed);
     await wait(()=>js("document.querySelector('#dataset-scoring-issue')?.innerText.includes('rubric-aware')"),"Case-specific rubric still needs its own judge");
     assert.equal(await js("document.querySelector('#dataset-run-form .go-button').disabled"),true);
     await fill("#ds",inputOnly);
@@ -3316,7 +3374,7 @@ async function smoke() {
     assert.deepEqual(repeated.graders,largeParent.graders);
 
     // Design from a snapshot to verify actual automatic assignments in the operator's review.
-    await route("new");await fill("#ds",inputOnly);
+    await route("new");await chooseSaved();await fill("#ds",inputOnly);
     const coveragePanel='[data-gd-scope="dataset:'+inputOnly+'"] ';
     await reveal(coveragePanel+"[data-gd-brief=objective]");
     await fill(coveragePanel+"[data-gd-brief=objective]","Review the synthetic lot response.");
@@ -3440,7 +3498,7 @@ async function smoke() {
     await click(leave);
     await wait(()=>exists(".overview"),"Discard opens the requested destination");
   }finally{holdDiscovery=undefined;releaseDiscovery();}
-  await route("new");await reveal(privateField);
+  await route("new");await chooseSaved();await reveal(privateField);
   await fill("#endpoint-form [name=model]","private-nav-test");
   await fill("#endpoint-form [name=baseUrl]","http://127.0.0.1:7813/v1");
   await fill(privateField,"synthetic-only-endpoint");
@@ -3529,6 +3587,10 @@ async function smoke() {
   assert.equal(await text("document.querySelector('[name=reviewGrader]').value"),judged.id);
   assert.match(await text("document.querySelector('[data-review-fields]').textContent"),/correct answer or verified facts/);
   assert.equal(await js("document.querySelector('[data-saved-review]').checkValidity()"),false);
+  const savedCaseGenerate='[data-key-generator="review"] [data-draft-sample-answer]';
+  await click(savedCaseGenerate);
+  await wait(()=>js("document.querySelector('[data-key-generator=review] [data-sample-answer-status]')?.textContent.includes('source record')"),"Missing public records keep the saved-case reference under SME control");
+  assert.equal(await value("[name=reviewReference]"),"");
   await fill("[name=reviewReference]","For this synthetic inspection the active drawing requires a signed recheck.");
   await click("[data-saved-review] button[type=submit]");
   await wait(()=>js("document.querySelector('.er-recovery')?.textContent.includes('Reviewed verdict')"),"Review saved answers without repeating the comparison");
@@ -3731,7 +3793,7 @@ app.whenReady().then(smoke).then(() => {
   else if(process.argv.includes("--visual-cases"))console.log("Visual workflow smoke passed for local image and clip ingestion, two lanes and per-case report replay.");
   else if(process.argv.some(arg=>["--external-agents","--pi-agents","--cross-agents"].includes(arg)))console.log("External agent workflow passed for discovery, single and paired runs, tool grading, and reopened case history.");
   else if(process.argv.includes("--regenerate-structured"))console.log("Structured review smoke passed for edited inputs, invalid bindings, approval and paired dispatch.");
-  else if(process.argv.includes("--robotics-starter"))console.log("Robotics Quick sample picker smoke passed.");
+  else if(process.argv.includes("--robotics-starter"))console.log("Quick task objective entry smoke passed.");
   else if(process.argv.includes("--simulation-first"))console.log("Sequential Quick compare smoke passed for plain and modified prompts, independent criteria, responsive highlighting and structured dispatch.");
   else if(process.argv.includes("--structured-quick"))console.log("Structured Quick smoke passed: opt-in, input and schema approval, token preflight, matching dispatch and distinct per-model format results.");
   else console.log("Workflow smoke passed: mobile planning, mapped Quick graders, mixed verdict and case rationale, blocked preflight, direct dataset runs, approved variants, revisions, decision-grader consent, catalog forks, pinned prior revisions across two runs, native metric defaults, version-specific run links and structured Quick conformance.");

@@ -1,0 +1,15 @@
+# 0096. Define the outcome and review its scoring evidence
+
+**Status** Accepted
+
+The installed four-stage workflow still displayed an input-preparation breadcrumb beneath the evaluation stages. A practitioner could select a synthetic objective ahead of the published work samples or reach an empty criteria review with an enabled approval button. The submit handler rejected the empty review. Reaching the candidate roster and understanding how the answer would be scored required separate investigation.
+
+Keep one navigator for **Define outcome**, the candidate lineup, **Choose graders** and **Execute**. Use contextual Back actions while preparing the request and reviewing its rubric. Offer actual GDPval work samples alongside a custom objective. Show the selected occupation, public task, source revision, criteria included in the text assessment and their published points. A source review requires no planning inference. Approving the source keeps the verified rubric. Custom objectives use expert-proposed or operator-entered criteria. Reuse the existing variation review and keep the grading basis fixed for each published control and its variation.
+
+For a custom case, leave the prompt available if a criteria request fails. Offer retry and manual repair with a visible reason until at least one complete measure and pass condition remains and all measure names are distinct. Validate again when approving. The plan, model and agent endpoints receive only the data appropriate to their role. Keep the private answer key out of candidate requests.
+
+Keep automatic checks visible in grader selection. Place **Design your grader** directly below them, followed by up to three applicable recommendations and the other grader versions available inline. Make the evidence required by the selected grader reachable directly from a blocked launch. Fresh dataset and agent batch setups start from occupational GDPval choices. Across the three occupations, five of the 15 source tasks support the selected written checks. Keep the three expert-development tasks apart and identify the missing evidence for the other seven. Make saved snapshots and labeled synthetic development fixtures an explicit alternative. Preserve case-specific grading and the agent release selection on resume.
+
+The alternative of directing every user through the custom planner would spend inference on criteria already available from the source and could replace published weights. A second wizard would duplicate navigation and complicate draft restoration. Extend the existing setup, pinned source reader, catalogued grader versions and launch preflight.
+
+This extends [guided evaluation stages](0094-guided-evaluation-stages.md), [source-based grading](0089-gdpval-industry-samples.md) and [occupation-authored variations](0095-occupation-authored-case-variations.md). [Acceptance scenario](../reviews/outcome-workflow.md#review-a-published-or-custom-outcome-under-one-stage) · [Operator guide](../reader/src/models.md#try-one-objective-in-quick-compare)

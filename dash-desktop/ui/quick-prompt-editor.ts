@@ -155,10 +155,25 @@ function carriedBusinessEdits(w:UiWorkflow,next:UiDraft) {
 }
 function quickCriteriaError(w:UiWorkflow) {
   const rows=quickBusinessRows(w);
-  if(!rows.length)return "Add a business measure and its pass condition before approving.";
-  if(rows.some(row=>!row.metric.trim() || !row.criterion.trim()))return "Give each measure a name and an observable pass condition, or remove its row.";
-  if(new Set(rows.map(row=>row.metric.trim().toLowerCase())).size!==rows.length)return "Use a different name for each measure.";
+  if(!rows.length)return "Add a business measure or retry the industry expert to get a suggested measure and pass condition.";
+  const names=new Set<string>();
+  for(const [index,row] of rows.entries()){
+    const name=row.metric.normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase();
+    if(!name)return "Give measure "+(index+1)+" a name, or remove the row.";
+    if(!row.criterion.trim())return "Describe what a passing answer must do for measure "+(index+1)+", or remove the row.";
+    if(names.has(name))return "Give measure "+(index+1)+" a distinct name, or remove the duplicate.";
+    names.add(name);
+  }
   return "";
+}
+function refreshQuickCriteriaApproval(w:UiWorkflow) {
+  const approve=dashElement("#wf-approve",HTMLButtonElement);
+  const hint=document.getElementById("wf-criteria-issue");
+  if(!approve || !hint)return;
+  const issue=quickCriteriaError(w);
+  approve.disabled=!!issue;
+  if(hint.textContent!==issue)hint.textContent=issue;
+  hint.hidden=!issue;
 }
 function businessProvenance(w:UiWorkflow,row:UiSimulationMeasure) {
   const labels={expert:"Domain expert",scenario:"Scenario guide",operator:"Your measure",guidance:"Suggested measure"};
@@ -179,15 +194,16 @@ function quickBusinessFields(w:UiWorkflow) {
 }
 function quickCriteriaStage(w:UiWorkflow) {
   const count=quickBusinessRows(w).length;
-  const notice=w.draft?.criteriaNotice;
+  const issue=quickCriteriaError(w),notice=w.draft?.criteriaNotice;
   const next=activeScopes[w.mode]==="agents"?"Approve &amp; choose agents":"Approve &amp; choose models";
   return '<h2>Review success criteria</h2><p>Each grader checks a candidate’s answer against the business measure and pass condition you approve.</p>'+
-    '<div class="criteria-recovery"'+(notice || !count?'':' hidden')+'><p role="status">'+esc(notice || "Add a business measure or ask the industry expert to suggest one.")+'</p>'+
+    '<div class="criteria-recovery"'+(notice || !count?'':' hidden')+'>'+ (notice?'<p role="status">'+esc(notice)+'</p>':'')+
     '<button type="button" class="criteria-secondary" id="wf-retry-criteria">Retry industry expert</button></div>'+
     quickBusinessFields(w)+'<div class="criteria-add"><button type="button" class="criteria-secondary" id="wf-add-business"'+(count>=8?' disabled':'')+'><span aria-hidden="true">+</span> Add business measure</button>'+
     '<small id="wf-business-limit"'+(count>=8?'':' hidden')+'>All 8 measures are in use.</small></div>'+
+    '<p class="wf-hint" role="status" id="wf-criteria-issue"'+(issue?'':' hidden')+'>'+esc(issue)+'</p>'+
     '<div class="criteria-navigation"><button type="button" class="criteria-secondary" data-wf-step="1"><span aria-hidden="true">←</span> Back to prompt</button>'+
-    '<button class="primary-action" id="wf-approve" type="submit">'+(w.busy==="approve"?'Saving…':next+' <span aria-hidden="true">→</span>')+'</button></div>';
+    '<button class="primary-action" id="wf-approve" type="submit" aria-describedby="wf-criteria-issue"'+(issue?' disabled':'')+'>'+(w.busy==="approve"?'Saving…':next+' <span aria-hidden="true">→</span>')+'</button></div>';
 }
 function quickStagedReview(w:UiWorkflow,criteria:boolean) {
   const activity=planningActivity(w);
@@ -244,7 +260,7 @@ function onQuickEditorInput(w:UiWorkflow,field:HTMLTextAreaElement|HTMLInputElem
   if(key==="metric" || key==="criterion"){
     const rows=quickBusinessRows(w).map(row=>({...row})),row=rows[Number(field.dataset.businessIndex)];
     if(row){
-      row[key]=field.value;row.source="operator";syncReviewPairs(w,rows);
+      row[key]=field.value;row.source="operator";syncReviewPairs(w,rows);refreshQuickCriteriaApproval(w);
       const source=field.closest(".quick-business-row")?.querySelector("[data-business-source]");
       if(source && source.getAttribute("data-business-source")!=="operator")source.outerHTML=businessProvenance(w,row);
     }
@@ -276,6 +292,7 @@ document.addEventListener("click",async event=>{
     focusRow=Math.min(index,rows.length-1);
   }
   syncReviewPairs(w,rows);
+  refreshQuickCriteriaApproval(w);
   const list=document.getElementById("wf-business-checks");if(list)list.outerHTML=quickBusinessFields(w);
   const add=dashElement("#wf-add-business",HTMLButtonElement);if(add)add.disabled=rows.length>=8;
   const limit=document.getElementById("wf-business-limit");if(limit)limit.hidden=rows.length<8;

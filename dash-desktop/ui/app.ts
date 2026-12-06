@@ -139,8 +139,7 @@ function trail() {
   return parts;
 }
 function dataset() {
-  const ds = state.datasets.filter((d) => d.pack === packId);
-  return ds.find((d) => d.id === datasetId) || ds[0];
+  return state.datasets.find(d=>d.id===datasetId && d.pack===packId);
 }
 function pack() {
   return state.packs.find((p) => p.id === packId);
@@ -158,8 +157,8 @@ function pickers() {
       .map((d) =>
         opt(
           d.id,
-          (d.metadata?.family || d.name) + " · " + d.version + " · " + d.split + " · " + d.count + " cases",
-          dataset().id,
+          savedSnapshotLabel(d),
+          datasetId,
         ),
       )
       .join("") +
@@ -954,7 +953,7 @@ async function render(discardEdits=false) {
     if(pendingQuickLineup && state.servers.length && workflows.quick.approved?.id===pendingQuickLineup) recoverQuickLineup(workflows.quick.approved);
     if (route==="compare" || runAgentCatalogMode(place)==="quick") restoreActiveQuick();
     const sourceMode=id==="gdpval" && (route==="compare" || route==="new")?(route==="compare"?"quick":"dataset"):null;
-    if(sourceMode && replacing && renderedLocation==="#home")workflows[sourceMode].runStage="input";
+    if(sourceMode && replacing && (sourceMode==="dataset" || renderedLocation==="#home"))workflows[sourceMode].runStage="input";
     $("#machine").textContent = state.device;
     const navRoute = route === "run" ? "history" : place.startsWith("#eval-agent/")?"eval-agent":route;
     const items = nav.map(
@@ -1138,7 +1137,9 @@ document.addEventListener("change", (e) => {
   }
   if (t.id==="pack" || t.id==="ds") {
     const previous=dataset();
-    if(t.id==="pack"){packId=t.value;datasetId="";}else datasetId=t.value;
+    if(t.id==="pack"){
+      packId=t.value;datasetId=state.datasets.find(d=>d.pack===packId)?.id ?? "";
+    }else datasetId=t.value;
     if(trail()[0]==="new" && dataset()?.id!==previous?.id)clearVisualSnapshot(workflows.dataset);
     if(trail()[0]==="new" && workflows.dataset.lineageParentId){
       const next=dataset(),info=previous && dsMeta(previous);

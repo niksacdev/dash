@@ -15,6 +15,7 @@ import {agentJourneyCases} from "./agent-journey-cases.cjs";
 import {verifyAgentCaseReview} from "./agent-case-review-smoke.cjs";
 
 export interface WindowChecks {
+  chooseSaved():Promise<void>;
   route:(name:string)=>Promise<void>;
   fill:(selector:string,value:string)=>Promise<void>;
   click:(selector:string)=>Promise<void>;
@@ -157,10 +158,13 @@ export async function agentGateway(provider:"pi"|"hermes",key="session-only-fixt
 }
 
 export async function attachGrader(ui:WindowChecks,id:string) {
-  await ui.click("[data-run-choose-graders]");
-  const version='[data-grade-version="'+id+'"] [data-use-version="'+id+'"]';
-  await ui.click(version+" [data-quick-attach]");await ui.click(version+" [data-quick-confirm]");
-  await ui.wait(()=>ui.exists('[data-selected-graders] [data-run-remove="'+id+'"]'),"Grader attaches to the same setup");
+  const choice='[data-inline-grader="'+id+'"]',page=await ui.text("location.hash");
+  await ui.reveal(choice);
+  assert.ok(await ui.exists("#qc-grading .gc-auto + [data-run-grader-design] + [data-inline-choices]"),"Agent grading uses the shared automatic checks, designer and recommendations");
+  await ui.click(choice);
+  await ui.wait(()=>ui.exists('[data-selected-graders] [data-run-remove="'+id+'"]'),"Pinned grader attaches inline");
+  assert.equal(await ui.text("location.hash"),page);
+  assert.ok(await ui.exists(choice+'[aria-pressed="true"]'));
 }
 
 export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes") {
@@ -214,6 +218,14 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     assert.equal(await exists(imageUpload),false,"A single-case agent task offers no empty image upload");
     await click("#wf-design");await fill("#wf-prompt",singleTask);await ui.generateCriteria();await click("#wf-approve");
     await wait(()=>exists("#setup"),"Approved Quick opens the shared roster");
+    const stages='.run-stages [data-stage-target="';
+    assert.match(await text("document.querySelector("+q(stages+'input"]')+").textContent"),/Define outcome/);
+    assert.match(await text("document.querySelector("+q(stages+'candidates"]')+").textContent"),/Choose agents/);
+    for(const stage of ["graders","execute","input","candidates"]){
+      await click(stages+stage+'"]');
+      await wait(()=>js("document.querySelector('.run-stages [aria-current=step]')?.dataset.stageTarget==="+q(stage)),"Visit "+stage+" on Agent EvalBench");
+    }
+    assert.equal(gateway.requests.length,0,"Inspecting an approved setup cannot dispatch an agent");
     assert.equal(await exists(imageUpload),false,"Single-case agent setup only offers evidence its endpoints can receive");
     assert.deepEqual(await js("modelSelections.quick.lanes"),[current,null]);
     await click('a[href^="#agents/agent-quick/"].link');
@@ -311,7 +323,7 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
       datasetId=await text("window.dash.import('reference').then(d=>window.dash.commitImport(d.token,"+
         q({industry:"Manufacturing",family:"Agent test packets",category:"Receiving",tags:[],source:"Synthetic",changeNote:"",parentId:null})+"))");
     }finally{pick.mock.restore();}
-    await route("agents");await click(catalogue(archive));await click(catalogue(current));await click('[data-agent-launch="dataset"]');await fill("#pack","reference");await fill("#ds",datasetId);
+    await route("agents");await click(catalogue(archive));await click(catalogue(current));await click('[data-agent-launch="dataset"]');await ui.chooseSaved();await fill("#pack","reference");await fill("#ds",datasetId);
     await fill("[name=datasetScorer]","selected-graders");
     assert.equal(await exists(imageUpload),false,"Dataset agent setup offers no empty image upload");
     assert.deepEqual(await js("modelSelections.dataset.lanes"),[archive,current]);
@@ -493,7 +505,20 @@ export async function verifyCrossProviderWorkflow(ui:WindowChecks) {
         assert.equal(await text("document.querySelector('[data-agent-count]').innerText"),"2 of 2 selected");
         await click('[data-agent-launch="'+mode+'"]');
       };
+      const checkSampling=async(mode:"quick"|"dataset")=>{
+        await click('.run-stages [data-stage-target="candidates"]');
+        // Older saved lineups can carry model overrides, even with no agent selected.
+        await js("workflows["+JSON.stringify(mode)+"].sampling={temperature:'0.7',topP:'0.9',topK:'5'}");
+        for(const id of [piId,hermesId])await click('[data-remove="'+id+'"]');
+        assert.deepEqual(await js("selectedModels("+JSON.stringify(mode)+")"),[]);
+        assert.equal(await exists("[data-sampling-panel], [data-sampling]"),false,"The empty Agent EvalBench lineup exposes no model settings");
+        for(const id of [piId,hermesId])await click('[data-model="'+id+'"]');
+        assert.equal(await exists("[data-sampling-panel], [data-sampling]"),false,"Pinned agent releases expose only owner-supported controls");
+        assert.deepEqual(await js("samplingLaunch("+JSON.stringify(mode)+")"),{},"The agent launch omits stale model overrides");
+        await click('.run-stages [data-stage-target="graders"]');
+      };
       const checkRun=async(run:RunManifest,task:string)=>{
+        assert.deepEqual(run.parameters,{},"The saved run has no candidate model parameters");
         assert.equal(run.candidateScope,"agents");assert.deepEqual(run.candidates.map(c=>c.id),[piId,hermesId]);
         const detail=z.object({results:z.array(z.object({candidateId:z.string(),agent:z.object({provider:z.string(),traceCoverage:z.string(),sessionKey:z.string()})})),
           assessments:z.array(z.object({candidate:z.string(),graderId:z.string(),value:z.number().nullable()}))}).parse(await js("window.dash.detail("+JSON.stringify(run.id)+")"));
@@ -518,6 +543,7 @@ export async function verifyCrossProviderWorkflow(ui:WindowChecks) {
       await chooseBoth("quick");await fill("#wf-objective","Write an incoming inspection handoff for the receiving lead.");
       await click("#wf-design");const task="Should receiving packet RC-17 stay open?";await fill("#wf-prompt",task);await ui.generateCriteria();await click("#wf-approve");
       await wait(()=>exists("#setup"),"Cross-provider agents reach the ordinary single-case setup");
+      await checkSampling("quick");
       const lanes=await js("Array.from(document.querySelectorAll('.grid-slot.occupied strong'),e=>e.innerText)");
       assert.ok(Array.isArray(lanes) && lanes.some(x=>x.startsWith("Pi ·")) && lanes.some(x=>x.startsWith("Hermes ·")));
       const choices='[data-qc-measure="0"] [data-qc-field=choice]';
@@ -533,7 +559,8 @@ export async function verifyCrossProviderWorkflow(ui:WindowChecks) {
       try{snapshot=await text("window.dash.import('reference').then(d=>window.dash.commitImport(d.token,"+JSON.stringify({
         industry:"Manufacturing",family:"Shared public packet",category:"Receiving",tags:[],source:"Synthetic",changeNote:"",parentId:null})+"))");}
       finally{file.mock.restore();}
-      await chooseBoth("dataset");await fill("#pack","reference");await fill("#ds",snapshot);await fill("[name=datasetScorer]","selected-graders");
+      await chooseBoth("dataset");await ui.chooseSaved();await fill("#pack","reference");await fill("#ds",snapshot);await fill("[name=datasetScorer]","selected-graders");
+      await checkSampling("dataset");
       await attachGrader(ui,content);await click("[data-picker-submit=dataset]");await checkRun(await ui.completedRun(2),"RC-18");
       assert.ok([...pi.requests,...hermes.requests].every(row=>!row.input.includes(heldOut)));
       await verifyLocalSampleConnection(ui,pi.origin);

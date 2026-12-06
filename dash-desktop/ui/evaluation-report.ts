@@ -430,7 +430,7 @@ function reviewFields(run:UiRunDetail,caseId:string,selected?:string) {
     (inspection && run.hasSourcedInspectionDecision?'<p>The saved task matches the versioned inspection sample. The deterministic grader compares each answer against that sample’s verified facts.</p>':'')+
     (alignment?'<p>'+esc(aligned?"This case already has comparable grades from "+alignment.model+". Select a case still missing this revision.":
       "Use "+alignment.model+" to grade both saved answers for "+caseId+". The other cases in this comparison use this revision.")+'</p>':'')+
-    (facts && !aligned?'<h4>Answer key for '+esc(caseId)+'</h4><p>'+esc(grader.name)+' uses the same key for both saved answers. '+(quick?'':'Supply facts only if the dataset case is missing them.')+'</p>'+guidedKey("review",[grader],"",required)+'<small>'+esc(fieldHint || expectedAnswerHelp(grader))+'</small>':'')+
+    (facts && !aligned?'<h4>Answer key for '+esc(caseId)+'</h4><p>'+esc(grader.name)+' uses the same key for both saved answers. '+(quick?'':'Supply facts only if the dataset case is missing them.')+'</p>'+additionalKeyAction("review",grader,run,caseId)+guidedKey("review",[grader],"",required)+'<small>'+esc(fieldHint || expectedAnswerHelp(grader))+'</small>':'')+
     '<p>The selected grader receives each saved response'+(facts?' and these facts':'')+'. Only the grader runs. A model-based grader can use tokens.</p><button class="yellow" type="submit" '+(aligned?'disabled':'')+'>Grade saved answers</button>';
 }
 function reportRecovery(run:UiRunDetail) {
@@ -461,6 +461,7 @@ document.addEventListener("change",e=>{
   if(!f || !run || f.dataset.run!==run.manifest.id)return;
   const caseId=String(new FormData(f).get("reviewCase"));
   const fields=f.querySelector<HTMLElement>("[data-review-fields]");
+  if(fields && sampleAnswerReview?.host && fields.contains(sampleAnswerReview.host))clearSampleAnswerReview();
   if(fields)fields.innerHTML=reviewFields(run,caseId,el.name==="reviewGrader"?el.value:undefined);
 });
 document.addEventListener("submit",async e=>{
@@ -469,6 +470,9 @@ document.addEventListener("submit",async e=>{
   e.preventDefault();
   const run=current,status=form.querySelector<HTMLElement>("[data-review-status]"),button=form.querySelector<HTMLButtonElement>("button[type=submit]");
   if(!run || run.manifest.id!==form.dataset.run || !status || !button || button.disabled)return;
+  if(sampleAnswerReview?.host && form.contains(sampleAnswerReview.host) && (sampleAnswerReview.pending || sampleAnswerReview.reply?.status==="draft")){
+    status.textContent="Use the reviewed answer or discard the suggestion before grading saved answers.";return;
+  }
   const data=new FormData(form),id=String(data.get("reviewGrader")),grader=savedAnswerGraderChoices(run).find(g=>g.id===id);
   if(!grader)return;
   const consent=hostedDecisionConsent([grader],"the saved answers for this case");

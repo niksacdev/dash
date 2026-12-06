@@ -296,7 +296,7 @@ export class Bench {
       if(!model || !model.loaded || model.loadIssue || (model.provider!=="lmstudio" && model.provider!=="ollama"))
         throw Error("Select a loaded local chat model from LM Studio or Ollama.");
       this.exitSignal.signal.throwIfAborted();
-      const dataset=await loadGdpvalExample(this,{mode:"dataset",collectionId},cache,read);
+      const dataset=await loadGdpvalExample(this,{mode:"dataset",collectionId,taskId},cache,read);
       const task=savedGdpvalTask(this,dataset.datasetId,taskId);
       return this.workflow.knowledge.extract(task,dataset.datasetId,model,this.adapters,AbortSignal.any([this.exitSignal.signal,AbortSignal.timeout(180000)]),this.platformTraces);
     }).finally(()=>{this.knowledgeExtraction=null;});
@@ -404,12 +404,19 @@ export class Bench {
     });
     if(!measures.length)automatic.push(...sources);
     const readiness=this.scoringOptions([...options.available,...options.catalogueOnly,...automatic]);
+    for(const g of [...options.available,...options.catalogueOnly,...automatic]){
+      if(approved.gdpvalSource && graderRequiredEvidence(g).includes("reference"))
+        readiness.setupIssues[g.id]="The published GDPval criteria are reserved for its content judge. Choose a supplemental grader that uses the task and answer.";
+      else if(options.catalogueOnly.some(other=>other.id===g.id) && isPanelGrader(g))
+        readiness.setupIssues[g.id]="This grader needs a task asking for localized automotive panel findings and a verified panel inventory.";
+    }
     if(!completenessChecklist({approved}))for(const g of options.available.filter(isCompleteness))readiness.setupIssues[g.id]=checklistHelp;
     for(const g of options.available.filter(isInspectionCheck)){
       const issue=inspectionSchemaIssue(g,approved.outputSchema,sourcedInspection?starterInspectionV1:null);
       if(issue)readiness.setupIssues[g.id]=issue;
     }
-    return {...options,measures,sourcedInspection,panelVocabulary:{zones:panelZones,defects:panelDefects},expectedAnswerVersion:1 as const,caseAnswerKeyVersion:1 as const,automatic,...readiness};
+    const recommended=options.recommended.filter(g=>!readiness.setupIssues[g.id] && !automatic.some(check=>check.id===g.id));
+    return {...options,recommended,measures,sourcedInspection,panelVocabulary:{zones:panelZones,defects:panelDefects},expectedAnswerVersion:1 as const,caseAnswerKeyVersion:1 as const,automatic,...readiness};
   }
   quickRepeatReadiness(id:string) {
     const row=this.db.prepare("SELECT manifest FROM runs WHERE id=?").get(id);
@@ -482,7 +489,10 @@ export class Bench {
       const missing=dataset.rows.find(row=>!completenessChecklist({row,pack,approved}));
       if(missing)for(const g of presets)readiness.setupIssues[g.id]="Case "+missing.case_id+": "+checklistHelp;
     }
-    return {...readiness,missingEvidenceCases,inspectionCaseCount:inspection.count,inspectionRangeCount:range.count,expectedAnswerCount:refs.count,
+    const eligible=available.filter(g=>!readiness.setupIssues[g.id] && !automatic.some(check=>check.id===g.id));
+    const brief=approved?[approved.objective,...approved.metrics]:[dataset.name,dataset.metadata.family,dataset.metadata.category,...pack.metrics];
+    const recommended=this.graders.recommend(eligible,dataset.metadata.industry,brief,approved?.familyId,pack.id);
+    return {...readiness,recommended,missingEvidenceCases,inspectionCaseCount:inspection.count,inspectionRangeCount:range.count,expectedAnswerCount:refs.count,
       fieldCoverage,literalAnswerCount:literals.count,casesWithoutGuidance:dataset.rows.length-guidance.count,
       hasReferences:refs.count>0,automatic,available};
   }
@@ -568,8 +578,10 @@ export class Bench {
       .all();
     const lineages=this.series.lineages.all();
     return {
+      gdpvalSourceReviewVersion:1 as const,
       occupationalExperts:this.workflow.occupationalProfiles.list(),
       visualEvidenceVersion:1 as const,automotivePanelTask,bundledPanelEvidence:exampleBindings(this.db),
+      panelVocabulary:{zones:panelZones,defects:panelDefects},
       packs: this.packs.map(({pack})=>({...pack,...packStarterCatalog(pack.id)})),
       datasets: datasets.map(decodeDatasetSummary),
       runs:runs.map(row=>{

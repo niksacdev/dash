@@ -18,7 +18,8 @@ const delivery="DASH text evaluation: Return the content of your proposed delive
 const id=z.string().min(1).max(100);
 const selection=z.strictObject({collectionId:id,taskId:z.uuid()});
 const launch=z.discriminatedUnion("mode",[
-  selection.extend({mode:z.literal("quick")}),z.strictObject({mode:z.literal("dataset"),collectionId:id}),
+  selection.extend({mode:z.literal("quick"),reviewDigest:z.hash("sha256").optional()}),z.strictObject({mode:z.literal("dataset"),collectionId:id,
+    scope:z.literal("occupation").optional(),taskId:z.uuid().optional(),reviewed:z.array(z.strictObject({taskId:z.uuid(),reviewDigest:z.hash("sha256")})).max(32).optional()}),
 ]);
 const approvedSource=z.strictObject({
   datasetId:id,taskId:z.uuid(),revision:id,scope:z.string(),sourceUrl:z.string(),occupation:z.string(),
@@ -71,8 +72,13 @@ function makeRow(task:GdpvalTask):DatasetCase {
       originalLength:task.prompt.length,scope:textScope,referenceFiles:task.referenceFiles,deliverableFiles:task.deliverableFiles}};
 }
 
-function publishedSnapshot(bench:Bench,collectionId:string):DatasetSnapshot|undefined {
-  const binding=bench.db.prepare("SELECT dataset_id FROM gdpval_snapshots WHERE collection_id=? AND revision=? AND projection='gdpval-content-v1'").get(collectionId,gdpvalRevision);
+function projectionFor(collection:Collection,taskIds:readonly string[]):string {
+  if(taskIds.length===1)return taskIds[0]===collection.taskIds[0]?"gdpval-content-v1":"case-"+taskIds[0];
+  return "occupation-"+hash(taskIds);
+}
+
+function publishedSnapshot(bench:Bench,collectionId:string,projection:string):DatasetSnapshot|undefined {
+  const binding=bench.db.prepare("SELECT dataset_id FROM gdpval_snapshots WHERE collection_id=? AND revision=? AND projection=?").get(collectionId,gdpvalRevision,projection);
   if(!binding)return undefined;
   if(typeof binding.dataset_id!=="string")throw Error("The saved GDPval dataset identity is invalid.");
   const snapshot=bench.dataset(binding.dataset_id);
@@ -124,38 +130,86 @@ export function savedGdpvalTask(bench:Bench,datasetId:string,taskId:string):Gdpv
     revision:source.revision,sha256:source.sha256,sourceUrl:source.sourceUrl};
 }
 
-function reviewRow(row:DatasetCase):UiGdpvalTask {
+function reviewRow(row:DatasetCase,task?:GdpvalTask):UiGdpvalTask {
   const {source}=getTask(row.case_id,[row]);
   const ref=readGdpvalRubric(row.reference);
+  if(ref.taskId!==source.taskId || ref.revision!==source.revision)throw Error("The source rubric belongs to a different task or revision.");
+  const published=task?.publishedRubric;
+  if(published && (task?.sha256!==source.sha256 || published.length!==ref.totalItems || ref.items.some(scored=>
+    !published.some(item=>item.id===scored.id && item.criterion.trim()===scored.criterion && item.points===scored.points))))
+    throw Error("The complete published rubric and the scoring criteria do not match. Reopen the verified source.");
+  const sourceRow=gdpvalTaskPins.find(pin=>pin.taskId===source.taskId)?.rowIndex;
   return {id:source.taskId,title:source.title,occupation:source.occupation,sector:source.sector,scope:source.scope,
-    referenceFiles:source.referenceFiles,status:"ready",prompt:row.prompt!.slice(0,source.originalLength),rubricItems:ref.items,totalRubricItems:ref.totalItems};
+    referenceFiles:source.referenceFiles,status:"ready",prompt:row.prompt!.slice(0,source.originalLength),rubricItems:ref.items,totalRubricItems:ref.totalItems,
+    sourceRow,revision:source.revision,publishedRubric:published,reviewDigest:hash([source.sha256,source.scope,ref])};
 }
 
 export async function previewGdpvalTask(bench:Bench,raw:unknown,cache:string,read:SourceReader=loadGdpvalTask):Promise<UiGdpvalTask> {
-  const {collectionId,taskId}=selection.parse(raw);
-  publishedCollection(collectionId,taskId);
-  const stored=publishedSnapshot(bench,collectionId);
-  const row=stored?.rows.find(r=>r.case_id===taskId) ?? makeRow(await read(taskId,cache));
-  return reviewRow(row);
+  const request=z.union([selection,z.strictObject({datasetId:id,taskId:z.uuid()})]).parse(raw);
+  const {taskId}=request;
+  const saved="datasetId" in request?bench.dataset(request.datasetId):undefined;
+  if(saved && !verifyGdpvalSnapshot(bench.db,saved))throw Error("Choose a verified GDPval snapshot.");
+  const collectionId="collectionId" in request?request.collectionId:getTask(taskId,saved!.rows).source.collectionId;
+  const collection=publishedCollection(collectionId,taskId);
+  const stored=saved ?? publishedSnapshot(bench,collectionId,projectionFor(collection,[taskId])) ??
+    publishedSnapshot(bench,collectionId,projectionFor(collection,collection.taskIds));
+  if(stored){
+    const {row}=getTask(taskId,stored.rows);
+    // The original scoring projection is pinned in SQLite, including in older profiles.
+    // Supplement it with the full rubric only from a locally verified source row.
+    const cached=await read(taskId,cache,{offline:true}).catch(()=>undefined);
+    return reviewRow(row,cached);
+  }
+  const verified=await read(taskId,cache);
+  return reviewRow(makeRow(verified),verified);
 }
 
-export async function loadGdpvalExample(bench:Bench,raw:unknown,cache:string,read:SourceReader=loadGdpvalTask):Promise<UiGdpvalExample> {
+export async function loadGdpvalExample(bench:Bench,raw:unknown,cache:string,read:SourceReader=loadGdpvalTask,requireReviewedSource=false):Promise<UiGdpvalExample> {
   const request=launch.parse(raw);
-  const collection=publishedCollection(request.collectionId,request.mode==="quick"?request.taskId:undefined);
-  let dataset=publishedSnapshot(bench,collection.id);
+  if(requireReviewedSource && request.mode==="quick" && !request.reviewDigest)
+    throw Error("Preview the published task and approve its source rubric before continuing.");
+  if(requireReviewedSource && request.mode==="dataset" && request.scope!=="occupation")
+    throw Error("Preview this occupation and approve its source rubrics before using the dataset.");
+  const collection=publishedCollection(request.collectionId,request.taskId);
+  const isSlice=request.mode==="dataset" && request.scope==="occupation";
+  if(isSlice && request.taskId)throw Error("Select a published task or a complete occupation slice.");
+  const ids=isSlice?collection.taskIds:[request.taskId ?? collection.taskIds[0]!];
+  const projection=projectionFor(collection,ids);
+  const validateReview=(rows:DatasetCase[])=>{
+    if(request.mode==="quick" && request.reviewDigest && reviewRow(getTask(request.taskId,rows).row).reviewDigest!==request.reviewDigest)
+      throw Error("The source rubric changed after preview. Review this task again before approving.");
+    if(!isSlice || !requireReviewedSource)return;
+    const reviewed=request.reviewed;
+    if(!reviewed || reviewed.length!==ids.length || ids.some(id=>
+      !reviewed.some(r=>r.taskId===id && r.reviewDigest===reviewRow(getTask(id,rows).row).reviewDigest)))
+      throw Error("Review the source criteria for every task in this occupation before using the dataset.");
+  };
+  let dataset=publishedSnapshot(bench,collection.id,projection);
   if(!dataset) {
-    const rows=await Promise.all(collection.taskIds.map(async taskId=>makeRow(await read(taskId,cache))));
-    const title="GDPval · "+collection.title;
+    const rows=await Promise.all(ids.map(async taskId=>{
+      // A saved single case and its occupation slice share the identical source row.
+      const otherIds=ids.length===1?collection.taskIds:[taskId];
+      if(otherIds.length!==ids.length){
+        const existing=publishedSnapshot(bench,collection.id,projectionFor(collection,otherIds));
+        if(existing)return getTask(taskId,existing.rows).row;
+      }
+      const task=await read(taskId,cache);
+      if(task.taskId!==taskId || task.collectionId!==collection.id)throw Error("The verified source does not match this occupation and task.");
+      return makeRow(task);
+    }));
+    validateReview(rows);
+    const title="GDPval · "+(isSlice && ids.length>1 ? rows.length+" cases · "+getTask(ids[0]!,rows).source.occupation :
+      (ids[0]===collection.taskIds[0]?collection.title:getTask(ids[0]!,rows).source.title));
     const checkedRows=bench.previewImport("reference",rows.map(row=>JSON.stringify(row)).join("\n"));
     const datasetId=bench.importRows("reference",title,checkedRows,{
       family:title,industry:collection.industry,category:"GDPval text content",source:gdpvalSourceUrl,
       changeNote:textScope,tags:["gdpval","text content"],
     },snapshotId=>{
-      bench.db.prepare("INSERT INTO gdpval_snapshots VALUES(?,?,?,?) ON CONFLICT(dataset_id) DO NOTHING").run(snapshotId,collection.id,gdpvalRevision,"gdpval-content-v1");
+      bench.db.prepare("INSERT INTO gdpval_snapshots VALUES(?,?,?,?) ON CONFLICT(dataset_id) DO NOTHING").run(snapshotId,collection.id,gdpvalRevision,projection);
       verifyGdpvalSnapshot(bench.db,bench.dataset(snapshotId));
     });
     dataset=bench.dataset(datasetId);
-  }
+  }else validateReview(dataset.rows);
   const datasetId=dataset.id,graderIds:string[]=[];
   if(request.mode==="dataset")return {mode:"dataset",datasetId,graderIds};
   return approveSourcePrompt(bench,dataset,request.taskId);
@@ -238,7 +292,7 @@ export async function prepareGdpvalVariation(bench:Bench,raw:unknown,cache:strin
     return reviewPreview(bench,saved);
   }
   return bench.workflow.withVariationRequest(input.requestId,shutdown,async signal=>{
-    const baseline=await loadGdpvalExample(bench,{mode:"dataset",collectionId:collection.id},cache,(id,dir)=>read(id,dir,{signal}));
+    const baseline=await loadGdpvalExample(bench,{mode:"dataset",collectionId:collection.id,taskId:input.taskId},cache,(id,dir)=>read(id,dir,{signal}));
     signal.throwIfAborted();
     const snapshot=bench.dataset(baseline.datasetId),{row,source}=getTask(input.taskId,snapshot.rows);
     const original=row.prompt!.slice(0,source.originalLength);

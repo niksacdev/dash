@@ -124,32 +124,33 @@ function scheduleBudgetPreview() {
     paintBudgetPreviews();
   },120);
 }
-function quickLaunchIssue() {
+function quickSetupProblem():SetupProblem|null {
   const approved=workflows.quick.approved;
-  if (!approved) return "Approve a task to start.";
-  if (state.active) return "Wait for the active run to finish.";
-  if (workflows.quick.busy || gradeDesignerDraft("prompt:"+approved.id).busy) return "Wait for the current preparation to finish.";
-  const visual=visualLaunchIssue(workflows.quick);if(visual)return visual;
+  if (!approved) return setupProblem("Approve a task to start.","input","#wf-objective","Define outcome");
+  if (state.active) return setupProblem("Wait for the active run to finish.");
+  if (workflows.quick.busy || gradeDesignerDraft("prompt:"+approved.id).busy) return setupProblem("Wait for the current preparation to finish.");
+  const visual=visualLaunchIssue(workflows.quick);if(visual)return setupProblem(visual,"input","[data-visual-editor]","Review visual evidence");
   const models=selectedModels();
-  const unavailable=selectedCandidateUnavailable("quick");if(unavailable)return unavailable;
-  if (models.length!==2 && !singleQuickAgent()) return activeScopes.quick==="agents"?"Choose one or two agent versions.":models.length?"Choose a second model.":"Choose two models.";
+  const unavailable=selectedCandidateUnavailable("quick");if(unavailable)return setupProblem(unavailable,"candidates",".model-picker","Review candidates");
+  if (models.length!==2 && !singleQuickAgent()) return setupProblem(activeScopes.quick==="agents"?"Choose one or two agent versions.":models.length?"Choose a second model.":"Choose two models.","candidates",".model-picker","Choose candidates");
   const blocked=rosterModels().find(c=>models.includes(c.id) && laneBudgetState(c,approved).status==="blocked");
-  if (blocked) return "Resolve the token limit for "+displayModel(blocked.model)+" or choose another model.";
+  if (blocked) return setupProblem("Resolve the token limit for "+displayModel(blocked.model)+" or choose another model.","candidates",".model-picker","Review candidates");
   const issue=candidateSamplingIssue("quick");
-  if(issue)return issue;
+  if(issue)return setupProblem(issue,"candidates","[data-sampling-panel]","Edit inference settings");
   if(workflows.quick.repeat){
-    if(state.quickRepeatVersion!==1)return "Save your draft, quit DASH, and reopen the updated app to repeat this run.";
+    if(state.quickRepeatVersion!==1)return setupProblem("Save your draft, quit DASH, and reopen the updated app to repeat this run.");
     const {pins,readiness}=workflows.quick.repeat;
-    if(!pins || !readiness)return "Verify the original run setup before starting.";
+    if(!pins || !readiness)return setupProblem("Verify the original run setup before starting.");
     for(const grader of pins.graders){
       const issue=agentTraceIssue("quick",grader) || readiness.setupIssues[grader.id] || judgeOverlap("quick",readiness.judgeCandidateConflicts,grader.id);
-      if(issue)return grader.name+" · "+issue;
+      if(issue)return graderProblem(grader.name+" · "+issue,"[data-repeat-customize]","Review pinned graders");
     }
-    if(models.some(id=>!rosterModels().some(c=>c.id===id && !c.needsKey)))return "Reconnect or replace the unavailable candidate.";
-    return "";
+    if(models.some(id=>!rosterModels().some(c=>c.id===id && !c.needsKey)))return setupProblem("Reconnect or replace the unavailable candidate.","candidates",".model-picker","Review candidates");
+    return null;
   }
-  return quickGradeIssue(quickGradePlan()) || scorecardIssue("quick");
+  return quickGradingProblem(quickGradePlan()) || scorecardProblem("quick");
 }
+function quickLaunchIssue(){return quickSetupProblem()?.message ?? "";}
 function canStartQuick() {return !quickLaunchIssue();}
 function lineSlots(mode:UiMode){
   const {lanes}=modelSelections[mode];
@@ -222,33 +223,37 @@ function datasetCaseCount() {
   const count=dataset()?.count ?? 0;
   return count+" "+(count===1?"case":"cases");
 }
-function datasetLaunchIssue() {
-  if(state.active)return "Wait for the active run to finish.";
-  if(workflows.dataset.busy || gradeDesignerDraft(activeDatasetGraderScope()).busy)return "Wait for the current preparation to finish.";
-  const visual=visualLaunchIssue(workflows.dataset);if(visual)return visual;
-  const count=selectedModels("dataset").length;
-  const unavailable=selectedCandidateUnavailable("dataset");if(unavailable)return unavailable;
-  for(const agent of selectedAgentLanes("dataset")){
-    const problem=capacityIssue(agent,workflows.dataset.approved);
-    if(problem)return problem;
-  }
-  return candidateSamplingIssue("dataset") || referenceScoringIssue() || scorecardIssue("dataset") || (count ? "" : (activeScopes.dataset==="agents"?"Choose one or two agent versions.":"Choose one or two models."));
+function scorecardProblem(mode:UiMode) {
+  const issue=scorecardIssue(mode);
+  return issue?graderProblem(issue,"[data-card-mode]","Review weights"):null;
 }
+function datasetSetupProblem():SetupProblem|null {
+  if(state.active)return setupProblem("Wait for the active run to finish.");
+  if(workflows.dataset.busy || gradeDesignerDraft(activeDatasetGraderScope()).busy)return setupProblem("Wait for the current preparation to finish.");
+  const visual=visualLaunchIssue(workflows.dataset);
+  if(visual)return setupProblem(visual,"input","[data-visual-editor]","Review visual evidence");
+  const candidateIssue=selectedCandidateUnavailable("dataset") ||
+    selectedAgentLanes("dataset").map(agent=>capacityIssue(agent,workflows.dataset.approved)).find(Boolean);
+  if(candidateIssue)return setupProblem(candidateIssue,"candidates",".model-picker","Review candidates");
+  if(!selectedModels("dataset").length)return setupProblem(activeScopes.dataset==="agents"?"Choose one or two agent versions.":"Choose one or two models.","candidates",".model-picker","Choose candidates");
+  const sampling=candidateSamplingIssue("dataset");
+  if(sampling)return setupProblem(sampling,"candidates","[data-sampling-panel]","Edit inference settings");
+  return datasetGradingProblem() || scorecardProblem("dataset");
+}
+function datasetLaunchIssue(){return datasetSetupProblem()?.message ?? "";}
 function runSetupControls(mode:UiMode) {
   const quick=mode==="quick";
   // The picker reconciles ordinary Quick selections with the latest runtime inventory.
   const picker=modelPicker(mode);
-  const issue=quick ? quickLaunchIssue() : datasetLaunchIssue();
-  const message=issue || (quick?quickReadyLabel():"Ready to evaluate "+datasetCaseCount()+".");
-  const count=quick ? quickSetupCounts(quickGradeSummary().coverage) : datasetCaseCount();
+  const issue=runProblem(mode);
+  const ready=quick?quickReadyLabel():"Ready to evaluate "+datasetCaseCount()+".";
   const w=workflows[mode];
   const review=quick && w.repeat ? repeatGradingPanel(w.repeat) : (quick?quickGradePicker():graderPicker())+launchScorecard(mode);
-  return stageSurface(w,"input",gdpvalPicker(w)+automotiveExampleControl(w)+visualEditor(w,true)+stageActions(w,undefined,"candidates"))+
+  return stageSurface(w,"input",visualEditor(w,true)+stageActions(w,undefined,"candidates"))+
     stageSurface(w,"candidates",picker+stageActions(w,"input","graders"),"stage-content")+
     stageSurface(w,"graders",'<div class="qc-grader-column">'+review+'</div>'+stageActions(w,"candidates","execute"),"stage-content")+
     stageSurface(w,"execute",'<h2>Review and execute</h2><div data-execution-summary>'+(currentRunStage(w)==="execute"?executionSummary(w):"")+'</div>'+
-    launchTraceDisclosure(quick && !w.approved?.datasetId?"quick":"dataset")+'<div class="qc-launch"><div><strong id="qc-launch-state" role="status">'+esc(message)+'</strong>'+
-    '<p id="qc-setup-counts">'+esc(count)+'</p></div><button type="submit" class="go-button" data-picker-submit="'+mode+'" aria-describedby="qc-launch-state" '+
+    launchTraceDisclosure(quick && !w.approved?.datasetId?"quick":"dataset")+'<div class="qc-launch">'+launchStatus(mode,issue,ready)+'<button type="submit" class="go-button" data-picker-submit="'+mode+'" aria-describedby="qc-launch-state" '+
     (issue?'disabled':'')+'>'+esc(quick?quickLaunchLabel():"Run evaluation")+' <b aria-hidden="true">→</b></button></div>'+stageActions(w,"graders"),"stage-content");
 }
 function setupQuick() {
@@ -278,6 +283,7 @@ function updateGrid(picker:HTMLElement) {
   } else {
     rememberDatasetSetup();updateDatasetGradingControls();
   }
+  refreshInlineGraderChoices(mode);
   if (focus) picker.querySelector<HTMLButtonElement>('[data-model="'+CSS.escape(focus)+'"]')?.focus({preventScroll:true});
 }
 function endpointForm(mode:UiMode="quick"){

@@ -1,21 +1,20 @@
 import assert from "node:assert/strict";
 import {mock} from "node:test";
 import {BrowserWindow} from "electron";
+import {industrialCriterion as criterion,industrialWindowTask} from "./gdpval-window-fixture.cjs";
 import source=require("../lib/gdpval-source.cjs");
 import type {Bench} from "../lib/bench.cjs";
-import {inventory,reply,present} from "./runtime-fixtures.cjs";
+import {inventory,reply,present,useSavedDataset} from "./runtime-fixtures.cjs";
 import type {LocalCandidate} from "../lib/runtime-types.cjs";
 
 export async function checkKnowledgeWindow(bench:Bench,js:(expression:string)=>Promise<unknown>,wait:(expression:string)=>Promise<void>){
   const pin=present(source.gdpvalTaskPins.find(t=>t.collectionId==="manufacturing"));
-  const criterion="The process identifies the exception handoff and the role receiving it.";
   const proposed="Trace every exception to its responsible handoff owner.";
   const edited="Verify the receiving role before accepting an exception handoff.";
   const author:LocalCandidate={id:"ollama/knowledge-author",kind:"model",provider:"ollama",model:"knowledge-author",loaded:true,revision:"source-test-v1",contextTokens:16000};
   const sourceMock=mock.method(source,"loadGdpvalTask",async(id:string):Promise<source.GdpvalTask>=>{
     assert.equal(id,pin.taskId);
-    return {...pin,prompt:"Review exception handling for a synthetic dispatch process.",referenceFiles:[],deliverableFiles:[],
-      rubric:pin.rubricItemIds.map((id,i)=>({id,criterion:i?"The source describes a complementary release control.":criterion,weight:2})),revision:source.gdpvalRevision,sourceUrl:source.gdpvalSourceUrl};
+    return industrialWindowTask(pin);
   });
   let calls=0;
   const old={...bench.adapters};
@@ -112,10 +111,13 @@ export async function checkKnowledgeWindow(bench:Bench,js:(expression:string)=>P
     await wait(at(panel+" [data-knowledge-extract]"));
     assert.match(String(await js("document.querySelector("+q(panel+' [name=source]')+").selectedOptions[0].textContent")),/Buyers and Purchasing/);
     await set(panel+" [name=source]",pin.taskId);
-    assert.equal(await js("document.querySelector("+q(panel+" [name=source]")+").options.length"),2);
     await click('[data-knowledge-domain="Financial Services"]>summary');
     await wait(at('[data-knowledge-domain="Financial Services"] [name=source]'));
-    assert.equal(await js("document.querySelector('[data-knowledge-domain=\"Financial Services\"] [name=source]').options.length"),1);
+    for(const domain of ["Manufacturing","Financial Services"]){
+      const select='[data-knowledge-domain="'+domain+'"] [name=source]';
+      const expected=source.gdpvalCollections.filter(collection=>collection.industry===domain).flatMap(collection=>collection.taskIds);
+      assert.deepEqual(await js("Array.from(document.querySelector("+q(select)+").options,o=>o.value).sort()"),expected.sort(),domain+" exposes every pinned source for its occupations");
+    }
     const debuggerClient=win.webContents.debugger;debuggerClient.attach();
     try{
       for(const width of [390,1150]){
@@ -151,7 +153,7 @@ export async function checkKnowledgeWindow(bench:Bench,js:(expression:string)=>P
     assert.equal(await js("captureRunDraft('quick').expertOccupation"),pin.occupation);
     assert.equal(await js("workflowDesignInput(workflows.quick).domain"),undefined);
     await set(occupation,"");assert.equal(await js("Object.hasOwn(workflowDesignInput(workflows.quick),'expertOccupation')"),false);
-    await click("#new-run-trigger");await click("[data-new-run=dataset]");await arrive("#pack");await set("#pack","manufacturing");await wait(at("#wf-variant"));await click("#wf-variant");await wait(at(occupation));
+    await click("#new-run-trigger");await click("[data-new-run=dataset]");await arrive("[data-use-saved-dataset],#pack");await useSavedDataset(js,wait);await arrive("#pack");await set("#pack","manufacturing");await wait(at("#wf-variant"));await click("#wf-variant");await wait(at(occupation));
     assert.equal(await js("document.querySelector("+q(occupation)+").value"),"");
     const datasetOccupation=String(await js("document.querySelector("+q(occupation)+").options[1].value"));
     await set(occupation,datasetOccupation);

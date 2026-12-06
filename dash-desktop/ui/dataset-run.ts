@@ -111,6 +111,15 @@ function referenceScoringIssue() {
     return "Choose a grader that can score the input and response without a reference, such as Opik Usefulness.";
   return meaningful.length ? "" : "Choose a saved grader or enable a compatible cross-industry grader in the library.";
 }
+function datasetGradingProblem():SetupProblem|null {
+  const issue=referenceScoringIssue();
+  if(!issue)return null;
+  const w=workflows.dataset,d=dataset(),judge=datasetCaseJudge(w);
+  if(d && !w.approved && datasetScoringMethod(d)==="case-judge" &&
+    (!localChatJudges().some(m=>m.loaded && m.id===judge) || judgeOverlap("dataset",caseJudgeConflicts(w),judge)))
+    return graderProblem(issue,'[name="caseJudgeId"]',"Choose judge");
+  return graderProblem(issue);
+}
 function datasetScoreReadiness() {
   const d=dataset(),options=datasetGradingChoices;
   if(!d || !options)return "";
@@ -134,9 +143,8 @@ function updateDatasetGradingControls() {
 function updateDatasetLaunchControls() {
   const go=dashElement("[data-picker-submit=dataset]",HTMLButtonElement);
   if(!go)return;
-  const status=document.getElementById("qc-launch-state");
-  const launchIssue=datasetLaunchIssue();
-  if(status)status.textContent=launchIssue || "Ready to evaluate "+datasetCaseCount()+".";
+  const launchIssue=datasetSetupProblem();
+  refreshLaunchStatus(launchIssue,"Ready to evaluate "+datasetCaseCount()+".");
   go.disabled=!!launchIssue;
 }
 function datasetScorerControl() {
@@ -150,13 +158,23 @@ function datasetScorerControl() {
       (method==="case-judge" ? caseJudgePicker(w) : '') :
       '<div class="wf-options"><strong>Scenario grader</strong><p>'+esc(scenario.scorer)+' · '+esc(scenario.metrics.join(" · "))+'</p></div>');
 }
+function savedSnapshotLabel(d:UiDataset) {
+  const source=d.origin==="bundled"?"DASH synthetic fixture · ":"";
+  return (d.metadata.family || d.name)+" · "+d.version+" · "+source+d.split+" · "+d.count+(d.count===1?" case":" cases");
+}
+function savedDatasetChoice() {
+  const choices=state.datasets.map(d=>opt(d.id,savedSnapshotLabel(d),"")).join("");
+  return '<details class="wf-options" data-own-open><summary data-use-saved-dataset>Use a saved dataset</summary><div class="wf-options-body">'+
+    '<label class="field"><span>Saved dataset version</span><select data-saved-snapshot><option value="">Choose a snapshot</option>'+choices+'</select></label>'+
+    link("Import JSONL or inspect a dataset","datasets","link")+'</div></details>';
+}
 function datasetRunPage(w:UiWorkflow) {
   const d=dataset(), scenario=pack(), reference=scenario?.kind==="reference";
-  if (!d || !scenario) return '<section class="wf-panel">'+link("Import a dataset →","datasets")+'</section>';
+  if (!d || !scenario) return stageSurface(w,"input",savedDatasetChoice()+automotiveExampleControl(w));
   const error=w.error?'<p class="wf-error" role="alert">'+esc(w.error)+'</p>':'';
   return '<section>'+error+
     '<form id="dataset-run-form" class="qc-workbench">'+stageSurface(w,"input",'<div class="dataset-case-setup"><h2>Evaluate saved cases</h2>'+pickers()+
-    '<div class="wf-section-head"><p>'+esc(d.metadata.family)+' · '+esc(d.metadata.industry)+' · '+esc(d.count)+' cases</p>'+
+    '<div class="wf-section-head"><p>'+esc(d.metadata.family)+' · '+esc(d.metadata.industry)+(d.origin==="bundled"?' · DASH synthetic fixture · '+esc(d.split):'')+' · '+esc(d.count)+' cases</p>'+
     link("Inspect prompts and references →","datasets/"+encodeURIComponent(d.id),"link")+'</div>'+
     '<p>'+esc(reference ? "Each candidate receives the prompt or conversation saved with each case." : "Each candidate receives the scenario instructions and the input saved with each case.")+
     (d.casesWithoutReference ? " This snapshot includes input-only cases. These need a grader with its own success criteria.</p>" : " The grader can use the held-out evidence after the candidate answers.</p>")+
@@ -256,11 +274,24 @@ document.addEventListener("input",e=>{
   if (e.target.form?.id==="dataset-run-form" && (e.target.name==="inputCap" || e.target.name==="outputCap"))
     {workflows.dataset[e.target.name]=e.target.value;rememberDatasetSetup();updateDatasetLaunchControls();}
 });
-document.addEventListener("change",e=>{
+document.addEventListener("change",async e=>{
   if (!textInput(e.target)) return;
 
+  if(e.target.matches("[data-saved-snapshot]")){
+    const id=e.target.value,chosen=state.datasets.find(d=>d.id===id);
+    if(!chosen)return;
+    const stillHere=currentVisit();
+    packId=chosen.pack;datasetId=chosen.id;workflows.dataset.datasetId=chosen.id;
+    applyDatasetGrading(pendingDatasetGrading(chosen.id));
+    rememberDatasetSetup();
+    paintWorkspace($("#screen"),datasetGradingFailure(),false);
+    await render(true);
+    if(stillHere() && datasetId===chosen.id)document.getElementById("ds")?.focus();
+    return;
+  }
   if (e.target.form?.id!=="dataset-run-form") return;
-  if (e.target.name==="datasetScorer") { datasetScorerChoices.set(dataset().id,e.target.value); render(); }
+  const snapshot=dataset();if(!snapshot)return;
+  if (e.target.name==="datasetScorer") { datasetScorerChoices.set(snapshot.id,e.target.value); render(); }
   if (e.target.name==="caseJudgeId") {workflows.dataset.caseJudgeId=e.target.value;rememberDatasetSetup();updateDatasetGradingControls();}
 });
 document.addEventListener("submit",async e=>{
@@ -282,6 +313,7 @@ document.addEventListener("submit",async e=>{
       consumeSavedForm(f);if(stillHere()){await render();message("Planner preferences saved.");} return;
     }
     const d=dataset();
+    if(!d)throw Error("Choose the dataset version before starting this run.");
     workflow.busy="start";
     const ids=selectedModels("dataset");
     const config:UiStartRun={mode:"dataset",datasetId:d.id,candidateIds:ids,graderIds:selectedGraderIds(),animation:!matchMedia("(prefers-reduced-motion: reduce)").matches};

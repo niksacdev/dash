@@ -10,7 +10,7 @@ const finding=z.strictObject({zone:z.enum(panelZones),defect:z.enum(panelDefects
 const inventory=z.strictObject({findings:z.array(finding).max(48),unassessable_zones:z.array(z.enum(panelZones)).max(8)});
 export type PanelInventory=z.infer<typeof inventory>;
 const pair=(f:PanelInventory["findings"][number])=>f.zone+" "+f.defect;
-export const panelReferenceHelp='Supply the verified panel inventory as JSON with findings and unassessable_zones arrays. Each finding needs an image-relative zone (left or right) and defect (contour_deformation, scratch or paint_run). For a fully visible clean panel, use {"findings":[],"unassessable_zones":[]}.';
+export const panelReferenceHelp="The panel grader needs a verified panel inventory. Record the visible defects and any obscured zones for this case, or confirm that the entire panel is visible and clean.";
 export function isPanelKey(key:string|undefined):key is PanelRuleKey {
   return panelRuleKeys.some(k=>k===key);
 }

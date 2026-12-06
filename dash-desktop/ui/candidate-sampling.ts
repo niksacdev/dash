@@ -29,8 +29,11 @@ function samplingAvailable(mode:UiMode,key:UiSamplingKey) {
   const ids=selectedModels(mode),available=rosterModels();
   return ids.length>0 && ids.every(id=>available.find(model=>model.id===id)?.samplingControls?.includes(key));
 }
+function modelSamplingForm(mode:UiMode) {
+  return activeScopes[mode]==="models" ? workflows[mode].sampling : undefined;
+}
 function candidateSamplingIssue(mode:UiMode):string {
-  const form=workflows[mode].sampling;
+  const form=modelSamplingForm(mode);
   if(!form)return "";
   for(const {key,label} of samplingFields) {
     const str=form[key]?.trim();
@@ -44,7 +47,7 @@ function candidateSamplingIssue(mode:UiMode):string {
   return "";
 }
 function samplingLaunch(mode:UiMode):Pick<UiStartRun,"sampling"> {
-  const form=workflows[mode].sampling;
+  const form=modelSamplingForm(mode);
   if(!form)return {};
   const error=candidateSamplingIssue(mode);
   if(error)throw Error(error);
@@ -59,6 +62,7 @@ function formatSampling(parameters:UiSampling) {
   return samplingFields.map(({key,label})=>label+" "+(parameters[key]??(key==="temperature"?"unrecorded":"runtime default"))).join(" · ");
 }
 function samplingControls(mode:UiMode) {
+  if(activeScopes[mode]!=="models")return "";
   const form=workflows[mode].sampling || {},chosen=selectedModels(mode).length;
   const fields=samplingFields.map(({key,label,hint,example,placeholder})=>{
     const supported=samplingAvailable(mode,key),value=form[key] ?? "";

@@ -137,7 +137,7 @@ function gradeDesignerView(scope:string,workspace=false,open=workspace) {
   const hasCoverage=!!d.covered?.length;
   const fullyCovered=hasCoverage && !d.gaps?.length && !d.checks.length;
   const emptyHeading=fullyCovered?"Existing graders cover all measures":hasCoverage?"Some measures already have graders":"No quality rubric is ready";
-  const label=workspace?'Design with an agent':'Design graders for this '+(scope.startsWith("prompt:")?'prompt':'dataset');
+  const label=workspace?'Design with an agent':'Design your grader';
   const start=workspace ? '<section class="gd-panel gd-workspace" data-gd-workspace data-gd-scope="'+esc(scope)+'" aria-label="'+label+'">' :
     '<details class="gd-panel" data-gd-scope="'+esc(scope)+'" '+(open?'open':'')+'><summary>'+label+'</summary>';
   return start+

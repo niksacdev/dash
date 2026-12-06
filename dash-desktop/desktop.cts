@@ -147,7 +147,7 @@ function initialize(prepared?:Bench):void {
   bind("previewGdpvalTask",request=>previewGdpvalTask(bench,request,gdpvalCache,readGdpval));
   bind("prepareGdpvalVariation",request=>bench.prepareGdpvalVariation(request,gdpvalCache,readGdpval));
   bind("useGdpvalVariations",request=>useGdpvalVariations(bench,request));
-  bind("loadGdpvalExample",request=>loadGdpvalExample(bench,request,gdpvalCache,readGdpval));
+  bind("loadGdpvalExample",request=>loadGdpvalExample(bench,request,gdpvalCache,readGdpval,true));
   bind("automotiveExample",(mode,noise)=>loadAutomotiveExample(bench,z.enum(["quick","dataset"]).parse(mode),z.boolean().optional().parse(noise) ?? false,normalizeVisual),1);
   bind("saveVisualEvidence",async raw=>visualReview(await bench.visualEvidence.save(raw,normalizeVisual)));
   bind("readVisualEvidence",id=>visualReview(bench.visualEvidence.describe(id)));

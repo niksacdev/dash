@@ -1,6 +1,8 @@
 import {checkPlatformTraceWindow} from "./platform-traces-window-smoke.cjs";
 import {checkKnowledgeWindow} from "./expert-knowledge-window-smoke.cjs";
 import {checkProviderReasoning} from "./provider-reasoning-smoke.cjs";
+import {useSavedDataset} from "./runtime-fixtures.cjs";
+import {checkDatasetSourceEntry} from "./dataset-source-window.cjs";
 import {checkGdpvalWindow} from "./gdpval-window-smoke.cjs";
 import {checkOverviewTour} from "./overview-tour-smoke.cjs";
 import {checkRerunSharing} from "./rerun-sharing-smoke.cjs";
@@ -626,6 +628,9 @@ app
     if(process.argv.includes("--expert-knowledge")){
       await checkKnowledgeWindow(bench,js,wait);console.log("Occupational knowledge window smoke passed");app.exit(0);return;
     }
+    if(process.argv.includes("--dataset-sources")){
+      await checkDatasetSourceEntry(bench,js,wait);console.log("Dataset source entry passed");app.exit(0);return;
+    }
     if(process.argv.includes("--gdpval")){
       await checkGdpvalWindow(bench,js,wait);console.log("GDPval window smoke passed");app.exit(0);return;
     }
@@ -640,11 +645,31 @@ app
     await js("document.fonts.ready.then(()=>true)");
     const capture = await window.webContents.capturePage();
     writeFileSync(path.join(temporary, "home.png"), capture.toPNG());
-    await js("location.hash='new'");
+    await js("location.hash='new'");await useSavedDataset(js,wait);
     await wait("document.querySelector('#wf-fixture')");
     await checkActionSpacing(window,js,".wf-actions:has(#wf-variant)","form");
+    const sourceId=z.string().min(1).parse(await js("document.querySelector('#ds').value"));
+    await js("document.querySelector('.wf-fixture > summary').click()");
+    await wait("document.querySelector('#wf-fixture')?.checkVisibility()");
+    assert.equal(bench.db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,0);
     await js("document.querySelector('#wf-fixture').click()");
-    await wait("document.querySelector('.er-responses')");
+    const confirmReplay=async(action:"stay"|"leave")=>{
+      const choice='dialog[open] button[value="'+action+'"]';
+      await wait("document.querySelector("+JSON.stringify(choice)+")?.checkVisibility()");
+      assert.match(String(await js("document.querySelector('dialog[open]').innerText")),/Save this evaluation draft/);
+      assert.equal(bench.db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,0,"A dirty fixture replay must ask before dispatch");
+      await js("document.querySelector("+JSON.stringify(choice)+").click()");
+    };
+    await confirmReplay("stay");
+    await wait("location.hash==='#new' && !document.querySelector('dialog[open]') && document.querySelector('#wf-fixture')?.disabled===false");
+    assert.equal(await js("document.querySelector('#ds').value"),sourceId);
+    assert.equal(bench.db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,0,"Stay keeps the setup without running the fixture");
+    await js("document.querySelector('#wf-fixture').click()");
+    await confirmReplay("leave");
+    await wait("location.hash.startsWith('#run/') && !!document.querySelector('.er-responses')");
+    const [fixtureRun]=z.array(z.object({id:z.string()})).length(1).parse(bench.db.prepare("SELECT id FROM runs").all());
+    assert.equal(await js("location.hash"),"#run/"+fixtureRun.id,"Discard opens the one requested fixture replay");
+    assert.equal(bench.detail(fixtureRun.id).manifest.datasetId,sourceId);
     await js("Array.from(document.querySelectorAll('.report-disclosure')).forEach(d=>d.open=true)");
     await wait(
       "document.querySelector('#screen').innerText.includes('Mismatch in value')",
@@ -708,6 +733,7 @@ app
     await checkProviderReasoning(path.join(temporary,"dash.sqlite"),bench,js,wait);
     await checkPlatformTraceWindow(bench,window,js,wait,temporary);
     await checkGdpvalWindow(bench,js,wait);
+    await checkDatasetSourceEntry(bench,js,wait);
     await checkKnowledgeWindow(bench,js,wait);
     console.log("Light/dark Overview previews: "+temporary);
     console.log(
