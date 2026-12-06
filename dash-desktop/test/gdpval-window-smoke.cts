@@ -406,5 +406,10 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     assert.equal(copy.gdpvalSource,undefined);assert.ok(copy.requirements.includes(myCriterion));
     assert.equal(bench.workflow.get(sourceId).objective,industrialTask.prompt);
     assert.equal(inputs.length,priorInputs+pairs.length,"Personalizing and approving a task sends no candidate requests");
+    await route("home");
+    const discardWorkingCopy='dialog.navigation-decision:modal button[value="leave"]';
+    await wait(at(discardWorkingCopy));await click(discardWorkingCopy);
+    await wait(at(".overview-work"));
+    assert.equal(bench.workflow.get(copy.id).objective,myTask,"Closing the working copy preserves the approved task");
   }finally{fetchTask.mock.restore();Object.assign(bench.adapters,previous);}
 }
