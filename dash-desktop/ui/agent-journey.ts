@@ -312,7 +312,7 @@ document.addEventListener("click",event=>{
 });
 document.addEventListener("keydown",event=>{
   const tab=event.target;
-  if(!(tab instanceof HTMLButtonElement) || !tab.matches('.agent-trace [role="tab"]'))return;
+  if(!plainNavigationKey(event) || !(tab instanceof HTMLButtonElement) || !tab.matches('.agent-trace [role="tab"]'))return;
   const tabs=Array.from(tab.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
   const index=tabs.indexOf(tab);
   const next=event.key==="Home"?0:event.key==="End"?tabs.length-1:event.key==="ArrowDown"?(index+1)%tabs.length:

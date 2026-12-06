@@ -755,10 +755,15 @@ function setCardDetails(card:HTMLElement,open:boolean) {
   detail.hidden=!open;
 }
 document.addEventListener("keydown",event=>{
-  if(event.key!=="Escape")return;
-  for(const card of document.querySelectorAll<HTMLElement>(".gc-card:has([data-grader-details][aria-expanded=true])")){
-    setCardDetails(card,false);
-  }
+  if(event.key!=="Escape" || !plainNavigationKey(event) || !(event.target instanceof Element) ||
+    document.querySelector("dialog:modal, :popover-open"))return;
+  const disclosure=event.target.closest("[data-grader-details], .gc-detail-body");
+  const card=disclosure?.closest<HTMLElement>(".gc-card");
+  const button=card?.querySelector<HTMLButtonElement>('[data-grader-details][aria-expanded="true"]');
+  if(!card || !button)return;
+  event.preventDefault();
+  setCardDetails(card,false);
+  button.focus();
 });
 async function sampleHistory(){
   try{
