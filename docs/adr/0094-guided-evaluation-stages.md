@@ -1,6 +1,6 @@
 # 0094 · Guide an evaluation from input to execution
 
-**Status** Accepted by maintainer request, December 6, 2026.
+**Status** Accepted
 
 An evaluator comparing two handoffs needs to choose the evidence, candidates and scoring rule before dispatching inference. The earlier combined launch screen made it hard to find the next action or distinguish optional controls from required inputs.
 
