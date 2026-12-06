@@ -466,10 +466,24 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   assert.ok(comparison.every(r=>!r.task.includes(supplied) && r.task.includes(automotivePanelTask)));
 
   await click("#new-run-trigger");await click('[data-new-run="dataset"]');await waitFor(sampleDataset);
-  await showSample();await click(sampleDataset);
+  await showSample();
+  const priorDataset=await js("document.querySelector('#ds').value");
+  let releaseDataset=()=>{};
+  const datasetGate=new Promise<void>(resolve=>{releaseDataset=resolve;});
+  const delayedDataset=mock.method(panelExamples,"loadAutomotiveExample",async(...args:Parameters<typeof originalLoad>)=>{
+    await datasetGate;return originalLoad(...args);
+  });
+  try{
+    await click(sampleDataset);await waitFor(sampleDataset+":disabled");
+    await click('.run-stages [data-stage-target="candidates"]');await click('.run-stages [data-stage-target="input"]');
+    releaseDataset();await waitFor(sampleDataset+":enabled");
+    assert.equal(await js("document.querySelector('#ds').value"),priorDataset,"An abandoned door inspection cannot replace the dataset on return");
+  }finally{releaseDataset();delayedDataset.mock.restore();}
+  await click(sampleDataset);
   const datasetReady="[data-picker-submit=dataset]:enabled";
   await wait(()=>js("workflows.dataset.visualEvidence?.length===4"),"All four cases acquired their own evidence");
   await waitFor(datasetReady);
+  assert.ok(await js("document.activeElement.closest('[data-stage-surface=candidates]')?.checkVisibility()"),"Inspection example opens and focuses candidate selection");
   const original=await js("workflows.dataset.visualEvidence");
   await ui.reload();await waitFor(datasetReady);
   assert.deepEqual(await js("workflows.dataset.visualEvidence"),original);

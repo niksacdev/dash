@@ -644,6 +644,8 @@ app
     await wait("document.querySelector('#wf-fixture')");
     await checkActionSpacing(window,js,".wf-actions:has(#wf-variant)","form");
     await js("document.querySelector('#wf-fixture').click()");
+    await wait("document.querySelector('.er-responses')");
+    await js("Array.from(document.querySelectorAll('.report-disclosure')).forEach(d=>d.open=true)");
     await wait(
       "document.querySelector('#screen').innerText.includes('Mismatch in value')",
     );

@@ -26,6 +26,7 @@ const form=z.strictObject({
   objective:z.string().max(40000),metrics:text,domain:z.string().max(120),expertOccupation:z.string().max(180).optional(),chosenMetrics:text.nullable(),criteria:text,inputCap:z.string().max(12),outputCap:z.string().max(12),
   difficulties:z.array(z.enum(["ambiguity","noise","false-premise"])).max(3).refine(v=>new Set(v).size===v.length).optional(),
   clarification:z.strictObject({kind:z.literal("needs-detail"),missing:z.enum(["decision","public-record","work-context"]),question:z.string().trim().min(1).max(600),reply:z.string().max(12000).optional(),answers:planningAnswers.optional()}).optional(),
+  runStage:z.enum(["input","candidates","graders","execute"]).optional(),
   quickStep:z.union([z.literal(0),z.literal(1),z.literal(2)]).optional(),sourceOffset:z.int().min(0).max(24000).optional(),reviewBindings:z.string().max(64000).optional(),
   inlineMarks:z.array(z.strictObject({kind:z.enum(["ambiguity","noise","false-premise"]),start:z.int().min(0).max(24000),end:z.int().min(0).max(24000),sourceStart:z.int().min(0).max(24000).optional()})).max(12000).optional(),
   simulationEdits:z.array(text).max(3).optional(),revisionInstruction:z.string().max(400).optional(),viewedStep:z.union([z.literal(0),z.literal(1)]).optional(),
@@ -94,7 +95,9 @@ export class WorkbenchDrafts {
     const reached=approved || (body.mode==="dataset" && !body.variant) ? 2 : prepared ? 1 : 0;
     const staged=prepared?.workflowVersion===2 || approved?.workflowVersion===2;
     const quickReached=approved?3:prepared?.criteriaStage==="review"?2:prepared?1:0;
-    const stage=staged?["Task objective","Prompt review","Success criteria","Run setup"][Math.min(body.quickStep ?? quickReached,quickReached)]:
+    const stages={input:"Choose input",candidates:requested==="agents"?"Choose agents":requested==="legacy-mixed"?"Choose candidates":"Choose models",graders:"Choose graders",execute:"Execute"};
+    const inspectingInput=body.runStage==="input" && (staged?body.quickStep!==undefined:body.viewedStep!==undefined);
+    const stage=body.runStage && reached===2 && !inspectingInput?stages[body.runStage]:staged?["Task objective","Prompt review","Success criteria","Run setup"][Math.min(body.quickStep ?? quickReached,quickReached)]:
       ["Task objective","Prompt review","Run setup"][Math.min(body.viewedStep ?? reached,reached)];
     const row={id,candidateScope:requested,revision:revision+1,mode:body.mode,title:(approved?.title || prepared?.title || body.objective.trim() || String(snapshot?.name || "Quick compare")).slice(0,140),
       snapshot:snapshot?String(snapshot.name)+" · "+String(snapshot.version ?? body.datasetId.slice(-8)):"",stage,updated:new Date().toISOString()};

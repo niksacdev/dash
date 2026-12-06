@@ -13,7 +13,7 @@ function captureRunDraft(mode:UiMode):WorkbenchDraftBody{
   return {mode,candidateScope:activeScopes[mode],...visualLaunchFields(w),...(w.sampling && {sampling:{...w.sampling}}),launchRequestId:w.launchRequestId,...(w.lineageParentId && {lineageParentId:w.lineageParentId}),...(w.repeat && {repeat:{sourceId:w.repeat.sourceId,requestId:w.repeat.requestId}}),datasetId:d?.id ?? "",approvedId:w.approved?.id ?? null,preparedId:w.approved?null:w.draft?.draftId ?? null,parentId:w.parentId,sourceRunId:w.sourceRunId,
     objective:w.objective,metrics:w.metrics,domain:w.domain,...(w.expertOccupation && {expertOccupation:w.expertOccupation}),chosenMetrics:w.chosenMetrics,criteria:w.criteria,inputCap:w.inputCap,outputCap:w.outputCap,
     ...(w.clarification && {clarification:w.clarification}),
-    ...(w.quickStep!==undefined && {quickStep:w.quickStep}),...(w.inlineMarks && {inlineMarks:w.inlineMarks.map(mark=>({...mark}))}),
+    ...(runInputReady(w) && {runStage:currentRunStage(w)}),...(w.quickStep!==undefined && {quickStep:w.quickStep}),...(w.inlineMarks && {inlineMarks:w.inlineMarks.map(mark=>({...mark}))}),
     ...(w.sourceOffset!==undefined && {sourceOffset:w.sourceOffset}),...(w.reviewBindings!==undefined && {reviewBindings:w.reviewBindings}),
     ...(w.viewedStep!==undefined && {viewedStep:w.viewedStep}),...(w.simulationEdits && {simulationEdits:[...w.simulationEdits]}),
     ...(w.reviewPairs && {reviewPairs:w.reviewPairs.map(row=>({...row}))}),...(w.revisionInstruction && {revisionInstruction:w.revisionInstruction}),
@@ -31,7 +31,7 @@ function captureRunDraft(mode:UiMode):WorkbenchDraftBody{
 // JSON from SQLite and renderer objects can have different key order.
 function sameDraft(left:WorkbenchDraftBody,right:WorkbenchDraftBody){
   // Reopening a reached step changes where work resumes, but doesn't edit the setup.
-  const ordered=(key:string,value:unknown)=>(key==="viewedStep" || key==="quickStep")?undefined:isRecord(value)
+  const ordered=(key:string,value:unknown)=>(key==="viewedStep" || key==="quickStep" || key==="runStage")?undefined:isRecord(value)
     ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])) : value;
   return JSON.stringify(left,ordered)===JSON.stringify(right,ordered);
 }
@@ -74,7 +74,7 @@ function installDraft(body:WorkbenchDraftBody,prepared:UiDraft|null){
   if(snapshot){packId=snapshot.pack;datasetId=snapshot.id;readDatasetSetup=true;missingDatasetSetup=false;}
   Object.assign(w,{objective:body.objective,metrics:body.metrics,domain:body.domain,expertOccupation:body.expertOccupation,chosenMetrics:body.chosenMetrics,criteria:body.criteria,inputCap:body.inputCap,outputCap:body.outputCap,
     datasetId:body.datasetId,parentId:body.parentId,sourceRunId:body.sourceRunId,difficulties:body.difficulties,structuredOutput:body.structuredOutput,variant:body.variant,
-    clarification:body.clarification,quickStep:body.quickStep,inlineMarks:body.inlineMarks,sourceOffset:body.sourceOffset,reviewBindings:body.reviewBindings,
+    clarification:body.clarification,quickStep:body.quickStep,runStage:body.runStage,inlineMarks:body.inlineMarks,sourceOffset:body.sourceOffset,reviewBindings:body.reviewBindings,
     viewedStep:body.viewedStep,simulationEdits:body.simulationEdits,reviewPairs:body.reviewPairs,revisionInstruction:body.revisionInstruction,
     reviewPrompt:body.reviewPrompt,reviewMetrics:body.reviewMetrics,reviewInput:body.reviewInput,reviewSchema:body.reviewSchema,caseJudgeId:body.caseJudgeId,draft:prepared,approved:approved || null});
   workflows[mode]=w;

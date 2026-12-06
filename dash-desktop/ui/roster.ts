@@ -212,9 +212,8 @@ function modelPicker(mode:UiMode) {
   const noun=agents?"agent versions":mixed?"models and agents":"models";
   const hint=agents?"Choose one version for a baseline or two for a comparison.":mixed?"This historical comparison retains its original model and agent lanes.":mode==="quick"?"Choose two models to compare.":"Choose one or two models for the dataset.";
   return '<section class="model-picker" data-picker-mode="'+mode+'" id="'+mode+'-models"><div class="qc-launch-row">'+
-    '<div class="picker-heading"><h2>Evaluation candidates</h2><span id="pick-count" role="status">'+selectedModels(mode).length+' / 2 selected</span></div></div>'+
-    '<h3 class="qc-line-label">Starting line</h3><p class="wf-hint">'+hint+(mixed?'':' Remove a candidate from its lane to replace it.')+'</p><div class="starting-grid">'+lineSlots(mode)+'</div>'+
-    '<button class="qc-grade-jump" type="button" data-qc-grade-jump>Review graders ↓</button>'+
+    '<div class="picker-heading"><h2>'+esc(runStageName(workflows[mode],"candidates"))+'</h2><span id="pick-count" role="status">'+selectedModels(mode).length+' / 2 selected</span></div></div>'+
+    '<p class="wf-hint">'+hint+(mixed?'':' Remove a candidate from its lane to replace it.')+'</p><div class="starting-grid">'+lineSlots(mode)+'</div>'+
     '<section class="compare-roster" aria-labelledby="roster-heading"><div class="picker-heading"><h2 id="roster-heading">'+(agents?"Agent versions":mixed?"Original comparison":"Model roster")+'</h2>'+(agents || mixed?'':btn("Refresh","refresh","quiet"))+'</div>'+
     (mixed?'':'<label class="field"><span>Search '+noun+'</span><input type="search" id="model-search" value="'+esc(selection.search)+'" placeholder="Find '+noun+'"></label>')+
     '<div id="roster-groups">'+rosterGroups(mode)+'</div></section>'+samplingControls(mode)+'</section>';
@@ -242,14 +241,18 @@ function runSetupControls(mode:UiMode) {
   const issue=quick ? quickLaunchIssue() : datasetLaunchIssue();
   const message=issue || (quick?quickReadyLabel():"Ready to evaluate "+datasetCaseCount()+".");
   const count=quick ? quickSetupCounts(quickGradeSummary().coverage) : datasetCaseCount();
-  return gdpvalPicker(workflows[mode])+automotiveExampleControl(workflows[mode])+visualEditor(workflows[mode],true)+'<div class="qc-setup-columns">'+picker+'<div class="qc-grader-column">'+
-    (quick && workflows.quick.repeat ? repeatGradingPanel(workflows.quick.repeat) : (quick?quickGradePicker():graderPicker())+launchScorecard(mode))+'</div></div>'+
-    launchTraceDisclosure(quick && !workflows.quick.approved?.datasetId?"quick":"dataset")+'<div class="qc-launch"><div><strong id="qc-launch-state" role="status">'+esc(message)+'</strong>'+
+  const w=workflows[mode];
+  const review=quick && w.repeat ? repeatGradingPanel(w.repeat) : (quick?quickGradePicker():graderPicker())+launchScorecard(mode);
+  return stageSurface(w,"input",gdpvalPicker(w)+automotiveExampleControl(w)+visualEditor(w,true)+stageActions(w,undefined,"candidates"))+
+    stageSurface(w,"candidates",picker+stageActions(w,"input","graders"),"stage-content")+
+    stageSurface(w,"graders",'<div class="qc-grader-column">'+review+'</div>'+stageActions(w,"candidates","execute"),"stage-content")+
+    stageSurface(w,"execute",'<h2>Review and execute</h2><div data-execution-summary>'+(currentRunStage(w)==="execute"?executionSummary(w):"")+'</div>'+
+    launchTraceDisclosure(quick && !w.approved?.datasetId?"quick":"dataset")+'<div class="qc-launch"><div><strong id="qc-launch-state" role="status">'+esc(message)+'</strong>'+
     '<p id="qc-setup-counts">'+esc(count)+'</p></div><button type="submit" class="go-button" data-picker-submit="'+mode+'" aria-describedby="qc-launch-state" '+
-    (issue?'disabled':'')+'>'+esc(quick?quickLaunchLabel():"Run evaluation")+' <b aria-hidden="true">❯</b></button></div>';
+    (issue?'disabled':'')+'>'+esc(quick?quickLaunchLabel():"Run evaluation")+' <b aria-hidden="true">→</b></button></div>'+stageActions(w,"graders"),"stage-content");
 }
 function setupQuick() {
-  return '<form id="setup" class="compare-console qc-workbench">'+runSetupControls("quick")+'</form>'+endpointForm();
+  return '<form id="setup" class="compare-console qc-workbench">'+runSetupControls("quick")+'</form>'+stageSurface(workflows.quick,"candidates",endpointForm());
 }
 function updateGrid(picker:HTMLElement) {
   const mode = picker?.dataset.pickerMode;
@@ -335,10 +338,6 @@ document.addEventListener("click",e=>{
     return;
   }
 
-  if(e.target.closest("[data-qc-grade-jump]")) {
-    const panel=document.getElementById("qc-grading");
-    panel?.focus({preventScroll:true});panel?.scrollIntoView({block:"start"});return;
-  }
   if (e.target.closest("[data-qc-revise]")) {
     const revision=dashElement(".qc-brief [data-wf-revise]",HTMLButtonElement);
     if (revision) {e.preventDefault();revision.click();}

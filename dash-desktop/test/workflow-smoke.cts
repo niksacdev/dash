@@ -371,6 +371,7 @@ async function smoke() {
     throw Error(message + "\n" + await js("document.body.innerText.slice(-1600)"));
   }
   async function checkSetupHelp(mode:"quick"|"dataset"){
+    await openControlStage("#sampling-topK");
     const client=win.webContents.debugger,wasAttached=client.isAttached();
     if(!wasAttached)client.attach();
     const selector='[popovertarget="setup-help-'+mode+'-topK"]';
@@ -429,18 +430,29 @@ async function smoke() {
       win.setContentSize(size[0],size[1]);if(!wasAttached)client.detach();
     }
   }
+  async function openControlStage(selector:string) {
+    await wait(()=>exists(selector),"Locate the control before opening its stage: "+selector);
+    const stage=await js("document.querySelector("+q(selector)+")?.closest('[data-stage-surface][hidden]')?.dataset.stageSurface");
+    if(typeof stage!=="string")return;
+    const target='.run-stages [data-stage-target="'+stage+'"]';
+    await js("document.querySelector("+q(target)+").click()");
+    await wait(()=>js("!!document.querySelector("+q(selector)+") && !document.querySelector("+q(selector)+").closest('[data-stage-surface][hidden]')"),"Open "+stage+" to use "+selector);
+  }
   async function reveal(selector:string) {
     await wait(()=>exists(selector),"Available control "+selector);
+    await openControlStage(selector);
     await js("(() => {for(let node=document.querySelector("+q(selector)+");node;node=node.parentElement)if(node instanceof HTMLDetailsElement)node.open=true})()");
   }
   async function click(selector:string) {
     await wait(() => js("!!document.querySelector(" + q(selector) + ") && !document.querySelector(" + q(selector) + ").disabled"), "Missing enabled control " + selector);
+    await openControlStage(selector);
     await js("document.querySelector(" + q(selector) + ").click(); true");
   }
   const datasetGo='[data-picker-submit="dataset"]';
   async function submitGoTwice(mode:"quick"|"dataset",beforeAcknowledgement?:()=>Promise<void>){
     const button='[data-picker-submit="'+mode+'"]',before=dispatchedStarts;
     await wait(()=>js("document.querySelector("+q(button)+")?.disabled===false"),"GO is ready for "+mode);
+    await openControlStage(button);
     const response=holdReply("start");
     try{
       await js("(()=>{const go=document.querySelector("+q(button)+");const form=go.form;go.click();form.requestSubmit(go);return true;})()");
@@ -488,6 +500,7 @@ async function smoke() {
   }
   async function verifyPendingGraderDesign(form:string, scope:string) {
     const panel='[data-gd-scope="'+scope+'"] ';
+    await openControlStage(form+" [data-run-choose-graders]");
     const launch=q(form+" .go-button");
     for(const control of ["[data-run-choose-graders]","[data-selected-graders]","#qc-grading .gc-auto","[data-gd-scope] > summary"]){
       await wait(()=>js("document.querySelector("+q(form+" "+control)+")?.checkVisibility()"),"Grader setup is visible without opening another panel: "+control);
@@ -575,6 +588,7 @@ async function smoke() {
   }
   async function fill(selector:string, text:string) {
     await wait(() => exists(selector), "Missing input " + selector);
+    await openControlStage(selector);
     await js("(() => { const field = document.querySelector(" + q(selector) + "); field.value = " + q(text) + "; field.dispatchEvent(new Event('input',{bubbles:true})); field.dispatchEvent(new Event('change',{bubbles:true})); return true; })()");
   }
   const route = async(name:string)=>{
@@ -589,7 +603,8 @@ async function smoke() {
     await wait(()=>exists("#wf-business-checks "+businessField("criterion",0)),"Domain expert prepared editable checks from the original objective");
   }
   async function inspectReachedSteps(mode:"quick"|"dataset",stage:"review"|"setup"){
-    const before=await js("JSON.stringify(captureRunDraft("+q(mode)+"))");
+    const semanticDraft=()=>js("JSON.stringify(captureRunDraft("+q(mode)+"),(key,value)=>key==='runStage'?undefined:value)");
+    const before=await semanticDraft();
     const callCount=calls.length;
     const step=(index:number)=>'.wf-steps [data-wf-step="'+index+'"]';
     const panel=".wf-past-step";
@@ -605,9 +620,9 @@ async function smoke() {
     await click(step(1));
     if(stage==="setup"){
       await wait(()=>exists(panel+" pre"),"Inspect the approved prompt");
-      await click(step(mode==="quick"?3:2));await wait(()=>exists("#setup"),"Return to the original setup");
+      await click('.run-stages [data-stage-target="candidates"]');await wait(()=>exists("#setup"),"Return to the original setup");
     }else await wait(()=>exists("#wf-approval-form"),"Return to the prepared prompt");
-    assert.equal(await js("JSON.stringify(captureRunDraft("+q(mode)+"))"),before);
+    assert.equal(await semanticDraft(),before);
     assert.equal(calls.length,callCount,"Step navigation never calls a model");
   }
   async function chooseNewRun(mode:"quick"|"dataset"){
@@ -1266,6 +1281,7 @@ async function smoke() {
         assert.ok(!await clean(),"Adopting the reviewed answer after submission survives a delayed save");
         assert.equal(await value("#qc-expected-answer"),accepted);
         assert.ok(!(await text("JSON.stringify(localStorage)")).includes(accepted));
+        await openControlStage("[data-sampling]");
         for(const width of [390,1280]){
           win.setMinimumSize(320,480);win.setContentSize(width,850);
           await wait(()=>js("innerWidth==="+width),"Candidate setup viewport "+width);
@@ -1438,6 +1454,7 @@ async function smoke() {
     await fill("#qc-expected-answer","Verified lot K7 disposition is review. Grader-only example 37.");
     await click("#setup .go-button");
     await wait(()=>exists(".wf-structure-result"),"Per-model JSON conformance");
+    await reveal(".wf-structure-result");
     const summary=await text("document.querySelector('.wf-structure-result').innerText");
     assert.match(summary,/Conforms/);
     assert.match(summary,/Does not conform/);
@@ -1762,22 +1779,35 @@ async function smoke() {
   assert.equal(await js("document.querySelector('#setup .go-button').disabled"),false);
   await fill(controls(rowA,"evidence"),"task-answer");
   assert.equal(await js("document.querySelector('#qc-expected-answer').disabled"),true);
+  const stageOrder=["input","candidates","graders","execute"];
+  assert.deepEqual(await js("Array.from(document.querySelectorAll('.run-stages button'),b=>b.dataset.stageTarget)"),stageOrder);
+  const activity={starts:dispatchedStarts,calls:calls.length};
+  for(const stage of ["input","candidates","graders","execute","candidates"]){
+    await click('.run-stages [data-stage-target="'+stage+'"]');
+    assert.equal(await js("document.activeElement.dataset.stageTarget"),stage);
+    assert.equal(await js("document.querySelectorAll('.run-stages [aria-current=step]').length"),1);
+    assert.ok(await js("Array.from(document.querySelectorAll('[data-stage-surface]')).every(e=>e.hidden===(e.dataset.stageSurface!=="+q(stage)+"))"));
+  }
+  await js("document.querySelector('#setup').requestSubmit()");
+  assert.deepEqual({starts:dispatchedStarts,calls:calls.length},activity,"Browsing stages and pressing Enter outside Execute spend no inference calls");
   await verifyPendingGraderDesign("#setup","prompt:"+first.id);
   if(process.env.DASH_QUICK_PREVIEW_DIR) {
+    await wait(()=>js("!document.getElementById('msg')?.checkVisibility()"),"Transient notifications dismissed before capturing the workspace");
     const original=await text("document.documentElement.dataset.appearance");
     await wc.debugger.attach("1.3");
     try {
       for(const [theme,width,height] of [["light",1150,850],["dark",1150,850],["light",390,844]] as const){
         await wc.debugger.sendCommand("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
         await click('#appearance input[value="'+theme+'"] + span');
-        await js("window.scrollTo(0,0);requestAnimationFrame(()=>{});true");
+        await click('.run-stages [data-stage-target="candidates"]');
+        await js("window.scrollTo(0,0);true");
         await wait(()=>js("document.documentElement.scrollWidth<=innerWidth+1"),"Quick evaluation setup fits "+width+"px");
         const shot=z.object({data:z.string()}).parse(await wc.debugger.sendCommand("Page.captureScreenshot",{format:"png",captureBeyondViewport:false}));
         writeFileSync(path.join(process.env.DASH_QUICK_PREVIEW_DIR,"quick-setup-"+width+"-"+theme+".png"),Buffer.from(shot.data,"base64"));
         if(width===390){
           const prior=await text("location.hash");
-          await click("[data-qc-grade-jump]");
-          assert.equal(await text("document.activeElement.id"),"qc-grading");
+          await click('.run-stages [data-stage-target="graders"]');
+          assert.equal(await text("document.activeElement.dataset.stageTarget"),"graders");
           assert.equal(await text("location.hash"),prior);
         }
       }
@@ -2047,10 +2077,13 @@ async function smoke() {
   assert.equal(calls.length,callsBeforeReweight,"Reweighting never dispatches a model");
   assert.ok(await exists('.er-report[data-verdict="tie"]'));
   const comparison=".er-measure-comparison";
+  await reveal(comparison);
   assert.deepEqual(await js("Array.from(document.querySelectorAll('.er-measure-comparison [role=meter]'),m=>m.getAttribute('aria-valuenow'))"),["0","1","1","0"]);
   assert.equal(await js("Array.from(document.querySelectorAll('.er-metric-section')).find(s=>s.querySelector('h3')?.textContent==='Response diagnostics')?.querySelectorAll('.er-equal').length"),2);
 
   assert.equal(await js("document.querySelectorAll('.er-response-actions>a[href^=\"#run/\"]').length"),2);
+  assert.equal(await js("Array.from(document.querySelectorAll('.er-response-card > .report-disclosure')).every(panel=>!panel.open)"),true,"Outputs appear before optional per-case scoring evidence");
+  await js("document.querySelectorAll('.er-response-card > .report-disclosure > summary').forEach(summary=>summary.click())");
   assert.deepEqual(await js("Array.from(document.querySelectorAll('.racer-header'),h=>h.dataset.livery)"),["scarlet","teal"]);
   assert.ok(await js("Array.from(document.querySelectorAll('.er-response-card')).every(c=>c.querySelector('.racer-header h3')?.textContent && c.querySelector('.response-timing')?.textContent.includes('Request to completion'))"));
   assert.deepEqual(await js("Array.from(document.querySelectorAll("+q(comparison+" tbody tr")+")).map(row=>Array.from(row.querySelectorAll('td')).slice(1).map(cell=>cell.innerText))"),
@@ -2089,8 +2122,9 @@ async function smoke() {
   await wait(()=>js("document.querySelector('[name=seriesCandidate]')?.options.length===2"),"Two saved candidates available");
   const nextCandidate=await text("document.querySelector('[name=seriesCandidate]').options[1].value");
   await js("document.querySelector('[name=seriesCandidate]').value="+q(nextCandidate));
+  await js("document.querySelector('[data-series-form]').dataset.testBeforeAttach='true'");
   await click("[data-series-form] button[type=submit]");
-  await wait(()=>js("document.querySelectorAll('.series-entry').length===2"),"Two distinct saved lanes in series");
+  await wait(()=>js("!document.querySelector('[data-test-before-attach]') && document.querySelectorAll('.series-entry').length===2"),"Saved both distinct lanes and refreshed their series");
   await click("[data-series-action=baseline]");
   await wait(()=>js("document.querySelector('[data-series-action=remove]')?.dataset.memberCandidate!=="+q(nextCandidate)),"Repin the baseline");
   await route("history/"+quick.id);
@@ -2117,6 +2151,7 @@ async function smoke() {
   await wait(()=>exists(historyReason),"Run history links this metric to its case evidence");
   await click(historyReason);
   await wait(() => js("document.querySelector("+q(evidenceSelector+"[open]")+")?.innerText.includes('lacks the required evidence')"), "Saved judge rationale");
+  assert.ok(await js("document.activeElement.matches("+q(evidenceSelector+" > summary")+") && document.activeElement.checkVisibility()"),"Metric links focus the visible grader evidence");
   await click(evidenceSelector+" a");
   await wait(() => exists('[data-guardrail="unverified"]'), "Per-response capacity evidence");
   await route("roles");
@@ -2915,6 +2950,7 @@ async function smoke() {
     await click('[data-grade-default="'+relevance+'"]');
     await wait(()=>exists('[data-grade-default="'+relevance+'"][aria-pressed=true]'),"Opted into an automatic semantic metric");
     await route("prompts");await click('[data-wf-use="'+first.id+'"]');
+    await openControlStage("#qc-grading");
     await wait(()=>js("document.querySelector('#qc-grading .gc-auto')?.checkVisibility() && document.querySelector('#qc-grading .gc-auto').innerText.includes('QA native relevance')"),"Native default is visible in Quick setup without opening a panel");
     await route("graders");await click('[data-grade-default="'+relevance+'"]');
     await wait(()=>exists('[data-grade-default="'+relevance+'"][aria-pressed=false]'),"Disabled future semantic baseline");
@@ -3621,7 +3657,7 @@ async function smoke() {
   assert.equal(await js("workflows.quick.error"),"Independent launch validation");
   assert.doesNotMatch(await text("document.getElementById('screen').textContent"),/Synthetic judge inventory read failed/);
   await js("workflows.quick.error='';true");
-  assert.equal(await js("document.querySelector('.wf-steps [aria-current]')?.textContent?.includes('Set up evaluation')"),true);
+  assert.equal(await js("document.querySelector('.run-stages [aria-current]')?.dataset.stageTarget"),"graders");
   assert.deepEqual(await js("selectedModels('quick')"),quick.candidates.map(c=>c.id));
   await click('[data-remove="'+studioId+'"]');
   await click('[data-model="ollama/'+independentJudge+'"]');

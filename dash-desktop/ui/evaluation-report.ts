@@ -160,7 +160,7 @@ function caseLaneIdentity(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
 }
 function racerHeader({lane,runtime,name,resultLabel}:ReturnType<typeof caseLaneIdentity>) {
   return '<header class="racer-header" data-livery="'+(lane===1?'teal':'scarlet')+'"><div class="racer-identity">'+
-    '<span class="racer-lane">'+(lane<0?'Candidate':'Lane '+String(lane+1).padStart(2,"0"))+(runtime?' · '+esc(runtime):'')+'</span>'+
+    '<span class="racer-lane">'+(lane<0?'Candidate':'Candidate '+(lane+1))+(runtime?' · '+esc(runtime):'')+'</span>'+
     '<h3>'+esc(name)+'</h3><p>This case · <strong>'+esc(resultLabel)+'</strong></p></div></header>';
 }
 
@@ -253,10 +253,13 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
     const coverage=result?.output && !result.error && !result.dispatchState && report?agentGradeCoverage(rows,c.id,result.output,
       detail?'<button type="button" class="link" data-open-agent-regrade>Re-grade saved output</button>':
         link("Re-grade saved output","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex+"/regrade","link")):"";
+    if(!detail)return '<article class="er-response-card">'+header+answer+links+
+      '<details class="report-disclosure"><summary>Agent trace and grader evidence</summary>'+
+      agentJourney(scope,result,deployment,answer,grading,gradeSummary,false,run.manifest.approvedPrompt?.schemaReview?.decisionField,run.manifest.id)+coverage+'</details></article>';
     return '<article class="er-response-card'+(detail?' agent-case-card':'')+'">'+header+
       agentJourney(scope,result,deployment,answer,grading,gradeSummary,detail,run.manifest.approvedPrompt?.schemaReview?.decisionField,run.manifest.id)+coverage+links+'</article>';
   }
-  return '<article class="er-response-card">'+header+answer+grading+'</article>';
+  return '<article class="er-response-card">'+header+answer+'<details class="report-disclosure"><summary>Grader scores and evidence</summary>'+grading+'</details></article>';
 }
 function responseComparison(run:UiRunDetail) {
   const report=run.report,ids=run.manifest.caseIds;
@@ -279,7 +282,7 @@ function responseComparison(run:UiRunDetail) {
     '<label>Case <input type="number" name="caseNumber" aria-label="Case number" min="1" max="'+ids.length+'" value="'+(index+1)+'" required> of '+ids.length+'</label>'+
     '<button type="submit">Go to case</button><button type="button" aria-label="Next case" data-case-step="1" '+(index===ids.length-1?'disabled':'')+'>→</button></form>':'';
   const conclusion=report ? reviews.filter(r=>r.finding).map(r=>'<p><strong>'+esc(r.graderName+" v"+r.version)+'</strong> · '+esc(reviewFinding(r,report))+'</p>').join("") : "";
-  return '<section class="panel er-responses" data-response-case="'+esc(caseId)+'" data-case-index="'+index+'" aria-label="Responses and grader results"><div class="er-response-heading"><h2>Responses and grader results</h2><span class="er-case-id">Case · '+esc(caseId)+'</span>'+picker+'</div>'+
+  return '<section class="panel er-responses" data-response-case="'+esc(caseId)+'" data-case-index="'+index+'" aria-label="Responses and grader results"><div class="er-response-heading"><h2>Candidate outputs</h2><span class="er-case-id">Case · '+esc(caseId)+'</span>'+picker+'</div>'+
     comparison+visualReport(run.manifest,caseId)+'<div class="er-response-grid">'+cards+'</div>'+conclusion+
     (isReportChallenge(run)?'<button type="button" data-open-challenge>Challenge verdict</button>':'')+'</section>';
 }
