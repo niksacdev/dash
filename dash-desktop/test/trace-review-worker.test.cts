@@ -204,7 +204,10 @@ test("a killed reviewer process resumes a confirmed clean grounding verdict and 
   const exited=once(child,"exit");
   t.after(async()=>{if(child.exitCode===null && child.signalCode===null){child.kill("SIGKILL");await exited;}});
   assert.equal((await once(child,"message",{signal:AbortSignal.timeout(15000)}))[0],"second-role-started");
-  child.kill("SIGKILL");assert.equal((await exited)[1],"SIGKILL");
+  assert.equal(child.kill("SIGKILL"),true);
+  const [code,signal]=await exited;
+  assert.ok(signal==="SIGKILL" || (process.platform==="win32" && typeof code==="number" && code!==0),
+    "The reviewer must terminate before the workspace is reopened.");
   const bench=p.open();let resumed=0,remoteCount=0;
   const worker=new TraceReviewWorker(bench.db,bench.expertLog,{readRun:id=>bench.detail(id),review:async(_run,r,_signal,native,skip=[],progress)=>{
     if(r.trace.id!==trace)return {status:"reviewed",reviewers:[grounding,performance],findings:[]};

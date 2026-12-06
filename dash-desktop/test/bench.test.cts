@@ -1,3 +1,4 @@
+import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
 import {auditReply} from "./audit-fixture.cjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -39,8 +40,7 @@ async function finish(b:Bench, config:StartRun) {
   return b.exportRun(id);
 }
 test("damaged historical metadata and an interrupted record leave healthy reports available after restart",async t=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"dash-history-recovery-"));
-  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-history-recovery-");
   const file=path.join(dir,"runs.db");
   const original=new Bench(file);
   const run=await finish(original,fixture(original.list().datasets[0]));
@@ -55,7 +55,7 @@ test("damaged historical metadata and an interrupted record leave healthy report
   original.db.close();
 
   const reopened=new Bench(file,{discover:async()=>[],invoke:()=>assert.fail("History must work offline")});
-  t.after(()=>reopened.db.close());
+  closeAfterTest(()=>reopened.db.close());
   const snapshot=reopened.list();
   assert.deepEqual(snapshot.unavailableRunIds.sort(),["invalid-shape","truncated"]);
   assert.ok(snapshot.runs.some(r=>r.id===run.manifest.id));
@@ -253,8 +253,7 @@ test("duplicate JSON keys cannot silently replace a conflicting financial fact",
 });
 
 test("stop retains every observed fragment; reopening an in-flight checkpoint preserves only confirmed evidence", async t => {
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"dash-interruption-"));
-  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-interruption-");
   const candidate:LocalCandidate={id:"ollama/qa",model:"qa",provider:"ollama",loaded:true,kind:"model"};
   const first="First fragment.";
   const dispatched=latch();
@@ -317,7 +316,7 @@ test("stop retains every observed fragment; reopening an in-flight checkpoint pr
   assert.ok(reopened.report);
   assert.equal(reopened.report.verdict,"incomplete");
   const again=new Bench(image);
-  t.after(()=>again.db.close());
+  closeAfterTest(()=>again.db.close());
   assert.deepEqual(again.exportRun(id).results,reopened.results);
 });
 
@@ -532,8 +531,7 @@ test("Dataset sampling applies to both model lanes and every snapshot row; a sin
 });
 
 test("saved model reasoning stays private and bound to each dispatched case through offline reopen",async t=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"dash-model-trace-"));
-  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-model-trace-");
   const file=path.join(dir,"profile.sqlite");
   const model:LocalCandidate={kind:"model",provider:"lmstudio",id:"lmstudio/inspector",model:"inspector",loaded:true};
   const cases=["current drawing","superseded drawing","missing inventory","signed inventory","ambiguous handoff"];
@@ -546,7 +544,7 @@ test("saved model reasoning stays private and bound to each dispatched case thro
     if(prompt!==cases[2])opts.onProviderReasoning?.(1,sentinel+"\n"+prompt+(prompt===cases[3]?"x".repeat(8200):""));
     return reply("blue",{},"stop");
   }},withoutPower);
-  t.after(()=>b.db.close());
+  closeAfterTest(()=>b.db.close());
   await b.refresh();
   const rows=cases.map((prompt,i)=>JSON.stringify({case_id:"case-"+i,dataset_version:"1",split:"development",prompt,reference:"blue"}));
   const datasetId=b.import("reference","Private trace scope",rows.join("\n"));

@@ -1,7 +1,7 @@
+import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import fs = require("node:fs");
-import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {Graders,opikVersion,type GraderEvidence,type GraderSpec} from "../lib/graders.cjs";
@@ -59,8 +59,7 @@ test("a historical Python G-Eval revision stays unscored without its bridge and 
 });
 
 test("a revised native G-Eval pins its edited instructions, evidence view and cutoff across a database reopen",async t=>{
-  const dir=fs.mkdtempSync(join(tmpdir(),"dash-geval-pin-"));
-  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-geval-pin-");
   const file=join(dir,"test.sqlite");
   const original={...fields,criteria:"Check both the receiving disposition and a citation to the drawing.",id:"previous-sdk-rubric",version:1,type:"opik",opikEngine:opikVersion,judge,evidenceView:"task-answer"};
   const serialized=JSON.stringify(original);
@@ -73,7 +72,7 @@ test("a revised native G-Eval pins its edited instructions, evidence view and cu
     first.prepare("INSERT INTO graders VALUES(?,?,?,?)").run(original.id,"original-family",1,serialized);
     revisedId=graders.save({sourceGraderId:original.id,intent:"revise",taskIntroduction,criteria,threshold:.8},[judge]);
   }finally{first.close();}
-  const reopened=new DatabaseSync(file);t.after(()=>reopened.close());
+  const reopened=new DatabaseSync(file);closeAfterTest(()=>reopened.close());
   const graders=new Graders(reopened),revised=graders.get(revisedId);
   assert.ok(revised.type==="opik");assert.equal(revised.taskIntroduction,taskIntroduction);
   assert.equal(revised.criteria,criteria);assert.equal(revised.version,2);

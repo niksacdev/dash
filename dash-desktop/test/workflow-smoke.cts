@@ -1,7 +1,7 @@
 // Run the compiled test with npm run test:workflow.
 import assert from "node:assert/strict";
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
-import * as os from "node:os";
+import {mkdtempSync, readFileSync, writeFileSync} from "node:fs";
+import {freshSmokeProfile} from "./electron-profile-runner.cjs";
 import * as path from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {mock} from "node:test";
@@ -30,7 +30,7 @@ import {verifyLiveRace} from "./live-race-fixture.cjs";
 
 const restartPhase=process.argv.includes("--workbench-restart-write")?"write":process.argv.includes("--workbench-restart-read")?"read":null;
 const journeyPhase=process.argv.includes("--agent-journeys-write")?"write":process.argv.includes("--agent-journeys-read")?"read":null;
-const profile = journeyPhase?z.string().min(1).parse(process.env.DASH_AGENT_JOURNEY_PROFILE):restartPhase?z.string().min(1).parse(process.env.DASH_DRAFT_SMOKE_PROFILE):mkdtempSync(path.join(os.tmpdir(), "dash-workflow-smoke-"));
+const profile = journeyPhase?z.string().min(1).parse(process.env.DASH_AGENT_JOURNEY_PROFILE):restartPhase?z.string().min(1).parse(process.env.DASH_DRAFT_SMOKE_PROFILE):freshSmokeProfile("workflow");
 app.setPath("userData", profile);
 let pausedSave:{channel:string;gate:Promise<void>;received:number}|null=null;
 let failWorkbenchSave=false,failSeriesSave=false,previousPromptReply=false;
@@ -70,8 +70,8 @@ mock.method(ipcMain,"handle",(channel:string,handler:Parameters<typeof ipcMain.h
 });
 app.dock?.hide();
 app.on("browser-window-created", (_event, window) => {
-  // This isolated test should never take focus from the user's DASH window.
-  window.show = () => {};
+  // Map the native surface for screenshots without taking focus from the user's DASH window.
+  window.show = () => window.showInactive();
 });
 
 const schema = z.looseObject({
@@ -388,12 +388,18 @@ async function smoke() {
       for(const width of [1280,390]){
         win.setMinimumSize(320,480);win.setContentSize(width,850);
         await wait(()=>js("innerWidth==="+width),"Help viewport "+width);
-        await js(target+'.scrollIntoView({block:"center"})');
+        // Escape deliberately leaves keyboard focus on the invoker. Start each
+        // pointer trial outside it, then let the resized, scrolled view paint.
+        await client.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",x:0,y:0});
+        await js(target+'.blur();'+target+'.scrollIntoView({block:"center",behavior:"instant"});new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
         const placements=()=>js('JSON.stringify([document.querySelector("#sampling-topK"),'+target+'].map(e=>[e.offsetWidth,e.offsetHeight,e.getBoundingClientRect().top]))');
+        const context=mode+" at "+width+"px";
+        await wait(()=>js('(() => {const button='+target+',r=button.getBoundingClientRect();return button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()'),
+          "Top-k help receives pointer input in "+context);
         const start=await placements();
         const pos=await point(selector);
         await client.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",...pos});
-        await wait(open,"Hover reveals the top-k example");
+        await wait(open,"Hover reveals the top-k example in "+context);
         const fits=await js('(() => {const r=document.querySelector('+q(tip)+').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth+1 && r.top>=0 && r.bottom<=innerHeight+1})()');
         assert.equal(fits,true,"Help fits "+width);
         await client.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",...await point(tip)});
@@ -2946,6 +2952,12 @@ async function smoke() {
     await fill("[name=decision-endpoint]",decisionOrigin);
     await click("#grade-discover");
     await wait(()=>js("document.querySelector('[name=decision-model]').value==="+q(checkpoint)),"MLX preloaded checkpoint from health");
+    await fill("[name=decision-model]","relative/checkpoint");
+    await click("#grade-create button.yellow");
+    await wait(()=>js("document.querySelector('#grade-create [data-action-error]')?.textContent.includes('absolute local checkpoint')"),"A relative checkpoint has an actionable save error");
+    assert.equal(versionId(3),undefined);
+    assert.equal(mlxGrades,0);
+    await fill("[name=decision-model]",checkpoint);
     await click("#grade-create button.yellow");
     await wait(()=>versionId(3),"Pinned MLX grader version");
     const mlxId=z.string().parse(versionId(3));
@@ -3797,7 +3809,6 @@ app.whenReady().then(smoke).then(() => {
   else if(process.argv.includes("--simulation-first"))console.log("Sequential Quick compare smoke passed for plain and modified prompts, independent criteria, responsive highlighting and structured dispatch.");
   else if(process.argv.includes("--structured-quick"))console.log("Structured Quick smoke passed: opt-in, input and schema approval, token preflight, matching dispatch and distinct per-model format results.");
   else console.log("Workflow smoke passed: mobile planning, mapped Quick graders, mixed verdict and case rationale, blocked preflight, direct dataset runs, approved variants, revisions, decision-grader consent, catalog forks, pinned prior revisions across two runs, native metric defaults, version-specific run links and structured Quick conformance.");
-  if(!restartPhase && !journeyPhase)rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   app.exit(0);
 }).catch(err => {
   console.error(err, "\nIsolated test profile:", profile);

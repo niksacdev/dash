@@ -30,7 +30,8 @@ const rectShape=sizeShape.extend({left:z.number(),right:z.number(),top:z.number(
 const temporary = mkdtempSync(path.join(os.tmpdir(), "dash-desktop-smoke-"));
 app.setPath("userData", temporary);
 app.dock?.hide();
-app.on("browser-window-created", (_event, win) => { win.show = () => {}; });
+// Map the test window so the native compositor can capture it without activating the app.
+app.on("browser-window-created", (_event, win) => { win.show = () => win.showInactive(); });
 globalThis.fetch = async () => { throw Error("Offline replay test"); };
 mock.method(power,"readPower",async ():ReturnType<typeof power.readPower>=>({watts:null,source:"QA",at:new Date().toISOString()}));
 
@@ -604,6 +605,9 @@ app
     process.argv.push("--developer");
     const window = await (await import("../desktop.cjs")).openWorkspaceWindow(bench);
     process.argv.pop();
+    // The smoke navigates and reloads before the first compositor frame can
+    // fire ready-to-show on Xvfb. Map the loaded test window before those actions.
+    window.showInactive();
     const js:RendererEval = async source => {
       try { return await window.webContents.executeJavaScript(source); }
       catch (error) { throw new Error("Renderer assertion failed: " + source, {cause:error}); }
@@ -644,7 +648,9 @@ app
     await wait("document.querySelector('#overview-total-runs')?.textContent === '0'");
     await checkIpc(window);
     await js("document.fonts.ready.then(()=>true)");
+    assert.ok(window.isVisible(),"The workspace needs a mapped window for native screen capture.");
     const capture = await window.webContents.capturePage();
+    assert.ok(!capture.isEmpty(),"Overview should produce a native screenshot.");
     writeFileSync(path.join(temporary, "home.png"), capture.toPNG());
     async function clickVisibleLabel(selector:string,label:string) {
       const control="Array.from(document.querySelectorAll("+JSON.stringify(selector)+")).find(el=>el.checkVisibility() && el.textContent.trim()==="+JSON.stringify(label)+")";

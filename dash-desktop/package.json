@@ -25,15 +25,16 @@
     "docs:check": "node --experimental-strip-types scripts/check-docs.mts",
     "package:mac": "npm run build && install-electron && node --experimental-strip-types scripts/package-mac.mts",
     "test:unit:compiled": "node --test dist/test/*.test.cjs",
-    "test:desktop:compiled": "electron dist/test/startup-smoke.cjs && electron dist/test/startup-smoke.cjs --missing-catalog && electron dist/test/startup-smoke.cjs --damaged-catalog && electron dist/test/desktop-smoke.cjs",
-    "test:workflow:compiled": "electron dist/test/workflow-smoke.cjs && electron dist/test/workflow-smoke.cjs --simulation-first && electron dist/test/workflow-smoke.cjs --requested-items && electron dist/test/workflow-smoke.cjs --external-agents && electron dist/test/workflow-smoke.cjs --pi-agents && electron dist/test/workflow-smoke.cjs --cross-agents && electron dist/test/workflow-smoke.cjs --visual-cases && electron dist/test/workflow-smoke.cjs --workbench-drafts && node dist/test/draft-restart.cjs && node dist/test/draft-restart.cjs --agent-journeys"
+    "test:desktop:compiled": "node dist/test/electron-profile-runner.cjs startup && node dist/test/electron-profile-runner.cjs startup --missing-catalog && node dist/test/electron-profile-runner.cjs startup --damaged-catalog && electron dist/test/desktop-smoke.cjs && electron dist/test/effect-compatibility-smoke.cjs",
+    "test:workflow:compiled": "node dist/test/electron-profile-runner.cjs workflow && node dist/test/electron-profile-runner.cjs workflow --simulation-first && node dist/test/electron-profile-runner.cjs workflow --requested-items && node dist/test/electron-profile-runner.cjs workflow --external-agents && node dist/test/electron-profile-runner.cjs workflow --pi-agents && node dist/test/electron-profile-runner.cjs workflow --cross-agents && node dist/test/electron-profile-runner.cjs workflow --visual-cases && node dist/test/electron-profile-runner.cjs workflow --workbench-drafts && node dist/test/draft-restart.cjs && node dist/test/draft-restart.cjs --agent-journeys"
   },
   "engines": {
-    "node": ">=22.13"
+    "node": ">=22.16"
   },
   "devDependencies": {
     "@types/node": "22.20.5",
     "@types/ws": "8.18.1",
+    "effect": "4.1.7",
     "electron": "^44.0.0",
     "typescript": "7.0.2",
     "ws": "8.23.0"

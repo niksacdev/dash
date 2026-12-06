@@ -1,3 +1,4 @@
+import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
 import {test,type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
@@ -200,10 +201,10 @@ test("a malformed recorded case stays unavailable while healthy siblings and lat
   native.wake();await until(()=>native.status(row.run).ready===1);
 });
 test("an admitted run is indexed on its confirmed export, and startup recovers a confirmation written by another connection",async t=>{
-  const dir=mkdtempSync(join(tmpdir(),"dash-native-admission-")),file=join(dir,"bench.sqlite");
-  t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const db=localDatabase(file),other=localDatabase(file);
-  t.after(()=>{other.close();db.close();});
+  const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-native-admission-");
+  const file=join(dir,"bench.sqlite");
+  const db=localDatabase(file);closeAfterTest(()=>db.close());
+  const other=localDatabase(file);closeAfterTest(()=>other.close());
   db.exec("CREATE TABLE expert_trace_runs(run TEXT PRIMARY KEY)");
   const api=opik(db,"http://127.0.0.1:51734/api");const config=api.config;assert.ok(config.configured);
   const worker=()=>new OpikTraceReview(db,api,()=>assert.fail("indexing alone must not dispatch inference"),()=>false);

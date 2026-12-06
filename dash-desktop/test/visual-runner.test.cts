@@ -1,10 +1,9 @@
+import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
 import {fixtureScene} from "./noise-fixture.cjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createHash,randomUUID} from "node:crypto";
-import {mkdtempSync,rmSync} from "node:fs";
 import {join} from "node:path";
-import {tmpdir} from "node:os";
 import {alpamayoVqa} from "../lib/alpamayo-contract.cjs";
 import {Bench,replayCandidate} from "../lib/bench.cjs";
 import {hash} from "../lib/content-hash.cjs";
@@ -86,9 +85,9 @@ test("a stored visual source permits a concrete Quick question without scene aut
 });
 
 test("both dataset lanes receive the same ordered pixels, mixed text cases use the text tokenizer, and saved case reruns survive restart",async t=>{
-  const directory=mkdtempSync(join(tmpdir(),"dash-visual-run-"));t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  const {directory,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-visual-run-");
   const file=join(directory,"test.db"),{models,adapters,calls,counts}=runtime();
-  let bench=new Bench(file,adapters,withoutPower);t.after(()=>bench.db.close());
+  let bench=new Bench(file,adapters,withoutPower);closeAfterTest(()=>bench.db.close());
   await bench.refresh();
   const datasetId=dataset(bench),frames=await save(bench,["red","blue"]);
   const setup:StartRun={mode:"dataset",datasetId,candidateIds:models.map(m=>m.id),datasetScorer:"exact-reference",outputCap:64};

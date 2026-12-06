@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -16,8 +16,11 @@ function sandbox() {
   mkdirSync(join(repo, ".githooks"));
   copyFileSync(join(project, entry), join(repo, entry));
   copyFileSync(join(project, ".githooks/pre-commit"), join(repo, ".githooks/pre-commit"));
+  copyFileSync(join(project, ".githooks/.gitattributes"), join(repo, ".githooks/.gitattributes"));
   chmodSync(join(repo, ".githooks/pre-commit"), 0o755);
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const globalConfig = join(temp, "empty.gitconfig");
+  writeFileSync(globalConfig, "", { flag: "wx" });
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" };
   for (const k of ["GIT_INDEX_FILE", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) delete env[k];
   const git = (args: string[], cwd = repo) => {
     const r = spawnSync("git", args, { cwd, env, encoding: "utf8" });
@@ -27,7 +30,9 @@ function sandbox() {
   git(["init", "-q"]);
   git(["config", "user.name", "Synthetic reviewer"]);
   git(["config", "user.email", "review@example.invalid"]);
+  git(["config", "core.autocrlf", "true"]);
   git(["add", "."]);
+  git(["update-index", "--chmod=+x", ".githooks/pre-commit"]);
   git(["commit", "-qm", "Baseline"]);
   const gate = (args: string[], stdin = "", cwd = repo) => spawnSync(process.execPath,
     ["--experimental-strip-types", entry, ...args], { cwd, env, encoding: "utf8", input: stdin });
@@ -35,7 +40,7 @@ function sandbox() {
     writeFileSync(join(repo, file), content);
     git(["add", "--", file]);
   };
-  return { repo, temp, git, gate, stage, env, close: () => rmSync(temp, { recursive: true, force: true }) };
+  return { repo, temp, git, gate, stage, env, close: () => rmSync(temp, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 }) };
 }
 type Sandbox = ReturnType<typeof sandbox>;
 function snapshot(s: Sandbox): Snapshot {
@@ -83,6 +88,7 @@ test("linked worktrees do not share receipts for identical staged trees", t => {
   t.after(s.close);
   const other = join(s.temp, "linked");
   s.git(["worktree", "add", "-q", "--detach", other, "HEAD"]);
+  assert.ok(readFileSync(join(other, ".githooks/pre-commit"), "utf8").startsWith("#!/bin/sh\n"));
   s.stage("example.md", "New docs\n");
   writeFileSync(join(other, "example.md"), "New docs\n");
   s.git(["add", "example.md"], other);

@@ -423,10 +423,17 @@ export class Graders {
     const inherited=graderRequiredEvidence(source);
     const requested=type==="decision" || type==="opik"?requiredEvidence.optional().parse(input.requiredEvidence):undefined;
     const evidenceRequirements=intent==="derive"?[...new Set([...inherited,...(requested ?? [])])]:requested ?? inherited;
-    const settings=type==="decision" ? decisionSettings.parse({
+    const parsedSettings=type==="decision" ? decisionSettings.safeParse({
       decision:input.decision ?? (source?.type==="decision" ? source.decision : undefined), threshold,
       requiredEvidence:evidenceRequirements,
     }) : null;
+    if(parsedSettings && !parsedSettings.success){
+      // These model validation messages describe the required form without including the submitted path.
+      const modelIssue=parsedSettings.error.issues.find(issue=>issue.code==="custom" && issue.path.join(".")==="decision.model");
+      if(modelIssue)throw Error(modelIssue.message);
+      throw parsedSettings.error;
+    }
+    const settings=parsedSettings?.data;
     const decisionView=type==="decision"?rubricEvidenceView.optional().parse(input.decisionView ?? graderEvidenceView(source)):undefined;
     if(settings && decisionView && decisionView!=="case" && settings.requiredEvidence?.length)
       throw Error("Choose case evidence for a decision that requires a reference or observed agent actions.");

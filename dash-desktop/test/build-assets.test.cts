@@ -4,6 +4,7 @@ import {cpSync,existsSync,linkSync,mkdirSync,mkdtempSync,readFileSync,readdirSyn
 import {tmpdir} from "node:os";
 import {dirname,join} from "node:path";
 import {test} from "node:test";
+import {linkTestFile} from "./filesystem-links.cjs";
 import {gdpvalKnowledgePins} from "../lib/gdpval-knowledge-catalog.cjs";
 import {loadGdpvalExcerpt} from "../lib/gdpval-knowledge-search.cjs";
 import {verifiedRows} from "./gdpval-search-fixture.cjs";
@@ -42,7 +43,7 @@ test("clean and updated distributions contain only released UI, inspection media
   const stale=["ui/removed.js","ui/removed.js.map","ui/removed.css","ui/assets/retired.jpg","lib/removed.cjs","lib/removed.cjs.map","agents/manifest.json",
     "agents/archived.md","packs/retired/cases.jsonl","test/old-smoke.cjs",...privatePaths];
   for(const path of stale)put("dist/"+path,"stale output");
-  symlinkSync(realpathSync(join(project,"ui/.env")),join(project,"dist/ui/assets/link-to-private"));
+  linkTestFile(join(project,"ui/.env"),join(project,"dist/ui/assets/link-to-private"));
   publishAssets(project);
   for(const path of [...stale,"ui/assets/link-to-private"])assert.equal(existsSync(join(project,"dist",path)),false,path);
   for(const path of compiled)assert.ok(existsSync(join(project,"dist",path)),path);
@@ -64,7 +65,7 @@ test("clean and updated distributions contain only released UI, inspection media
   linkSync(icon,iconAlias);
   assert.throws(()=>publishAssets(project),/regular public build input/);
   rmSync(iconAlias);
-  rmSync(icon);symlinkSync(realpathSync(join(project,"ui/.env")),icon);
+  rmSync(icon);linkTestFile(join(project,"ui/.env"),icon);
   assert.throws(()=>publishAssets(project),/regular public build input/);
   assert.notEqual(readFileSync(join(project,"dist/ui/assets/dash-icon.png"),"utf8"),"synthetic-private-marker");
 });

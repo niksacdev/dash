@@ -1,9 +1,8 @@
+import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
 import {asksForDecision, decisionField, proposeDecisionField, withDecisionEvidence} from "../lib/quick-decision.cjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {mkdtempSync,rmSync} from "node:fs";
 import {join} from "node:path";
-import {tmpdir} from "node:os";
 import {z} from "zod";
 import {alignIntervalProposal,declaredOutputKeys,declaredPlannerFields,proposedOutputSchema} from "../lib/quick-declaration.cjs";
 import {decodeApprovedPrompt} from "../lib/outcome-contracts.cjs";
@@ -57,8 +56,7 @@ test("an explicit output declaration fixes key identities even when an archived 
 });
 
 test("Quick approves editable source/schema once, sends both lanes the pinned contract and reuses it after reopening",async t=>{
-  const home=mkdtempSync(join(tmpdir(),"dash-json-contract-"));
-  t.after(()=>rmSync(home,{recursive:true,force:true}));
+  const {directory:home,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-json-contract-");
   const filename=join(home,"runs.sqlite");
   const models=["lfm3-1.7b","second"].map((model):LocalCandidate=>({kind:"model",provider:"lmstudio",model,id:"lmstudio/"+model,loaded:true}));
   const dispatched:{messages:ChatTurn[];schema:unknown;strict:boolean|undefined}[]=[];
@@ -82,7 +80,7 @@ test("Quick approves editable source/schema once, sends both lanes the pinned co
     },
   };
   let bench=new Bench(filename,adapters,withoutPower);
-  t.after(()=>bench.db.close());
+  closeAfterTest(()=>bench.db.close());
   await bench.refresh();
   const request={mode:"quick",domain:"Manufacturing",objective,measures:{metrics:[],criteria:[]},metrics:"PRIVATE_GRADER_TARGET"};
   const draft=await bench.designPrompt({...request,structuredOutput:true});
@@ -183,8 +181,7 @@ test("interval proposals distinguish both endpoints from one threshold, width or
 });
 
 test("a reviewed drawing-range measure changes new Quick proposals, and earlier scalar approvals keep their dispatch contract",async t=>{
-  const home=mkdtempSync(join(tmpdir(),"dash-drawing-range-"));
-  t.after(()=>rmSync(home,{recursive:true,force:true}));
+  const {directory:home,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-drawing-range-");
   const filename=join(home,"runs.sqlite");
   const models=["lfm3-1.7b","gemma"].map((model):LocalCandidate=>({kind:"model",provider:"lmstudio",model,id:"lmstudio/"+model,loaded:true}));
   const objective="Write a two-sentence handoff for the incoming-quality shift lead. Give the disposition of sample S1 and cite the applicable drawing limit and reading. Identify the next action and say whether the shift note establishes that it was completed. Source: Active drawing B permits 9.97–10.03 mm inclusive. Superseded drawing A permitted 9.95–10.05 mm. Reading: 10.04 mm.";
@@ -209,7 +206,7 @@ test("a reviewed drawing-range measure changes new Quick proposals, and earlier 
     },
   };
   let bench=new Bench(filename,adapters,withoutPower);
-  t.after(()=>bench.db.close());
+  closeAfterTest(()=>bench.db.close());
   await bench.refresh();
   const request={mode:"quick",domain:"Manufacturing",objective,structuredOutput:true,measures:{metrics:[metric],criteria:[criterion]}};
   // A saved contract with one numeric limit must retain the original interpretation on read and approval replay.
