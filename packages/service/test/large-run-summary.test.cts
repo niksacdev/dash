@@ -56,3 +56,14 @@ test("large execution checkpoints exact terminal grades and findings, resumes a 
   assert.throws(()=>bench.detail(run),/runWindowCase/);
   assert.throws(()=>bench.exportRun(run),/runWindowCase/);
 });
+
+test("one damaged historical manifest leaves other Expert Log entries accessible",()=>{
+  const bench=new Bench(":memory:");
+  try{
+    bench.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run("damaged-history","2000-01-01","completed","{");
+    assert.equal(bench.usesRunWindow("damaged-history"),false);
+    const view=bench.expertLog.list({status:"pending"},id=>bench.detail(id));
+    assert.equal(view.unreadable,1);
+    assert.equal(view.total,0);
+  }finally{bench.db.close();}
+});

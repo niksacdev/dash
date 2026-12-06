@@ -165,6 +165,9 @@ function agentCaseSizes(manifest:CurrentManifest,rows:Iterable<CaseRow>):AgentCa
   }
   return largest?[largest]:[];
 }
+// A damaged older manifest is classified by the existing history decoder.
+const pagedManifestFilter="CASE WHEN json_valid(manifest) THEN json_extract(manifest,'$.mode')='dataset' AND json_array_length(manifest,'$.caseIds')>? END";
+
 export class Bench {
   readonly db:DatabaseSync;
   readonly reports:RunReports;
@@ -1890,10 +1893,10 @@ export class Bench {
     return {inventory,candidates,agentRuntimes};
   }
   usesRunWindow(id:string):boolean {
-    return !!this.db.prepare("SELECT 1 FROM runs WHERE id=? AND json_extract(manifest,'$.mode')='dataset' AND json_array_length(manifest,'$.caseIds')>?").get(id,largeRunCaseThreshold);
+    return !!this.db.prepare(`SELECT 1 FROM runs WHERE id=? AND ${pagedManifestFilter}`).get(id,largeRunCaseThreshold);
   }
   private largeRunRecord(id:string){
-    const row=this.db.prepare("SELECT manifest,status FROM runs WHERE id=? AND json_extract(manifest,'$.mode')='dataset' AND json_array_length(manifest,'$.caseIds')>?").get(id,largeRunCaseThreshold);
+    const row=this.db.prepare(`SELECT manifest,status FROM runs WHERE id=? AND ${pagedManifestFilter}`).get(id,largeRunCaseThreshold);
     if(!row)return;
     const manifest=decodeManifest(row.manifest);
     if(manifest.id!==id)throw Error("The saved run identity does not match its manifest.");

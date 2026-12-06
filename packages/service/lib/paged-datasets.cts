@@ -3,8 +3,8 @@ import type {DatabaseSync} from "node:sqlite";
 import {metadata,type Catalog} from "./catalog.cjs";
 import {parseDatasetRow,checkUserDatasetCase} from "./dataset-input.cjs";
 import {errorMessage,isCaseRow,jsonText,stringValue,type DatasetCase,type ScenarioPack,type DatasetMetadata} from "./run-types.cjs";
+import {maxDatasetFileBytes} from "./workspace-contract.cjs";
 
-export const maxDatasetFileBytes=2*1024**3;
 export const maxDatasetLineBytes=2_000_000;
 export function setupPagedDatasets(db:DatabaseSync){
   db.exec(`CREATE TABLE IF NOT EXISTS paged_datasets(id TEXT PRIMARY KEY REFERENCES datasets(id) ON DELETE CASCADE);

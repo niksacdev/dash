@@ -120,6 +120,9 @@ export function isWorkspaceOperation(name:unknown):name is WorkspaceOperation {
 }
 export const workspaceOperations:readonly WorkspaceOperation[]=Object.freeze(Object.keys(minimumArguments).filter(isWorkspaceOperation));
 
+/** Shared admission limit for files selected by the host and streamed into the workspace. */
+export const maxDatasetFileBytes=2*1024**3;
+
 /** Native capabilities are supplied by the host. Operation payloads cannot select arbitrary paths or URLs. */
 export interface WorkspaceHost {
   openExternal?:(url:string)=>Promise<void>;

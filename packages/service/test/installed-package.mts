@@ -87,9 +87,10 @@ try {
   writeFileSync(join(consumer,"consumer.mts"),`import assert from "node:assert/strict";
 import {openWorkspace, isWorkspaceOperation, workspaceOperations} from "@dash/service";
 import type {WorkspaceCommands} from "@dash/service/contracts";
-import {createDeviceSampler} from "@dash/service/desktop";
+import {createDeviceSampler,maxDatasetFileBytes} from "@dash/service/desktop";
 import {desktopFailure} from "@dash/service/errors";
 assert.equal(typeof createDeviceSampler,"function");
+assert.equal(maxDatasetFileBytes,2*1024**3);
 assert.equal(typeof desktopFailure,"function");
 const workspace=openWorkspace({profileDirectory:process.argv[2],backgroundProcessing:false});
 try {
