@@ -254,7 +254,7 @@ function bindDeviceDetails() {
 }
 async function home() {
   const power = typeof api.power === "function" ? await api.power().catch(() => null) : null;
-  return '<div class="overview"><div class="overview-work"><h1>Overview</h1><p class="overview-description">Domain Assessment &amp; Scoring Harness · Evaluate models and deployed agents against your business criteria.</p><section aria-labelledby="start-evaluation">'+
+  return '<div class="overview"><div class="overview-work"><h1 class="overview-title"><img src="assets/dash-mark.svg" width="42" height="42" alt="">Overview</h1><p class="overview-description">Domain Assessment &amp; Scoring Harness · Evaluate models and deployed agents against your business criteria.</p><section aria-labelledby="start-evaluation">'+
     '<h2 id="start-evaluation">Start an evaluation</h2><div class="tiles">'+
     tile("compare","compare","Quick compare","Compare model answers to one prompt")+
     tile("eval-agent","candidate","Agent EvalBench","Compare Pi, Hermes or your own compatible agent endpoints on the same cases")+

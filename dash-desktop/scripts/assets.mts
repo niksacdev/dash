@@ -1,3 +1,4 @@
+import {publicFile} from "./public-file.mjs";
 import {spawnSync} from "node:child_process";
 import {copyFileSync,existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,realpathSync,rmSync,writeFileSync} from "node:fs";
 import {createRequire} from "node:module";
@@ -12,12 +13,6 @@ const images=[
   "industry-manufacturing.jpg","model-hosting.svg","scarlet-circuit.jpg","model-logos/LICENSE.txt",
   "model-logos/gemma-color.svg","model-logos/liquid.svg","model-logos/meta-color.svg","model-logos/qwen-color.svg",
 ];
-function publicFile(base:string,relative:string):string {
-  const path=join(base,relative);
-  const file=lstatSync(path);
-  if(!file.isFile() || file.nlink!==1 || realpathSync(path)!==path)throw Error("Expected a regular public build input: "+relative);
-  return path;
-}
 
 function compiledSource(root:string,path:string):boolean {
   const output=path.replace(/\.map$/u,"");

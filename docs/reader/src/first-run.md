@@ -53,7 +53,7 @@ You can leave the shortcuts list open while a run finishes. R and E appear as th
 
 ### Open DASH from Finder on macOS
 
-After `npm ci`, double-click **Open DASH.command** in `dash-desktop/`. This creates a launcher in `~/Applications/DASH.app`. Keep the checkout on your Mac. If you move it, run the launcher setup again.
+After `npm ci`, double-click **Open DASH.command** in `dash-desktop/`. This creates a launcher in `~/Applications/DASH.app`. Look for the turquoise D on a graphite tile in Finder and beside the Overview heading. Keep the checkout on your Mac. If you move it, run the launcher setup again.
 
 ### Prepare optional sources and services
 
