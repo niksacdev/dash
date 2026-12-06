@@ -1,3 +1,4 @@
+import {checkAgentBatchWindow} from "./agent-batch-window.cjs";
 import {createWorkspaceService} from "../../packages/service/dist/lib/workspace-runtime.cjs";
 import assert from "node:assert/strict";
 import {execFile,fork} from "node:child_process";
@@ -141,6 +142,7 @@ async function checkDesktop(directory:string,sources:{quick:string;dataset:strin
   const seen=await js("(async()=>{const events=[];window.dash.onPlanningStage(e=>{if(e.requestId==="+JSON.stringify(requestId)+")events.push(e.status)});"+
     "await window.dash.suggestMetrics("+JSON.stringify(eventRequest)+");return events;})()");
   assert.ok(z.array(z.string()).parse(seen).includes("succeeded"));
+  await checkAgentBatchWindow(bench,present(dataset.manifest.datasetId),js);
   console.log("Node and authenticated Electron returned matching pinned Quick and Dataset outcomes. Verified profile ownership during active inference, workspace command names, planning events and foreign-window rejection.");
 }
 

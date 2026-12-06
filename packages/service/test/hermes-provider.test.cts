@@ -12,7 +12,7 @@ import {invokeAgent} from "../lib/agent-provider.cjs";
 import {executeAgentCase} from "../lib/agent-case.cjs";
 import type {RunResult} from "../lib/run-types.cjs";
 import {discoverHermes,hermesEndpoint,invokeHermes} from "../lib/hermes-provider.cjs";
-import {AgentStatusReadFailure,ProviderRejectedError,agentRunReceiptSchema,isCandidate,isModelCandidate,type AgentCandidate,type AgentRunReceipt} from "../lib/runtime-types.cjs";
+import {AgentConnectionLost,AgentStatusReadFailure,ProviderRejectedError,agentRunReceiptSchema,isCandidate,isModelCandidate,type AgentCandidate,type AgentRunReceipt} from "../lib/runtime-types.cjs";
 
 const key="synthetic-profile-secret",model="fixture-reader";
 const toolEvent=(seq:number,event:string,fields:Record<string,unknown>={})=>
@@ -158,6 +158,19 @@ for (const status of [401,403,429]) test("accepted run status HTTP "+status+" pr
   assert.equal(result.output,null);assert.match(result.error ?? "",new RegExp("HTTP "+status));
   assert.deepEqual(requests.filter(req=>req.startsWith("POST")),["POST /p/reviewer/v1/runs"]);
   assert.equal(requests.filter(req=>req==="GET /p/reviewer/v1/runs/run_fixture").length,status===429?3:1);
+});
+
+test("three broken status connections identify an admitted Pi case without replaying it",async t=>{
+  const {candidate,requests}=await statusGateway(t,"pi",(_req,res)=>res.destroy());
+  const result:RunResult={candidateId:candidate.id,caseId:"lot",output:null,score:null,error:null,telemetry:null,
+    trace:{id:"synthetic-trace",runId:"evaluation",candidateId:candidate.id,caseId:"lot",started:new Date().toISOString(),steps:[]}};
+  await assert.rejects(executeAgentCase(candidate,[{role:"user",content:"Review packet P7."}],result,invokeAgent,key,
+    AbortSignal.timeout(7000),()=>{}),AgentConnectionLost);
+  assert.match(result.error ?? "",/lost contact.*three failed status checks/);
+  assert.equal(result.agent?.remoteRunId,"run_fixture");
+  assert.equal(result.dispatchState,"interrupted");
+  assert.equal(requests.filter(req=>req.startsWith("POST")).length,1);
+  assert.equal(requests.filter(req=>req==="GET /p/reviewer/v1/runs/run_fixture").length,3);
 });
 
 for (const cause of ["operator cancellation","observation deadline"] as const) test(cause+" interrupts Retry-After without polling or resubmitting",async t=>{

@@ -1,7 +1,7 @@
 import type {UiGdpvalCollection, UiGdpvalExample, UiGdpvalTask, UiGdpvalVariation} from "../contracts/index.cjs";
 import {z} from "zod";
-import type {GdpvalVariationPair} from "./gdpval-variation-pairs.cjs";
-import {applyVariation,variationKinds,type VariationKind} from "./occupational-variation.cjs";
+import {selectedVariationKinds,variationKinds,type GdpvalVariationPair} from "./gdpval-variation-pairs.cjs";
+import {applyVariation,applyVariationSet} from "./occupational-variation.cjs";
 import {occupationalExpertRoute} from "./occupational-experts.cjs";
 import {expertLookupReceipt} from "./expert-lookup.cjs";
 import type {DatabaseSync} from "node:sqlite";
@@ -220,7 +220,7 @@ function approveSourcePrompt(bench:Bench,dataset:DatasetSnapshot,taskId:string,v
   const collection=publishedCollection(source.collectionId,taskId);
   const prompt=variation?variationRequest(bench,variation):caseMessages({pack:referencePack},row)[0]!.content;
   const gdpvalSource={datasetId,taskId:source.taskId,revision:source.revision,scope:source.scope,sourceUrl:source.sourceUrl,occupation:source.occupation};
-  const title=(variation?"DASH variation · "+variation.kind+" · ":"GDPval · ")+source.title;
+  const title=(variation?"DASH variation · "+receiptKinds(variation).join(" + ")+" · ":"GDPval · ")+source.title;
   const rubric=readGdpvalRubric(row.reference);
   const metricCriteria=[{metric:"Published content criteria",criterion:"Earn at least 80% of the selected "+rubric.items.length+" published criteria’s positive points in the written response. The complete task has "+rubric.totalItems+" rubric items."}];
   const occupationalExpert=variation?.expert ?? selectOccupationalExpert({domain:collection.industry,objective:prompt,verifiedOccupation:source.occupation,
@@ -245,13 +245,26 @@ export function gdpvalPlannerCases(db:DatabaseSync,snapshot:DatasetSnapshot,task
 
 const variationModel=z.object({provider:id,model:z.string().min(1).max(500),revision:z.string().nullable()});
 const agentRevision=z.object({id,version:z.int().positive(),path:id,hash:z.hash("sha256")});
-const variationReceipt=z.object({
+const variationEdit=z.object({anchor:z.string().min(2).max(400),wording:z.string().min(5).max(400)});
+const receiptBase=z.object({
   id:z.uuid(),datasetId:id,taskId:z.uuid(),sourceHash:z.hash("sha256"),promptHash:z.hash("sha256"),kind:z.enum(variationKinds),
-  edit:z.object({anchor:z.string().min(2).max(400),wording:z.string().min(5).max(400)}),
   expert:occupationalExpertRoute,assignment:agentRevision,authorModel:variationModel,reviewer:agentRevision,
   reviewModel:variationModel,observation:z.string().min(5).max(400),lookup:expertLookupReceipt.optional(),
 });
+const variationReceipt=z.union([
+  receiptBase.extend({edit:variationEdit,edits:z.never().optional()}),
+  receiptBase.extend({edits:z.array(variationEdit.extend({kind:z.enum(variationKinds)})).min(2).max(variationKinds.length),edit:z.never().optional()})
+    .refine(r=>r.edits.every((e,i)=>variationKinds.indexOf(e.kind)>(i===0?-1:variationKinds.indexOf(r.edits[i-1]!.kind))) && r.edits[0]?.kind===r.kind),
+]);
 type VariationReceipt=z.infer<typeof variationReceipt>;
+function receiptKinds(receipt:VariationReceipt){
+  return receipt.edits?.map(e=>e.kind) ?? [receipt.kind];
+}
+function replayEdits(original:string,receipt:VariationReceipt){
+  if(receipt.edits)return applyVariationSet(original,receipt.edits);
+  const {request,start,end}=applyVariation(original,receipt.kind,receipt.edit);
+  return {request,changes:[{kind:receipt.kind,start,end}]};
+}
 const memberIds=z.array(z.uuid()).min(1).max(8).refine(ids=>new Set(ids).size===ids.length);
 const variationLoad=z.strictObject({mode:z.enum(["quick","dataset"]),ids:memberIds});
 
@@ -271,25 +284,28 @@ function variationSource(bench:Bench,receipt:VariationReceipt){
 }
 function variationRequest(bench:Bench,receipt:VariationReceipt){
   const {row,source}=variationSource(bench,receipt),original=row.prompt!;
-  const changed=applyVariation(original.slice(0,source.originalLength),receipt.kind,receipt.edit).request+original.slice(source.originalLength);
+  const changed=replayEdits(original.slice(0,source.originalLength),receipt).request+original.slice(source.originalLength);
   if(hash(changed)!==receipt.promptHash)throw Error("The reviewed variation differs from the saved input.");
   return changed;
 }
 function reviewPreview(bench:Bench,receipt:VariationReceipt):UiGdpvalVariation{
   const {source,row}=variationSource(bench,receipt);
   const original=row.prompt!.slice(0,source.originalLength);
-  const {request,start,end}=applyVariation(original,receipt.kind,receipt.edit);
+  const {request,changes}=replayEdits(original,receipt);
+  const {start,end}=changes.find(change=>change.kind===receipt.kind)!;
   if(hash(request+row.prompt!.slice(source.originalLength))!==receipt.promptHash)throw Error("The saved wording failed verification. Generate a new variation.");
-  return {id:receipt.id,taskId:source.taskId,title:source.title,occupation:source.occupation,kind:receipt.kind,original,request,start,end,
+  return {id:receipt.id,taskId:source.taskId,title:source.title,occupation:source.occupation,kind:receipt.kind,original,request,start,end,...(receipt.edits && {changes}),
     observation:receipt.observation,author:receipt.expert.id,authorVersion:receipt.expert.version,
     authorModel:receipt.authorModel.model,reviewer:receipt.reviewer.id,reviewModel:receipt.reviewModel.model};
 }
 export async function prepareGdpvalVariation(bench:Bench,raw:unknown,cache:string,read:SourceReader,shutdown:AbortSignal):Promise<UiGdpvalVariation>{
-  const input=selection.extend({kind:z.enum(variationKinds),requestId:z.uuid()}).parse(raw);
+  const base=selection.extend({requestId:z.uuid()});
+  const input=z.union([base.extend({kind:z.enum(variationKinds)}),base.extend({kinds:selectedVariationKinds})]).parse(raw);
+  const kinds="kinds" in input?input.kinds:[input.kind];
   const collection=publishedCollection(input.collectionId,input.taskId);
   if(bench.db.prepare("SELECT 1 FROM gdpval_variations WHERE id=?").get(input.requestId)){
     const saved=storedVariation(bench,input.requestId,false);
-    if(saved.taskId!==input.taskId || saved.kind!==input.kind)throw Error("This request ID belongs to a different variation.");
+    if(saved.taskId!==input.taskId || receiptKinds(saved).join(",")!==kinds.join(","))throw Error("This request ID belongs to a different variation.");
     return reviewPreview(bench,saved);
   }
   return bench.workflow.withVariationRequest(input.requestId,shutdown,async signal=>{
@@ -297,22 +313,27 @@ export async function prepareGdpvalVariation(bench:Bench,raw:unknown,cache:strin
     signal.throwIfAborted();
     const snapshot=bench.dataset(baseline.datasetId),{row,source}=getTask(input.taskId,snapshot.rows);
     const original=row.prompt!.slice(0,source.originalLength);
-    const generated=await bench.workflow.proposeCaseVariation({taskId:source.taskId,request:original,domain:collection.industry,occupation:source.occupation},input.kind,input.requestId,signal);
+    const task={taskId:source.taskId,request:original,domain:collection.industry,occupation:source.occupation};
+    const generated=kinds.length===1?await bench.workflow.proposeCaseVariation(task,kinds[0]!,input.requestId,signal)
+      :await bench.workflow.proposeCaseVariationSet(task,kinds,input.requestId,signal);
     signal.throwIfAborted();
     const candidateRequest=generated.request+row.prompt!.slice(source.originalLength);
     if(candidateRequest.length>24000)throw Error("The proposed change exceeds the case input limit. Choose a shorter variation.");
-    const receipt=variationReceipt.parse({...generated,id:input.requestId,datasetId:snapshot.id,taskId:source.taskId,kind:input.kind,
+    const receipt=variationReceipt.parse({...generated,id:input.requestId,datasetId:snapshot.id,taskId:source.taskId,kind:kinds[0],
       sourceHash:source.sha256,promptHash:hash(candidateRequest)});
+    if(receiptKinds(receipt).join(",")!==kinds.join(","))throw Error("The reviewed wording must cover every selected condition.");
+    const preview=reviewPreview(bench,receipt);
     bench.db.prepare("INSERT INTO gdpval_variations(id,receipt) VALUES(?,?)").run(receipt.id,JSON.stringify(receipt));
-    return reviewPreview(bench,receipt);
+    return preview;
   });
 }
 function variationCases(bench:Bench,receipts:VariationReceipt[]) {
   return receipts.map(receipt=>{
     const {row,source}=variationSource(bench,receipt);
+    const conditions=receipt.edits?{conditions:receiptKinds(receipt)}:{};
     const locator={kind:"dash-gdpval-variation-v1",taskId:source.taskId,sourceDatasetId:receipt.datasetId,variationId:receipt.id,
-      occupation:source.occupation,revision:source.revision,condition:receipt.kind};
-    const pair:GdpvalVariationPair={taskId:source.taskId,title:source.title,occupation:source.occupation,condition:receipt.kind,
+      occupation:source.occupation,revision:source.revision,condition:receipt.kind,...conditions};
+    const pair:GdpvalVariationPair={taskId:source.taskId,title:source.title,occupation:source.occupation,condition:receipt.kind,...conditions,
       sourceDatasetId:receipt.datasetId,sourceRevision:source.revision,variationId:receipt.id,
       controlCaseId:source.taskId+"/control",variationCaseId:source.taskId+"/variant"};
     const rows:DatasetCase[]=(["control","variant"] as const).map(arm=>({...row,case_id:arm==="control"?pair.controlCaseId:pair.variationCaseId,

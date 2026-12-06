@@ -3,7 +3,7 @@ import {draftCaseAnswer} from "./case-answer-drafter.cjs";
 import {approvedBusiness,criteriaBasis,criteriaRequest,inheritedBusiness,retainsSource,withinPublishedBasis} from "./objective-criteria.cjs";
 import {evidencedAudit,scenarioBusiness,simulationAuditSchema,scorableSuggestion,businessRows,challengeRows,combineMeasures,fallbackBusiness,reviewedPairs,simulationMeasures,validateReviewedMeasures,type SimulationMeasure,type SimulationResult} from "./simulation-measures.cjs";
 import {applyPlanningAnswers,planningAnswers,SceneVariations,clarification,obviousClarification,hasDraftFocus,explicitVisualRequest,planPublicScene,sceneBelongsToCase,type Scene,type SimulationClarification} from "./simulation-scene.cjs";
-import {authorCaseVariation,type VariationKind,type PublicVariationTask} from "./occupational-variation.cjs";
+import {authorCaseVariation,authorCaseVariationSet,type VariationKind,type PublicVariationTask} from "./occupational-variation.cjs";
 import {writeSimulation,conflictingFacts,difficulties,exactSimulation,requireSimulationSource,simulationSource,type SimulationProposal} from "./quick-simulation.cjs";
 import {asksForDecision,decisionField,proposeDecisionField,withDecisionEvidence} from "./quick-decision.cjs";
 import {quickPromptRewrite,splitQuickObjective,splitReviewTask} from "./quick-prompt-rewrite.cjs";
@@ -570,7 +570,7 @@ export class OutcomeWorkflow {
       return await prepare(signal);
     }finally{this.controllers.delete(controller);}
   }
-  async proposeCaseVariation(task:PublicVariationTask,kind:VariationKind,requestId:string,signal:AbortSignal){
+  private async caseVariationContext(task:PublicVariationTask,requestId:string,signal:AbortSignal){
     const role=this.roles().find(role=>role.domain===task.domain && role.role==="expert");
     const expert=selectOccupationalExpert({domain:task.domain,objective:task.request,verifiedOccupation:task.occupation,role},this.registry,this.occupationalProfiles);
     if(!expert || expert.occupation!==task.occupation)throw Error("No occupational agent is registered for "+task.occupation+". Use the original GDPval task.");
@@ -584,8 +584,16 @@ export class OutcomeWorkflow {
     }
     signal.throwIfAborted();
     const route=await PlanningRoute.start(this.adapters,this.planning,signal,()=>{},requestId);
-    return authorCaseVariation(task,kind,expert,route,this.registry,this.occupationalProfiles,this.expertSearch,signal,
-      role?reviewedLessonInstructions(role,expert.occupation,expert.knowledge?.appliedLessonIds ?? []):"");
+    const guidance=role?reviewedLessonInstructions(role,expert.occupation,expert.knowledge?.appliedLessonIds ?? []):"";
+    return {expert,route,guidance};
+  }
+  async proposeCaseVariation(task:PublicVariationTask,kind:VariationKind,requestId:string,signal:AbortSignal){
+    const {expert,route,guidance}=await this.caseVariationContext(task,requestId,signal);
+    return authorCaseVariation(task,kind,expert,route,this.registry,this.occupationalProfiles,this.expertSearch,signal,guidance);
+  }
+  async proposeCaseVariationSet(task:PublicVariationTask,kinds:readonly VariationKind[],requestId:string,signal:AbortSignal){
+    const {expert,route,guidance}=await this.caseVariationContext(task,requestId,signal);
+    return authorCaseVariationSet(task,kinds,expert,route,this.registry,this.occupationalProfiles,this.expertSearch,signal,guidance);
   }
   async generateSimulation(raw:unknown,context:DesignContext={},promptOnly=false):Promise<SimulationResult> {
     if(!isRecord(raw) || raw.mode!=="quick")throw Error("Create simulated requests in Quick compare.");

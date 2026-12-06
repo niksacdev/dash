@@ -2,7 +2,7 @@ import {appMonitor} from "./application-monitor.cjs";
 import {agentNoAnswer,agentLengthStop,lastLengthLimitedTurn} from "./agent-length-stop.cjs";
 import {randomUUID} from "node:crypto";
 import {AsyncResource} from "node:async_hooks";
-import {AgentCredentialExposure,AgentPrivateChannelExposure,AgentStatusReadFailure,AgentWithheldAnswer,agentAnswerExposure,agentRunReceiptSchema,bindPublicRationale,ProviderPreflightError,ProviderRejectedError,type AgentCandidate,type AgentRunReceipt,type ChatTurn,type RuntimeAdapters} from "./runtime-types.cjs";
+import {AgentConnectionLost,AgentCredentialExposure,AgentPrivateChannelExposure,AgentStatusReadFailure,AgentWithheldAnswer,agentAnswerExposure,agentRunReceiptSchema,bindPublicRationale,ProviderPreflightError,ProviderRejectedError,type AgentCandidate,type AgentRunReceipt,type ChatTurn,type RuntimeAdapters} from "./runtime-types.cjs";
 import type {RunResult} from "./run-types.cjs";
 
 // The endpoint owns its system message and conversation. Submit the scenario and
@@ -127,7 +127,7 @@ export async function executeAgentCase(
       result.error=error instanceof ProviderRejectedError?error.message:lastLengthLimitedTurn(result)?agentLengthStop:agentNoAnswer;
     }else{
       result.dispatchState=signal.aborted?"canceled":"interrupted";
-      result.error=error instanceof AgentStatusReadFailure ? error.message :
+      result.error=error instanceof AgentStatusReadFailure || error instanceof AgentConnectionLost ? error.message :
         "DASH could not confirm the agent’s final answer. Inspect the host run before starting another attempt.";
     }
     throw error;

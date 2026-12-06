@@ -67,7 +67,7 @@ export function hasRecordedFinalAnswer(result:RunResult):boolean {
     (stop==null && !!result.dispatchedMessages?.length && Object.hasOwn(result,"reportedFinishReason") && Object.hasOwn(result,"finishReason"));
 }
 
-export interface AgentProgress {status:AgentRunReceipt["status"];remoteRunId?:string;lastTool?:string;lastPhase?:AgentRunReceipt["actions"][number]["phase"]}
+export interface AgentProgress {status:AgentRunReceipt["status"];remoteRunId?:string;checkpointAt?:string;rateLimit?:RateLimitEvidence;lastTool?:string;lastPhase?:AgentRunReceipt["actions"][number]["phase"]}
 export interface RunCandidatePartial {agentProgress?:AgentProgress;candidateId:string;caseId:string;text:string;startedAt:string;checkedInputTokens?:number;usage?:CandidateUsageSample;grading?:{name:string;version:number;startedAt:string}}
 export type RunPartial = Omit<RunCandidatePartial,"startedAt"|"grading"> & {grading?:{name:string;version:number}} | {stage:string;text:string};
 export interface RunLaneCursor {candidateId:string;caseId:string;offset:number;usageRevision:number}

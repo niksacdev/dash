@@ -243,7 +243,9 @@ export class OpikExperiments {
     if (!this.config.configured) return {configured:false,error:this.config.error};
     const {apiUrl,workspace,project,dashboard,key}=this.config;
     const row=this.db.prepare("SELECT state,receipt,owner,pid,expires FROM opik_export_jobs WHERE destination=? AND run=?").get(key,run);
-    const base={configured:true as const,apiUrl,workspace,project,hasDashboard:!!dashboard,active:this.pending.has(run) || (row?.state==="syncing" && activeLease(row))};
+    const issue=row?.state==="synced"?undefined:this.bench.opikPublicationIssue?.(run);
+    const base={configured:true as const,apiUrl,workspace,project,hasDashboard:!!dashboard,...(issue && {publicationIssue:issue}),
+      active:this.pending.has(run) || (row?.state==="syncing" && activeLease(row))};
     if (!row || row.state==="syncing") return {...base,state:row?"syncing":"ready",receipt:null};
     const persisted:unknown=JSON.parse(z.string().parse(row.receipt));
     if(row.state==="synced")return {...base,state:"synced",receipt:syncReceipt.parse(persisted)};
@@ -264,11 +266,12 @@ export class OpikExperiments {
   }
   async publish(runId:string):Promise<SyncReceipt> {
     checkDelivery();
-    const saved=this.bench.opikRun(runId,this.destination.key);
-    if (!terminal.has(saved.status)) throw Error("Wait for the run to finish before syncing.");
     const dest=this.destination.key, owner=randomUUID();
     const existing=this.status(runId);
     if (existing.configured && existing.state==="synced") return existing.receipt;
+    if(existing.configured && existing.publicationIssue)throw problem(existing.publicationIssue);
+    const saved=this.bench.opikRun(runId,dest);
+    if (!terminal.has(saved.status)) throw Error("Wait for the run to finish before syncing.");
     const job=this.db.prepare("SELECT state,owner,pid,expires FROM opik_export_jobs WHERE destination=? AND run=?").get(dest,runId);
     if (activeLease(job)) throw problem("This run is already syncing in another DASH session.",true);
     const claim=this.db.prepare(`INSERT INTO opik_export_jobs VALUES(?,?,'syncing',NULL,?,?,?)

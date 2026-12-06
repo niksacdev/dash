@@ -24,6 +24,8 @@ Save this request as `earnings.json`. The bundled earnings snapshot contains a s
 npm run --silent evaluate -- --profile ./ci-profile run ./earnings.json
 ```
 
+For datasets above 500 cases the command reads the saved aggregate. It reports confirmed answers, passed and failed business grades, and missing grades across every assigned case. Individual prompts, answers and trace data stay in the local profile. If indexing was interrupted, the command finishes the aggregate from saved receipts. Unreadable evidence keeps the gate from passing.
+
 A successful launch writes an admission event with a run UUID to standard error. The command waits for the run to finish, reads its saved report and writes one JSON summary to standard output. Remove `caseId` to evaluate the whole snapshot. The recorded candidate accepts an adjusted EPS figure as GAAP, so the full replay fails the CI gate. Both examples use bundled answers and deterministic scoring.
 
 Reopen the original report by substituting its UUID below. This operation uses local evidence offline. Background trace review and automatic Opik publication resume when the profile opens in the desktop.

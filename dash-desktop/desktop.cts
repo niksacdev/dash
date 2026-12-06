@@ -5,7 +5,7 @@ import {constants} from "node:fs";
 import {randomUUID} from "node:crypto";
 import {pathToFileURL} from "node:url";
 import {openWorkspace,workspaceOperations,type WorkspaceHost,type WorkspaceService} from "@dash/service";
-import {appMonitor,createDeviceSampler,judgeReadinessReasons,startOperationsLog} from "@dash/service/desktop";
+import {appMonitor,createDeviceSampler,maxDatasetFileBytes,judgeReadinessReasons,startOperationsLog} from "@dash/service/desktop";
 import {desktopFailure} from "@dash/service/errors";
 
 const page=path.join(__dirname,"ui","index.html");
@@ -72,22 +72,24 @@ function desktopHost(profileDirectory:string):WorkspaceHost {
       const selection=await dialog.showOpenDialog(owner(),{title:"Import a versioned dataset",properties:["openFile"],filters:[{name:"JSON Lines",extensions:["jsonl"]}]});
       if(selection.canceled || !selection.filePaths.length)return null;
       const file=selection.filePaths[0],selected=await fs.lstat(file);
-      const limit=2_000_000, invalid=()=>Error("Choose a JSONL file under 2 MB.");
+      const invalid=()=>Error("Choose a regular JSONL file up to 2 GiB.");
+      const limit=maxDatasetFileBytes;
       if(!selected.isFile() || selected.size>limit)throw invalid();
-      const handle=await fs.open(file,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
-      try {
-        const stat=await handle.stat();
-        if(!stat.isFile() || stat.dev!==selected.dev || stat.ino!==selected.ino || stat.size>limit)throw invalid();
-        const buffer=Buffer.allocUnsafe(limit+1);
-        let size=0;
-        while(size<buffer.length){
-          const {bytesRead}=await handle.read(buffer,size,buffer.length-size,null);
-          if(!bytesRead)break;
-          size+=bytesRead;
-        }
-        if(size>limit)throw invalid();
-        return {name:path.basename(file),text:buffer.toString("utf8",0,size)};
-      } finally {await handle.close();}
+      return {name:path.basename(file),async *stream(){
+        const handle=await fs.open(file,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
+        try{
+          const stat=await handle.stat();
+          if(!stat.isFile() || stat.dev!==selected.dev || stat.ino!==selected.ino || stat.size>limit)throw invalid();
+          const buffer=Buffer.allocUnsafe(64*1024);
+          for(;;){
+            const {bytesRead}=await handle.read(buffer,0,buffer.length,null);
+            if(!bytesRead)break;
+            yield buffer.subarray(0,bytesRead);
+          }
+          const after=await handle.stat();
+          if(after.size!==stat.size || after.mtimeMs!==stat.mtimeMs)throw Error("The dataset file changed while reading. Choose it again.");
+        }finally{await handle.close();}
+      }};
     },
     async saveRunExport(defaultName,contents){
       const target=await dialog.showSaveDialog(owner(),{title:"Export this run",defaultPath:defaultName,filters:[{name:"JSON",extensions:["json"]}]});

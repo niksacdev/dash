@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import type {RunWindow} from "../contracts/run-window-types.cjs";
+import {largeRunCaseThreshold} from "../lib/run-window-limits.cjs";
 import type {UiRunDetail} from "../contracts/index.cjs";
 import {workspaceOpenRecovery} from "../lib/workspace-profile-errors.cjs";
 import {constants,realpathSync} from "node:fs";
@@ -47,6 +49,18 @@ async function readLaunch(filePath:string):Promise<Record<string,unknown>> {
   }
 }
 
+function batchSummary(runId:string,page:RunWindow):ReturnType<typeof summarize>{
+  const ci=page.summary?.ci;
+  if(runId!==page.id || !ci || page.summary?.caseCount!==page.caseCount || ci.expectedAnswers!==page.caseCount*page.candidates.length ||
+    !["completed","failed","canceled","interrupted"].includes(page.status))throw Error();
+  return {runId,status:page.status,...ci,gate:passesGate(page.status,ci)?"passed":"failed"};
+}
+
+function passesGate(status:string,ci:{verdict:string;expectedAnswers:number;receivedAnswers:number|null;businessGrades:{passed:number;failed:number;missing:number}}){
+  return status==="completed" && ci.expectedAnswers>0 && ci.expectedAnswers===ci.receivedAnswers && ci.businessGrades.passed>0 &&
+    !ci.businessGrades.missing && !ci.businessGrades.failed && ["single","winner","tie","mixed"].includes(ci.verdict);
+}
+
 function summarize(runId:string, detail:UiRunDetail){
   const {manifest,report,receivedAnswerCount,status}=detail;
   if(manifest.id!==runId || !report || !["completed","failed","canceled","interrupted"].includes(status))throw Error();
@@ -66,8 +80,7 @@ function summarize(runId:string, detail:UiRunDetail){
     }
   }
   const missing=expectedAnswers*business.length-passed-failed;
-  const gate=status==="completed" && expectedAnswers>0 && receivedAnswerCount===expectedAnswers &&
-    business.length>0 && missing===0 && failed===0 && ["single","winner","tie","mixed"].includes(report.verdict);
+  const gate=passesGate(status,{expectedAnswers,receivedAnswers:receivedAnswerCount ?? null,verdict:report.verdict,businessGrades:{passed,failed,missing}});
   // Position-based keys keep candidate IDs and customer-owned rubric names out of CI output.
   const inferenceDiagnostics=report.inferenceDiagnostics?.flatMap(({candidateId,...counts})=>{
     const index=report.candidates.findIndex(candidate=>candidate.id===candidateId);
@@ -134,7 +147,13 @@ export async function evaluate(args:readonly string[], signal:AbortSignal, onAdm
         signal.throwIfAborted();
       }
       phase="report";
-      const summary=summarize(runId,await workspace.invoke("detail",runId));
+      let page=await workspace.invoke("runWindow",{id:runId,page:0});
+      if(page.caseCount>largeRunCaseThreshold && !page.summary?.ci && page.status!=="queued" && page.status!=="running"){
+        await workspace.waitForRun(runId);
+        signal.throwIfAborted();
+        page=await workspace.invoke("runWindow",{id:runId,page:0});
+      }
+      const summary=page.caseCount>largeRunCaseThreshold ? batchSummary(runId,page) : summarize(runId,await workspace.invoke("detail",runId));
       return {code:summary.gate==="passed"?0:1,summary};
     } finally {
       if(workspace){

@@ -3,13 +3,13 @@ import type {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
 import {hash} from "./content-hash.cjs";
 import {transaction} from "./domain-profiles.cjs";
+import {claimedTrace,ensureTraceIdentityIndex,openTraceReviewSource} from "./trace-review-input.cjs";
 import type {ExpertLog} from "./expert-log.cjs";
 import {jsonText,type RunData,type RunResult} from "./run-types.cjs";
 import {traceReviewRemoteSchema as remoteFacts,type TraceCaseReview,type TraceReviewProgress,type TraceReviewerId,type TraceReviewRemoteFacts} from "./trace-reviewers.cjs";
 
 interface ReviewDependencies {
   busy?:()=>boolean;
-  readRun:(id:string)=>RunData;
   review:(run:RunData,result:RunResult,signal:AbortSignal,remote?:TraceReviewRemoteFacts,skipReviewed?:readonly TraceReviewerId[],progress?:TraceReviewProgress)=>Promise<TraceCaseReview>;
 }
 const retryDelays=[30_000,300_000];
@@ -52,18 +52,6 @@ function evidenceDigest(facts:TraceReviewRemoteFacts):string {
 }
 const blankCounts=():ExpertTraceReviewCounts=>({pending:0,reviewed:0,noFindings:0,partial:0,unavailable:0,findings:0,modelUnavailable:0,insufficientEvidence:0});
 
-function indexCaseData(run:RunData) {
-  const results=new Map<string,RunResult|null>();
-  for(const result of run.results)results.set(result.trace.id,results.has(result.trace.id)?null:result);
-  const grades=new Map<string,RunData["assessments"]>();
-  for(const grade of run.assessments){
-    const id=JSON.stringify([grade.candidate,grade.caseId]);
-    const items=grades.get(id);
-    if(items)items.push(grade);else grades.set(id,[grade]);
-  }
-  return {run,results,grades,caseIds:new Set(run.manifest.caseIds)};
-}
-
 /** One review at a time in the profile's single Electron main process. Only explicit admissions reach the queue. */
 export class TraceReviewWorker {
   private active?:Promise<void>;
@@ -81,7 +69,11 @@ export class TraceReviewWorker {
       CREATE INDEX IF NOT EXISTS expert_trace_due ON expert_trace_jobs(due) WHERE due IS NOT NULL;
       CREATE TABLE IF NOT EXISTS expert_trace_evidence(observation TEXT NOT NULL,source TEXT NOT NULL,digest TEXT NOT NULL,
         facts TEXT NOT NULL,reviewer TEXT NOT NULL,PRIMARY KEY(observation,source,digest));`);
+    ensureTraceIdentityIndex(db);
     transaction(db,()=>{
+      const runColumns=new Set(db.prepare("SELECT name FROM pragma_table_info('expert_trace_runs')").all().map(row=>row.name));
+      for(const column of ["after_candidate","after_case"])
+        if(!runColumns.has(column))db.exec("ALTER TABLE expert_trace_runs ADD COLUMN "+column+" TEXT NOT NULL DEFAULT ''");
       const existing=new Set(db.prepare("SELECT name FROM pragma_table_info('expert_trace_jobs')").all().map(row=>row.name));
       for(const column of ["response","role_progress","grounding"])
         if(!existing.has(column))db.exec("ALTER TABLE expert_trace_jobs ADD COLUMN "+column+" TEXT");
@@ -90,14 +82,28 @@ export class TraceReviewWorker {
   }
   admit(runId:string):void {this.db.prepare("INSERT OR IGNORE INTO expert_trace_runs(run) VALUES(?)").run(runId);}
   admitted(runId:string):boolean {return !!this.db.prepare("SELECT 1 FROM expert_trace_runs WHERE run=?").get(runId);}
-  private index(run:string) {
+  private enqueueLocal(run:string,range:string,...bounds:string[]):void {
+    this.db.prepare(`INSERT OR IGNORE INTO expert_trace_jobs(run,trace,candidate,case_id,source,digest,due)
+      SELECT run,`+claimedTrace+`,candidate,case_id,'local','',0 FROM results WHERE run=? AND `+range+` AND json_valid(record)
+      AND json_type(record,'$.trace.id')='text' AND json_extract(record,'$.trace.id')!=''
+      AND json_extract(record,'$.trace.runId')=run AND json_extract(record,'$.trace.caseId')=case_id AND json_extract(record,'$.trace.candidateId')=candidate
+      AND json_extract(record,'$.dispatchState') IS NULL`).run(run,...bounds);
+  }
+  private indexPage(run:string):void {
     transaction(this.db,()=>{
-      this.db.prepare(`INSERT OR IGNORE INTO expert_trace_jobs(run,trace,candidate,case_id,source,digest,due)
-        SELECT run,json_extract(record,'$.trace.id'),candidate,case_id,'local','',0 FROM results WHERE run=? AND json_valid(record)
-        AND json_type(record,'$.trace.id')='text' AND json_extract(record,'$.trace.id')!=''
-        AND json_extract(record,'$.trace.runId')=run AND json_extract(record,'$.trace.caseId')=case_id AND json_extract(record,'$.trace.candidateId')=candidate
-        AND json_extract(record,'$.dispatchState') IS NULL`).run(run);
-      this.db.prepare("UPDATE expert_trace_runs SET indexed=1 WHERE run=?").run(run);
+      const cursor=this.db.prepare("SELECT after_candidate,after_case FROM expert_trace_runs WHERE run=? AND indexed=0").get(run);
+      if(!cursor)return;
+      const afterCandidate=String(cursor.after_candidate),afterCase=String(cursor.after_case);
+      // Advance over results, including ones that cannot be reviewed. Only read bodies within this key range.
+      const page=this.db.prepare(`SELECT candidate,case_id FROM results WHERE run=? AND (candidate,case_id)>(?,?)
+        ORDER BY candidate,case_id LIMIT 128`).all(run,afterCandidate,afterCase);
+      const last=page.at(-1);
+      if(last){
+        const candidate=String(last.candidate),caseId=String(last.case_id);
+        this.enqueueLocal(run,"(candidate,case_id)>(?,?) AND (candidate,case_id)<=(?,?)",afterCandidate,afterCase,candidate,caseId);
+        this.db.prepare("UPDATE expert_trace_runs SET after_candidate=?,after_case=?,indexed=? WHERE run=?")
+          .run(candidate,caseId,page.length<128?1:0,run);
+      }else this.db.prepare("UPDATE expert_trace_runs SET indexed=1 WHERE run=?").run(run);
     });
   }
   enqueueOpik(run:string,trace:string,raw:TraceReviewRemoteFacts):boolean {
@@ -105,7 +111,7 @@ export class TraceReviewWorker {
     if(facts.localTraceId!==trace)throw Error("The Opik readback belongs to a different saved case trace.");
     if(!this.admitted(run))throw Error("Automatic trace review has not been enabled for this run.");
     if(!this.db.prepare("SELECT 1 FROM runs WHERE id=? AND status NOT IN ('running','queued')").get(run))throw Error("Wait for the saved run to finish.");
-    if(this.db.prepare("SELECT 1 FROM expert_trace_runs WHERE run=? AND indexed=0").get(run))this.index(run);
+    if(this.db.prepare("SELECT 1 FROM expert_trace_runs WHERE run=? AND indexed=0").get(run))this.enqueueLocal(run,claimedTrace+"=?",trace);
     const local=this.db.prepare("SELECT candidate,case_id FROM expert_trace_jobs WHERE run=? AND trace=? AND source='local'").get(run,trace);
     if(typeof local?.candidate!=="string" || typeof local.case_id!=="string")throw Error("The remote evidence has no matching saved case trace.");
     const digest=evidenceDigest(facts);
@@ -142,12 +148,12 @@ export class TraceReviewWorker {
     this.unsaved=undefined;
   }
   private async drain():Promise<void> {
-    let cached:ReturnType<typeof indexCaseData>|undefined;
+    let cached:ReturnType<typeof openTraceReviewSource>|undefined;
     while(!this.stopped){
       this.requested=false;this.checkpoint();
       const admission=this.db.prepare(`SELECT a.run FROM expert_trace_runs a JOIN runs r ON r.id=a.run
         WHERE a.indexed=0 AND r.status NOT IN ('queued','running') ORDER BY r.created LIMIT 1`).get()?.run;
-      if(typeof admission==="string"){this.index(admission);await new Promise<void>(done=>setImmediate(done));continue;}
+      if(typeof admission==="string"){this.indexPage(admission);await new Promise<void>(done=>setImmediate(done));continue;}
       const row=this.db.prepare("SELECT rowid AS queueRow,* FROM expert_trace_jobs WHERE due<=? ORDER BY due,rowid LIMIT 1").get(Date.now());
       if(!row){
         const due=this.db.prepare("SELECT MIN(due) AS due FROM expert_trace_jobs").get()?.due;
@@ -167,15 +173,10 @@ export class TraceReviewWorker {
       }
       let review:TraceCaseReview|undefined,writing=false;
       try{
-        if(cached?.run.manifest.id!==job.run)cached=indexCaseData(this.deps.readRun(job.run));
-        const {manifest}=cached.run,result=cached.results.get(job.trace);
-        if(!result || manifest.id!==job.run || manifest.fixture || !cached.caseIds.has(job.case_id) ||
-          !manifest.candidates.some(c=>c.id===job.candidate && c.kind!=="fixture") ||
-          result.trace.runId!==job.run || result.trace.candidateId!==job.candidate || result.candidateId!==job.candidate ||
-          result.trace.caseId!==job.case_id || result.caseId!==job.case_id)throw Error("Case trace cannot be verified.");
-        // Supply just this case to the reviewer. The pinned manifest remains the original.
-        const run:RunData={status:cached.run.status,manifest,partial:null,results:[result],
-          assessments:cached.grades.get(JSON.stringify([job.candidate,job.case_id])) ?? []};
+        if(cached?.id!==job.run)cached=openTraceReviewSource(this.db,job.run);
+        const run=cached.read(job.candidate,job.case_id,job.trace);
+        if(!run)throw Error("Case trace cannot be verified.");
+        const {manifest}=run,result=run.results[0];
         const remote=job.remote===null?undefined:remoteFacts.parse(jsonText(job.remote));
         if(job.source==="opik" && (!remote || remote.localTraceId!==job.trace || evidenceDigest(remote)!==job.digest))throw Error("Opik evidence cannot be verified.");
         const materialize=(outcome:TraceCaseReview)=>{

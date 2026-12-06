@@ -60,6 +60,16 @@
       "path": "prompts/case-variation-reviewer-v1.md"
     },
     {
+      "id": "case-variation-set-assignment",
+      "version": 1,
+      "path": "prompts/case-variation-set-assignment-v1.md"
+    },
+    {
+      "id": "case-variation-set-reviewer",
+      "version": 1,
+      "path": "prompts/case-variation-set-reviewer-v1.md"
+    },
+    {
       "id": "expert-gdpval-search",
       "version": 1,
       "path": "prompts/expert-gdpval-search-v1.md"

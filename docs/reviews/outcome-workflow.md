@@ -256,3 +256,7 @@ When a specialist identifies an evidence gap it can request a read-only search o
 A new workspace can load the four occupational experts and its bundled examples from the public catalogue without access to another user's workspace. Generate the store from a clean checkout, open it read-only and confirm a representative expert, synthetic case, catalogue rule and published source pin. Verify that recorded local edits still win after a new bundled revision. Two fresh profiles should be able to use the same default data without sharing private revisions.
 
 Check the agent-authoring stage on a professional task where GDPval has relevant evidence, one with an unrelated occupation, and one without sufficient evidence. A source excerpt can ground the occupational context. A semantic grader proposal should separately identify the task introduction, rubric criterion, evidence and anchors. Verify source task identity and published weight before attributing a criterion to GDPval. Check that synthetic starters keep DASH attribution. Reopen the guide's public SQLite download with a standard reader.
+
+## Compare GDPval task conditions
+
+An occupation manager can keep a published task as a control or select several real-world conditions for the same task. DASH previews the authored edits together. The manager can revise the selection before approving the pair. Each release receives the same approved task variants, and the source criteria apply to both the control and the changed task. [Decision and verification](../adr/0104-gdpval-condition-sets.md)

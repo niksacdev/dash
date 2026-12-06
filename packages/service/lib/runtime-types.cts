@@ -29,6 +29,9 @@ export class AgentStatusReadFailure extends ProviderFailure {
         "Inspect the recorded run ID in the gateway before starting another attempt."));
   }
 }
+export class AgentConnectionLost extends ProviderFailure {
+  constructor(){super("DASH lost contact with the accepted agent run after three failed status checks. Inspect the recorded run ID in the gateway before starting another attempt.");}
+}
 /** Safe to surface even when the final host output itself must be withheld. */
 export class AgentWithheldAnswer extends ProviderFailure {}
 export class AgentPrivateChannelExposure extends AgentWithheldAnswer {

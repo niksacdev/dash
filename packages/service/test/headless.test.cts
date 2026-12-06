@@ -5,11 +5,13 @@ import {randomUUID} from "node:crypto";
 import {linkSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
+import {DatabaseSync} from "node:sqlite";
 import {Bench} from "../lib/bench.cjs";
 import {isRecord} from "../lib/run-types.cjs";
 import {ProviderRejectedError,type RuntimeAdapters,type LocalCandidate} from "../lib/runtime-types.cjs";
 import {openWorkspace} from "../lib/workspace-service.cjs";
-import {inventory,reply} from "./runtime-fixtures.cjs";
+import {createWorkspaceService} from "../lib/workspace-runtime.cjs";
+import {inventory,reply,withoutPower} from "./runtime-fixtures.cjs";
 
 const entry=resolve(__dirname,"../scripts/evaluate.mjs");
 const sentinel="PRIVATE_PROVIDER_TEXT_746";
@@ -173,4 +175,48 @@ test("interrupts during opening or admitted inference release the profile and pr
   const report=runCli("--profile",root,"report",second.runId);
   assert.equal(report.status,1,report.stderr);
   assert.match(report.stdout,/"status":"canceled"/);
+});
+
+test("the large dataset CI gate reopens confirmed, missing and failed grades without loading the case report",async t=>{
+  const root=profile(t);
+  const size=501,seed=new Bench(join(root,"dash.sqlite"));
+  const rows=Array.from({length:size},(_,i)=>({case_id:"claim-"+i,dataset_version:"1",split:"development" as const,prompt:"Synthetic claim "+i,reference:"HOLD"}));
+  let datasetId:string;
+  try{
+    datasetId=seed.importRows("reference","Private batch",rows,{industry:"Manufacturing",family:"Private",category:"Receiving"});
+  }finally{seed.db.close();}
+  const file=join(root,"batch.json");
+  writeFileSync(file,JSON.stringify({mode:"dataset",datasetId,datasetScorer:"exact-reference",candidateIds:[local.id],animation:false}));
+  const {evaluate}=await import("../scripts/evaluate.mjs");
+  for(const outcome of ["pass","missing","mandatory-failure"]){
+    const missing=outcome==="missing",wrong=outcome!=="pass";
+    if(outcome==="mandatory-failure")writeFileSync(file,JSON.stringify({mode:"dataset",datasetId,datasetScorer:"exact-reference",candidateIds:[local.id],
+      scorecard:[{key:"@scenario",weight:100,mandatory:true}],animation:false}));
+    let submissions=0;
+    const adapters:RuntimeAdapters={discover:async()=>[inventory([local])],invoke:async()=>{
+      const index=submissions++;
+      if(missing && index===1)throw new ProviderRejectedError(sentinel);
+      return reply(wrong && index===0?"WRONG":"HOLD");
+    }};
+    const result=await evaluate(["--profile",root,"run",file],new AbortController().signal,()=>{},
+      async profileDirectory=>{
+        const bench=new Bench(join(profileDirectory,"dash.sqlite"),adapters,withoutPower);
+        return createWorkspaceService(bench,{profileDirectory,backgroundProcessing:false},()=>bench.db.close());
+      });
+    assert.equal(submissions,size);
+    assert.equal(result.code,wrong?1:0,JSON.stringify(result));
+    assert.ok(result.summary);assert.equal(result.summary.expectedAnswers,size);
+    assert.equal(result.summary.receivedAnswers,missing?size-1:size);
+    assert.deepEqual(result.summary.businessGrades,{passed:size-Number(missing)-Number(wrong),failed:Number(wrong),missing:Number(missing)});
+    assert.equal(result.summary.verdict,missing?"incomplete":wrong?"unsafe":"single");
+    if(!wrong){
+      // Reopen an older terminal rollup whose CI coverage was never captured. No provider is available on reopen.
+      const db=new DatabaseSync(join(root,"dash.sqlite"));
+      try{db.prepare("DELETE FROM batch_ci_coverage WHERE run=?").run(result.summary.runId);}
+      finally{db.close();}
+    }
+    const report=runCli("--profile",root,"report",result.summary.runId);
+    assert.equal(report.status,result.code,report.stderr);assert.deepEqual(JSON.parse(report.stdout),result.summary);
+    assert.doesNotMatch(report.stdout,/claim-|Synthetic|HOLD|WRONG|ollama|Private/);
+  }
 });

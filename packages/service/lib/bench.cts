@@ -1,6 +1,12 @@
+/// <reference lib="esnext.iterator" />
 import type {CandidateUsage, CandidateUsageSample, UiRunProgress} from "../contracts/index.cjs";
 import type {CaseExecutionPlan} from "../contracts/workbench-types.cjs";
-import {caseConcurrencySettings} from "./case-concurrency.cjs";
+import {analyzePagedLaunch,completeScan,completeScanCooperatively,hasRowAnswer,pagedLaunchKey,type PagedLaunchFacts,type PendingPagedLaunch} from "./paged-launch.cjs";
+import {datasetDigests} from "./content-hash.cjs";
+import {openPagedCases,setupPagedDatasets} from "./paged-datasets.cjs";
+type PagedCases=NonNullable<ReturnType<typeof openPagedCases>>;
+type RunCaseRows=CaseRow[]|PagedCases;
+import {caseConcurrencySettings,maxCaseConcurrency} from "./case-concurrency.cjs";
 import {appMonitor} from "./application-monitor.cjs";
 import {RunAdapterTiming} from "./run-adapter-timing.cjs";
 import {knowledgeRequest,type ReviewedKnowledge} from "./expert-knowledge-contract.cjs";
@@ -23,7 +29,7 @@ import {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
 import {randomUUID} from "node:crypto";
 import * as os from "node:os";
-import {loadPacks,parseDataset,grade,hash,packField} from "./packs.cjs";
+import {loadPacks,parseDataset,grade,hash} from "./packs.cjs";
 import {Catalog} from "./catalog.cjs";
 import * as providers from "./providers.cjs";
 import {OutcomeWorkflow,contractHash} from "./outcome-workflow.cjs";
@@ -42,6 +48,7 @@ import {advanceLaunchedDraft,savedDraftLineup} from "./workbench-drafts.cjs";
 import {transaction} from "./domain-profiles.cjs";
 import {RunSeries} from "./run-series.cjs";
 import {ExpertLog,flaggedCases,consultExpert} from "./expert-log.cjs";
+import {advanceBatchSummary,batchConflictingGraders,isLargeRun,readBatchCases,setupBatchSummaries} from "./large-run-summary.cjs";
 import {RunReports} from "./run-report.cjs";
 import {isDefaultChatJudge,agentJudgeConflict,excludeAgentJudgeConflicts,judgeMatchesAgentRuntime,reportedAgentRuntimes,independentJudgeIssue,judgeConflictMap,judgeRegistrationIssue,type JudgeComparison} from "./judge-independence.cjs";
 import {isInformationalRule} from "./grader-catalog.cjs";
@@ -59,6 +66,7 @@ import {assessCase,confirmedInputFitsBudget,lengthFailure,reasoningPolicy,autoOu
 import {calibrationTarget} from "./grader-types.cjs";
 import {pinScorecard} from "./scorecard.cjs";
 import {isAgentLaneId,candidateScope as scopeSchema,runLineup,sameLineup,scopeForKinds,type CandidateScope} from "./candidate-scope.cjs";
+import {largeRunCaseThreshold} from "./run-window-limits.cjs";
 import {decodeManifest,decodeResult,savedRunSummary,decodeDatasetSummary} from "./run-decode.cjs";
 import {errorMessage,hasRecordedFinalAnswer,isCaseRow,isRecord,jsonText,stringValue,statusValue,structuredAnswerPolicy} from "./run-types.cjs";
 import type {CaseRow,DatasetCase,DatasetSnapshot,PackBundle,ScoredPack,RunPartial,RunCandidatePartial,RunLaneCursor,RunLaneProgress,RunData,RunDetail,RunManifest,CurrentManifest,StartRun,RunResult,RunStatus,ScenarioPack} from "./run-types.cjs";
@@ -104,18 +112,21 @@ function caseKey(candidateId:string,caseId:string):string {
 
 function planCases(db:DatabaseSync,candidates:readonly Candidate[],caseCount:number):CaseExecutionPlan {
   const settings=caseConcurrencySettings(db);
+  // Agent inference lives at the deployment. DASH owns lightweight HTTP observations.
+  const deployedAgents=settings.mode==="auto" && candidates.every(candidate=>candidate.kind==="agent");
+  const workspaceLimit=deployedAgents?maxCaseConcurrency:settings.limit;
   const targets:CaseExecutionPlan["targets"]=candidates.map(candidate=>{
     const reported=candidate.kind==="model" && candidate.provider==="lmstudio" ? candidate.parallelCapacity : undefined;
     // Unknown endpoints keep one request in flight until the operator chooses a manual ceiling.
     const capacity=reported ?? (settings.mode==="manual" ? settings.limit : 1);
     const source=reported!==undefined ? "lmstudio-instance" : settings.mode==="manual" ? "manual-setting" : "automatic-fallback";
-    return {candidateId:candidate.id,limit:Math.min(settings.limit,capacity,caseCount),capacity:{source,limit:capacity}};
+    return {candidateId:candidate.id,limit:Math.min(workspaceLimit,capacity,caseCount),capacity:{source,limit:capacity}};
   });
-  return {mode:settings.mode,workspaceLimit:settings.limit,
-    limit:Math.min(settings.limit,targets.reduce((total,target)=>total+target.limit,0)),targets};
+  return {mode:settings.mode,workspaceLimit,...(deployedAgents && {basis:"agent-requests" as const}),
+    limit:Math.min(workspaceLimit,targets.reduce((total,target)=>total+target.limit,0)),targets};
 }
 
-interface Job {caseQueueReady?:boolean;id:string;hasAgents:boolean;mode:StartRun["mode"];revision:number;controller:AbortController;partial:RunPartial|null;lanes:Map<string,RunCandidatePartial>;done?:Promise<void>}
+interface Job {agentDataset:boolean;caseQueueReady?:boolean;id:string;mode:StartRun["mode"];revision:number;controller:AbortController;partial:RunPartial|null;lanes:Map<string,RunCandidatePartial>;done?:Promise<void>}
 export const replayCandidate:FixtureCandidate = {
   id: "fixture/replay-v1",
   kind: "fixture",
@@ -132,27 +143,27 @@ const systemPrompt = (pack:ScoredPack) =>
   JSON.stringify(pack.outputSchema) +
   "\nReturn only the raw JSON object. Start with { and end with }. Omit Markdown code fences, labels, comments and surrounding prose.";
 
-function hasRowAnswer(row:CaseRow,field?:string):boolean {
-  const value=row.reference ?? row.gold;
-  return field===undefined ? hasEvidence(value) : packField(value,field)!==undefined;
-}
-function countExpectedAnswers(rows:readonly CaseRow[],field?:string):number {
-  return rows.reduce((count,row)=>count+Number(hasRowAnswer(row,field)),0);
-}
-function evidenceCoverage(rows:readonly CaseRow[],matches:(row:CaseRow)=>boolean) {
+function countExpectedAnswers(rows:Iterable<CaseRow>,field?:string):number {
   let count=0;
-  const missing:string[]=[];
-  for(const row of rows){
-    if(matches(row))count++;
-    else if(missing.length<3)missing.push(row.case_id);
-  }
-  return {count,missing};
+  for(const row of rows)if(hasRowAnswer(row,field))count++;
+  return count;
+}
+function evidenceCoverage(matches:(row:CaseRow)=>boolean) {
+  return {count:0,missing:[] as string[],observe(row:CaseRow){
+    if(matches(row))this.count++;
+    else if(this.missing.length<3)this.missing.push(row.case_id);
+  }};
 }
 interface AgentCaseSize {caseId:string;bytes:number}
 type LaunchPreview=CurrentManifest & {agentInputs:AgentCaseSize[]};
-function agentCaseSizes(manifest:CurrentManifest,rows:CaseRow[]):AgentCaseSize[]{
+function agentCaseSizes(manifest:CurrentManifest,rows:Iterable<CaseRow>):AgentCaseSize[]{
   if(!manifest.candidates.some(c=>c.kind==="agent"))return [];
-  return rows.map(row=>({caseId:row.case_id,bytes:Buffer.byteLength(agentCaseInput(candidateMessages(manifest,row)))}));
+  let largest:AgentCaseSize|undefined;
+  for(const row of rows){
+    const bytes=Buffer.byteLength(agentCaseInput(candidateMessages(manifest,row)));
+    if(!largest || bytes>largest.bytes)largest={caseId:row.case_id,bytes};
+  }
+  return largest?[largest]:[];
 }
 export class Bench {
   readonly db:DatabaseSync;
@@ -180,7 +191,12 @@ export class Bench {
   private latestRefresh?:Promise<RuntimeInventory[]>;
   get modelLoading():boolean {return this.modelLoad!==null;}
   servers:RuntimeInventory[]=[];
-  active:Job|null=null;
+  private readonly jobs=new Map<string,Job>();
+  private queueWorkspace?:import("./effect-case-queue.mjs",{with:{"resolution-mode":"import"}}).CaseQueueWorkspace;
+  // The first active run remains available to legacy single-run consumers.
+  get active():Job|null {return this.jobs.values().next().value ?? null;}
+  activeRun(id:string):Job|undefined {return this.jobs.get(id);}
+  private get agentBatchesOnly():boolean {return [...this.jobs.values()].every(job=>job.agentDataset);}
   constructor(private readonly file:string, readonly adapters:RuntimeAdapters=providers, readonly powerSampler:typeof startPower=startPower) {
     this.db = new DatabaseSync(file);
     try {
@@ -202,9 +218,15 @@ export class Bench {
       this.providerReasoning=new ProviderReasoningStore(this.db);
       this.visualEvidence=new VisualEvidenceStore(this.db);
       setupExampleBindings(this.db);
+      setupPagedDatasets(this.db);
       setupGdpvalSources(this.db);
       this.reports = new RunReports(this.db);
       this.expertLog = new ExpertLog(this.db);
+      setupBatchSummaries(this.db);
+      this.expertLog.recoverBatch=id=>{
+        const record=this.largeRunRecord(id);
+        return record?(advanceBatchSummary(this.db,this.expertLog,record.manifest,record.status)?"done":"more"):undefined;
+      };
       this.scoreReviews=new SavedScoreReviews(this.db);
       this.packs = loadPacks();
       for (const { pack, rows } of this.packs) if(pack.kind !== "reference")
@@ -220,7 +242,6 @@ export class Bench {
         file===":memory:" ? undefined : options=>searchGdpvalKnowledge(options,join(dirname(file),"gdpval-source"),{bootstrapDirectory:gdpvalBootstrapDirectory}));
       this.designing = false;
       this.servers = [];
-      this.active = null;
       this.series=new RunSeries(this.db,id=>this.detail(id));
       // A receipt capture may have been interrupted after the terminal run was safely recorded.
       try {this.series.recoverRepeats(undefined,1);} catch {console.error("Some repeat-series receipts remain pending. Open Run series to retry.");}
@@ -259,7 +280,25 @@ export class Bench {
       return id;
     } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
+  datasetPage(id:string,offset=0,limit=50) {
+    if(!Number.isSafeInteger(offset) || offset<0 || !Number.isSafeInteger(limit) || limit<1 || limit>200)throw Error("Choose a valid case page of 1 to 200 rows.");
+    const paged=openPagedCases(this.db,id);
+    if(paged)return {id,pack:paged.pack,name:paged.name,metadata:paged.metadata,rows:paged.page(offset,limit),count:paged.length,offset};
+    const snapshot=this.dataset(id);
+    return {...snapshot,rows:snapshot.rows.slice(offset,offset+limit),count:snapshot.rows.length,offset};
+  }
+  datasetCase(id:string,caseId:string) {
+    const paged=openPagedCases(this.db,id);
+    if(paged)return paged.get(caseId) ?? null;
+    const row=this.db.prepare("SELECT src.value FROM datasets d,json_each(d.rows) AS src WHERE d.id=? AND json_extract(src.value,'$.case_id')=? LIMIT 1").get(id,caseId);
+    if(!row)return null;
+    const item=jsonText(row.value);if(!isCaseRow(item))throw Error("Invalid saved dataset case.");
+    return item;
+  }
   dataset(id:string):DatasetSnapshot {
+    const paged=openPagedCases(this.db,id);
+    if(paged)return {id,pack:paged.pack,name:paged.name,metadata:paged.metadata,rows:Array.from(paged)};
+
     const d = this.db.prepare("SELECT * FROM datasets WHERE id=?").get(id);
     if (!d) throw Error("Unknown dataset snapshot");
     const rows=jsonText(d.rows), meta=this.catalog.get(id);
@@ -274,18 +313,21 @@ export class Bench {
     return this.withPromptPlanning(async()=>{
       let context:DesignContext = {};
       if (request?.mode === "dataset") {
-        const snapshot = this.dataset(stringValue(request.datasetId,"dataset ID"));
+        const datasetId=stringValue(request.datasetId,"dataset ID");
+        const snapshot=openPagedCases(this.db,datasetId) ?? this.dataset(datasetId);
+        const rows="rows" in snapshot?snapshot.rows:snapshot;
+        const first=Array.isArray(rows)?rows[0]:rows.first;
         const { id, title, description, system, outputSchema, metrics, scorer } = this.pack(snapshot.pack).pack;
-        const publishedTaskContext=gdpvalPlannerCases(this.db,snapshot).map(({taskId,occupation,sector,originalRequest,scope})=>({taskId,occupation,sector,originalRequest,scope}));
+        const publishedTaskContext=("rows" in snapshot?gdpvalPlannerCases(this.db,snapshot):[]).map(({taskId,occupation,sector,originalRequest,scope})=>({taskId,occupation,sector,originalRequest,scope}));
         context = {
           ...(publishedTaskContext.length && {publishedTaskContext}),
           datasetId: snapshot.id, industry: snapshot.metadata.industry,
-          version: snapshot.rows[0].dataset_version, split: snapshot.rows[0].split,
+          version:first.dataset_version,split:first.split,
           pack: { id, title, description, system, outputSchema, metrics, scorer },
           coverage:{
-            cases:snapshot.rows.length,
-            referenceCases:countExpectedAnswers(snapshot.rows),
-            rubricCases:snapshot.rows.filter(row=>row.rubric?.trim()).length,
+            cases:rows.length,
+            referenceCases:countExpectedAnswers(rows),
+            rubricCases:Iterator.from(rows).reduce((n,row)=>n+Number(!!row.rubric?.trim()),0),
           },
         };
       }
@@ -472,11 +514,11 @@ export class Bench {
     const {grader:graderId,datasetId,caseId,output}=request.data;
     const grader=this.graders.get(graderId);
     if(grader.type!=="catalog" || !grader.library?.scenario)throw Error("Choose an industry catalog grader to test against a labeled case.");
-    const dataset=this.dataset(datasetId);
+    const dataset=openPagedCases(this.db,datasetId) ?? this.dataset(datasetId);
     const pack=this.pack(dataset.pack).pack;
     if(pack.kind==="reference" || !this.graders.appliesToDataset(grader,dataset.metadata.industry,pack.id))
       throw Error("This grader needs a dataset from its own industry and scenario.");
-    const row=dataset.rows.find(candidate=>candidate.case_id===caseId);
+    const row="rows" in dataset?dataset.rows.find(candidate=>candidate.case_id===caseId):dataset.get(caseId);
     if(!row)throw Error("Choose a case from the selected dataset snapshot.");
     const datasetCase={datasetId,datasetName:dataset.name,datasetVersion:row.dataset_version,
       caseId,scenarioId:pack.id,scenarioVersion:pack.version,contractHash:contractHash(pack)};
@@ -485,42 +527,55 @@ export class Bench {
     return this.graders.record(grader,evidence,{caseId,datasetCase,calibrationTarget:request.data.calibrationTarget},this.adapters,AbortSignal.timeout(190000));
   }
   datasetGraderOptions(datasetId:string,approvedPromptId?:string) {
+    return completeScan(this.scanDatasetGraderOptions(datasetId,approvedPromptId));
+  }
+  async reviewDatasetGraderOptions(datasetId:string,approvedPromptId?:string) {
+    return completeScanCooperatively(this.scanDatasetGraderOptions(datasetId,approvedPromptId),this.exitSignal.signal);
+  }
+  private *scanDatasetGraderOptions(datasetId:string,approvedPromptId?:string) {
     const approved=approvedPromptId ? this.workflow.get(approvedPromptId) : null;
     if(approved && (approved.mode!=="dataset" || approved.datasetId!==datasetId))throw Error("Choose an approved task for this dataset snapshot.");
-    const dataset = this.dataset(datasetId);
-    const pack = this.pack(dataset.pack).pack;
-    const coverage=(matches:(row:CaseRow)=>boolean)=>evidenceCoverage(dataset.rows,matches);
-    const refs=coverage(row=>hasRowAnswer(row)), literals=coverage(row=>row.reference!=null);
-    const guidance=coverage(row=>hasRowAnswer(row) || !!row.rubric);
+    const dataset=openPagedCases(this.db,datasetId) ?? this.dataset(datasetId);
+    const rows="rows" in dataset?dataset.rows:dataset;
+    const pack=this.pack(dataset.pack).pack;
     const available=this.graders.list().filter(g=>this.graders.appliesToDataset(g,dataset.metadata.industry,pack.id));
     const fields=new Set(available.filter(g=>g.type==="field").map(g=>parseFieldRule(g.criteria).referenceField));
-    const perField=[...fields].map(field=>[field,coverage(row=>hasRowAnswer(row,field))] as const);
-    const fieldCoverage=Object.fromEntries(perField.map(([field,v])=>[field,v.count]));
-    const automatic=this.automaticGraders(pack.outputSchema !== null);
+    const perField=[...fields].map(field=>[field,evidenceCoverage(row=>hasRowAnswer(row,field))] as const);
+    const refs=evidenceCoverage(row=>hasRowAnswer(row)), literals=evidenceCoverage(row=>row.reference!=null);
+    const guidance=evidenceCoverage(row=>hasRowAnswer(row) || !!row.rubric);
     const inspectionCoverage=(ruleKey:string)=>{
       const check={type:"catalog",ruleKey};
-      return coverage(row=>hasInspectionReferenceFor(check,inspectionCaseReference(check,row,pack)));
+      return evidenceCoverage(row=>hasInspectionReferenceFor(check,inspectionCaseReference(check,row,pack)));
     };
     const inspection=inspectionCoverage(inspectionRuleKey),range=inspectionCoverage(inspectionRangeKey);
+    const automatic=this.automaticGraders(pack.outputSchema !== null);
+    const readiness=this.scoringOptions([...available,...automatic]);
+    const panelGraders=available.filter(isPanelGrader),presets=available.filter(isCompleteness);
+    const panel=evidenceCoverage(row=>hasPanelReference(row.reference ?? row.gold));
+    const checks=[refs,literals,guidance,inspection,range,...perField.map(([,check])=>check)];
+    if(panelGraders.length)checks.push(panel);
+    let missingChecklist:string|undefined;
+    for(let offset=0;offset<rows.length;){
+      const page=Array.isArray(rows)?rows:rows.page(offset,100);
+      if(!page.length)throw Error("The saved dataset is missing cases.");
+      for(const row of page){
+        for(const check of checks)check.observe(row);
+        if(presets.length && !missingChecklist && !completenessChecklist({row,pack,approved}))missingChecklist=row.case_id;
+      }
+      offset+=page.length;
+      if(!Array.isArray(rows))yield;
+    }
+    if(missingChecklist)for(const g of presets)readiness.setupIssues[g.id]="Case "+missingChecklist+": "+checklistHelp;
+    if(panel.count<rows.length)for(const g of panelGraders)
+      readiness.setupIssues[g.id]="Missing or incompatible panel inventory for "+panel.missing.join(", ")+". "+panelReferenceHelp;
+    const fieldCoverage=Object.fromEntries(perField.map(([field,v])=>[field,v.count]));
     const missingEvidenceCases={reference:refs.missing,literal:literals.missing,guidance:guidance.missing,
       inspection:inspection.missing,range:range.missing,fields:Object.fromEntries(perField.map(([field,v])=>[field,v.missing]))};
-    const readiness=this.scoringOptions([...available,...automatic]);
-    const panelGraders=available.filter(isPanelGrader);
-    if(panelGraders.length){
-      const panel=coverage(row=>hasPanelReference(row.reference ?? row.gold));
-      if(panel.count<dataset.rows.length)for(const g of panelGraders)
-        readiness.setupIssues[g.id]="Missing or incompatible panel inventory for "+panel.missing.join(", ")+". "+panelReferenceHelp;
-    }
-    const presets=available.filter(isCompleteness);
-    if(presets.length){
-      const missing=dataset.rows.find(row=>!completenessChecklist({row,pack,approved}));
-      if(missing)for(const g of presets)readiness.setupIssues[g.id]="Case "+missing.case_id+": "+checklistHelp;
-    }
     const eligible=available.filter(g=>!readiness.setupIssues[g.id] && !automatic.some(check=>check.id===g.id));
     const brief=approved?[approved.objective,...approved.metrics]:[dataset.name,dataset.metadata.family,dataset.metadata.category,...pack.metrics];
     const recommended=this.graders.recommend(eligible,dataset.metadata.industry,brief,approved?.familyId,pack.id);
     return {...readiness,recommended,missingEvidenceCases,inspectionCaseCount:inspection.count,inspectionRangeCount:range.count,expectedAnswerCount:refs.count,
-      fieldCoverage,literalAnswerCount:literals.count,casesWithoutGuidance:dataset.rows.length-guidance.count,
+      fieldCoverage,literalAnswerCount:literals.count,casesWithoutGuidance:rows.length-guidance.count,
       hasReferences:refs.count>0,automatic,available};
   }
   graderRuns(id:string) {
@@ -609,6 +664,7 @@ export class Bench {
       json_extract(s.manifest,'$.title') AS title,json_extract(s.manifest,'$.mode') AS mode,
       json_extract(s.manifest,'$.fixture') AS fixture,json_extract(s.manifest,'$.industry') AS industry,
       json_extract(s.manifest,'$.datasetId') AS datasetId,json_extract(s.manifest,'$.candidateScope') AS candidateScope,
+      CASE WHEN json_extract(s.manifest,'$.mode')='dataset' AND json_array_length(s.manifest,'$.caseIds')>${largeRunCaseThreshold} THEN 1 ELSE 0 END AS caseWindow,
       COALESCE(json_extract(s.manifest,'$.candidates[0].kind'),json_extract(s.manifest,'$.candidates[0].provider')) AS firstKind,
       COALESCE(json_extract(s.manifest,'$.candidates[1].kind'),json_extract(s.manifest,'$.candidates[1].provider')) AS secondKind
       FROM runs r LEFT JOIN runs s ON s.rowid=r.rowid AND json_valid(s.manifest)
@@ -627,7 +683,7 @@ export class Bench {
       runs.push({...summary,...(lineage && {lineage}),status:this.visibleStatus(summary.id,summary.status)});
     }
     return {
-      gdpvalSourceReviewVersion:1 as const,
+      gdpvalSourceReviewVersion:1 as const,gdpvalConditionSetsVersion:1 as const,
       occupationalExperts:this.workflow.occupationalProfiles.list(),
       visualEvidenceVersion:1 as const,automotivePanelTask,bundledPanelEvidence:exampleBindings(this.db),
       panelVocabulary:{zones:panelZones,defects:panelDefects},
@@ -653,6 +709,7 @@ export class Bench {
       rubricCheckpointVersion:1 as const,
       opikReady: sdkEnabled(),
       active: this.active?.id ?? null,
+      concurrentAgentDatasets:this.agentBatchesOnly,
       device: os.platform() + " / " + os.arch(),
       fixtureId: replayCandidate.id,
     };
@@ -676,44 +733,47 @@ export class Bench {
   private readonly exitSignal=new AbortController();
   beginShutdown():Promise<void>|undefined {
     this.exitSignal.abort();
-    const job=this.active;
-    if(!job?.hasAgents)return this.knowledgeExtraction?.done.then(()=>{},()=>{});
-    if(!job.controller.signal.aborted)this.stop(job.id);
-    return job.done;
+    const pending:Promise<unknown>[]=[];
+    if(this.knowledgeExtraction)pending.push(this.knowledgeExtraction.done);
+    for(const job of this.jobs.values()){
+      job.controller.abort();
+      if(job.done)pending.push(job.done);
+    }
+    return pending.length?Promise.allSettled(pending).then(()=>{}):undefined;
   }
-  private reviewingLaunch=false;
   async startReviewed(request:StartRun,decide:(issues:JudgeWarning[])=>Promise<boolean>):Promise<string> {
     return appMonitor.async("run.admit",()=>this.admitReviewed(request,decide));
   }
   private async admitReviewed(request:StartRun,decide:(issues:JudgeWarning[])=>Promise<boolean>):Promise<string> {
-    if(this.reviewingLaunch)throw Error("Finish the pending judge check before starting another evaluation.");
-    this.reviewingLaunch=true;
-    try{
-      if(request.approvedPromptId || request.parentId || request.repeatOf || request.lineageParentId)await this.series.lineages.restore();
-      const preview=this.prepareLaunch(request,true);
-      if(typeof preview==="string")return preview;
-      return await this.withRuntimeUse(async()=>{
-        await this.checkAgentDeployments(preview.candidates,AbortSignal.any([this.exitSignal.signal,AbortSignal.timeout(30000)]),preview.agentInputs);
-        const checked=await checkRunJudges(preview.graders,this.adapters,AbortSignal.timeout(30000),preview.candidates);
-        if(checked.warnings.length){
-          if(!await decide(checked.warnings))throw Error("No evaluation started. Your setup is open. Load or replace the unavailable judge, refresh the models, then run again.");
-          // An operator can take time to decide. Never extend consent to a newly affected route.
-          const latest=await checkRunJudges(preview.graders.filter(g=>!checked.issues.has(judgeRouteKey(g) ?? "")),this.adapters,AbortSignal.timeout(30000),preview.candidates);
-          if(latest.warnings.length)throw Error("Another judge became unavailable. Review the setup again. No candidate requests were sent.");
-        }
-        // A model can be unloaded while the operator reviews the judge warning.
-        if(preview.visualEvidence?.length){
-          await this.refresh();
-          this.checkVisualCandidates(preview.candidates,preview.visualEvidence);
-          await this.verifyVisualFrames(preview.visualEvidence,this.exitSignal.signal);
-        }
-        return this.prepareLaunch(request,false,checked);
-      });
-    }finally{this.reviewingLaunch=false;}
+    if(request.approvedPromptId || request.parentId || request.repeatOf || request.lineageParentId)await this.series.lineages.restore();
+    let prepared:PagedLaunchFacts|undefined;
+    let preview=this.prepareLaunch(request,true);
+    if(typeof preview!=="string" && "scan" in preview){
+      prepared=await completeScanCooperatively(preview.scan,this.exitSignal.signal);
+      preview=this.prepareLaunch(request,true,undefined,prepared);
+      if(typeof preview!=="string" && "scan" in preview)throw Error("The selected setup changed during validation. Review it and start again.");
+    }
+    if(typeof preview==="string")return preview;
+    return await this.withRuntimeUse(async()=>{
+      await this.checkAgentDeployments(preview.candidates,AbortSignal.any([this.exitSignal.signal,AbortSignal.timeout(30000)]),preview.agentInputs);
+      const checked=await checkRunJudges(preview.graders,this.adapters,AbortSignal.timeout(30000),preview.candidates);
+      if(checked.warnings.length){
+        if(!await decide(checked.warnings))throw Error("No evaluation started. Your setup is open. Load or replace the unavailable judge, refresh the models, then run again.");
+        // An operator can take time to decide. Never extend consent to a newly affected route.
+        const latest=await checkRunJudges(preview.graders.filter(g=>!checked.issues.has(judgeRouteKey(g) ?? "")),this.adapters,AbortSignal.timeout(30000),preview.candidates);
+        if(latest.warnings.length)throw Error("Another judge became unavailable. Review the setup again. No candidate requests were sent.");
+      }
+      // A model can be unloaded while the operator reviews the judge warning.
+      if(preview.visualEvidence?.length){
+        await this.refresh();
+        this.checkVisualCandidates(preview.candidates,preview.visualEvidence);
+        await this.verifyVisualFrames(preview.visualEvidence,this.exitSignal.signal);
+      }
+      return this.prepareLaunch(request,false,checked,prepared);
+    });
   }
   start(request:StartRun):string {
     return appMonitor.sync("run.admit",()=>{
-      if(this.reviewingLaunch)throw Error("Finish the pending judge check before starting another evaluation.");
       // Direct headless callers cannot yield. The desktop IPC uses startReviewed to yield between batches.
       if(request.approvedPromptId || request.parentId || request.repeatOf || request.lineageParentId)
         while(this.series.lineages.restoreBatch()){ /* Each committed batch resumes from its durable cursor. */ }
@@ -742,8 +802,8 @@ export class Bench {
       }
     }
   }
-  private prepareLaunch(request:StartRun,preview:true):LaunchPreview|string;
-  private prepareLaunch(request:StartRun,preview:false,checked?:CheckedJudges):string;
+  private prepareLaunch(request:StartRun,preview:true,checked?:undefined,prepared?:PagedLaunchFacts):LaunchPreview|PendingPagedLaunch|string;
+  private prepareLaunch(request:StartRun,preview:false,checked?:CheckedJudges,prepared?:PagedLaunchFacts):string;
   private prepareLaunch({
     mode,
     candidateScope:requestedScope,
@@ -772,7 +832,7 @@ export class Bench {
     visualEvidence,
     sampling,
     animation = true,
-  }:StartRun,preview:boolean,checked?:CheckedJudges):LaunchPreview|string {
+  }:StartRun,preview:boolean,checked?:CheckedJudges,prepared?:PagedLaunchFacts):LaunchPreview|PendingPagedLaunch|string {
     if(this.exitSignal.signal.aborted)throw Error("DASH is closing. Reopen the app to start an evaluation.");
     if((repeatOf!==undefined || repeatRequestId!==undefined) && (!repeatOf || !z.uuid().safeParse(repeatRequestId).success))
       throw Error("A repeat request needs its saved Quick compare and a valid request ID.");
@@ -816,8 +876,6 @@ export class Bench {
     if (this.modelLoading) throw Error("Wait for the LM Studio model load to finish before starting a run.");
     if (this.scoreReviews.busy) throw Error("Wait for the saved-answer review to finish before starting an evaluation.");
     if (this.designing) throw Error("Wait for the prompt preparation to finish.");
-    if (this.active)
-      throw Error("A job is active. Stop it or wait for completion.");
     if (
       !["quick", "dataset"].includes(mode) ||
       !Array.isArray(candidateIds) ||
@@ -859,6 +917,9 @@ export class Bench {
       return c;
     });
     const scope=scopeForKinds(candidates.map(c=>c.kind));
+    const agentDataset=mode==="dataset" && scope==="agents";
+    if (this.active && !(agentDataset && this.agentBatchesOnly))
+      throw Error("A job is active. Stop it or wait for completion.");
     if(repeat && repeat.manifest.candidateScope!==scope)
       throw Error("An exact repeat uses the source evaluation’s candidate type. Start a new evaluation to change the workbench.");
     if(requestedScope && requestedScope!==scope)throw Error(requestedScope==="agents" ?
@@ -924,9 +985,20 @@ export class Bench {
       facts=canonical;
     }
     const prompt = approved?.prompt;
-    let rows:CaseRow[], pack:ScenarioPack|null=null, replay:Record<string,unknown>={}, dataset:DatasetSnapshot|null=null;
+    let rows:RunCaseRows, pack:ScenarioPack|null=null, replay:Record<string,unknown>={};
+    let dataset:Omit<DatasetSnapshot,"rows">|null=null, inlineSnapshot:DatasetSnapshot|undefined;
     if (mode === "dataset") {
-      dataset = this.dataset(stringValue(datasetId,"dataset ID"));
+      const id=stringValue(datasetId,"dataset ID");
+      const paged=openPagedCases(this.db,id);
+      if(paged){
+        dataset=paged;
+        if(caseId){const row=paged.get(caseId);rows=row?[row]:[];}
+        else rows=paged;
+      }else{
+        inlineSnapshot=this.dataset(id);
+        dataset=inlineSnapshot;
+        rows=caseId?inlineSnapshot.rows.filter(row=>row.case_id===caseId):inlineSnapshot.rows;
+      }
       const bundle = this.pack(dataset.pack);
       pack = original?.pack ?? bundle.pack;
       if (approved && (approved.packId !== pack.id || approved.contractHash !== contractHash(pack)))
@@ -937,24 +1009,23 @@ export class Bench {
         throw Error(
           "Fixture replay is available for the bundled dataset only.",
         );
-      rows = caseId
-        ? dataset.rows.filter((r) => r.case_id === caseId)
-        : dataset.rows;
       if (!rows.length) throw Error("Unknown case.");
     } else {
       if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 24000)
         throw Error("Enter a prompt up to 24,000 characters.");
       rows = [{ case_id: "prompt", input: { text: prompt } }];
     }
-    const publishedGdpval=dataset && verifyGdpvalSnapshot(this.db,dataset);
-    const variationPairs=dataset && !publishedGdpval ? verifiedVariationSet(this,dataset)?.filter(pair=>!caseId || pair.controlCaseId===caseId || pair.variationCaseId===caseId) : undefined;
+    const publishedGdpval=inlineSnapshot && verifyGdpvalSnapshot(this.db,inlineSnapshot);
+    const variationPairs=inlineSnapshot && !publishedGdpval ? verifiedVariationSet(this,inlineSnapshot)?.filter(pair=>!caseId || pair.controlCaseId===caseId || pair.variationCaseId===caseId) : undefined;
     const gdpvalDataset=!!publishedGdpval || !!variationPairs;
     if(gdpvalDataset)for(const row of rows)readGdpvalRubric(row.reference);
     if((quickGdpval || gdpvalDataset) && !original && !inspectionOnly && !caseJudgeId)
       throw Error("Choose an independent local judge for the published GDPval content criteria before running.");
     if(quickGdpval && inspectionOnly && caseJudgeId)throw Error("Choose either GDPval content grading or answer inspection for this Quick run.");
     const savedVisual=original?.visualEvidence?.filter(item=>!caseId || item.caseId===caseId);
-    const pinnedVisual=pinVisualCases(this.visualEvidence,savedVisual ?? links,rows.map(row=>row.case_id));
+    const visualLinks=savedVisual ?? links;
+    const visualCaseIds=visualLinks.length ? (Array.isArray(rows)?rows.map(row=>row.case_id):rows.ids) : undefined;
+    const pinnedVisual=visualCaseIds ? pinVisualCases(this.visualEvidence,visualLinks,visualCaseIds) : [];
     if(savedVisual?.length && hash(pinnedVisual)!==hash(savedVisual))
       throw Error("The original visual evidence could not be verified. Restore it before repeating this case.");
     const d1Vision=candidates.some(candidate=>candidate.provider==="d1-omni");
@@ -976,6 +1047,22 @@ export class Bench {
       if(!observesActions && graders.some(g=>graderRequiredEvidence(g).includes("trajectory")))
         throw Error("This grader needs recorded agent actions. Select deployments that expose tool events in every lane, or remove the trajectory grader.");
     };
+    const effectiveSystem = pack && pack.kind !== "reference" ? (approved ? approved.prompt +
+      "\n\nRequired scenario instructions and output format (apply to every case):\n" : "") + systemPrompt(pack) : null;
+    let pagedFacts:PagedLaunchFacts|undefined;
+    if(agentDataset && pack && !Array.isArray(rows) && rows.length>largeRunCaseThreshold && !pinnedVisual.length){
+      const context={rows,pack,effectiveSystem,approved,graders:[...pinnedGraders,...defaults]};
+      const key=pagedLaunchKey(context);
+      if(prepared){
+        if(prepared.key!==key)throw Error("The dataset or selected grading setup changed during validation. Review it and start again.");
+        pagedFacts=prepared;
+      }else{
+        const scan=analyzePagedLaunch(context,key);
+        if(preview)return {scan};
+        pagedFacts=completeScan(scan);
+      }
+    }
+    const caseIds=pagedFacts?.ids ?? visualCaseIds ?? (Array.isArray(rows)?rows.map(row=>row.case_id):rows.ids);
     if (dataset) {
       const applied=[...pinnedGraders,...defaults];
       checkTrajectoryCapability(applied);
@@ -983,17 +1070,17 @@ export class Bench {
       for (const grader of applied) {
         if (!graderRequiredEvidence(grader).includes("reference")) continue;
         if(isPanelGrader(grader)){
-          const missing=rows.find(row=>!hasPanelReference(row.reference ?? row.gold));
-          if(missing)throw Error("Case "+missing.case_id+" needs a compatible verified panel inventory. "+panelReferenceHelp);
+          const missing=pagedFacts ? pagedFacts.coverage.get(grader.id)?.missing : Iterator.from(rows).find(row=>!hasPanelReference(row.reference ?? row.gold))?.case_id;
+          if(missing)throw Error("Case "+missing+" needs a compatible verified panel inventory. "+panelReferenceHelp);
           continue;
         }
         if(isInspectionCheck(grader)){
-          const missing=rows.find(row=>!hasInspectionReferenceFor(grader,inspectionCaseReference(grader,row,pack)));
-          if(missing)throw Error("Case "+missing.case_id+" needs verified inspection evidence. "+inspectionEvidenceHelp(grader));
+          const missing=pagedFacts ? pagedFacts.coverage.get(grader.id)?.missing : Iterator.from(rows).find(row=>!hasInspectionReferenceFor(grader,inspectionCaseReference(grader,row,pack)))?.case_id;
+          if(missing)throw Error("Case "+missing+" needs verified inspection evidence. "+inspectionEvidenceHelp(grader));
           continue;
         }
         const field=grader.type==="field" ? parseFieldRule(grader.criteria).referenceField : undefined;
-        const labeled=coverage.get(field) ?? countExpectedAnswers(rows,field);
+        const labeled=pagedFacts?.coverage.get(grader.id)?.count ?? coverage.get(field) ?? countExpectedAnswers(rows,field);
         coverage.set(field,labeled);
         const requirement=field ? "an expected JSON answer containing the field "+field : "an expected answer";
         if (labeled<rows.length) throw Error(grader.name+" needs "+requirement+" for every selected case. "+
@@ -1012,16 +1099,16 @@ export class Bench {
     if (pack?.kind === "reference") {
       datasetScorer = original?.datasetScorer ?? datasetScorer ?? "selected-graders";
       if (!["selected-graders","exact-reference"].includes(datasetScorer)) throw Error("Choose a reference scoring method.");
-      if (datasetScorer === "exact-reference" && rows.some(r=>r.reference==null || r.rubric))
+      if (datasetScorer === "exact-reference" && (pagedFacts?.exactUnavailable ?? Iterator.from(rows).some(r=>r.reference==null || r.rubric)))
         throw Error("Exact matching requires a reference on every case and no case rubric. Choose a rubric judge instead.");
       const selected = pinnedGraders;
       if (caseJudgeId && !original) {
-        if (rows.some(row=>!hasEvidence(row.reference) && !row.rubric)) throw Error("Some cases supply only an input. Choose a saved grader with its own success criteria.");
+        if ((pagedFacts?.needsIndependentCriteria ?? Iterator.from(rows).some(row=>!hasEvidence(row.reference) && !row.rubric))) throw Error("Some cases supply only an input. Choose a saved grader with its own success criteria.");
         if (datasetScorer !== "selected-graders") throw Error("Choose reference and rubric scoring to use a case judge.");
         const judge=this.servers.flatMap(s=>s.models).find(m=>m.id===caseJudgeId);
         selected.push(gdpvalDataset ? gdpvalJudgeSpec(judge) : caseJudgeSpec(judge));
       }
-      const needsIndependentCriteria = rows.some(row=>!hasEvidence(row.reference) && !row.rubric);
+      const needsIndependentCriteria = (pagedFacts?.needsIndependentCriteria ?? Iterator.from(rows).some(row=>!hasEvidence(row.reference) && !row.rubric));
       const eligibleBusinessGrader = [...selected,...defaults].some(g=>{
         if (g.type==="catalog" && isInformationalRule(g.ruleKey)) return false;
         if (!needsIndependentCriteria) return true;
@@ -1032,7 +1119,7 @@ export class Bench {
       });
       if (!original && datasetScorer === "selected-graders" && !eligibleBusinessGrader)
         throw Error("Choose a grader that can evaluate the saved case responses with the available evidence.");
-      if (rows.some(r=>r.rubric) && !selected.some(g=>g.type==="judge" ||
+      if ((pagedFacts?.hasRubric ?? Iterator.from(rows).some(r=>r.rubric)) && !selected.some(g=>g.type==="judge" ||
         (g.type==="opik" && (original || (g.evidenceView ?? "case")==="case")) ||
         (g.type==="decision" && (g.decisionView ?? "case")==="case")))
         throw Error("Choose a local LLM or Opik judge, or a decision grader, to evaluate the case-level rubrics.");
@@ -1045,8 +1132,6 @@ export class Bench {
     if(d1Vision && [inputCap,outputCap,caps.inputCap,caps.outputCap].some(cap=>cap!=null))throw Error(d1Panel.tokenCapIssue);
     if(pinnedVisual.length && caps.inputCap!=null)throw Error("A strict input token limit cannot be verified for images or sampled video. Remove the input cap before starting. You can keep an output cap.");
     if(hasAgent && (caps.inputCap!=null || caps.outputCap!=null))throw Error("The agent host controls its token limits. Remove explicit DASH token limits before running this evaluation.");
-    const effectiveSystem = pack && pack.kind !== "reference" ? (approved ? approved.prompt +
-      "\n\nRequired scenario instructions and output format (apply to every case):\n" : "") + systemPrompt(pack) : null;
     if(dedicatedVision || d1Vision){
       for(const row of rows){
         const turns=candidateMessages({pack,prompt,effectiveSystem,approvedPrompt:approved},row);
@@ -1054,8 +1139,11 @@ export class Bench {
         if(issue)throw Error(row.case_id+" · "+issue);
       }
     }
-    const promptIdentity=pack ? [effectiveSystem,rows.map(row=>candidateMessages({pack,effectiveSystem},row))] :
-      approved?.outputSchema ? [candidateMessages({prompt,approvedPrompt:approved},{}),approved.outputSchema] : prompt;
+    const first=Array.isArray(rows)?rows[0]:rows.first;
+    const withVisual=(data:unknown)=>pinnedVisual.length?[data,pinnedVisual]:data;
+    const {promptHash,caseSetHash}=pack?(pagedFacts?.digests ?? datasetDigests(rows,effectiveSystem,row=>candidateMessages({pack,effectiveSystem},row),pinnedVisual))
+      :{promptHash:hash(withVisual(approved?.outputSchema?[candidateMessages({prompt,approvedPrompt:approved},{}),approved.outputSchema]:prompt)),
+        caseSetHash:hash(withVisual(rows))};
     const id = randomUUID();
     const caseExecution=mode==="dataset" ? planCases(this.db,candidates,rows.length) : undefined;
     const concurrent=(caseExecution?.limit ?? candidates.length)>1;
@@ -1083,15 +1171,15 @@ export class Bench {
       datasetId: dataset?.id ?? null,
       industry: dataset?.metadata?.industry ?? approved?.domain ?? null,
       datasetMetadata: dataset?.metadata ?? null,
-      datasetVersion: rows[0].dataset_version ?? null,
-      split: rows[0].split ?? null,
-      caseIds: rows.map((r) => r.case_id),
+      datasetVersion: first.dataset_version ?? null,
+      split: first.split ?? null,
+      caseIds,
       ...(variationPairs?.length && {gdpvalVariationPairs:variationPairs}),
       candidates,
       policyHash: original ? original.policyHash : pack ? hash([pack, scorerDigest, datasetScorer, pinnedGraders.map(g=>g.id)]) : null,
       ...(pinnedVisual.length && {visualEvidence:pinnedVisual}),
-      promptHash: hash(pinnedVisual.length ? [promptIdentity,pinnedVisual] : promptIdentity),
-      caseSetHash: hash(pinnedVisual.length ? [rows,pinnedVisual] : rows),
+      promptHash,
+      caseSetHash,
       prompt: mode === "quick" ? prompt ?? null : null,
       invocations: candidates.map((c) => ({
         candidateId: c.id,
@@ -1140,11 +1228,11 @@ export class Bench {
         }
       }
       const bundledSubject=approved?.bundledPanel===true ? approved.id :
-        dataset && rows.some(row=>isRecord(row.source_locator) && row.source_locator.kind==="bundled-panel-v1") ? dataset.id : null;
+        dataset && (pagedFacts?.bundled ?? Iterator.from(rows).some(row=>isRecord(row.source_locator) && row.source_locator.kind==="bundled-panel-v1")) ? dataset.id : null;
       if(bundledSubject && manifest.graders.some(isPanelGrader))
         verifyExampleBindings(this.db,bundledSubject,manifest.caseIds,pinnedVisual);
       if(mode==="quick")checkTrajectoryCapability(manifest.graders);
-      if(manifest.graders.some(isCompleteness))manifest.deliverableChecklistHashes=Object.fromEntries(rows.map(row=>{
+      if(manifest.graders.some(isCompleteness))manifest.deliverableChecklistHashes=pagedFacts?.checklistHashes ?? Object.fromEntries(Iterator.from(rows).map(row=>{
         const checklist=completenessChecklist(pack ? {row,pack,approved} : {approved});
         if(!checklist)throw Error("Case "+row.case_id+": "+checklistHelp);
         return [row.case_id,hash(checklist)];
@@ -1170,7 +1258,7 @@ export class Bench {
       }
       // Preserve stored marks while separating new structured grading from historical last-key-wins results.
       if (original?.structuredAnswerPolicy || manifest.graders.some(g=>g.type==="field") ||
-          (datasetScorer==="exact-reference" && rows.some(row=>typeof row.reference!=="string"))) {
+          (datasetScorer==="exact-reference" && (pagedFacts?.structured ?? Iterator.from(rows).some(row=>typeof row.reference!=="string")))) {
         manifest.structuredAnswerPolicy=structuredAnswerPolicy;
         if (!original?.structuredAnswerPolicy) manifest.policyHash=hash([manifest.policyHash,structuredAnswerPolicy]);
       }
@@ -1238,7 +1326,7 @@ export class Bench {
         if((key?.facts || (verifiedAnswer && !needsInspection)) && !references.length)
           throw Error("The selected graders do not use an expected answer in the verified facts section. Refresh the grading setup before GO.");
         insertRun();
-        if(needsReview){this.db.exec("ROLLBACK");return {...manifest,agentInputs:agentCaseSizes(manifest,rows)};}
+        if(needsReview){this.db.exec("ROLLBACK");return {...manifest,agentInputs:pagedFacts?.agentInputs ?? agentCaseSizes(manifest,rows)};}
         if(repeat && manifest.repeatSeriesId){
           // Preserve the historical key format because series receipts fingerprint its exact representation.
           this.db.prepare("INSERT INTO quick_expected_answers SELECT ?,answer FROM quick_expected_answers WHERE run=?").run(id,repeat.manifest.id);
@@ -1260,26 +1348,26 @@ export class Bench {
           if(previous){this.db.exec("COMMIT");return previous;}
         }
         insertRun();
-        if(needsReview){this.db.exec("ROLLBACK");return {...manifest,agentInputs:agentCaseSizes(manifest,rows)};}
+        if(needsReview){this.db.exec("ROLLBACK");return {...manifest,agentInputs:pagedFacts?.agentInputs ?? agentCaseSizes(manifest,rows)};}
         this.db.exec("COMMIT");
       }catch(error){this.db.exec("ROLLBACK");throw error;}
     }
-    const job:Job = { id, mode, hasAgents:hasAgent, revision:0, controller: new AbortController(), partial: null,lanes:new Map() };
-    this.active = job;
+    const job:Job = { id, mode, agentDataset, revision:0, controller: new AbortController(), partial: null,lanes:new Map() };
+    this.jobs.set(id,job);
     job.done = new Promise<void>((resolve) => setImmediate(resolve))
-      .then(() => this.execute(job, manifest, rows, replay,!!checked))
+      .then(() => this.execute(job, manifest, rows, replay,!!checked,pagedFacts?.agentInputs))
       .catch(() => {
         // Even the terminal database update can fail. Startup reconciles any still-open record.
         console.error("DASH could not persist the final state or report for run " + id + ".");
       })
-      .finally(() => { this.active = null; this.postRun?.wake(); });
+      .finally(() => { this.jobs.delete(id); this.postRun?.wake(); });
     return id;
   }
-  async execute(job:Job, m:CurrentManifest, rows:CaseRow[], replay:Record<string,unknown>,judgesChecked=false):Promise<void> {
-    await appMonitor.async("run.execute",()=>this.executeRun(job,m,rows,replay,judgesChecked),
+  async execute(job:Job, m:CurrentManifest, rows:RunCaseRows, replay:Record<string,unknown>,judgesChecked=false,agentInputs?:AgentCaseSize[]):Promise<void> {
+    await appMonitor.async("run.execute",()=>this.executeRun(job,m,rows,replay,judgesChecked,agentInputs),
       status=>status==="completed"?"success":status==="canceled"?"canceled":"failed");
   }
-  private async executeRun(job:Job, m:CurrentManifest, rows:CaseRow[], replay:Record<string,unknown>,judgesChecked:boolean) {
+  private async executeRun(job:Job, m:CurrentManifest, rows:RunCaseRows, replay:Record<string,unknown>,judgesChecked:boolean,agentInputs?:AgentCaseSize[]) {
     const comparison:JudgeComparison={candidates:m.candidates,inventory:this.servers.flatMap(s=>s.models)};
     const fatal=new AbortController();
     const signal=AbortSignal.any([job.controller.signal,fatal.signal]);
@@ -1342,7 +1430,7 @@ export class Bench {
         await this.verifyVisualFrames(m.visualEvidence,signal);
       }
       if(!judgesChecked){
-        await this.checkAgentDeployments(m.candidates,signal,agentCaseSizes(m,rows),readiness.checkAgent);
+        await this.checkAgentDeployments(m.candidates,signal,agentInputs ?? agentCaseSizes(m,rows),readiness.checkAgent);
         const checks=await external.directCallsDuring("readiness",()=>checkRunJudges(m.graders,readiness,signal,m.candidates));
         const issue=checks.warnings[0];
         if(issue)throw Error(issue.graders.join(", ")+" · "+(issue.issue==="native"?"Could not verify the local decision model. ":"")+judgeReadinessReasons[issue.issue]+" No candidate requests were sent.");
@@ -1443,7 +1531,8 @@ export class Bench {
                 saveResult(rec);
                 if(rec.agent) {
                   const last=rec.agent.actions.at(-1);
-                  lane.agentProgress={status:rec.agent.status,remoteRunId:rec.agent.remoteRunId,lastTool:last?.tool,lastPhase:last?.phase};
+                  lane.agentProgress={status:rec.agent.status,remoteRunId:rec.agent.remoteRunId,lastTool:last?.tool,lastPhase:last?.phase,
+                    ...(rec.agent.remoteRunId && {checkpointAt:now()}),...(rec.agent.rateLimit && {rateLimit:rec.agent.rateLimit})};
                   job.revision++;
                 }
               },c.provider==="pi"?captureReasoning:undefined);
@@ -1619,13 +1708,15 @@ export class Bench {
       }
       try {
         if(m.caseExecution){
-          const {runCaseQueue}=await import("./effect-case-queue.mjs");
+          const {runCaseQueue,CaseQueueWorkspace}=await import("./effect-case-queue.mjs");
+          const workspace=this.queueWorkspace ??= new CaseQueueWorkspace();
           const candidates=new Map(m.candidates.map(candidate=>[candidate.id,candidate]));
-          const cases=new Map(rows.map(row=>[row.case_id,row]));
+          const cases=Array.isArray(rows)?new Map(rows.map(row=>[row.case_id,row])):rows;
           const alreadyRecorded=this.db.prepare("SELECT 1 FROM results WHERE run=? AND candidate=? AND case_id=?");
           const queueFailure=()=>fail(new RunCheckpointError("DASH could not schedule the remaining cases. Check the workspace storage and reopen the saved results."));
           try {
             await runCaseQueue({databaseFile:this.file,runId:m.id,caseIds:m.caseIds,targets:m.caseExecution.targets,
+              workspace,workspaceLimit:m.caseExecution.workspaceLimit,
               limit:m.caseExecution.limit,signal,onReady:()=>{job.caseQueueReady=true;job.revision++;}},async(candidateId,caseId,waitMs)=>{
               const candidate=candidates.get(candidateId),row=cases.get(caseId);
               if(!candidate || !row)throw Error("Queued case does not match the approved evaluation.");
@@ -1669,23 +1760,30 @@ export class Bench {
           FROM cases,json_each(record,'$.agent.turns') AS turn WHERE json_type(turn.value,'$.runtime')='object'`).all(m.id);
         comparison.agentRuntimes=observations.flatMap(({provider,model})=>typeof provider==="string" && typeof model==="string"?[{provider,model}]:[]);
         const read=this.db.prepare("SELECT record FROM results WHERE run=? AND candidate=? AND case_id=?");
-        for(const c of m.candidates){
-          try{
-            for(const row of rows){
-              if(signal.aborted)break;
-              job.lanes.clear();
-              const saved=read.get(m.id,c.id,row.case_id);if(!saved)continue;
-              const result=decodeResult(saved.record,m.candidates);
-              if(result.output===null || result.dispatchState)continue;
-              for(const grader of deferred){
+        const gradingLease=m.caseExecution && this.queueWorkspace?.open(this.file,m.caseExecution.workspaceLimit,m.id);
+        try{
+          for(const c of m.candidates){
+            try{
+              for(const row of rows){
                 if(signal.aborted)break;
-                if(!result.error || grader.library?.automatic)await gradeCase(grader,result,row);
+                job.lanes.clear();
+                const saved=read.get(m.id,c.id,row.case_id);if(!saved)continue;
+                const result=decodeResult(saved.record,m.candidates);
+                if(result.output===null || result.dispatchState)continue;
+                for(const grader of deferred){
+                  if(signal.aborted)break;
+                  if(!result.error || grader.library?.automatic){
+                    const grade=()=>gradeCase(grader,result,row);
+                    if(gradingLease)await gradingLease.withSlot(grade,signal);
+                    else await grade();
+                  }
+                }
               }
-            }
-          }finally{job.lanes.clear();job.revision++;}
-        }
+            }finally{job.lanes.clear();job.revision++;}
+          }
+        }finally{await gradingLease?.release();}
       }
-      if (!m.fixture && !errors && !signal.aborted && typeof this.adapters.reportStage === "function") {
+      if (!isLargeRun(m) && !m.fixture && !errors && !signal.aborted && typeof this.adapters.reportStage === "function") {
         const started=performance.now();
         try {
           const completed:RunData = { ...this.detail(m.id), status: "completed" };
@@ -1695,7 +1793,7 @@ export class Bench {
           });
         } finally { timing.reportMs=Math.round(performance.now()-started); }
       }
-      if(!signal.aborted && !m.fixture && this.adapters.expertLogStage){
+      if(!isLargeRun(m) && !signal.aborted && !m.fixture && this.adapters.expertLogStage){
         const started=performance.now();
         try{
           expertFlags=flaggedCases({...this.detail(m.id),status:errors?"failed":"completed"});
@@ -1724,6 +1822,15 @@ export class Bench {
     }
     // Save the terminal report even if the user never opens the run. If this cache write fails,
     // the original case evidence and terminal status are durable and detail() can rebuild it.
+    if(isLargeRun(m)){
+      const terminal=statusValue(this.db.prepare("SELECT status FROM runs WHERE id=?").get(m.id)?.status);
+      try{
+        while(!this.exitSignal.signal.aborted && !advanceBatchSummary(this.db,this.expertLog,m,terminal)){
+          await new Promise<void>(resolve=>setImmediate(resolve));
+        }
+      }catch{console.error("Batch summary indexing is pending. Open Expert Log to resume from the saved case page.");}
+      return terminal;
+    }
     const terminal=this.detail(m.id);
     try{this.expertLog.capture(m.id,expertFlags ?? flaggedCases(terminal));}
     catch{console.error("Expert Log indexing is pending. Open Expert Log to recover saved scores.");}
@@ -1739,8 +1846,8 @@ export class Bench {
     return {...visible,...(grading && {grading:{name:grading.name,version:grading.version}})};
   }
   runLaneProgress(id:string,revision:number,cursors:RunLaneCursor[]):RunLaneProgress {
-    const job=this.active;
-    if(!job || job.id!==id || revision!==job.revision || cursors.length!==job.lanes.size)return {kind:"refresh"};
+    const job=this.activeRun(id);
+    if(!job || revision!==job.revision || cursors.length!==job.lanes.size)return {kind:"refresh"};
     const updates:Extract<RunLaneProgress,{kind:"lanes"}>["updates"]=[];
     const seen=new Set<string>();
     for(const cursor of cursors) {
@@ -1755,8 +1862,8 @@ export class Bench {
     return {kind:"lanes",updates};
   }
   runProgress(id:string, revision:number, offset:number, usageRevision?:number):UiRunProgress {
-    const job=this.active;
-    if (!job || job.id!==id || job.revision!==revision) return {kind:"refresh"};
+    const job=this.activeRun(id);
+    if (!job || job.revision!==revision) return {kind:"refresh"};
     const part=this.legacyPartial(job);
     if (!part || !("candidateId" in part)) return {kind:"unchanged"};
     const usage=usageRevision!==undefined && part.usage && part.usage.revision!==usageRevision ? {usage:part.usage} : {};
@@ -1767,10 +1874,11 @@ export class Bench {
     return {kind:"unchanged",...usage};
   }
   stop(id:string) {
-    if (id !== this.active?.id) throw Error("This run is no longer active.");
-    this.active.controller.abort();
+    const job=this.activeRun(id);
+    if (!job) throw Error("This run is no longer active.");
+    job.controller.abort();
   }
-  private visibleStatus(id:string,saved:RunStatus):RunStatus {
+  visibleStatus(id:string,saved:RunStatus):RunStatus {
     return (saved==="queued" || saved==="running") && this.unrecordedTerminals.has(id) ? "interrupted" : saved;
   }
   requireIndependentJudge(grader:GraderSpec,candidates:readonly Candidate[],results:readonly RunResult[]=[]):JudgeComparison {
@@ -1781,18 +1889,49 @@ export class Bench {
     if(issue)throw Error(issue);
     return {inventory,candidates,agentRuntimes};
   }
+  usesRunWindow(id:string):boolean {
+    return !!this.db.prepare("SELECT 1 FROM runs WHERE id=? AND json_extract(manifest,'$.mode')='dataset' AND json_array_length(manifest,'$.caseIds')>?").get(id,largeRunCaseThreshold);
+  }
+  private largeRunRecord(id:string){
+    const row=this.db.prepare("SELECT manifest,status FROM runs WHERE id=? AND json_extract(manifest,'$.mode')='dataset' AND json_array_length(manifest,'$.caseIds')>?").get(id,largeRunCaseThreshold);
+    if(!row)return;
+    const manifest=decodeManifest(row.manifest);
+    if(manifest.id!==id)throw Error("The saved run identity does not match its manifest.");
+    return {manifest,status:statusValue(row.status)};
+  }
+  async finishBatchSummary(id:string){
+    const record=this.largeRunRecord(id);
+    if(!record || record.status==="queued" || record.status==="running")return;
+    // Older derived rollups can lack the counters needed to verify a CI gate. Replay their saved receipts.
+    this.db.prepare(`DELETE FROM batch_evaluation_rollups WHERE run=? AND NOT EXISTS(
+      SELECT 1 FROM batch_ci_coverage c WHERE c.run=batch_evaluation_rollups.run AND c.cursor=batch_evaluation_rollups.cursor
+      AND (c.cursor<batch_evaluation_rollups.case_count OR c.coverage IS NOT NULL))`).run(id);
+    this.exitSignal.signal.throwIfAborted();
+    while(!advanceBatchSummary(this.db,this.expertLog,record.manifest,record.status)){
+      await new Promise<void>(resolve=>setImmediate(resolve));
+      this.exitSignal.signal.throwIfAborted();
+    }
+  }
+  private expertRun(id:string,trace:string):RunData {
+    const record=this.largeRunRecord(id);
+    if(!record)return this.detail(id);
+    const hits=this.db.prepare("SELECT case_id FROM results WHERE run=? AND CASE WHEN json_valid(record) THEN json_extract(record,'$.trace.id') END=? LIMIT 2").all(id,trace);
+    const caseId=hits[0]?.case_id;
+    if(hits.length!==1 || typeof caseId!=="string" || !record.manifest.caseIds.includes(caseId))throw Error("The selected receipt does not match a unique recorded case trace.");
+    return readBatchCases(this.db,record.manifest,record.status,[caseId],batchConflictingGraders(this.db,record.manifest));
+  }
   private expertCase(run:RunData,caseId:string,graderId:string):CaseRow|undefined {
     const m=run.manifest;
-    if(m.datasetId)return this.dataset(m.datasetId).rows.find(row=>row.case_id===caseId);
+    if(m.datasetId)return this.datasetCase(m.datasetId,caseId) ?? undefined;
     const grader=m.graders.find(value=>value.id===graderId);
     const answer=this.quickExpectedAnswer(m.id,grader);
     return {case_id:caseId,...(answer!==null && {reference:grader?quickGradingReference(grader,answer):answer})};
   }
   expertReceipt(request:unknown) {
-    return this.expertLog.receipt(request,id=>this.detail(id),(run,id,grader)=>this.expertCase(run,id,grader));
+    return this.expertLog.receipt(request,(id,trace)=>this.expertRun(id,trace),(run,id,grader)=>this.expertCase(run,id,grader));
   }
   saveExpertFeedback(request:unknown) {
-    return this.expertLog.saveFeedback(request,id=>this.detail(id),(run,id,grader)=>this.expertCase(run,id,grader));
+    return this.expertLog.saveFeedback(request,(id,trace)=>this.expertRun(id,trace),(run,id,grader)=>this.expertCase(run,id,grader));
   }
   async reviewSavedCase(raw:unknown) {
     const request=reviewRequest.parse(raw);
@@ -1807,11 +1946,12 @@ export class Bench {
     const comparison=this.requireIndependentJudge(grader,run.manifest.candidates,run.results);
     const problem=scoringOptions([grader],models).setupIssues[grader.id];
     if(problem)throw Error(problem);
-    const row=run.manifest.datasetId ? this.dataset(run.manifest.datasetId).rows.find(r=>r.case_id===request.caseId) : {case_id:request.caseId};
+    const row=run.manifest.datasetId ? this.datasetCase(run.manifest.datasetId,request.caseId) ?? undefined : {case_id:request.caseId};
     if(!row)throw Error("This case is missing from its saved dataset snapshot.");
     return this.withRuntimeUse(()=>this.scoreReviews.assess(request,run,grader,row,this.quickExpectedAnswer(request.run,grader),this.graders,this.adapters,comparison));
   }
   detail(id:string):RunDetail {
+    if(this.usesRunWindow(id))throw Error("Open the batch report in Run history. Use runWindow for the summary and runWindowCase for an individual trace.");
     const run = this.db
       .prepare("SELECT status,manifest FROM runs WHERE id=?")
       .get(id);
@@ -1822,6 +1962,7 @@ export class Bench {
     if(manifest.id!==id)throw Error("The saved manifest does not match the requested run ID. Check the workspace database before using this run.");
     if (status!==savedStatus) manifest.error="DASH stopped the job but could not save its final status. Check storage and workspace access. The last saved case records are available.";
     const terminal=status!=="queued" && status!=="running";
+    const job=this.activeRun(id);
     const detail:RunData = {
       status,
       manifest,
@@ -1839,7 +1980,7 @@ export class Bench {
           return result;
         }),
       assessments: this.graders.recorded(id),
-      partial: this.active?.id === id ? this.legacyPartial(this.active) : null,
+      partial: job ? this.legacyPartial(job) : null,
     };
     if(manifest.executionMode==="parallel-lanes" || manifest.executionMode==="parallel-cases")
       detail.results.sort((a,b)=>(a.finalizedIndex ?? Number.MAX_SAFE_INTEGER)-(b.finalizedIndex ?? Number.MAX_SAFE_INTEGER));
@@ -1870,9 +2011,28 @@ export class Bench {
     const lineage=this.series.lineages.forRun(id);
     const repeatSeriesId=manifest.mode==="quick"?lineage?.seriesId:undefined;
     const feedback=terminal && manifest.candidates.some(c=>c.kind==="agent") ? this.expertLog.feedbackTargets(id) : [];
-    return {...detail,...(this.active?.id===id && manifest.caseExecution && {caseQueueReady:this.active.caseQueueReady===true}),receivedAnswerCount:detail.results.filter(hasRecordedFinalAnswer).length,...(feedback.length && {smeFeedbackTargets:feedback}),...(lineage && {lineage}),...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
+    return {...detail,...(job && manifest.caseExecution && {caseQueueReady:job.caseQueueReady===true}),receivedAnswerCount:detail.results.filter(hasRecordedFinalAnswer).length,...(feedback.length && {smeFeedbackTargets:feedback}),...(lineage && {lineage}),...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:job?[...job.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:job?.revision ?? null,report};
   }
   exportRun(id:string) {return this.exportSnapshot(this.detail(id));}
+  opikPublicationIssue(id:string):string|undefined {
+    // Native version edits and the checked export currently require a complete in-memory snapshot.
+    // Count bytes in SQLite before decoding any material. A single selected case still publishes its full source dataset.
+    const row=this.db.prepare(`SELECT json_array_length(r.manifest,'$.caseIds') AS assigned, d.id AS dataset,
+        c.case_count AS sourceCases, octet_length(d.rows) AS sourceBytes, octet_length(r.manifest) AS manifestBytes
+      FROM runs r LEFT JOIN datasets d ON d.id=json_extract(r.manifest,'$.datasetId')
+      LEFT JOIN dataset_case_counts c ON c.dataset_id=d.id WHERE r.id=?`).get(id);
+    if(!row)return;
+    const count=Math.max(Number(row.assigned ?? 0),Number(row.sourceCases ?? 0));
+    if(count>largeRunCaseThreshold)return "This evaluation stays local. Its full Opik publication covers "+count.toLocaleString("en-US")+
+      " cases. This publisher supports snapshots of up to "+largeRunCaseThreshold+" cases. To publish a new evaluation, use a smaller dataset snapshot.";
+    const total=this.db.prepare(`SELECT
+      COALESCE((SELECT SUM(octet_length(body)) FROM paged_dataset_cases WHERE dataset_id=?),0) +
+      COALESCE((SELECT SUM(octet_length(record)) FROM results WHERE run=?),0) +
+      COALESCE((SELECT SUM(octet_length(record)) FROM assessments WHERE run=?),0) AS bytes`).get(row.dataset,id,id);
+    if(Number(row.sourceBytes)+Number(row.manifestBytes)+Number(total?.bytes)>32*1024*1024)
+      return "This evaluation stays local. Its source and saved records exceed the publisher’s 32 MiB input budget. To publish a new evaluation, use a smaller dataset snapshot.";
+    return undefined;
+  }
   opikRun(id:string,destination:string) {
     const detail=this.detail(id),snapshot=this.exportSnapshot(detail);
     // Both arrays follow the original case order; no second read of mutable run state is required.
@@ -1882,6 +2042,8 @@ export class Bench {
   private exportSnapshot(detail:RunDetail) {
     const {status}=detail;
     const {results,report,manifest,assessments}=exportDiagnostics(detail);
+    const ids=new Set(manifest.caseIds);
+    const paged=manifest.datasetId?openPagedCases(this.db,manifest.datasetId):undefined;
     return {
       format: "dash-run/1",
       ...(detail.lineage && {lineage:detail.lineage}),
@@ -1890,11 +2052,8 @@ export class Bench {
       status,
       manifest,
       results,
-      cases: manifest.datasetId
-        ? this.dataset(manifest.datasetId).rows.filter((r) =>
-            manifest.caseIds.includes(r.case_id),
-          )
-        : [],
+      cases:paged?manifest.caseIds.flatMap(id=>{const row=paged.get(id);return row?[row]:[];}):
+        manifest.datasetId?this.dataset(manifest.datasetId).rows.filter(row=>ids.has(row.case_id)):[],
     };
   }
 }

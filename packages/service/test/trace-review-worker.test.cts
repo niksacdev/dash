@@ -38,7 +38,7 @@ test("each admitted lane is reviewed once, skips history, and a simulated native
   const p=await profile(t),{bench}=p;
   const history=await p.run(),run=await p.run();
   let active=0,max=0,busy=true;const calls:string[]=[];
-  const worker=new TraceReviewWorker(bench.db,bench.expertLog,{readRun:id=>bench.detail(id),busy:()=>busy,review:async(_run,r,_signal,opik)=>{
+  const worker=new TraceReviewWorker(bench.db,bench.expertLog,{busy:()=>busy,review:async(_run,r,_signal,opik)=>{
     active++;max=Math.max(max,active);await new Promise<void>(done=>setImmediate(done));
     calls.push(r.candidateId+"/"+r.caseId+"/"+(opik?"opik":"local"));active--;
     return {status:"reviewed",reviewers:[grounding,performance],findings:r.caseId==="A" && r.candidateId==="M1"?[finding]:[]};
@@ -74,14 +74,37 @@ test("each admitted lane is reviewed once, skips history, and a simulated native
     assert.ok(notes().evidence.some(e=>e.label.startsWith("Opik-assisted review")));
   }finally{worker.stop();await worker.whenIdle();bench.db.close();}
 });
+test("background trace indexing yields after one page and resumes after an early Opik receipt and restart",async t=>{
+  const p=await profile(t),run=await p.run(),{bench}=p;
+  const db=bench.db,tail=present(bench.detail(run).results.find(r=>r.candidateId==="M2"));
+  const add=db.prepare(`INSERT INTO results SELECT run,candidate,?,json_set(record,'$.caseId',?,'$.trace.caseId',?,'$.trace.id',?)
+    FROM results WHERE run=? AND candidate='M1' AND case_id='A'`);
+  for(let i=0;i<300;i++){const id="batch-"+i;add.run(id,id,id,"trace-"+i,run);}
+  db.prepare("INSERT INTO results VALUES(?,'M1','damaged','unreadable')").run(run);
+  const deps={busy:()=>true,review:async()=>assert.fail("No reviewer inference while busy")};
+  const first=new TraceReviewWorker(db,bench.expertLog,deps);
+  first.admit(run);first.kick();await Promise.resolve();
+  assert.equal(db.prepare("SELECT indexed FROM expert_trace_runs WHERE run=?").get(run)?.indexed,0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM expert_trace_jobs WHERE run=?").get(run)?.n,128);
+  assert.equal(first.enqueueOpik(run,tail.trace.id,remote(tail.trace.id)),true);
+  first.stop();await first.whenIdle();db.close();
+  const reopened=p.open(),second=new TraceReviewWorker(reopened.db,reopened.expertLog,deps);
+  try{
+    second.kick();await second.whenIdle();
+    assert.equal(reopened.db.prepare("SELECT indexed FROM expert_trace_runs WHERE run=?").get(run)?.indexed,1);
+    assert.equal(second.summary(run).local.pending,304);
+    assert.equal(second.summary(run).opik.pending,1);
+    assert.equal(second.enqueueOpik(run,tail.trace.id,remote(tail.trace.id)),false);
+  }finally{second.stop();await second.whenIdle();reopened.db.close();}
+});
 test("case review reopens pending work, retries only missing roles, and stops writing after shutdown",async t=>{
   const p=await profile(t),run=await p.run();
-  const first=new TraceReviewWorker(p.bench.db,p.bench.expertLog,{readRun:id=>p.bench.detail(id),busy:()=>true,review:async()=>{throw Error("Unexpected dispatch");}});
+  const first=new TraceReviewWorker(p.bench.db,p.bench.expertLog,{busy:()=>true,review:async()=>{throw Error("Unexpected dispatch");}});
   first.admit(run);first.kick();await first.whenIdle();first.stop();p.bench.db.close();
   const bench=p.open(),trace=bench.detail(run).results[0].trace.id;
   let modelAvailable=false;
   const seen:string[][]=[];
-  const worker=new TraceReviewWorker(bench.db,bench.expertLog,{readRun:id=>bench.detail(id),review:async(_run,r,_signal,_remote,skip=[])=>{
+  const worker=new TraceReviewWorker(bench.db,bench.expertLog,{review:async(_run,r,_signal,_remote,skip=[])=>{
     if(r.trace.id!==trace)return {status:"reviewed",findings:[],reviewers:[grounding,performance]};
     seen.push([...skip]);
     if(!modelAvailable)return {status:"partial",findings:[finding],reviewers:[grounding,{...performance,status:"unavailable",issue:"model_unavailable",reason:"Load a local reviewer."}]};
@@ -97,7 +120,7 @@ test("case review reopens pending work, retries only missing roles, and stops wr
     assert.equal(worker.summary(run).local.findings,1);assert.equal(worker.summary(run).local.reviewed,4);
     worker.stop();await worker.whenIdle();
     let begin!:()=>void;const started=new Promise<void>(resolve=>{begin=resolve;});
-    const closing=new TraceReviewWorker(bench.db,bench.expertLog,{readRun:id=>bench.detail(id),review:async(_r,_s,signal)=>{
+    const closing=new TraceReviewWorker(bench.db,bench.expertLog,{review:async(_r,_s,signal)=>{
       begin();await new Promise<void>(resolve=>signal.addEventListener("abort",()=>resolve(),{once:true}));
       return {status:"reviewed",findings:[finding],reviewers:[grounding]};
     }});
@@ -112,14 +135,14 @@ test("an interrupted finding write resumes from the durable reviewer result with
     calls.set(r.trace.id,(calls.get(r.trace.id) ?? 0)+1);
     return {status:"reviewed" as const,findings:r.trace.id===trace?[finding]:[],reviewers:[grounding]};
   };
-  const worker=new TraceReviewWorker(p.bench.db,p.bench.expertLog,{readRun:id=>p.bench.detail(id),review});
+  const worker=new TraceReviewWorker(p.bench.db,p.bench.expertLog,{review});
   p.bench.db.exec("CREATE TRIGGER fail_trace_save BEFORE INSERT ON expert_trace_evidence BEGIN SELECT RAISE(ABORT,'simulated disk failure'); END;");
   worker.admit(run);worker.kick();await worker.whenIdle();worker.stop();
   assert.equal(calls.get(trace),1);
   assert.equal(p.bench.expertLog.list({status:"pending",run},id=>p.bench.detail(id)).total,0);
   p.bench.db.close();
   const reopened=p.open();
-  const resumed=new TraceReviewWorker(reopened.db,reopened.expertLog,{readRun:id=>reopened.detail(id),review});
+  const resumed=new TraceReviewWorker(reopened.db,reopened.expertLog,{review});
   try{
     reopened.db.exec("DROP TRIGGER fail_trace_save");
     resumed.kick();await resumed.whenIdle();assert.equal(calls.get(trace),1);
@@ -139,7 +162,7 @@ test("a saved role and its approved finding survive shutdown during the second r
   const p=await profile(t),run=await p.run(),trace=p.bench.detail(run).results[0].trace.id;
   let entered!:()=>void,groundingCalls=0,performanceCalls=0;
   const runningSecond=new Promise<void>(resolve=>{entered=resolve;});
-  const first=new TraceReviewWorker(p.bench.db,p.bench.expertLog,{readRun:id=>p.bench.detail(id),
+  const first=new TraceReviewWorker(p.bench.db,p.bench.expertLog,{
     review:async(_run,r,signal,_remote,skip=[],progress)=>{
       if(r.trace.id!==trace)return {status:"reviewed",findings:[],reviewers:[grounding,performance]};
       assert.deepEqual(skip,[]);assert.ok(progress);
@@ -159,7 +182,7 @@ test("a saved role and its approved finding survive shutdown during the second r
   observer.db.close();
   first.stop();await first.whenIdle();p.bench.db.close();
   const reopened=p.open();
-  const resumed=new TraceReviewWorker(reopened.db,reopened.expertLog,{readRun:id=>reopened.detail(id),
+  const resumed=new TraceReviewWorker(reopened.db,reopened.expertLog,{
     review:async(_run,r,_signal,_remote,skip=[],progress)=>{
       if(r.trace.id!==trace)return {status:"reviewed",findings:[],reviewers:[grounding,performance]};
       assert.deepEqual(skip,[grounding.reviewer]);assert.equal(progress?.priorGrounding,"finding");
@@ -178,7 +201,7 @@ test("a saved role and its approved finding survive shutdown during the second r
 
 test("two timing boundaries support one approved experiment on the same two agent turns",async t=>{
   const p=await profile(t),run=await p.run(),bench=p.bench;
-  const worker=new TraceReviewWorker(bench.db,bench.expertLog,{busy:()=>true,readRun:id=>bench.detail(id),review:async()=>assert.fail()});
+  const worker=new TraceReviewWorker(bench.db,bench.expertLog,{busy:()=>true,review:async()=>assert.fail()});
   try{
     const detail=bench.detail(run),r=detail.results[0];
     const local:TraceReviewFinding={...finding,reviewer:performance.reviewer,category:"Runtime performance",
@@ -209,7 +232,7 @@ test("a killed reviewer process resumes a confirmed clean grounding verdict and 
   assert.ok(signal==="SIGKILL" || (process.platform==="win32" && typeof code==="number" && code!==0),
     "The reviewer must terminate before the workspace is reopened.");
   const bench=p.open();let resumed=0,remoteCount=0;
-  const worker=new TraceReviewWorker(bench.db,bench.expertLog,{readRun:id=>bench.detail(id),review:async(_run,r,_signal,native,skip=[],progress)=>{
+  const worker=new TraceReviewWorker(bench.db,bench.expertLog,{review:async(_run,r,_signal,native,skip=[],progress)=>{
     if(r.trace.id!==trace)return {status:"reviewed",reviewers:[grounding,performance],findings:[]};
     if(native){
       remoteCount++;
@@ -234,7 +257,7 @@ test("a killed reviewer process resumes a confirmed clean grounding verdict and 
 test("insufficient evidence remains distinct from clean reviews for both mixed and unavailable roles",async t=>{
   const p=await profile(t),run=await p.run(),[mixed,empty]=p.bench.detail(run).results.map(r=>r.trace.id);
   const calls=new Map<string,number>();
-  const worker=new TraceReviewWorker(p.bench.db,p.bench.expertLog,{readRun:id=>p.bench.detail(id),review:async(_run,r,_s,_remote,_skip,progress)=>{
+  const worker=new TraceReviewWorker(p.bench.db,p.bench.expertLog,{review:async(_run,r,_s,_remote,_skip,progress)=>{
     const trace=r.trace.id;calls.set(trace,(calls.get(trace) ?? 0)+1);
     const insufficient={...grounding,status:"unavailable" as const,issue:"insufficient_evidence" as const};
     const other=trace===empty?{...insufficient,reviewer:performance.reviewer}:performance;
@@ -255,7 +278,7 @@ test("insufficient evidence remains distinct from clean reviews for both mixed a
 test("a storage interruption after one role prevents the next call and replays the journal before resuming",async t=>{
   const p=await profile(t),run=await p.run(),trace=p.bench.detail(run).results[0].trace.id;
   let firstCalls=0,nextCalls=0;
-  const openWorker=(bench:Bench)=>new TraceReviewWorker(bench.db,bench.expertLog,{readRun:id=>bench.detail(id),
+  const openWorker=(bench:Bench)=>new TraceReviewWorker(bench.db,bench.expertLog,{
     review:async(_run,result,_signal,_remote,skip=[],progress)=>{
       if(result.trace.id!==trace)return {status:"reviewed",reviewers:[grounding,performance],findings:[]};
       assert.ok(progress);

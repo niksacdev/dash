@@ -22,6 +22,7 @@ export type SyncReceipt=z.infer<typeof syncReceipt>;
 export type SavedRun=Pick<RunDetail,"status"|"manifest"|"assessments"|"report"> & {cases:CaseRow[];results:Array<RunResult & {opikAgentTools?:OpikAgentTools}>};
 export interface SyncStore {
   readonly db: DatabaseSync;
+  opikPublicationIssue?(id:string):string|undefined;
   opikRun(id:string,destination:string):SavedRun;
   dataset(id:string):DatasetSnapshot;
 }
@@ -41,7 +42,7 @@ export type Checkpoint=<T>(key:string,decode:{parse(v:unknown):T},action:()=>Pro
 export type CaseItem = DatasetRow & { data:{case_id:string} & Record<string,unknown> };
 export type PublishState =
   | {configured:false;error?:string}
-  | {configured:true;apiUrl:string;workspace:string;project:string;hasDashboard:boolean;active:boolean} & (
+  | {configured:true;apiUrl:string;workspace:string;project:string;hasDashboard:boolean;active:boolean;publicationIssue?:string} & (
     {state:"ready"|"syncing";receipt:null}|{state:"partial";receipt:{error:string}}|{state:"synced";receipt:SyncReceipt});
 export function statusCode(error:unknown):number|undefined {
   return typeof error==="object" && error!==null && "statusCode" in error && typeof error.statusCode==="number" ? error.statusCode : undefined;

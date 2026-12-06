@@ -26,6 +26,7 @@ async function openIndustryTest(button:HTMLButtonElement,host:HTMLElement,grader
     '<fieldset><legend class="visually-hidden">Case to test</legend>'+
     formField("Dataset snapshot",'<select name="snapshot" required disabled></select>')+
     formField("Dataset case",'<select name="caseId" required disabled></select>')+
+    '<div class="row" data-case-pages hidden><button type="button" class="quiet" data-first-cases>First cases</button><button type="button" class="quiet" data-next-cases>Next cases</button><span data-case-count></span></div>'+
     '<div data-case-source></div>'+
     formField("Model or agent output",'<textarea name="output" required rows="4" maxlength="100000" placeholder="Paste the response JSON"></textarea>')+
     calibrationField()+'<div class="gc-actions"><button type="submit" disabled>Score this output</button>'+
@@ -54,16 +55,30 @@ async function openIndustryTest(button:HTMLButtonElement,host:HTMLElement,grader
     source.innerHTML=row && pack ? industryCaseEvidence(row,pack) : "";
     resetResult();
   }
-  async function loadCases(preferred=""){
+  const pageControls=requireElement("[data-case-pages]",HTMLElement,form);
+  const firstPage=requireElement("[data-first-cases]",HTMLButtonElement,form),nextPage=requireElement("[data-next-cases]",HTMLButtonElement,form);
+  let nextOffset=0;
+  firstPage.onclick=()=>{void loadCases();};
+  nextPage.onclick=()=>{void loadCases("",nextOffset);};
+  async function loadCases(preferred="",offset=0){
     const request=++readSequence,id=snapshots.value;
-    detail=null;cases.replaceChildren();cases.disabled=true;source.replaceChildren();resetResult();
+    detail=null;pageControls.hidden=true;cases.replaceChildren();cases.disabled=true;source.replaceChildren();resetResult();
     if(!id)return;
     result.textContent="Reading dataset cases…";
     try{
-      const dataset=await api.dataset(id);
+      const dataset=await readDatasetPage(id,offset,100);
+      const pageEnd=offset+dataset.rows.length;
+      if(preferred && !dataset.rows.some(row=>row.case_id===preferred)){
+        const row=await readDatasetCase(id,preferred);
+        if(row)dataset.rows=[row,...dataset.rows];
+      }
       if(!present() || request!==readSequence)return;
       detail=dataset;
-      const selected=preferred || (dataset.rows.length===1 ? dataset.rows[0].case_id : "");
+      nextOffset=pageEnd;
+      pageControls.hidden=offset===0 && nextOffset>=dataset.count;
+      firstPage.disabled=offset===0;nextPage.disabled=nextOffset>=dataset.count;
+      requireElement("[data-case-count]",HTMLElement,form).textContent=(offset+1)+"–"+Math.min(nextOffset,dataset.count)+" of "+dataset.count;
+      const selected=preferred || (dataset.count===1 ? dataset.rows[0].case_id : "");
       cases.innerHTML=opt("","Choose a case",selected)+dataset.rows.map(row=>opt(row.case_id,row.case_id,selected)).join("");
       cases.disabled=!dataset.rows.length;
       chooseCase();

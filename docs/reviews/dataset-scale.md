@@ -1,6 +1,45 @@
 # Single-run dataset capacity
 
-DASH’s public JSONL importer accepts up to 200 cases and 2,000,000 bytes per snapshot. It rejected the 500-case, 80,279-byte fixture at line 201. A separate 100,000-case, 10,788,889-byte fixture hit the byte limit before case validation. Neither public attempt dispatched a candidate. Verified storage capacity above those limits informs the design of larger imports. [Public import checks](../../packages/service/lib/dataset-input.cts)
+An operator-selected JSONL file can be up to 2 GiB and each line can contain up to 2 MB of case data. The service stages validated rows in SQLite before the operator commits the snapshot. Inline imports retain the existing limits of 200 cases and 2 MB. [Streamed import](../../packages/service/lib/paged-datasets.cts) · [Inline import](../../packages/service/lib/dataset-input.cts)
+
+## Two simultaneous agent comparisons
+
+The [parallel queue benchmark](../../packages/service/scripts/benchmark-parallel-queue.mts) submits two comparisons to the same workspace dispatcher. Each comparison consumes every case through two simulated agent versions, one returning the expected disposition and one returning the opposite. It exercises the production Effect queue, workspace permits and SQLite claims. A temporary SQLite table stores compact receipts with a unique run, candidate and case key. After the writer closes, a new read-only connection checks coverage, answers and grades across all four lanes. Real provider calls, trace storage and report generation require separate measurements.
+
+Run from the repository root after building the service. The first argument is the number of cases in each comparison. The second sets a wall-clock deadline in seconds. The benchmark stops if the temporary database family grows above 2 GiB or the volume has less than 2 GiB free. It removes its temporary data on exit.
+
+```sh
+npm run build --workspace @dash/service
+node packages/service/dist/scripts/benchmark-parallel-queue.mjs 500 75
+node packages/service/dist/scripts/benchmark-parallel-queue.mjs 300001 2100
+```
+
+At 500 cases per comparison, the earlier queue opened independent SQLite migration and write transactions for both runs. The concurrent start failed after 5.29 seconds with a database lock and zero cases dispatched. Sharing the queue runtime and offering a bounded page per lane let both comparisons start. Their first synthetic answers arrived after 51 and 53 ms. The run produced all 2,000 unique receipts in 1.87 seconds with four calls in flight at peak.
+
+### Public workspace measurements
+
+The [operator-path probe](../../packages/service/test/large-agent-workspace.integration.cts) writes a synthetic JSONL file, previews and commits the selected file through the workspace service, connects two simulated Pi releases and starts two comparisons. It opens each run through the history list and the current case page. After closing the workspace it reopens the saved runs offline, visits the last page and verifies both releases’ recorded answers, revision identities, tool calls and exact-reference grades. The complete mode also checks scenario totals for every assigned case. It uses a temporary profile and never calls the user’s agents.
+
+| Cases assigned per run | Runs × releases | Work verified | Elapsed, including offline checks | Peak process RSS |
+| ---: | --- | --- | ---: | ---: |
+| 501 | 2 × 2 | 2,004 outputs and grades | 14.10 s | 219 MiB |
+| 1,501 | 2 × 2 | 6,004 outputs and grades | 56.38 s | 259 MiB |
+| 300,001, earlier admission path | 2 × 2 | Canceled after 9 synthetic submissions. Each run saved and reopened a graded response with a tool receipt from both releases. | 115.26 s | 1,817 MiB |
+| 300,001, cooperative admission | 2 × 2 | 882 confirmed answers from 886 submissions before cancellation. The first run confirmed 870 answers while DASH prepared the second. Both runs reopened their first case and both grades offline. | 74.59 s | 383 MiB |
+
+On the earlier 300,001-case run, the stream imported in 8.69 seconds. By 54.58 seconds the client had observed a graded result from every run and release. The cooperative probe finished writing and importing the file at 11.78 seconds. The first run ID returned 2.92 seconds later (14.70 seconds from test entry), and the second returned 20.59 seconds after that (35.28 seconds from entry). By 35.83 seconds the client had observed both releases’ graded responses in both runs. Four calls overlapped in both measurements. These are wall-clock observations from an Apple M4 Max under concurrent development workloads. The fixture produces short text responses and one tool receipt. Larger responses, tool sequences, and SME or judge evidence change storage and CPU costs.
+
+On the live 300,001-case profile with about 944 saved results in one run, a read-only query returned the first 50 candidate rows in a median 16.1 ms (8,616 JSON bytes), 50 waiting rows in the middle in 15.2 ms (8,764 bytes), and the two waiting rows on the final page in 17.6 ms (797 bytes). Each median covers five reads through the production page reader.
+
+The 501- and 1,501-case completed profiles used 13,880,640 and 40,072,656 bytes respectively after reopening. The difference is approximately 6,548 bytes per additional simulated invocation, including all run storage. This estimates a disk budget. A measurement of a fully completed larger job must include terminal summaries and review records.
+
+```sh
+npm run build:test --workspace @dash/service
+# Verify large admission, progress, cancellation, and offline replay.
+node packages/service/dist/test/large-agent-workspace.integration.cjs
+# Run every assigned case. Allow ample free storage and several hours.
+node packages/service/dist/test/large-agent-workspace.integration.cjs --complete
+```
 
 ## Operator path and storage workload
 
@@ -45,6 +84,4 @@ Both configurations ended with a 1,340,858,368-byte database (1.25 GiB) and an o
 
 Preserve a run ID for the parent and pin its case snapshot and candidate releases. Give each candidate–case execution its own stable identity. On a single host, limit provider concurrency and serialize short durable writes. In a distributed deployment, workers must claim work and acknowledge completion through a service or shared transactional database. SQLite WAL requires processes accessing the file to run on the same host. [SQLite WAL](https://sqlite.org/wal.html)
 
-The current application stores and loads a snapshot as one JSON array. Opening a detailed report decodes every result for the run. The bounded page timings above come from the benchmark’s reader. [Dataset storage and report loading](../../packages/service/lib/bench.cts)
-
-Before exposing large imports, stream records into a normalized snapshot with per-case validation and duplicate detection. Keep a staged snapshot invisible until its full import succeeds. The scheduler can then read bounded pages and independently checkpoint each attempt. Serve status and summary grades from indexed counters or incremental aggregates, and load a page of results on request. Validate these changes through public import, cancellation, worker loss, restart and report navigation on the full workload. Increasing the importer limit alone would leave the existing full-snapshot and full-report reads on the interactive path.
+DASH preserves older snapshots stored as JSON arrays. Newly streamed files use keyed case rows. The large-run monitor requests 25 assigned cases at a time and opens a single case trace on demand. The full assigned case-ID list remains part of the pinned manifest. Measure admission, memory, time to first answer and page retrieval separately when sizing a shared deployment. The reported peaks include task preparation, execution, aggregation and reopening. Back-to-back tests on a development machine can experience different system load.

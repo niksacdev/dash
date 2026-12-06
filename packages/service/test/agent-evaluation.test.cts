@@ -9,7 +9,10 @@ import {join} from "node:path";
 import {randomUUID} from "node:crypto";
 import {WorkbenchDrafts} from "../lib/workbench-drafts.cjs";
 import {Bench} from "../lib/bench.cjs";
+import {createWorkspaceService} from "../lib/workspace-runtime.cjs";
 import {setCaseConcurrency} from "../lib/case-concurrency.cjs";
+import {stageDatasetStream} from "../lib/paged-datasets.cjs";
+import {referencePack} from "../lib/evaluation-cases.cjs";
 import {agentCaseInput} from "../lib/agent-case.cjs";
 import {decodeApprovedPrompt} from "../lib/outcome-contracts.cjs";
 import {AgentCredentialExposure} from "../lib/runtime-types.cjs";
@@ -471,4 +474,90 @@ test("draft catalogues distinguish empty agent setups and preserve pre-workbench
   const updated=drafts.save({id,revision:restored.info.revision,body:restored.body});
   assert.equal(updated.candidateScope,"legacy-mixed");
   assert.equal(drafts.open(id).info.candidateScope,"legacy-mixed");
+});
+
+for(const limit of [1,4]){
+  test("two reviewed agent dataset runs share "+(limit===1?"one manual slot":"four automatic slots")+", reopen independently and cancel by run ID",{timeout:20000},async t=>{
+    const {directory,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-overlapping-agent-runs-");
+    const file=join(directory,"workspace.sqlite");
+    const gates=Array.from({length:2},()=>{
+      let open!:()=>void;
+      return {promise:new Promise<void>(resolve=>{open=resolve;}),open:()=>open()};
+    });
+    let peak=0,active=0,ready!:()=>void;
+    const firstDispatches=new Promise<void>(resolve=>{ready=resolve;});
+    const sessions=new Set<string>(), submissions:[number,string][]=[];
+    const bench=new Bench(file,{discover:async()=>[],invoke:async()=>assert.fail("No model lane"),
+      invokeAgent:async(candidate,input,options)=>{
+        const group=input.includes("batch-A")?0:1;
+        submissions.push([group,candidate.id]);
+        assert.ok(!sessions.has(options.sessionKey));sessions.add(options.sessionKey);
+        peak=Math.max(peak,++active);
+        const agent:AgentRunReceipt={provider:"hermes",remoteRunId:"test-"+options.sessionKey,sessionKey:options.sessionKey,
+          status:"running",actions:[],traceCoverage:"partial"};
+        options.onReceipt(agent);
+        if(submissions.length===limit)ready();
+        try{await gates[group].promise;return {...reply("HOLD",{},"completed"),agent:{...agent,status:"completed"}};}
+        finally{active--;}
+      }},withoutPower);
+    closeAfterTest(()=>bench.db.close());
+    t.mock.method(bench.agentEndpoints,"list",()=>profiles);
+    const service=createWorkspaceService(bench,{profileDirectory:directory,backgroundProcessing:false},()=>{});
+    const requests=["batch-A","batch-B"].map(batch=>({
+      mode:"dataset" as const,candidateScope:"agents" as const,datasetScorer:"exact-reference" as const,graderIds:[],animation:false,
+      datasetId:bench.importRows("reference",batch,[0,1].map(i=>({case_id:"case-"+i,prompt:batch+" case "+i,
+        reference:"HOLD",dataset_version:"1",split:"development"}))),candidateIds:profiles.map(p=>p.id),
+    }));
+    try{
+      await service.invoke("setCaseConcurrency",limit===1?{mode:"manual",limit}:{mode:"auto"});
+      const ids=await Promise.all(requests.map(request=>service.invoke("start",request)));
+      assert.equal(new Set(ids).size,2);
+      await Promise.race([firstDispatches,...ids.map(id=>service.waitForRun(id).then(()=>assert.fail("The batch ended before observed overlap")))]);
+      assert.equal(peak,limit);
+      if(limit===4)assert.deepEqual(submissions.map(([g,c])=>g+" "+c).sort(),requests.flatMap((q,i)=>q.candidateIds.map(c=>i+" "+c)).sort());
+      const first=submissions[0][0],second=1-first;
+      const details=await Promise.all(ids.map(id=>service.invoke("detail",id)));
+      assert.ok(details.every(detail=>detail.status==="running"));
+      assert.equal(details[first].candidatePartials?.length,limit===4?2:1);
+      assert.equal(details[second].candidatePartials?.length,limit===4?2:0);
+      let drained=false;
+      const stopped=service.waitForRun(ids[first]).then(()=>{drained=true;});
+      await service.invoke("stop",ids[first]);
+      await new Promise<void>(resolve=>setImmediate(resolve));
+      assert.equal(drained,false);
+      gates[first].open();await stopped;
+      assert.equal((await service.invoke("detail",ids[first])).status,"canceled");
+      assert.equal((await service.invoke("detail",ids[second])).status,"running");
+      gates[second].open();await service.waitForRun(ids[second]);
+      assert.equal((await service.invoke("detail",ids[second])).status,"completed");
+      assert.equal(submissions.filter(([group])=>group===second).length,4);
+      assert.equal(submissions.filter(([group])=>group===first).length,limit===4?2:1);
+      assert.equal(peak,limit);
+    }finally{for(const gate of gates)gate.open();await service.close();}
+  });
+}
+
+test("direct and reviewed agent admission reject missing last-page evidence before any provider request",async t=>{
+  const {directory,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-paged-evidence-");
+  let providerCalls=0;
+  const bench=new Bench(join(directory,"runs.db"),{discover:async()=>[],invoke:async()=>assert.fail(),
+    checkAgent:async()=>{providerCalls++;},invokeAgent:async()=>{providerCalls++;return assert.fail();}},withoutPower);
+  closeAfterTest(()=>bench.db.close());
+  t.mock.method(bench.agentEndpoints,"list",()=>profiles);
+  for(const agent of profiles)bench.agentEndpoints.keys.set(agent.id,"test-only");
+  async function* source(){
+    for(let i=0;i<502;i++)yield Buffer.from(JSON.stringify({case_id:"case-"+i,prompt:"Review",
+      dataset_version:"1",split:"development",...(i<501 && {reference:"HOLD"})})+"\n");
+  }
+  const staged=await stageDatasetStream(bench.db,referencePack,"Last case unlabeled",source(),new AbortController().signal);
+  const datasetId=staged.commit(bench.catalog,{industry:"Manufacturing",family:"Packets",category:"Testing",tags:[],
+    source:"Synthetic",changeNote:"",parentId:null});
+  const request={mode:"dataset" as const,candidateScope:"agents" as const,datasetId,datasetScorer:"exact-reference" as const,
+    candidateIds:profiles.map(agent=>agent.id)};
+  assert.throws(()=>bench.start(request),/reference on every case/);
+  await assert.rejects(bench.startReviewed(request,async()=>true),/reference on every case/);
+  const options=await bench.reviewDatasetGraderOptions(datasetId);
+  assert.equal(options.expectedAnswerCount,501);
+  assert.deepEqual(options.missingEvidenceCases.reference,["case-501"]);
+  assert.equal(providerCalls,0);
 });

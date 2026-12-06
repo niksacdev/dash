@@ -35,7 +35,6 @@
   --button-fill:var(--panel);--button-border:var(--control-border);--button-ink:var(--accent-strong);--button-hover:var(--selected);
   border:1px solid var(--button-border);background:var(--button-fill);color:var(--button-ink);
 }
-.run-stage-actions .stage-next.primary-action {color:var(--button-ink);background:var(--button-fill);border-color:var(--button-border)}
 .run-stage-actions .stage-next:enabled:hover,.run-stage-actions .stage-back:enabled:hover,.setup-recovery:enabled:hover {background:var(--button-hover)}
 .setup-outcome {min-width:0}
 .setup-outcome>div {display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center}

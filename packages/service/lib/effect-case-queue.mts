@@ -1,4 +1,4 @@
-import { Effect, Layer, Logger, ManagedRuntime, Schema } from "effect";
+import { Effect, Layer, Logger, ManagedRuntime, Schema, Semaphore } from "effect";
 import { PersistedQueue } from "effect/persistence";
 import { SqlClient } from "effect/sql";
 import { SqliteClient } from "@effect/sql-sqlite-node";
@@ -9,16 +9,51 @@ interface CaseQueueOptions {
   caseIds: readonly string[];
   targets: readonly {candidateId: string; limit: number}[];
   limit: number;
+  workspace?: CaseQueueWorkspace;
+  workspaceLimit?: number;
   signal: AbortSignal;
   onReady?: () => void;
 }
 
 const tableName = "dash_case_queue";
-// Every case has been committed before workers start. The store polls again on SQLite errors.
+// A claim has a deadline once its ordinal has been committed. Provider calls own their own deadline.
 const claimTimeoutMs = 10_000;
+const pageSize = 32;
 
 function positiveLimit(value: number): void {
   if (!Number.isSafeInteger(value) || value < 1) throw new Error("Case concurrency must be a positive integer.");
+}
+
+function openQueue(databaseFile: string) {
+  const sqlite = SqliteClient.layer({filename:databaseFile});
+  const store = PersistedQueue.layerStoreSql({tableName});
+  // Store retries can log raw SQLite errors to stdout. Bench reports the storage failure through its typed boundary.
+  return ManagedRuntime.make(PersistedQueue.layer.pipe(
+    Layer.provide(store), Layer.provideMerge(sqlite), Layer.provideMerge(Logger.layer([])),
+  ));
+}
+
+// One SQLite queue store and one pool of inference slots for all active dataset runs in this workspace.
+export class CaseQueueWorkspace {
+  private current?: {file: string; runtime: ReturnType<typeof openQueue>; permits: Semaphore.Semaphore; limits: Map<string,number>};
+
+  open(file: string, limit: number, key: string) {
+    positiveLimit(limit);
+    const pool = this.current ??= {file,runtime:openQueue(file),permits:Semaphore.makeUnsafe(limit),limits:new Map()};
+    if (pool.file !== file) throw new Error("A workspace queue only serves its own database.");
+    if (pool.limits.has(key)) throw new Error("This evaluation already owns a case queue.");
+    pool.limits.set(key,limit);
+    const resize = () => Effect.runSync(pool.permits.resize(Math.min(...pool.limits.values())));
+    resize();
+    const withSlot = (task:()=>Promise<void>,signal:AbortSignal) =>
+      pool.runtime.runPromise(pool.permits.withPermit(Effect.uninterruptible(Effect.promise(task))),{signal});
+    return {runtime:pool.runtime,permits:pool.permits,withSlot,release:async () => {
+      if (!pool.limits.delete(key)) return;
+      if (pool.limits.size) {resize(); return;}
+      this.current = undefined;
+      await pool.runtime.dispose();
+    }};
+  }
 }
 
 /** Bench owns dispatch intent, answer checkpoints and terminal run status. This table stores ordinals only. */
@@ -34,12 +69,9 @@ export async function runCaseQueue(
   if (new Set(targets.map(target => target.candidateId)).size !== targets.length) throw new Error("Duplicate case queue target.");
   if (new Set(caseIds).size !== caseIds.length) throw new Error("Duplicate case queue case.");
 
-  const sqlite = SqliteClient.layer({filename:databaseFile});
-  const store = PersistedQueue.layerStoreSql({tableName});
-  // Store retries can log raw SQLite errors to stdout. Bench reports the storage failure through its typed boundary.
-  const runtime = ManagedRuntime.make(PersistedQueue.layer.pipe(
-    Layer.provide(store), Layer.provideMerge(sqlite), Layer.provideMerge(Logger.layer([])),
-  ));
+  const workspace = options.workspace ?? new CaseQueueWorkspace();
+  const lease = workspace.open(databaseFile, options.workspaceLimit ?? limit, runId);
+  const {runtime, permits} = lease;
   const stop = new AbortController();
   const stopped = AbortSignal.any([signal, stop.signal]);
   let failure: {error: unknown} | undefined;
@@ -59,11 +91,25 @@ export async function runCaseQueue(
     const sql = await runtime.runPromise(SqlClient.SqlClient);
     const lanes = await runtime.runPromise(Effect.forEach(targets, (target, index) => Effect.gen(function*() {
       const queue = yield* PersistedQueue.make({name:names[index], schema:Schema.Int, maxAttempts:1});
-      return {target, queue, running:0, remaining:caseIds.length};
+      return {target, queue, name:names[index], running:0, remaining:caseIds.length, offered:0, refill:undefined as Promise<void>|undefined};
     })));
 
+    // The pinned manifest holds every case. Keep only a short prefix of each lane in the
+    // SQL work queue so another run can start while the first is processing a large dataset.
+    type Lane = typeof lanes[number];
+    function fill(lane: Lane) {
+      const end = Math.min(caseIds.length,lane.offered + pageSize);
+      return Effect.gen(function*() {
+        if (lane.offered) yield* sql`DELETE FROM dash_case_queue WHERE queue_name=${lane.name} AND state='completed'`;
+        for (let ordinal=lane.offered; ordinal<end; ordinal++) {
+          if (stopped.aborted) return yield* Effect.interrupt;
+          yield* lane.queue.offer(ordinal,{id:lane.name + ":" + ordinal});
+        }
+        lane.offered=end;
+      });
+    }
     // Bench startup has already reconciled its abandoned runs. A new run never takes from an older lane.
-    await runtime.runPromise(sql.withTransaction(Effect.gen(function*() {
+    await runtime.runPromise(Effect.gen(function*() {
       const [catalog] = yield* sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='runs'`;
       if (catalog) {
         yield* sql`DELETE FROM dash_case_queue
@@ -75,15 +121,10 @@ export async function runCaseQueue(
       }
       const existing = yield* sql`SELECT 1 FROM dash_case_queue WHERE ${sql.in("queue_name", names)} LIMIT 1`;
       if (existing.length) return yield* Effect.fail(new Error("This evaluation already owns case queue entries."));
-      for (const [index, lane] of lanes.entries()) {
-        for (let ordinal = 0; ordinal < caseIds.length; ordinal++) {
-          if (stopped.aborted) return yield* Effect.interrupt;
-          yield* lane.queue.offer(ordinal, {id:names[index] + ":" + ordinal});
-        }
-      }
-    })));
-    admitted = true;
-    // Every lane becomes eligible at this same commit. Preflight and queue preparation precede the interval.
+      admitted = true;
+      for (const lane of lanes) yield* fill(lane);
+    }));
+    // All lanes can start after their first page commits.
     const readyAt = performance.now();
     options.onReady?.();
 
@@ -96,7 +137,7 @@ export async function runCaseQueue(
         next = (index + 1) % lanes.length;
         lane.remaining--;
         lane.running++;
-        return lane;
+        return {lane,required:caseIds.length-lane.remaining};
       }
       return undefined;
     }
@@ -120,8 +161,19 @@ export async function runCaseQueue(
 
     async function worker() {
       while (!stopped.aborted) {
-        const lane = claimLane();
-        if (!lane) return;
+        const claim = claimLane();
+        if (!claim) return;
+        const {lane,required}=claim;
+        if (lane.refill || required>lane.offered) {
+          try {
+            lane.refill ??= runtime.runPromise(fill(lane)).finally(()=>{lane.refill=undefined;});
+            await lane.refill;
+          } catch (error) {
+            if (!stopped.aborted) recordFailure(error);
+            lane.running--;
+            return;
+          }
+        }
         const claimTimer = setTimeout(() => {
           if (!stopped.aborted) recordFailure(new Error("Could not claim a scheduled case from workspace storage."));
         }, claimTimeoutMs);
@@ -129,7 +181,7 @@ export async function runCaseQueue(
           const take = lane.queue.take(ordinal => {
             // A decoded, claimed case now belongs to the handler, which has its own cancellation policy.
             clearTimeout(claimTimer);
-            return processCase(lane.target.candidateId, ordinal);
+            return permits.withPermit(processCase(lane.target.candidateId, ordinal));
           });
           await runtime.runPromise(take, {signal:stopped});
         } catch (error) {
@@ -150,7 +202,7 @@ export async function runCaseQueue(
     } catch (error) {
       recordFailure(error);
     } finally {
-      await runtime.dispose();
+      await lease.release();
     }
   }
   if (failure) throw failure.error;

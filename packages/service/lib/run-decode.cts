@@ -20,7 +20,7 @@ const guardrailShape = {reasoningPolicy:str.optional(),status:z.enum(["verified"
   inputOptimization:z.object({status:z.enum(["preserved","compacted","already_compact"]),charactersSaved:num}).optional()};
 const guardrail=z.object(guardrailShape).passthrough();
 export const savedMetadata=z.object({industry:str,family:str,category:str,source:str,tags:z.array(str),changeNote:str,parentId:nullable}).passthrough();
-const runSummary=z.object({candidateScope:candidateScope.nullish(),id:str,created:str,status:z.enum(["queued","running","completed","failed","canceled","interrupted"]),title:str,mode:z.enum(["quick","dataset"]),fixture:z.union([z.literal(0),z.literal(1)]),industry:nullable,datasetId:nullable});
+const runSummary=z.object({caseWindow:z.union([z.literal(0),z.literal(1)]).optional().transform(value=>value===1),candidateScope:candidateScope.nullish(),id:str,created:str,status:z.enum(["queued","running","completed","failed","canceled","interrupted"]),title:str,mode:z.enum(["quick","dataset"]),fixture:z.union([z.literal(0),z.literal(1)]),industry:nullable,datasetId:nullable});
 export const savedRunSummary=runSummary.extend({firstKind:str.nullish(),secondKind:str.nullish()})
   .transform(({firstKind,secondKind,...summary})=>({...summary,
     candidateScope:summary.candidateScope ?? scopeForKinds([firstKind,secondKind].filter((kind):kind is string=>!!kind))}));
@@ -37,7 +37,7 @@ const devicePowerSummary=z.object({scope:z.literal("Whole device"),source:nullab
 import {samplingSchema} from "./candidate-sampling.cjs";
 
 const caseLimit=z.number().int().min(1).max(4);
-const caseExecution=z.object({mode:z.enum(["auto","manual"]),workspaceLimit:caseLimit,limit:caseLimit,
+const caseExecution=z.object({basis:z.literal("agent-requests").optional(),mode:z.enum(["auto","manual"]),workspaceLimit:caseLimit,limit:caseLimit,
   targets:z.array(z.object({candidateId:str,limit:caseLimit,capacity:z.object({
     source:z.enum(["lmstudio-instance","manual-setting","automatic-fallback"]),limit:num.int().positive(),
   }).optional().catch(undefined)})).min(1).max(2)});

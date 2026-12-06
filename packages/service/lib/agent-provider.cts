@@ -6,7 +6,7 @@ import {agentVersionCatalog,agentVersionIdentity,matchesAgentVersion,pinnedAgent
 import {setTimeout as delay} from "node:timers/promises";
 import {performance} from "node:perf_hooks";
 import {
-  agentEvidenceEnvelope, packetToolRequest, requestedToolsSchema, receivedToolResultsSchema, publicAnswerField, agentAnswerExposure, AgentStatusReadFailure, AgentWithheldAnswer, ProviderFailure, ProviderPreflightError, ProviderRejectedError, cachedInputTokenCount, isRecord, reportedTokenCount,
+  agentEvidenceEnvelope, packetToolRequest, requestedToolsSchema, receivedToolResultsSchema, publicAnswerField, agentAnswerExposure, AgentConnectionLost, AgentStatusReadFailure, AgentWithheldAnswer, ProviderFailure, ProviderPreflightError, ProviderRejectedError, cachedInputTokenCount, isRecord, reportedTokenCount,
   type AgentCandidate, type AgentInferenceResult, type AgentInvokeOptions, type AgentRunReceipt,
 } from "./runtime-types.cjs";
 
@@ -456,7 +456,7 @@ async function waitForTerminal(url:string,key:string,signal:AbortSignal,observat
         failedReads++;
         const http=error instanceof AgentStatusReadFailure ? error : undefined;
         if(http && (!transientStatusCodes.has(http.status) || failedReads>=3))throw http;
-        if(failedReads>=3)throw new ProviderFailure("DASH lost contact with the accepted agent run. Inspect its run ID before retrying.");
+        if(failedReads>=3)throw new AgentConnectionLost();
         // Preserve the reported value in the receipt. The outer deadline bounds the wait.
         pollDelayMs=Math.min(runObservationMs,Math.max(220*2**(failedReads-1),http?.retryAfterMs ?? 0));
         continue;

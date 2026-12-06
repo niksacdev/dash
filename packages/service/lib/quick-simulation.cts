@@ -1,3 +1,4 @@
+import {caseReferencePhrases} from "./case-reference-phrases.cjs";
 import type {UiPlatformActor} from "../contracts/index.cjs";
 import {asksAboutNoise,contextualAside,explicitlyPeripheral,eligibleForScopeReview,neighboringIdentifiers,publicNoiseAnchors} from "./contextual-noise.cjs";
 import {instructionEcho} from "./metric-audit.cjs";
@@ -84,9 +85,7 @@ export function indirectWritingSubject(brief:string,objective:string){
   if(referent && referent.split(/\s+/).length<=7)return referent;
   // A prepositional complement often distinguishes the business object from its actor
   // ("the bound ledger for request P14"). Preserve an exact, bounded public phrase.
-  const words="(?!(?:a|an|the|and|or|should|can|could|would|whether|which|who|to|for|on|in|from|at|with|against|today)\\b)[\\p{L}\\p{N}-]+";
-  const object=new RegExp("\\b(?:the|this|that|our|my|an?)\\s+"+words+"(?:\\s+"+words+"){0,3}(?=\\s+(?:for|from|at|against|today|with)\\b|[.?!,])","giu");
-  const phrase=brief.match(object)?.[0];
+  const phrase=caseReferencePhrases(brief)[0];
   return phrase ?? brief.split(/(?<=[.?!])\s|\s+(?:and (?:which|what|how)|whether|unless)\s+/i)[0].trim();
 }
 export const simulationLabels:Record<Difficulty,string>={ambiguity:"Ambiguity",noise:"Noise","false-premise":"False premise"};

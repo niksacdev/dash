@@ -5,6 +5,8 @@ Include an ordinary case, one close to a decision boundary and one where a recor
 
 **Models and datasets** · [Import inspection cases](#try-a-two-case-manufacturing-dataset) · [Choose a GDPval assignment](#try-a-published-gdpval-task) · [Version a dataset](#build-a-later-version)
 
+In the desktop app, you can import a JSONL file up to 2 GiB. Each line can use up to 2 MB. DASH validates the rows locally as it reads them. Saving the version adds it to the catalogue. A validation error points to the line to correct, and cancelling the preview releases the staged rows. For large snapshots, use **Previous cases** and **Next cases** below **Case inputs** to inspect successive pages.
+
 ## Try a two-case Manufacturing dataset
 
 The sample contains two bearing measurements. One exceeds the upper limit and requires `HOLD`. The other sits exactly on the inclusive limit and requires `RELEASE`. [Download the two-case dataset](bearing-inspection.jsonl)
@@ -39,9 +41,9 @@ For a published-task comparison, keep the verified request and source revision f
 
 ## Test wording on one task at a time
 
-Open **GDPval work samples**, choose a published task and expand **Test a wording variation**. Select the condition you want to investigate. **Ambiguity** makes a phrase less explicit. **Incidental detail** adds nearby work context. A **False premise** introduces a belief the supplied evidence contradicts. **Anchoring bias** tests whether a sender’s preference for one available option sways the response.
+Open **GDPval work samples**, choose a published task and expand **Test a wording variation**. Leave all conditions unchecked to use the published wording, or select one or more for this task. **Ambiguity** makes a phrase less explicit. **Incidental detail** adds nearby work context. A **False premise** introduces a belief the supplied evidence contradicts. **Anchoring bias** tests whether a sender’s preference for one available option sways the response.
 
-The task’s occupation agent writes the change. A model pinned in **Domain agents** runs locally. If you enabled a direct OpenAI planning fallback, an unpinned author or review step can send the public task, specialist instructions, selected guidance and proposed wording to that model. The preview shows this setting before generation. A second agent checks it against the original assignment and the selected condition. Review the highlighted passage, original request, author, model and reviewer observation. Approve it only if the same evidence still supports the same deliverable. The Developer trace shares the proposal’s ID.
+The task’s occupation agent writes one request containing all selected changes. A model pinned in **Domain agents** runs locally. If you enabled a direct OpenAI planning fallback, an unpinned author or review step can send the public task, specialist instructions, selected guidance and proposed wording to that model. The preview shows this setting before generation. A second agent checks it against the original assignment and every selected condition. Review each labeled highlight, original request, author, model and reviewer observation. Approve it only if the same evidence still supports the same deliverable. The Developer trace shares the proposal’s ID.
 
 In Quick compare, approval gives both candidates the same reviewed request. In Dataset run, select and review each additional task separately, then choose **Approve and use**. Each selected task contributes two cases to a new snapshot, the published control and its reviewed variation. The two share the same published scoring points. The original GDPval collection remains available for a clean run. [Interpret a run](results.md)
 

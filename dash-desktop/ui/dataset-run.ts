@@ -8,7 +8,7 @@ function datasetCaseDetails(row:UiCase,pack?:UiPack|null,snapshot?:UiDataset) {
   let attribution="";
   if(gdpvalSnapshot(snapshot) && isRecord(source) && typeof source.occupation==="string" && typeof source.taskId==="string"){
     const label=source.kind==="gdpval-content-v1"?"OpenAI GDPval":source.kind==="dash-gdpval-variation-v1"?
-      (source.arm==="control"?"Published control":"Reviewed wording variation · "+String(source.condition)):"";
+      (source.arm==="control"?"Published control":"Reviewed wording variation · "+(Array.isArray(source.conditions)?source.conditions:[source.condition]).filter((kind):kind is UiVariationKind=>allVariationKinds.some(k=>k===kind)).map(kind=>conditionNames[kind]).join(" + ")):"";
     if(label)attribution='<p class="wf-hint">'+esc(label)+' · '+esc(source.occupation)+' · '+esc(source.taskId)+'</p>';
   }
   return attribution+prompt + (row.input != null ? box("Case input",row.input) : "") +

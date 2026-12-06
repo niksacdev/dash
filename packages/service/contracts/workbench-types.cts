@@ -158,8 +158,9 @@ export interface CaseEvaluationTiming {
 }
 export interface UiResult {dashQueue?:{waitMs:number};dashEvaluation?:CaseEvaluationTiming;rateLimit?:UiRateLimit;agent?:UiAgentReceipt;dispatchedMessages?:{role:string;content:string}[];structuredOutputCheck?:{valid:boolean;message:string};gradingError?:string;candidateId:string;caseId:string;dispatchState?:"pending"|"canceled"|"interrupted";error?:string|null;output?:string|null;score?:UiScore|null;telemetry?:UiTelemetry|null;
   trace?:unknown;guardrail?:UiGuardrail|null;inputBudget?:{tokens:number;cap:number|null;source:string}|null}
-export interface UiRunSummary {candidateScope?:UiCandidateScope;lineage?:UiRunLineage;id:string;mode:UiMode;status:string;title:string;created:string;fixture:boolean|number;industry?:string|null;datasetId?:string|null}
+export interface UiRunSummary {caseWindow?:boolean;candidateScope?:UiCandidateScope;lineage?:UiRunLineage;id:string;mode:UiMode;status:string;title:string;created:string;fixture:boolean|number;industry?:string|null;datasetId?:string|null}
 export interface CaseExecutionPlan {
+  basis?:"agent-requests";
   mode:"auto"|"manual";
   workspaceLimit:number;
   limit:number;
@@ -203,7 +204,7 @@ export interface CandidateUsage {
 export interface CandidateUsageSample extends CandidateUsage { revision:number }
 export type UiRunProgress = {kind:"unchanged";usage?:CandidateUsageSample}|{kind:"refresh"}|{kind:"append";candidateId:string;text:string;usage?:CandidateUsageSample};
 export interface UiRunPartial {
-  agentProgress?:{status:string;remoteRunId?:string;lastTool?:string;lastPhase?:"started"|"completed"|"failed"};
+  agentProgress?:{status:string;remoteRunId?:string;checkpointAt?:string;rateLimit?:UiRateLimit;lastTool?:string;lastPhase?:"started"|"completed"|"failed"};
   stage?:string;candidateId?:string;caseId?:string;text?:string;startedAt?:string;checkedInputTokens?:number;
   usage?:CandidateUsageSample;grading?:{name:string;version:number;startedAt?:string};
 }
@@ -270,7 +271,7 @@ export interface WorkbenchCommands {
  openWorkbenchDraft(id:string):Promise<WorkbenchDraftRecord>;
  saveWorkbenchDraft(request:{id:string;revision:number;body:WorkbenchDraftBody}):Promise<WorkbenchDraftInfo>;
  loadLocalModel(key:string):Promise<{status:"already-loaded"|"loaded";instanceId:string}|{status:"unconfirmed"}>;
- list():Promise<UiState>;refresh():Promise<UiServer[]>;dataset(id:string):Promise<UiDatasetDetail>;detail(id:string):Promise<UiRunDetail>;
+ list():Promise<UiState>;refresh():Promise<UiServer[]>;dataset(id:string):Promise<UiDatasetDetail>;datasetPage(id:string,offset:number,limit:number):Promise<UiDatasetDetail & {offset:number;count:number}>;datasetCase(id:string,caseId:string):Promise<UiCase|null>;detail(id:string):Promise<UiRunDetail>;
  runProgress(id:string,revision:number,offset:number,usageRevision?:number):Promise<UiRunProgress>;
  runLaneProgress(id:string,revision:number,cursors:UiLaneCursor[]):Promise<UiLaneProgress>;
  generatePrompt(request:UiDesignInput & {visualEvidenceId?:string}):Promise<UiDraft|UiPlanningClarification>;
@@ -308,5 +309,5 @@ export interface WorkbenchCommands {
  historyMemberships(ids:string[]):Promise<UiHistoryMembership[]>;
  listRunSeries(runId?:string):Promise<UiSeriesSummary[]>;openRunSeries(id:string,page?:number):Promise<UiRunSeries>;saveRunSeries(value:UiSeriesAction):Promise<string>;
  performance(id:string):Promise<UiPerformance>;start(request:UiStartRun):Promise<string>;stop(id:string):Promise<void>;
- import(pack:string,source?:{name:string;text:string}):Promise<UiImportDraft|null>;commitImport(token:string,metadata:UiCommitImport):Promise<string>;export(id:string):Promise<boolean>;
+ import(pack:string,source?:{name:string;text:string}):Promise<UiImportDraft|null>;cancelDatasetImport(token:string):Promise<void>;commitImport(token:string,metadata:UiCommitImport):Promise<string>;export(id:string):Promise<boolean>;
 }

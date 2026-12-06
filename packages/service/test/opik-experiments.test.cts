@@ -69,6 +69,48 @@ function approved(id:string, familyId:string, version:number, mode:RunManifest["
 
 const str=z.string();
 
+test("one evaluated case from a large pinned source stays local without loading its contents or retrying delivery",async t=>{
+  const store=new Bench(":memory:"),db=store.db;
+  const publisher=new OpikExperiments(store,{env:{DASH_OPIK_API_URL:"http://127.0.0.1:1/api"},
+    makeApi:()=>assert.fail("Oversized snapshots must be detected before creating an SDK client")});
+  const auto=new AutomaticOpik(db,publisher,{pollIntervalMs:0});
+  t.after(async()=>{await auto.stop();db.close();});
+  const saved=savedRun(),seed=saved.cases[0];
+  const datasetId=store.importRows("reference","Signed packet snapshots",Array.from({length:501},(_,i)=>({...seed,case_id:"lot-"+i})));
+  const manifest={...saved.manifest,datasetId,caseIds:["lot-0"],fixture:false};
+  db.prepare("INSERT INTO runs VALUES(?,?,'queued',?)").run(manifest.id,manifest.created,JSON.stringify(manifest));
+  db.prepare("INSERT INTO results VALUES(?,?,?,?)").run(manifest.id,"a","lot-0",JSON.stringify(saved.results[0]));
+  db.prepare("UPDATE runs SET status='completed' WHERE id=?").run(manifest.id);
+  const exportRead=t.mock.method(store,"opikRun",()=>assert.fail("A complete run must not be materialized"));
+  t.mock.method(store,"dataset",()=>assert.fail("A complete source must not be loaded"));
+  await assert.rejects(publisher.sync(manifest.id),/501 cases/);
+  assert.match(JSON.stringify(publisher.status(manifest.id)),/501 cases/);
+  auto.start();await auto.wake();
+  assert.equal(auto.status(manifest.id).state,"action-required");
+  await auto.wake();assert.equal(auto.status(manifest.id).attempts,1);
+  assert.equal(exportRead.mock.callCount(),0);
+});
+
+test("a small local run stops safely when a shared native Opik version exceeds the readback limit",async t=>{
+  const wire=await startOpikWireFixture(), db=new DatabaseSync(":memory:"), fresh=new DatabaseSync(":memory:");
+  t.after(async()=>{await wire.close();db.close();fresh.close();});
+  const saved=savedRun(),env={DASH_OPIK_API_URL:wire.apiUrl,OPIK_PROJECT_NAME:"QA"};
+  const receipt=await new OpikExperiments(bench(db,saved),{env}).sync(saved.manifest.id);
+  const remote=wire.historyFor(receipt.datasetId)[0];
+  const second=new OpikExperiments(bench(fresh,saved),{env});
+  const before=wire.changes.length;
+  remote.items_total=501;
+  const start=wire.requests.length;
+  await assert.rejects(second.sync(saved.manifest.id),/500-case limit/);
+  assert.ok(!wire.requests.slice(start).some(([method,url])=>method==="GET" && url.endsWith("/items")));
+  // Older providers can omit or underestimate metadata. Enforce the same count on each returned page.
+  remote.items_total=1;
+  const rows=wire.rowsFor(receipt.datasetId),seed=present([...rows.values()][0]);
+  for(let i=0;i<500;i++){const id=randomUUID();rows.set(id,{...seed,id,data:{case_id:"foreign-"+i}});}
+  await assert.rejects(second.sync(saved.manifest.id),/500-case limit/);
+  assert.equal(wire.changes.length,before);
+});
+
 test("Opik status remains offline and unconfigured unless the DASH destination is explicit",()=>{
   const db=new DatabaseSync(":memory:"), run=savedRun();
   try{

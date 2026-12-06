@@ -3,6 +3,7 @@ import {createWorkspaceService} from "../../packages/service/dist/lib/workspace-
 import {launchEvaluation,type EvaluationLaunchRequest} from "../../packages/service/dist/lib/evaluation-launch.cjs";
 import {operationCounts} from "../../packages/service/dist/test/monitor-observations.cjs";
 import {checkPlatformTraceWindow} from "./platform-traces-window-smoke.cjs";
+import {checkLargeRunWindow} from "./run-window-smoke.cjs";
 import {checkKnowledgeWindow} from "./expert-knowledge-window-smoke.cjs";
 import {checkProviderReasoning} from "./provider-reasoning-smoke.cjs";
 import {checkDatasetSourceEntry} from "./dataset-source-window.cjs";
@@ -568,7 +569,7 @@ async function checkReadRecovery(js:RendererEval,wait:(source:string)=>Promise<v
     readFails=false;
     await js("document.querySelector('[data-read-error] button').click()");
     await wait("!document.querySelector('[data-read-error]') && !!document.querySelector('#history-run')");
-    await js("location.hash="+JSON.stringify("run/"+id));
+    await js("document.querySelector('.history-summary[aria-current=page]').closest('li').querySelector('.history-choice').click()");
     await wait("document.querySelector('#live-read-status [role=alert]')?.textContent.includes('progress connection')");
     assert.equal(await js("!!document.querySelector('[data-act=stop]')"),true);
     await wait("document.querySelector('[data-act=export]') && !document.querySelector('#live-read-status')");
@@ -819,6 +820,9 @@ app
           (await js("document.body.innerText.slice(-1200)")),
       );
     };
+    if(process.argv.includes("--saved-run-pages")){
+      await checkLargeRunWindow(bench,js,wait);console.log("Large history, paging, report and trace links verified.");app.exit(0);return;
+    }
     if(process.argv.includes("--model-timing")){
       await checkSavedModelTiming(bench,js,wait);
       console.log("Developer and planner timing sources confirmed on offline reopen.");app.exit(0);return;
@@ -943,8 +947,11 @@ app
     await clickVisibleLabel("summary","1 saved run has unreadable history metadata");
     await wait("Array.from(document.querySelectorAll('details[open] code')).some(el=>el.textContent==='damaged-history')");
     await clickVisibleLabel(".history-choice strong","Earnings release capture");
-    await clickVisibleLabel("a","Open run details →");
-    await wait("location.hash==="+JSON.stringify("#run/"+fixtureRun.id)+" && !!document.querySelector('.er-responses')");
+    await wait("location.hash.startsWith("+JSON.stringify("#run/"+fixtureRun.id+"/history")+") && !!document.querySelector('.er-responses')");
+    await js("history.back()");
+    await wait("document.activeElement?.matches('.history-choice') && !!document.querySelector('.history-summary[aria-current=page]')");
+    await js("document.activeElement.click()");
+    await wait("!!document.querySelector('.run-history-return') && !!document.querySelector('.er-responses')");
     await checkEarningsEvidence();
     assert.equal(bench.db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,2,"Reading the saved verdict must not replay the cases");
     const traceRoute=await js("(()=>{const [,id,record]=trail();const index=runResponseIndex(current,record);const trace=expertTraceId(current.results[index]);return trace?'run/'+id+'/trace-'+trace:null;})()");
@@ -988,6 +995,7 @@ app
     );
     await checkMeasuredTracks(window,js);
     await checkReadRecovery(js,wait);
+    await checkLargeRunWindow(bench,js,wait);
     await checkLocalRuntime(window,js,wait);
     await checkOverview(window, js, wait);
     await checkExpertLog(path.join(temporary,"dash.sqlite"),js,wait,()=>checkResponseSections(window,js));

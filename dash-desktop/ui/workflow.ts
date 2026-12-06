@@ -37,7 +37,7 @@ function previousStep(w:UiWorkflow,step:0|1) {
   const back=outcome?'':'<button type="button" class="quiet" data-wf-step="0">← Task objective</button>';
   return '<section class="wf-panel wf-past-step"><div class="wf-section-head"><h2>'+(outcome?"Business outcome":"Review prompt")+'</h2>'+
     (w.approved?tag("Approved · v"+w.approved.version):tag("Prepared prompt"))+'</div>'+details+
-    '<div class="wf-actions">'+back+edit+'<button type="button" data-wf-step="'+next+'">'+
+    '<div class="wf-actions">'+back+edit+'<button type="button" data-wf-step="'+next+'" class="primary-action">'+
     (next===1?"Review prompt":sequentialQuick(w)?"Review success criteria":"Set up evaluation")+' →</button></div></section>';
 }
 function workflowPage(mode:UiMode) {
@@ -57,7 +57,7 @@ function workflowContents(mode:UiMode) {
     let body:string;
     if(step===3)body=workflowReady(w);
     else if(w.approved){
-      if(step===2)body='<section class="wf-panel"><h2>Approved success criteria</h2>'+metricList((w.approved.metricCriteria ?? []).map(row=>row.metric+' — '+row.criterion))+'<button type="button" data-wf-step="3">Choose candidates →</button></section>';
+      if(step===2)body='<section class="wf-panel"><h2>Approved success criteria</h2>'+metricList((w.approved.metricCriteria ?? []).map(row=>row.metric+' — '+row.criterion))+'<button type="button" class="primary-action" data-wf-step="3">Choose candidates →</button></section>';
       else body=previousStep(w,step===0?0:1);
     }else body=step===0?workflowCompose(w):quickStagedReview(w,step===2);
     return '<section>'+
@@ -279,7 +279,7 @@ function workflowCompose(w:UiWorkflow, grader=false) {
   const objectiveHint = w.mode === "dataset" ? "What decision should these cases help you make?" : "What should a successful response help you do?";
   return '<form id="wf-design-form" class="wf-panel"><h2>Define outcome</h2>'+
     (grader || w.mode==="dataset"?'':gdpvalPicker(w))+'<fieldset class="wf-fields" data-custom-outcome' + (busy ? ' disabled' : '') + '>' +
-    (!grader && quick && w.sourceRunId && w.parentId ? '<p>Editing a new prompt revision. <button type="button" class="quiet" data-wf-use="'+esc(w.parentId)+'" data-repeat-run="'+esc(w.sourceRunId)+'">Use the approved prompt and continue to setup →</button></p>':'') +
+    (!grader && quick && w.sourceRunId && w.parentId ? '<p>Editing a new prompt revision. <button type="button" class="primary-action" data-wf-use="'+esc(w.parentId)+'" data-repeat-run="'+esc(w.sourceRunId)+'">Use the approved prompt and continue to setup →</button></p>':'') +
     (!grader && w.mode === "dataset" ? (w.parentId ? scenarioContract({...w,mode:"dataset"}) : pickers()) : '') +
     '<label class="field wf-primary"><span>Task objective</span><textarea id="wf-objective" required maxlength="12000" placeholder="' +
     objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + previousReply + (grader?'':visualEditor(w)) +

@@ -496,11 +496,11 @@ async function smoke() {
     return text("location.hash");
   }
   async function verifyDatasetGradingRecovery() {
-    const previous=Bench.prototype.datasetGraderOptions;
+    const previous=Bench.prototype.reviewDatasetGraderOptions;
     let response:"old"|"temporary"|"current"="old";
-    const read=mock.method(Bench.prototype,"datasetGraderOptions",function(this:Bench,id:string){
+    const read=mock.method(Bench.prototype,"reviewDatasetGraderOptions",async function(this:Bench,id:string){
       if(response==="temporary")throw Error("Synthetic catalogue unavailable.");
-      const value=previous.call(this,id);
+      const value=await previous.call(this,id);
       if(response==="old"){Reflect.deleteProperty(value,"scoringVersion");Reflect.deleteProperty(value,"setupIssues");Reflect.deleteProperty(value,"diagnosticIds");}
       return value;
     });
@@ -1548,10 +1548,10 @@ async function smoke() {
         await attachRestartImage(js,"#203040");await wait(()=>exists("[data-visual-remove]"),"Named Quick draft includes a pinned image");await click("#wf-design");
         await fill("#wf-prompt",reviewed);await generateCriteria();await click('#work a[href="#drafts"]');await click('dialog button[value=save]');
         await wait(()=>exists("[data-open-run-draft]"),"Prepared Quick prompt saved");
-        const previous=Bench.prototype.datasetGraderOptions;
+        const previous=Bench.prototype.reviewDatasetGraderOptions;
         let release=()=>{};
         const gate=new Promise<void>(resolve=>{release=resolve;});
-        const held=mock.method(Bench.prototype,"datasetGraderOptions",function(this:Bench,id:string){
+        const held=mock.method(Bench.prototype,"reviewDatasetGraderOptions",async function(this:Bench,id:string){
           const options=previous.call(this,id);
           return gate.then(()=>options);
         });
@@ -2214,6 +2214,12 @@ async function smoke() {
   assert.doesNotMatch(String(fallbackList),/Independent runs/);
   await click(groupRow(secondGroup));
   await wait(()=>exists(groupRow(secondGroup)+'[aria-current="page"]'),"Selected occurrence stays in its own group");
+  const versionRow='#history-run a.history-choice[href="#run/'+quick.id+'/history/'+secondGroup+'"]';
+  await click(versionRow);
+  await wait(()=>exists(".run-history-return"),"Open the saved report directly from its occurrence");
+  await click(".run-history-return");
+  await wait(()=>exists(groupRow(secondGroup)+'[aria-current="page"]'),"Return to the same curated series");
+  assert.equal(await js("document.activeElement.matches("+q(versionRow)+")"),true);
   const businessMetric=quickRecords.report.metrics.findIndex(m=>m.method==="opik-judge");
   const evidenceSelector='.er-evidence[data-metric-index="'+businessMetric+'"]';
   await route("history/"+quick.id);
@@ -3180,10 +3186,10 @@ async function smoke() {
     assert.deepEqual(packHandoff,[true,true,true,true,true],"A scenario change immediately selects and checks its first snapshot");
     await fill("#pack","reference");await fill("#ds",literalEmpty);
     await wait(()=>js("document.querySelector('[name=datasetScorer]')?.value==='exact-reference'"),"Literal empty JSON uses exact matching");
-    const sourceOptions=Bench.prototype.datasetGraderOptions;
+    const sourceOptions=Bench.prototype.reviewDatasetGraderOptions;
     let releaseLate:()=>void=()=>{},held=false;
     const lateReply=new Promise<void>(resolve=>{releaseLate=resolve;});
-    const heldRead=mock.method(Bench.prototype,"datasetGraderOptions",function(this:Bench,id:string){
+    const heldRead=mock.method(Bench.prototype,"reviewDatasetGraderOptions",async function(this:Bench,id:string){
       const result=sourceOptions.call(this,id);
       if(!held && id===literalEmpty){held=true;return lateReply.then(()=>result);}
       return result;
@@ -3231,7 +3237,7 @@ async function smoke() {
     // Hold every request for B, including a reload, so the handoff cannot depend on IPC speed.
     let allowSnapshotRead=()=>{},pendingReads=0;
     const snapshotGate=new Promise<void>(resolve=>{allowSnapshotRead=resolve;});
-    const probe=mock.method(Bench.prototype,"datasetGraderOptions",function(this:Bench,id:string){
+    const probe=mock.method(Bench.prototype,"reviewDatasetGraderOptions",async function(this:Bench,id:string){
       const options=sourceOptions.call(this,id);
       if(id!==wrongField)return options;
       pendingReads++;return snapshotGate.then(()=>options);

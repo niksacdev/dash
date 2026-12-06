@@ -47,7 +47,7 @@ test("verified agent retest keeps the finding, pinned case, timing and business 
       bench.db.prepare("UPDATE results SET record=? WHERE run=?").run(JSON.stringify({...result,agent:observed}),id);
     }
     instrument(baseline,1,1500);instrument(better,2,650);instrument(unsafe,3,450);
-    const worker=new TraceReviewWorker(bench.db,bench.expertLog,{readRun:id=>bench.detail(id),review:async()=>assert.fail("Unexpected reviewer inference")});
+    const worker=new TraceReviewWorker(bench.db,bench.expertLog,{review:async()=>assert.fail("Unexpected reviewer inference")});
     const base=bench.detail(baseline),result=base.results[0];
     assert.equal(bench.expertLog.captureTraceFinding(base,result,{reviewer:"trace-performance-reviewer",target:"agent",category:"Runtime performance",
       observation:"The tool selection turn took 1500 ms.",change:"Defer explanations until the lookup returns.",retest:"Compare on case A.",measuredTurns:{slow:1,fast:2},

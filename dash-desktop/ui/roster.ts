@@ -227,8 +227,11 @@ function scorecardProblem(mode:UiMode) {
   const issue=scorecardIssue(mode);
   return issue?graderProblem(issue,"[data-card-mode]","Review weights"):null;
 }
+function runWorkspaceBusy(mode:UiMode) {
+  return !!state.active && !(mode==="dataset" && activeScopes.dataset==="agents" && state.concurrentAgentDatasets===true);
+}
 function datasetSetupProblem():SetupProblem|null {
-  if(state.active)return setupProblem("Wait for the active run to finish.");
+  if(runWorkspaceBusy("dataset"))return setupProblem("Wait for the active run to finish.");
   if(workflows.dataset.busy || gradeDesignerDraft(activeDatasetGraderScope()).busy)return setupProblem("Wait for the current preparation to finish.");
   const visual=visualLaunchIssue(workflows.dataset);
   if(visual)return setupProblem(visual,"input","[data-visual-editor]","Review visual evidence");

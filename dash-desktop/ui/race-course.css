@@ -61,3 +61,5 @@
 @media (prefers-reduced-motion:reduce) {
   .timing-signal { translate:none !important; }
 }
+
+.live-case-error { color:var(--danger-ink); }

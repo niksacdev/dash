@@ -45,7 +45,7 @@ function variationComparison(report:UiReport) {
   const rows=report.variationScores.map(row=>{
     const candidate=report.candidates.find(c=>c.id===row.candidateId);
     const change=row.delta===null ? "Unavailable" : (row.delta*100).toLocaleString(undefined,{maximumFractionDigits:2,signDisplay:"exceptZero"})+" pp";
-    return [esc(row.title)+"<br><small>"+esc(row.occupation)+"</small>",esc(conditionNames[row.condition]),
+    return [esc(row.title)+"<br><small>"+esc(row.occupation)+"</small>",esc((row.conditions ?? [row.condition]).map(kind=>conditionNames[kind]).join(" + ")),
       esc(candidate?reportCandidateLabel(candidate,report.candidates):row.candidateId),scorePercent(row.control),scorePercent(row.variation),esc(change)];
   });
   return '<section class="er-outcomes" aria-labelledby="variation-comparison"><h3 id="variation-comparison">Control and variation scores</h3>'+
@@ -159,7 +159,7 @@ function responseTimings(result:UiResult|undefined, model?:UiModel) {
     traceFact("Tool trace coverage",agentReceipt?.traceCoverage):
     traceFact("Input tokens",t?.input_tokens ?? undefined)+traceFact("Output tokens",t?.output_tokens ?? undefined)+
     traceFact("Generation rate",validTiming(t?.tokens_per_second)?t.tokens_per_second.toLocaleString(undefined,{maximumFractionDigits:2})+" tokens/s":undefined);
-  const harness=timingRows([["Wait for DASH case admission",result?.dashQueue?.waitMs],["Capacity check",t?.guardrail_ms],
+  const harness=timingRows([["Time in DASH queue",result?.dashQueue?.waitMs],["Capacity check",t?.guardrail_ms],
     ["Residency lookup",t?.residency_check_ms],["Template recheck",t?.template_check_ms],["Earlier case checkpoint writes",result?.dashEvaluation?.checkpointMs]]);
   const grading=timingRows([["Evaluate and record grades",result?.dashEvaluation?.gradingMs],["Of grading time, judge-backed checks",result?.dashEvaluation?.judgeGradingMs]]);
   const observed=timingRows([[agent?"Request to confirmed agent answer":"Request to completion",total],
@@ -184,7 +184,7 @@ function runConcurrencySummary(m:UiManifest) {
     return [esc(candidateName(c,target.candidateId)),esc(target.limit),capacity?esc(names[capacity.source]+" · "+capacity.limit):"Source unrecorded"];
   });
   return '<details class="report-disclosure"><summary>DASH case concurrency · '+esc(plan.limit)+' maximum in flight</summary>'+
-    '<p>'+esc(plan.mode==="auto"?"Automatic":"Manual")+' workspace ceiling · '+esc(plan.workspaceLimit)+'</p>'+
+    '<p>'+esc(plan.basis==="agent-requests"?"Automatic agent request limit":plan.mode==="auto"?"Automatic workspace limit":"Manual workspace limit")+' · '+esc(plan.workspaceLimit)+'</p>'+
     table(["Candidate","Effective ceiling","Capacity source"],targets)+'</details>';
 }
 function inferenceDiagnostics(report:UiReport|null) {
@@ -256,7 +256,7 @@ function racerHeader({lane,runtime,name,resultLabel}:ReturnType<typeof caseLaneI
     '<h3>'+esc(name)+'</h3><p>This case · <strong>'+esc(resultLabel)+'</strong></p></div></header>';
 }
 
-function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiReportCandidate[],caseId:string,detail=false,identity?:ReturnType<typeof caseLaneIdentity>) {
+function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiReportCandidate[],caseId:string,detail=false,identity?:ReturnType<typeof caseLaneIdentity>,allowRegrade=true) {
   const report=run.report;
   const rows=(report?.metrics ?? []).filter(metric=>!metric.informational).map(metric=>({
     metric,values:metric.caseScores?.find(row=>row.caseId===caseId)?.values,
@@ -347,7 +347,7 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
     const gradeSummary=scored?passed+" of "+scored+" passed"+(scored<grades.length?" · "+(grades.length-scored)+" unscored":""):grades.length?"Unscored":"No business score";
     const scope=(detail?"case":"lane")+"-"+candidates.findIndex(lane=>lane.id===c.id);
     const coverage=result?.output && !result.error && !result.dispatchState && report?agentGradeCoverage(rows,c.id,result.output,
-      detail?'<button type="button" class="link" data-open-agent-regrade>Re-grade saved output</button>':
+      !allowRegrade?"":detail?'<button type="button" class="link" data-open-agent-regrade>Re-grade saved output</button>':
         link("Re-grade saved output","run/"+encodeURIComponent(run.manifest.id)+"/"+responseIndex+"/regrade","link")):"";
     if(!detail)return '<article class="er-response-card">'+header+answer+links+
       '<details class="report-disclosure"><summary>Agent trace and grader evidence</summary>'+
@@ -357,14 +357,42 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
   }
   return '<article class="er-response-card">'+header+answer+'<details class="report-disclosure"><summary>Grader scores and evidence</summary>'+grading+'</details></article>';
 }
-function caseQueueState(run:UiRunDetail,candidate:UiModel,caseId:string):string {
-  const active=activeRunPartials(run).find(row=>row.candidateId===candidate.id && row.caseId===caseId);
-  const saved=run.results.find(row=>row.candidateId===candidate.id && row.caseId===caseId);
-  if(active?.grading)return "DASH grading";
-  if(saved?.dispatchState==="pending")return "DASH observing the request";
-  if(saved)return saved.error?"Case issue · inspect saved result":"Case result saved";
-  if(active)return "Admitted by DASH";
-  return run.caseQueueReady?"Waiting for DASH case admission":"Preparing evaluation";
+function liveCaseCells(run:UiRunDetail,candidate:UiModel,caseId:string):string[] {
+  const partials=activeRunPartials(run);
+  const active=partials.find(row=>row.candidateId===candidate.id && row.caseId===caseId);
+  const index=run.results.findIndex(row=>row.candidateId===candidate.id && row.caseId===caseId);
+  const result=run.results[index],saved=result && result.dispatchState!=="pending";
+  const provider=agentProviderName(candidate.provider);
+  const host=active?.agentProgress;
+  const info:string[]=[];
+  let stage:string;
+  if(active?.grading){
+    stage="Grading · "+active.grading.name+" v"+active.grading.version;
+  }else if(saved){
+    stage=result.error || result.dispatchState ? "Case needs review" : "Case result saved";
+  }else if(active && isAgentLane(candidate)){
+    stage=liveAgentStage(host,provider);
+    if(host?.lastTool && host.lastPhase)info.push(esc("Latest tool event · "+host.lastTool+" "+host.lastPhase));
+    if(host?.rateLimit?.operation==="agent_status_read")info.push(esc("Status checks rate limited · "+host.rateLimit.count+" (HTTP 429)"));
+  }else if(active){
+    stage=run.manifest.fixture?"Reading saved answer":receivedCandidateOutput(active.text,active.usage)?"Receiving model output":"Waiting for model response";
+  }else if(run.caseQueueReady){
+    stage="Queued in DASH";
+    const limit=run.manifest.caseExecution?.limit;
+    if(limit)info.push(esc(partials.length+" active in this run · run limit "+limit));
+  }else{
+    stage=run.partial?.stage?"Preparing evaluation report":"Preparing evaluation";
+  }
+  const remote=host?.remoteRunId ?? result?.agent?.remoteRunId;
+  if(remote)info.push(esc(provider)+" run "+'<code>'+esc(remote)+'</code>');
+  if(host?.checkpointAt)info.push("Last checkpoint "+esc(displayTime(host.checkpointAt)));
+  const start=active?.grading?.startedAt ?? active?.startedAt;
+  if(start)info.push((active?.grading?"Grading elapsed ":"Case elapsed ")+planningClock(Date.parse(start)));
+  if(saved){
+    if(result.error || result.gradingError)info.push('<span class="live-case-error">'+esc(result.error || result.gradingError)+'</span>');
+    info.push(link("Open case result","run/"+encodeURIComponent(run.manifest.id)+"/"+index,"link"));
+  }
+  return [esc(candidateName(candidate)),esc(stage),info.join("<br>") || "—"];
 }
 function responseComparison(run:UiRunDetail) {
   const report=run.report,ids=run.manifest.caseIds;
@@ -375,10 +403,10 @@ function responseComparison(run:UiRunDetail) {
   const picker=ids.length>1?'<form data-response-pager><button type="button" aria-label="Previous case" data-case-step="-1" '+(index===0?'disabled':'')+'>←</button>'+
     '<label>Case <input type="number" name="caseNumber" aria-label="Case number" min="1" max="'+ids.length+'" value="'+(index+1)+'" required> of '+ids.length+'</label>'+
     '<button type="submit">Go to case</button><button type="button" aria-label="Next case" data-case-step="1" '+(index===ids.length-1?'disabled':'')+'>→</button></form>':'';
-  if(run.manifest.caseExecution && (run.status==="running" || run.status==="queued")){
+  if(run.manifest.mode==="dataset" && (run.status==="running" || run.status==="queued")){
     return '<section class="panel er-responses" data-response-case="'+esc(caseId)+'" data-case-index="'+index+'" aria-label="Live case status">'+
       '<div class="er-response-heading"><h2>Case status</h2><span>'+esc(caseId)+'</span>'+picker+'</div>'+
-      table(["Candidate","Stage"],run.manifest.candidates.map(candidate=>[esc(candidateName(candidate)),esc(caseQueueState(run,candidate,caseId))]))+'</section>';
+      table(["Candidate","Stage","Activity"],run.manifest.candidates.map(candidate=>liveCaseCells(run,candidate,caseId)))+'</section>';
   }
 
   const reviews=run.savedReviews?.filter(r=>r.caseId===caseId) ?? [];

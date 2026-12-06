@@ -9,7 +9,7 @@ if(!file || !run || !trace || !process.send)throw Error("This fixture requires a
 const completed:TraceReviewerReceipt={reviewer:"trace-grounding-reviewer",version:1,hash:"child-test",groundingInputHash:"c".repeat(64),model:"child-model",
   provider:"ollama",revision:"test",status:"reviewed"};
 const bench=new Bench(file);
-const worker=new TraceReviewWorker(bench.db,bench.expertLog,{readRun:id=>bench.detail(id),review:async(_run,r,_signal,_remote,_skip,progress)=>{
+const worker=new TraceReviewWorker(bench.db,bench.expertLog,{review:async(_run,r,_signal,_remote,_skip,progress)=>{
   if(r.trace.id!==trace)return {status:"reviewed",reviewers:[],findings:[]};
   if(!progress)throw Error("Missing checkpoint before the second role.");
   progress.save(completed);

@@ -34,7 +34,11 @@ export const minimumArguments=Object.freeze({
   readVisualFrame:2,
   reviseVisualEvidence:2,
   dataset:1,
+  datasetPage:3,
+  datasetCase:2,
   detail:1,
+  runWindow:1,
+  runWindowCase:1,
   listPlatformTraces:0,
   getPlatformTrace:1,
   readPlatformReasoning:2,
@@ -107,6 +111,7 @@ export const minimumArguments=Object.freeze({
   stop:1,
   import:1,
   commitImport:2,
+  cancelDatasetImport:1,
   export:1,
 } satisfies {[K in WorkspaceOperation]:WorkspaceArguments<K>["length"]});
 
@@ -120,7 +125,7 @@ export interface WorkspaceHost {
   openExternal?:(url:string)=>Promise<void>;
   openMonitoringFolder?:()=>Promise<void>;
   writeClipboard?:(text:string)=>void;
-  chooseDatasetFile?:()=>Promise<{name:string;text:string}|null>;
+  chooseDatasetFile?:()=>Promise<{name:string;text:string}|{name:string;stream:()=>AsyncIterable<Uint8Array>}|null>;
   saveRunExport?:(defaultName:string,contents:()=>string)=>Promise<boolean>;
   normalizeVisual?:(bytes:Buffer,width:number,height:number)=>Buffer;
   sampleDevice?:()=>Promise<DeviceStats>;

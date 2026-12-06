@@ -4,6 +4,8 @@ let importPicking=false;
 let importPack = "";
 let catalogSearch = "";
 let inspectedDatasetId = "";
+let catalogCaseOffset=0;
+const catalogPageSize=50;
 let catalogIndustry = "All industries";
 function dsMeta(d: UiDataset): UiDatasetMetadata {
   return d.metadata || {family:d.name,category:"Uncategorized",tags:[],source:d.name,changeNote:"",parentId:null};
@@ -54,11 +56,22 @@ function filterCatalog() {
   const detail=document.querySelector<HTMLElement>("#dataset-detail");
   if(detail)detail.hidden=!rows.some(row=>!row.hidden && row.hasAttribute("aria-current"));
 }
+async function discardDatasetImport(){
+  const draft=importDraft;
+  if(!draft)return;
+  if(typeof api.cancelDatasetImport==="function")await api.cancelDatasetImport(draft.token);
+  if(importDraft===draft)importDraft=null;
+}
 async function catalogPage(id?: string) {
   const chosen=state.datasets.find(d=>d.id===(id || inspectedDatasetId)) ?? dataset() ?? state.datasets.find(d=>d.pack===packId) ?? state.datasets[0];
   if(!chosen)return heading("Workspace","Datasets")+btn("Upload JSONL","import");
+  if(inspectedDatasetId!==chosen.id)catalogCaseOffset=0;
   inspectedDatasetId=chosen.id;
-  const d=await api.dataset(chosen.id), meta=dsMeta(chosen);
+  const d=await readDatasetPage(chosen.id,catalogCaseOffset,catalogPageSize), meta=dsMeta(chosen);
+  const pageControls=d.count<=catalogPageSize?"":'<nav aria-label="Dataset case pages" class="row">'+
+    '<button type="button" class="quiet" data-catalog-page="'+Math.max(0,d.offset-catalogPageSize)+'"'+(d.offset===0?' disabled':'')+'>Previous cases</button>'+
+    '<span>Cases '+(d.offset+1)+'–'+(d.offset+d.rows.length)+' of '+d.count+'</span>'+
+    '<button type="button" class="quiet" data-catalog-page="'+(d.offset+d.rows.length)+'"'+(d.offset+d.rows.length>=d.count?' disabled':'')+'>Next cases</button></nav>';
   const peers=state.datasets;
   const versions=peers.filter(x=>x.pack===chosen.pack && sameFamily(x,meta.family,meta.industry || "Unclassified")).reverse();
   const parent=state.datasets.find(x=>x.id===meta.parentId);
@@ -76,10 +89,16 @@ async function catalogPage(id?: string) {
     '</div><dl class="catalog-facts"><dt>Source</dt><dd>'+esc(meta.source || "Unspecified")+'</dd><dt>Derived from</dt><dd>'+(parent?versionLink(parent):'No parent recorded')+
     '</dd><dt>Change note</dt><dd>'+esc(meta.changeNote || "No note recorded")+'</dd></dl>'+
     '<div class="row"><strong>Family versions</strong>'+versions.map(x=>x.id===chosen.id?tag(x.version+" · "+x.split):versionLink(x)).join("")+'</div></section>'+
-    bar("Case inputs")+'<div class="stack">'+d.rows.map(r=>'<details class="card"><summary>'+esc(r.case_id)+'</summary>'+datasetCaseDetails(r,state.packs.find(p=>p.id===chosen.pack),chosen)+
+    bar("Case inputs")+pageControls+'<div class="stack">'+d.rows.map(r=>'<details class="card"><summary>'+esc(r.case_id)+'</summary>'+datasetCaseDetails(r,state.packs.find(p=>p.id===chosen.pack),chosen)+
       (r.source_locator && !(isRecord(r.source_locator) && r.source_locator.kind==="gdpval-content-v1")?'<small>Source · '+esc(r.source_locator)+'</small>':'')+'</details>').join("")+'</div></div>';
 }
 
+document.addEventListener("click",e=>{
+  const control=e.target instanceof Element?e.target.closest<HTMLButtonElement>("[data-catalog-page]"):null;
+  if(!control || control.disabled)return;
+  catalogCaseOffset=Number(control.dataset.catalogPage);
+  void render(true);
+});
 document.addEventListener("input", e => {
   if (!(e.target instanceof HTMLInputElement)) return;
   if (e.target.id === "catalog-search") {catalogSearch=e.target.value;filterCatalog();}
@@ -101,7 +120,7 @@ document.addEventListener("change", async e => {
     const select=e.target,prior=importPack || state.datasets.find(d=>d.id===inspectedDatasetId)?.pack || "",next=select.value;
     if(!await allowPageReplacement("Discard and change scenario")){select.value=prior;return;}
     if(!select.isConnected)return;
-    importPack=next;importDraft=null;void render(true);
+    await discardDatasetImport();importPack=next;void render(true);
   }
 });
 document.addEventListener("submit", async e => {
