@@ -39,8 +39,12 @@ function approvedGradeBrief(p:UiApproved) {
   return '<div class="gd-brief"><strong>'+esc(p.title || p.objective)+' · v'+esc(p.version)+'</strong>'+
     '<details class="wf-options"><summary>Approved prompt and success metrics</summary><pre>'+esc(p.prompt)+'</pre>'+metricList(p.metrics)+'</details></div>';
 }
-function gradeDesignerLocalJudges() {
+function localChatJudges() {
   return state.servers.filter(s=>s.online).flatMap(s=>s.models).filter(m=>["lmstudio","ollama"].includes(m.provider));
+}
+function defaultChatJudge(pool:UiModel[]) {
+  const recommended=new Set(state.servers.filter(server=>server.online).flatMap(server=>server.defaultChatJudgeIds ?? []));
+  return pool.find(model=>model.loaded && recommended.has(model.id));
 }
 function gradeDesignerScopeSelector(busy:boolean) {
   return formField("Design for",'<select data-gd-source '+(busy?'disabled':'')+'>'+opt("custom","Describe an evaluation",workspaceGradeScope)+
@@ -249,7 +253,7 @@ function reviewChoices(draft:UiGraderDraft):UiReviewChoice[] {
     const judge=type==="opik" || g.type==="judge";
     if(judge){const upgrade=judgeInstructionsUpgrade();if(upgrade)throw Error(upgrade);}
     if(judge && g.taskIntroduction!==undefined && !g.taskIntroduction.trim())throw Error("Enter the judge task introduction for "+name+".");
-    if(judge && !gradeDesignerLocalJudges().some(m=>m.id===g.judgeId))throw Error("Choose a connected local judge for "+name+".");
+    if(judge && !localChatJudges().some(m=>m.id===g.judgeId))throw Error("Choose a connected local judge for "+name+".");
     const points=checkpointLines(g.checkpointText ?? "");
     if(judge && points.length){const issue=checkpointIssue(points);if(issue)throw Error(name+" · "+issue);}
     result.push({index,action:g.action,definition:{...base,...(judge && {...(g.occupationalLens && {useOccupationalJudge:!!g.useOccupationalJudge && g.industry===g.occupationalLens.expert.domain}),...((points.length || g.source?.checkpoints?.length) && {checkpoints:points}),judgeId:g.judgeId,evidenceView:g.evidenceView ?? "case",...(g.taskIntroduction?.trim() && {taskIntroduction:g.taskIntroduction.trim()})})}});
@@ -370,7 +374,7 @@ function updateGraderActivity(event:UiPlanningEvent) {
   updatePlanningActivity(d,event,panel?.querySelector<HTMLElement>("[data-gd-query]") ?? null,
     panel?.querySelector<HTMLElement>("[data-gd-progress]") ?? null);
 }
-async function proposeGraderChecks(scope:string,d:UiGraderDraft) {
+async function proposeGraderChecks(scope:string,d:UiGraderDraft,runMode:UiMode|null) {
   const promptId=d.planner?.approved?.id ?? (scope.startsWith("prompt:")?scope.slice(7):undefined);
   const request:UiDesignGraderRequest=promptId ? {promptId,target:d.target} : {objective:d.objective.trim(),metrics:d.metrics.trim(),
     target:d.target,...(scope.startsWith("dataset:")?{datasetId:scope.slice(8)}:d.industry==="Cross-industry"?{}:{domainId:d.industry})};
@@ -383,9 +387,9 @@ async function proposeGraderChecks(scope:string,d:UiGraderDraft) {
     result=await api.designGraders({...request,requestId});
     if (result.planningAttempts) d.activity.calls=result.planningAttempts;
   } finally { graderPlanningRequests.delete(requestId); }
-  const judges=gradeDesignerLocalJudges();
-  const pinnedModel=result.occupationalLens?.expert.modelId;
-  const preferred=pinnedModel ? judges.find(model=>model.id===pinnedModel) : judges.find(model=>model.loaded);
+  const judges=localChatJudges();
+  const pool=runMode ? judges.filter(model=>!judgeOverlap(runMode,caseJudgeConflicts(workflows[runMode]),model.id)) : judges;
+  const preferred=defaultChatJudge(pool);
   d.editableMethods=result.editableMethods;
   d.occupationalLens=result.occupationalLens;d.expertLookup=result.expertLookup;
   d.checks=result.checks.map(g=>({...g,...(result.occupationalLens && {occupationalLens:result.occupationalLens,useOccupationalJudge:true}),checkpointText:g.checkpoints?.join("\n"),included:!g.source?.hosted,derivationStarted:g.action==="derive",judgeId:preferred?.id || ""}));
@@ -398,7 +402,7 @@ async function proposeReviewedGraders(d:UiGraderDraft) {
   d.error="";d.busy="design";
   try{
     if(d===activeGraderPlanning())repaintGradeDesigner(workspaceGradeScope,true);
-    await proposeGraderChecks("prompt:"+id,d);
+    await proposeGraderChecks("prompt:"+id,d,null);
   }catch(error){d.error=errorText(error);}
   finally{d.busy="";}
 }
@@ -424,10 +428,11 @@ document.addEventListener("click", async e=>{
     d.hasPlan=false;d.checks=[];d.summary="";d.error="";
     repaintGradeDesigner(scope,workspace);return;
   }
+  const owner=panel.closest<HTMLElement>("[data-grading-mode]")?.dataset.gradingMode;
   d.error="";d.busy=action;repaintGradeDesigner(scope,workspace);syncGraderDesignLaunch();
   try {
     if (action==="design") {
-      await proposeGraderChecks(scope,d);
+      await proposeGraderChecks(scope,d,owner==="quick" || owner==="dataset" ? owner : null);
     } else if (action==="confirm") {
       const choices=reviewChoices(d),definitions=choices.map(c=>d.checks[c.index]);
       const key=graderDesignKey(scope,workspace);

@@ -38,7 +38,7 @@ import {transaction} from "./domain-profiles.cjs";
 import {RunSeries} from "./run-series.cjs";
 import {ExpertLog,flaggedCases,consultExpert} from "./expert-log.cjs";
 import {RunReports} from "./run-report.cjs";
-import {agentJudgeConflict,excludeAgentJudgeConflicts,judgeMatchesAgentRuntime,reportedAgentRuntimes,independentJudgeIssue,judgeConflictMap,judgeRegistrationIssue,type JudgeComparison} from "./judge-independence.cjs";
+import {isDefaultChatJudge,agentJudgeConflict,excludeAgentJudgeConflicts,judgeMatchesAgentRuntime,reportedAgentRuntimes,independentJudgeIssue,judgeConflictMap,judgeRegistrationIssue,type JudgeComparison} from "./judge-independence.cjs";
 import {isInformationalRule} from "./grader-catalog.cjs";
 import {getOpikTemplate,opikLibraryTemplates,hasEvidence} from "./opik-library.cjs";
 import type {GraderSpec} from "./graders.cjs";
@@ -388,7 +388,7 @@ export class Bench {
   quickGraderOptions(approvedPromptId:string,scope?:CandidateScope) {
     const approved=this.workflow.get(approvedPromptId);
     const actionEvidence=(scope===undefined || scope==="agents") && this.agentEndpoints.list().some(c=>c.toolEvents && c.flow?.available!==false);
-    const options=this.graders.quickOptions(approved,this.servers.flatMap(s=>s.models),actionEvidence);
+    const options=this.graders.quickOptions(approved,this.servers.filter(s=>s.online).flatMap(s=>s.models),actionEvidence);
     const automatic=this.automaticGraders(!!approved.outputSchema);
     const sourcedInspection=this.sourcedInspection(approved);
     const sources=sourcedInspection ? this.sourceGraders(approved) : [];
@@ -539,8 +539,11 @@ export class Bench {
     // If inventory requests finish out of order, the older caller also receives the newer result.
     const current:Promise<RuntimeInventory[]>=Promise.resolve().then(()=>this.adapters.discover()).then(servers=>{
       if (this.latestRefresh && this.latestRefresh!==current) return this.latestRefresh;
-      this.servers=servers;
-      return servers;
+      this.servers=servers.map(server=>{
+        const ids=server.online ? server.models.filter(isDefaultChatJudge).map(model=>model.id) : [];
+        return ids.length ? {...server,defaultChatJudgeIds:ids} : server;
+      });
+      return this.servers;
     },error=>{
       if (this.latestRefresh && this.latestRefresh!==current) return this.latestRefresh;
       this.servers=[];

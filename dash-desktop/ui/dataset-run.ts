@@ -26,12 +26,12 @@ function caseJudgeConflicts(w:UiWorkflow) {
   return w.mode==="quick"?quickGradePlan()?.options?.modelCandidateConflicts:datasetGradingChoices?.modelCandidateConflicts;
 }
 function datasetCaseJudge(w:UiWorkflow) {
-  if(w.caseJudgeId || w.approved?.gdpvalSource || (w.mode==="dataset" && gdpvalSnapshot(dataset())))return w.caseJudgeId || "";
-  return models().find(m=>m.loaded && !judgeOverlap(w.mode,caseJudgeConflicts(w),m.id))?.id || "";
+  if(w.caseJudgeId)return w.caseJudgeId;
+  return defaultChatJudge(localChatJudges().filter(m=>!judgeOverlap(w.mode,caseJudgeConflicts(w),m.id)))?.id ?? "";
 }
 function caseJudgeOptions(w=workflows.dataset) {
-  const pool=models().filter(m=>m.loaded),id=datasetCaseJudge(w);
-  return opt("",id && !pool.some(m=>m.id===id)?"Unavailable judge · "+id:"Choose an independent local judge",id)+
+  const pool=localChatJudges().filter(m=>m.loaded),id=datasetCaseJudge(w);
+  return opt("",id && !pool.some(m=>m.id===id)?"Unavailable judge · "+id:"Load Gemma or choose an independent local judge",id)+
     pool.map(m=>gradingOption(m.id,m.model,id,judgeOverlap(w.mode,caseJudgeConflicts(w),m.id))).join("");
 }
 function caseJudgePicker(w:UiWorkflow) {
@@ -91,7 +91,7 @@ function referenceScoringIssue() {
   const method=datasetScoringMethod(d);
   if(method==="case-judge"){
     const judge=datasetCaseJudge(workflows.dataset);
-    if(!judge || !models().some(m=>m.loaded && m.id===judge))return "Choose an independent local judge, or use an applicable saved grader.";
+    if(!judge || !localChatJudges().some(m=>m.loaded && m.id===judge))return "Choose an independent local judge, or use an applicable saved grader.";
     const issue=judgeOverlap("dataset",datasetGradingChoices.modelCandidateConflicts,judge);
     if(issue)return issue;
   }

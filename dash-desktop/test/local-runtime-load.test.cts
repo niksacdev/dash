@@ -3,6 +3,7 @@ import loadTransport = require("../lib/lmstudio-load.cjs");
 import assert from "node:assert/strict";
 import {Bench} from "../lib/bench.cjs";
 import {designGraderPlan} from "../lib/grader-designer.cjs";
+import {isDefaultChatJudge} from "../lib/judge-independence.cjs";
 import {discover,loadLocalModel} from "../lib/providers.cjs";
 import {PlanningRoute,selectLocalPlanner} from "../lib/planner-routing.cjs";
 import {inventory,reply,withoutPower,present} from "./runtime-fixtures.cjs";
@@ -14,6 +15,19 @@ const local="http://127.0.0.1:1234";
 const catalog=local+"/api/v1/models";
 const llm=(loaded=false)=>({type:"llm",key,loaded_instances:loaded?[{id:alias,config:{context_length:2048}}]:[]});
 function address(value:Parameters<typeof fetch>[0]) {return value instanceof Request ? value.url : String(value);}
+
+test("Ollama's reported architecture identifies loaded Gemma judges even when models are renamed",async t=>{
+  const models=[{name:"gemma3:4b",details:{family:"lfm2"}},{name:"packet-reviewer",details:{family:"gemma3"}},
+    {name:"gemma3:1b",details:{family:"gemma3"}}];
+  t.mock.method(globalThis,"fetch",async (input:Parameters<typeof fetch>[0])=>{
+    const url=address(input);
+    if(url==="http://127.0.0.1:11434/api/tags")return Response.json({models});
+    if(url==="http://127.0.0.1:11434/api/ps")return Response.json({models:models.slice(0,2)});
+    return Response.json({models:[],data:[]});
+  });
+  const candidates=(await discover()).flatMap(s=>s.models);
+  assert.deepEqual(candidates.filter(isDefaultChatJudge).map(model=>model.model),["packet-reviewer"]);
+});
 
 test("LM Studio lists native-only downloads and a planner's real active alias, excluding non-chat models",async t=>{
   let loaded=false;

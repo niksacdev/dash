@@ -21,7 +21,7 @@ interface UiModel extends UiModelIdentity {
   contextTokens?: number | null; maxContextTokens?: number | null; maxOutputTokens?: number | null;
   section?: string; endpoint?: string; needsKey?: boolean; cacheScenarioInstructions?:boolean;
 }
-interface UiServer { provider:string; online:boolean; checkedAt:string; address:string; title:string; models:UiModel[];
+interface UiServer { defaultChatJudgeIds?:string[];provider:string; online:boolean; checkedAt:string; address:string; title:string; models:UiModel[];
   instances?: {id:string; model:string; context:number|null; quantization:string|null}[]|null }
 interface UiDataset { publishedGdpval?:boolean; id:string; name:string; pack:string; metadata:UiDatasetMetadata; version:string; split:string; origin:string; count:number; casesWithoutReference:number;casesWithRubric:number }
 interface UiCase { case_id:string; messages?:unknown[]; prompt?:string; reference?:unknown; gold?:unknown; input?:unknown; rubric?:unknown; sme_rationale?:string; source_locator?:unknown }

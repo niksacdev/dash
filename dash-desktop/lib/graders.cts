@@ -1,5 +1,5 @@
 import type {OccupationalJudgeLens} from "./occupational-experts.cjs";
-import {agentJudgeConflict,judgeMatchesAgentRuntime,independentJudgeIssue,servedJudgeConflict,type JudgeComparison} from "./judge-independence.cjs";
+import {isDefaultChatJudge,agentJudgeConflict,judgeMatchesAgentRuntime,independentJudgeIssue,servedJudgeConflict,type JudgeComparison} from "./judge-independence.cjs";
 import {activation,assessCompleteness,completenessPreset,isCompleteness} from "./semantic-completeness.cjs";
 import {measureOptions,measureTaskIntroduction,measureGraderRequest,pinMeasure,gevalEvidenceInstruction,rubricEvidenceInstruction,type PinnedMeasure} from "./measure-graders.cjs";
 import {isExternalOutcomeMetric} from "./metric-audit.cjs";
@@ -264,13 +264,8 @@ function onlyExternalMeasures(approved:ApprovedPrompt):boolean {
   if (approved.metrics.length) return approved.metrics.every(isExternalOutcomeMetric);
   return !approved.requirements.length || (!!approved.metricAudit?.length && approved.metricAudit.every(row=>row.status==="external"));
 }
-function preferredJudge(approved:ApprovedPrompt,judges:LocalCandidate[]) {
-  const sameDesigner=(m:LocalCandidate)=>m.provider===approved.designer?.provider && m.model===approved.designer?.model;
-  const loaded=judges.filter(m=>m.loaded);
-  return loaded.find(sameDesigner) || loaded[0] || judges.find(sameDesigner) || judges[0];
-}
 function outcomeRubric(approved:ApprovedPrompt, judges:LocalCandidate[], type:JudgeMethod = "opik"):GraderDefinition {
-  const preferred = preferredJudge(approved,judges);
+  const preferred = judges.find(isDefaultChatJudge);
   const title = approved.title || approved.domain + " assessment";
   const criteria = [
     "Judge how well the answer fulfills the approved objective using the input shown to the candidate.",
@@ -505,14 +500,14 @@ export class Graders {
       scored.push({ score:(reused ? 100 : 0) + Math.min(matched.length, 8) + Number(inDomain), grader:{ ...grader, reason } });
     }
     scored.sort((a,b) => b.score - a.score || a.grader.name.localeCompare(b.grader.name));
-    return { measures:measureOptions(approved,preferredJudge(approved,judges)?.id ?? null), automatic:this.automatic(false), recommended:scored.slice(0,3).map(item => item.grader), available, catalogueOnly, generated:onlyExternalMeasures(approved) ? null : outcomeRubric(approved, judges), judges };
+    return { measures:measureOptions(approved,judges.find(isDefaultChatJudge)?.id ?? null), automatic:this.automatic(false), recommended:scored.slice(0,3).map(item => item.grader), available, catalogueOnly, generated:onlyExternalMeasures(approved) ? null : outcomeRubric(approved, judges), judges };
   }
   resolveMeasureGraders(approved:ApprovedPrompt,selected:GraderSpec[],raw:unknown,models:ModelCandidate[],agentActions=false) {
     const parsed=measureGraderRequest.safeParse(raw);
     if(!parsed.success)throw Error("Choose a grader or leave each approved measure unscored. Review the rubric, judge and threshold before GO.");
     const byMetric=new Map(parsed.data.map(choice=>[choice.metric,choice]));
     const judges=localJudges(models);
-    const options=measureOptions(approved,preferredJudge(approved,judges)?.id ?? null);
+    const options=measureOptions(approved,judges.find(isDefaultChatJudge)?.id ?? null);
     if(byMetric.size!==parsed.data.length || options.length!==byMetric.size || options.some(option=>!byMetric.has(option.metric)))
       throw Error("Map each measure from this approved prompt exactly once, or leave it unscored.");
     const ids=new Set(this.resolveQuick(approved,selected,null,models,agentActions).map(g=>g.id));

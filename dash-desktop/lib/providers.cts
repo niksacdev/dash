@@ -194,6 +194,7 @@ async function inventory(provider: LocalProvider): Promise<RuntimeInventory> {
         ...(loadIssue && {loadIssue}),
         id:provider+"/"+id, kind:"model", provider, model,samplingControls:supportedSampling({provider}), revision:string(m.digest),
         ...(meta?.type==="llm" && localLoadKey(meta.key) && {nativeKey:meta.key,...(meta.publisher && {nativePublisher:meta.publisher})}),
+        ...(ollama && typeof details.family==="string" && details.family.trim() && {ollamaFamily:details.family.trim().toLowerCase().slice(0,80)}),
         parameterSize:meta?.parameterSize ?? string(details.parameter_size),
         quantization:string(details.quantization_level) ?? meta?.quantization ?? null,
         loaded:ollama ? running?.has(model) ?? null : meta ? meta.instances.length > 0 : null,
