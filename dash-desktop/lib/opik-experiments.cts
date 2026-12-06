@@ -189,13 +189,14 @@ function safeFailure(e:unknown) {
   if (e instanceof OpikSyncFailure) return e.message;
   return "Opik did not confirm this step. Check the destination and retry to resume.";
 }
-function problem(message:string,retryable=false) { return new OpikSyncFailure(message,retryable); }
-function retryableFailure(e:unknown):boolean {
-  if(e instanceof OpikSyncFailure)return e.retryable;
-  if(e instanceof z.ZodError)return false;
-  const code=statusCode(e);
-  // The generated SDK wraps network, DNS and timeout failures without an HTTP status.
-  return !code || [408,409,425,429].includes(code) || code>=500;
+function problem(message:string,retryable=false) { return new OpikSyncFailure(message,retryable?"run":"none"); }
+function retryScope(error:unknown):OpikSyncFailure["retryScope"] {
+  if(error instanceof OpikSyncFailure)return error.retryScope;
+  if(error instanceof z.ZodError)return "none";
+  const code=statusCode(error);
+  // The scoped fetch returns a status-zero response for an unconfirmed network outcome.
+  if(code===0 || code===408 || code===429 || (code!==undefined && code>=500))return "destination";
+  return code===undefined || code===409 || code===425 ? "run" : "none";
 }
 
 function activeLease(row:Record<string,unknown>|undefined):boolean {
@@ -302,7 +303,7 @@ export class OpikExperiments {
     } catch (e) {
       const message=safeFailure(e);
       finish("partial",{error:message});
-      throw problem(message,retryableFailure(e));
+      throw new OpikSyncFailure(message,retryScope(e));
     }
   }
   async registerPrompt(api:NativeOpik,m:RunManifest,step:Checkpoint) {

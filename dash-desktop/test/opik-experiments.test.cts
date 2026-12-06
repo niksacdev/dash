@@ -94,12 +94,12 @@ test("SDK status failures disclose safe recovery and preserve the recorded run",
   t.after(()=>db.close());
   const sync=new OpikExperiments(bench(db,run),{env:{DASH_OPIK_API_URL:"http://127.0.0.1:"+endpoint.port+"/api"}});
   for(const [code,expected] of [[401,/credential/i],[403,/permission/i],[413,/size limit/i],
-    [429,/rate limit/i],[503,/temporarily unavailable/i]] as const){
+    [409,/request/i],[429,/rate limit/i],[503,/temporarily unavailable/i]] as const){
     httpStatus=code;
     await assert.rejects(sync.sync(run.manifest.id),(error:unknown)=>{
       assert.ok(error instanceof OpikSyncFailure);
       assert.match(error.message,expected);
-      assert.equal(error.retryable,code===429 || code===503);
+      assert.equal(error.retryScope,code===429 || code===503 ? "destination" : code===409 ? "run" : "none");
       return true;
     });
     const status=sync.status(run.manifest.id);
@@ -107,6 +107,9 @@ test("SDK status failures disclose safe recovery and preserve the recorded run",
     assert.match(status.receipt.error,expected);
     assert.ok(!status.receipt.error.includes(secret));
   }
+  // The scoped fetch represents an unreachable destination with a status-zero response to the SDK.
+  await new Promise<void>(resolve=>server.close(()=>resolve()));
+  await assert.rejects(sync.sync(run.manifest.id),(error:unknown)=>error instanceof OpikSyncFailure && error.retryScope==="destination");
 });
 
 test("live cross-session leases stay active and superseded publishers cannot journal writes or announce success",async t=>{

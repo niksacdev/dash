@@ -1,7 +1,8 @@
 FROM python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e AS register
 COPY hermes/packet-register/__init__.py /source.py
 # Produce the sample's public tool results from the same source as the Hermes owner.
-RUN python -c 'import runpy,json; m=runpy.run_path("/source.py");lookup=m["lookup_packet"];print(json.dumps({k:json.loads(lookup({"packet_id":k})) for k in sorted(m["SIGNED_CHECKLIST_REVISIONS"])},sort_keys=True))' > /register.json
+COPY pi/export-register.py /export-register.py
+RUN python /export-register.py /source.py > /register.json
 
 FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS build
 WORKDIR /opt/packet-agent

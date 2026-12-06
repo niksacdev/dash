@@ -5,7 +5,17 @@ Two models give opposite instructions for an out-of-limit part. Both responses a
 
 **Grading and improvement** · [Interpret a score](#compare-two-answers-by-business-measure) · [Compare versions](#track-improvement-across-runs) · [Challenge a verdict](#challenge-a-completed-verdict)
 
+If a saved run has unreadable history metadata, **Run history** lists its ID separately. You can still open other reports. The ID identifies the original record if you restore a workspace backup.
+
+### Where the evidence is saved
+
+DASH keeps each local workspace in the Electron profile’s `dash.sqlite`. SQLite stores the run identity, candidate results, grader receipts and trace relationships. JSON columns preserve the fields each provider returned. Attached frames are stored separately as binary data. A per-run JSON file is created when you choose **Export run JSON** and select a destination. An exported dataset run can include its case references. The public GDPval download cache holds verified task material and occupational excerpts. Local Opik setup also saves its connection port in a small configuration file. Connected services have their own storage and retention settings. [Opik publication scope](opik.md)
+
+For a full workspace backup, close DASH and copy the profile folder, including any SQLite sidecar files. For a backup while the app is running, use SQLite’s online backup mechanism. A JSON run export is for sharing a report. [SQLite backup documentation](https://sqlite.org/backup.html)
+
 ## Compare two answers by business measure
+
+A response can finish and still breach its token budget. **Answers received** counts the observed final response. The run records the budget error separately and withholds the quality grade.
 
 Read **Candidate outputs** first. Each card identifies the model or deployed agent and shows its saved answer for the selected case. Open **Grader scores and evidence** for a model or **Agent trace and grader evidence** for an agent. The run also groups **Performance and usage**, **Evaluation scores and evidence**, and **Run configuration and telemetry** beneath the verdict.
 
@@ -47,7 +57,7 @@ Choose **Start next iteration** on the original report. To test a prompt revisio
 
 ## Grade saved answers
 
-For an **Incomplete comparison**, find the missing check and its reason. Supply verified facts if the grader lacked a reference, or restore its judge. Choose **Grade saved answers** to apply the rule to the original outputs. A model judge may use tokens. The candidates do not need to generate again. The report retains the original and the later assessments.
+For an **Incomplete comparison**, find the missing check and its reason. Supply verified facts if the grader lacked a reference, or restore its judge. Choose **Grade saved answers** to apply the rule to the original outputs. A model judge may use tokens. The candidates do not need to generate again. The report retains the original and the later assessments. If a run used an older rule for reading JSON fields, grade each remaining case with the current rule to get a comparable verdict. Each case keeps its original score.
 
 ## Challenge a completed verdict
 

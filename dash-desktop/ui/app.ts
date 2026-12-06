@@ -227,7 +227,7 @@ function overviewStats(power:UiPower|null) {
     '<div id="device-details" popover="auto" role="region" aria-label="Live device measurements">'+deviceDetails(power)+'</div></div>'+
     '<a href="#providers" title="Models confirmed loaded by the latest LM Studio and Ollama inventory.">Loaded models<strong id="overview-loaded-models">'+loadedModelCount()+'</strong></a>'+
     '<a href="#datasets" title="Versioned snapshots in the local DASH dataset catalog.">Dataset snapshots<strong>'+state.datasets.length+'</strong></a>'+
-    '<a href="#history" title="Every saved run in this workspace, including failed runs and grader tests.">Total runs<strong id="overview-total-runs">'+state.runs.length+'</strong></a></div>';
+    '<a href="#history" title="Every saved run in this workspace, including failed runs and grader tests.">Total runs<strong id="overview-total-runs">'+(state.runs.length+(state.unavailableRunIds?.length ?? 0))+'</strong></a></div>';
 }
 function bindDeviceDetails() {
   const stat = dashElement(".power-stat",HTMLElement);
@@ -606,8 +606,8 @@ function executionProgress(run:UiRunDetail) {
   const part=active[0];
   const candidate=manifest.candidates.find(c=>c.id===part?.candidateId);
   const saved=run.results.filter(r=>r.dispatchState!=="pending");
-  const answers=saved.filter(r=>!r.dispatchState && !r.error && !!r.output?.trim()).length;
-  const issues=saved.length-answers;
+  const answers=run.receivedAnswerCount ?? saved.filter(r=>!r.dispatchState && !r.error && !!r.output?.trim()).length;
+  const issues=saved.filter(r=>r.dispatchState || r.error || !r.output?.trim()).length;
   const grades=run.assessments.length;
   const total=manifest.candidates.length*manifest.caseIds.length;
   const estimates=total*manifest.graders.length;

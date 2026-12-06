@@ -1,10 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Bench } from "../lib/bench.cjs";
 import { PlannerSettings } from "../lib/planner-settings.cjs";
 import { referencePack, exactReference, graderEvidence } from "../lib/evaluation-cases.cjs";
 import { parseDataset } from "../lib/packs.cjs";
+import { analyzeOutputs } from "../lib/run-report.cjs";
 import { requireAssessmentEvidence } from "../lib/grader-types.cjs";
 import { opikJudgeRequest } from "./opik-judge-fixture.cjs";
 import { inventory,reply,withoutPower,present } from "./runtime-fixtures.cjs";
@@ -236,9 +240,119 @@ test("exact dataset scoring and historical case reruns accept literal empty JSON
   assert.equal(options.literalAnswerCount,2);assert.equal(options.expectedAnswerCount,0);assert.equal(options.casesWithoutGuidance,2);
   const params={mode:"dataset" as const,datasetScorer:"exact-reference" as const,datasetId,candidateIds:[candidate.id]};
   const first=bench.start(params);await present(bench.active).done;
-  assert.deepEqual(bench.detail(first).results.map(row=>row.score?.pass),[true,true]);
+  const baseline=bench.detail(first);
+  assert.deepEqual(baseline.results.map(row=>row.score?.pass),[true,true]);
   const rerun=bench.start({...params,parentId:first,caseId:"empty-1"});await present(bench.active).done;
-  assert.equal(bench.detail(rerun).results[0].score?.pass,true);assert.equal(calls,3);
+  assert.equal(bench.detail(rerun).results[0].score?.pass,true);
+  assert.equal(bench.detail(rerun).manifest.policyHash,baseline.manifest.policyHash);
+
+  // On a DB from before unique-key grading, a linked rerun must advertise the new policy.
+  const legacyHash="historical-exact-policy";
+  bench.db.prepare("UPDATE runs SET manifest=json_set(json_remove(manifest,'$.structuredAnswerPolicy'),'$.policyHash',?) WHERE id=?").run(legacyHash,first);
+  const upgraded=bench.start({...params,parentId:first,caseId:"empty-1"});await present(bench.active).done;
+  assert.notEqual(bench.detail(upgraded).manifest.policyHash,legacyHash);
+  assert.equal(bench.detail(upgraded).manifest.structuredAnswerPolicy,"unique-json-keys-v1");
+  assert.equal(bench.detail(first).manifest.policyHash,legacyHash);
+  assert.equal(calls,4);
+});
+
+test("conflicting JSON fields fail exact and field grading and retain their raw answer after offline reopen",async t=>{
+  const directory=mkdtempSync(join(tmpdir(),"dash-ambiguous-grades-"));
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  const database=join(directory,"runs.sqlite");
+  const model:LocalCandidate={kind:"model",id:"ollama/inspection",model:"inspection",provider:"ollama",loaded:true};
+  const ambiguous=String.raw`{"part":{"route":"HOLD","rou\u0074e":"RELEASE"}}`;
+  const control='{"part":{"route":"RELEASE"}}';
+  let calls=0;
+  const bench=new Bench(database,{discover:async()=>[inventory([model])],invoke:async(_candidate,messages)=>{
+    calls++;
+    return reply(messages.at(-1)?.content==="Inspect lot A." ? ambiguous : control);
+  }},withoutPower);
+  let runId:string,graderId:string;
+  try {
+    await bench.refresh();
+    const rows=["A","B"].map(case_id=>({case_id,prompt:"Inspect lot "+case_id+".",reference:{part:{route:"RELEASE"}},
+      dataset_version:"1",split:"development"}));
+    const datasetId=bench.import("reference","Inspection decisions",rows.map(row=>JSON.stringify(row)).join("\n"));
+    graderId=bench.graders.save({name:"Routing field",type:"field",criteria:JSON.stringify({outputField:"part.route",referenceField:"part.route"}),
+      category:"Accuracy",industry:"Cross-industry",threshold:1},[]);
+    runId=bench.start({mode:"dataset",datasetId,candidateIds:[model.id],datasetScorer:"exact-reference",graderIds:[graderId]});
+    await present(bench.active).done;
+    assert.equal(calls,2);
+  } finally {bench.db.close();}
+  const offline=new Bench(database);
+  try {
+    const saved=offline.detail(runId);
+    assert.equal(saved.status,"completed");
+    assert.deepEqual(saved.results.map(row=>row.output),[ambiguous,control]);
+    assert.deepEqual(saved.results.map(row=>row.score?.pass),[false,true]);
+    const relevant=present(saved.report).metrics.filter(metric=>metric.builtIn || metric.id===graderId);
+    assert.equal(relevant.length,2);
+    for (const metric of relevant) {
+      assert.deepEqual(metric.caseScores.map(row=>row.values[0].pass),[false,true]);
+      assert.match(metric.caseScores[0].values[0].reason,/repeats a JSON field/);
+      assert.equal(metric.values[0].score,0.5);
+    }
+    const policy=saved.manifest.structuredAnswerPolicy;
+    assert.equal(policy,"unique-json-keys-v1");
+    assert.equal(saved.results[0].score?.evaluator,policy);
+    assert.equal(saved.assessments.find(grade=>grade.graderId===graderId)?.evaluator,policy);
+  } finally {offline.db.close();}
+});
+
+test("saved field reviews require the same JSON policy across a two-case comparison",async t=>{
+  const first:LocalCandidate={kind:"model",id:"ollama/first",model:"first",provider:"ollama",loaded:true};
+  const second:LocalCandidate={...first,id:"ollama/second",model:"second"};
+  const ambiguous='{"route":"HOLD","route":"RELEASE"}';
+  let submissions=0;
+  const bench=new Bench(":memory:",{discover:async()=>[inventory([first,second])],invoke:async(model,messages)=>{
+    submissions++;
+    const answer=messages.at(-1)?.content==="A"?ambiguous:'{"route":"RELEASE"}';
+    return reply(model.id===first.id?answer:'{"route":"HOLD"}');
+  }},withoutPower);
+  t.after(()=>bench.db.close());await bench.refresh();
+  const rows=["A","B"].map(case_id=>({case_id,prompt:case_id,reference:{route:"RELEASE"},dataset_version:"1",split:"development"}));
+  const datasetId=bench.import("reference","Two routing cases",rows.map(row=>JSON.stringify(row)).join("\n"));
+  const grader=bench.graders.save({name:"Route",type:"field",criteria:JSON.stringify({outputField:"route",referenceField:"route"}),
+    category:"Accuracy",industry:"Cross-industry",threshold:1},[]);
+  const run=bench.start({mode:"dataset",datasetId,candidateIds:[first.id,second.id],datasetScorer:"selected-graders",graderIds:[grader]});
+  await present(bench.active).done;
+  // Restore the persisted shape of a legacy run which graded A with last-key-wins and missed B.
+  bench.db.prepare("UPDATE runs SET manifest=json_remove(manifest,'$.structuredAnswerPolicy') WHERE id=?").run(run);
+  bench.db.prepare("DELETE FROM assessments WHERE run=? AND case_id='B' AND json_extract(record,'$.graderId')=?").run(run,grader);
+  bench.db.prepare("UPDATE assessments SET record=json_remove(record,'$.evaluator') WHERE run=? AND case_id='A' AND json_extract(record,'$.graderId')=?").run(run,grader);
+  bench.db.prepare("UPDATE assessments SET record=json_set(record,'$.value',1,'$.pass',json('true'),'$.reason','Named field matches') WHERE run=? AND case_id='A' AND candidate=? AND json_extract(record,'$.graderId')=?").run(run,first.id,grader);
+  const original=bench.detail(run);
+  assert.equal(original.report?.verdict,"incomplete");
+  const review=(caseId:string)=>bench.reviewSavedCase({run,grader,caseId});
+  await review("B");
+  const mixed=bench.detail(run);
+  assert.equal(mixed.reviewedVerdict,undefined);
+  assert.deepEqual(mixed.assessments,original.assessments);
+  assert.deepEqual(mixed.savedReviews?.[0].grades.map(g=>[g.value,g.evaluator]),[[1,"unique-json-keys-v1"],[0,"unique-json-keys-v1"]]);
+  const reviewedPair=present(mixed.savedReviews?.[0]);
+  assert.deepEqual(reviewedPair.finding,{status:"higher",candidateId:first.id});
+  const metric=present(analyzeOutputs({...mixed,assessments:[...mixed.assessments,...reviewedPair.grades]}).metrics.find(m=>m.id===grader));
+  assert.match(metric.comparisonIssue ?? "",/different JSON parsing policies/);
+  assert.equal(metric.pairedCases,0);assert.deepEqual(metric.values.map(v=>v.score),[null,null]);
+  assert.deepEqual(metric.caseScores.map(row=>row.values.map(v=>v.score)),[[1,0],[1,0]]);
+  // The same all-historical evidence remains a comparable reviewed result in an older saved database.
+  const reviewId=reviewedPair.id;
+  const saved=bench.db.prepare("SELECT record FROM saved_score_reviews WHERE id=?").get(reviewId)?.record;
+  assert.ok(typeof saved==="string");
+  bench.db.prepare("UPDATE saved_score_reviews SET record=json_remove(record,'$.grades[0].evaluator') WHERE id=?").run(reviewId);
+  assert.equal(bench.detail(run).reviewedVerdict,undefined,"Mixed evaluators within one case cannot supply a comparable pair.");
+  bench.db.prepare("UPDATE saved_score_reviews SET record=json_remove(record,'$.grades[0].evaluator','$.grades[1].evaluator') WHERE id=?").run(reviewId);
+  assert.equal(bench.detail(run).reviewedVerdict?.winnerId,first.id);
+  bench.db.prepare("UPDATE saved_score_reviews SET record=? WHERE id=?").run(saved,reviewId);
+  await review("A");
+  const resolved=bench.detail(run);
+  assert.equal(resolved.reviewedVerdict?.winnerId,first.id);
+  assert.deepEqual(resolved.assessments,original.assessments);assert.deepEqual(resolved.report,original.report);
+  assert.deepEqual(resolved.savedReviews?.[1].grades.map(g=>[g.pass,g.evaluator]),[[false,"unique-json-keys-v1"],[false,"unique-json-keys-v1"]]);
+  assert.equal(resolved.results.find(r=>r.caseId==="A" && r.candidateId===first.id)?.output,ambiguous);
+  await assert.rejects(review("A"),/already scores/);
+  assert.equal(submissions,4);
 });
 
 test("a JSON field grader requires its named path and accepts present literal values",async t=>{

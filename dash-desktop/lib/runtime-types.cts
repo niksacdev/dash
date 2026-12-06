@@ -13,6 +13,14 @@ export class ProviderFailure extends Error {}
 export class ProviderPreflightError extends ProviderFailure {}
 /** An explicit provider rejection with a known outcome. Other dispatch errors may follow an accepted request. */
 export class ProviderRejectedError extends ProviderFailure {}
+/** An admitted agent run is still owned by its gateway when reading its status fails. */
+export class AgentStatusReadFailure extends ProviderFailure {
+  constructor(readonly status:number,readonly retryAfterMs:number) {
+    super("DASH could not read the accepted agent run (HTTP "+status+"). "+
+      (status===401 || status===403 ? "Check the profile credentials and access to the recorded run ID." :
+        "Inspect the recorded run ID in the gateway before starting another attempt."));
+  }
+}
 /** Safe to surface even when the final host output itself must be withheld. */
 export class AgentWithheldAnswer extends ProviderFailure {}
 export class AgentPrivateChannelExposure extends AgentWithheldAnswer {

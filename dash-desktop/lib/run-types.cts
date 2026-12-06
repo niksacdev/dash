@@ -47,6 +47,22 @@ export interface RunResult {
   dispatchState?:"pending"|"canceled"|"interrupted";
   guardrail?:StoredGuardrail; dispatchedMessages?:ChatTurn[]; inputBudget?:{cap:number|null;tokens:number;source:string};
 }
+const normalModelStops=new Set(["stop","end_turn","stop_sequence","eos_token","eosFound","stopStringFound"]);
+export function isNormalModelStop(reason:unknown):boolean {
+  return typeof reason==="string" && normalModelStops.has(reason);
+}
+
+export function hasRecordedFinalAnswer(result:RunResult):boolean {
+  if (result.dispatchState || !result.output?.trim()) return false;
+  if (!result.error) return true;
+  // A guardrail can disqualify an answer after the provider completed its response.
+  // Historical errors without a final checkpoint may still contain a stream fragment.
+  if (result.agent || !result.trace.finished || result.finishReason==="length") return false;
+  const stop=result.reportedFinishReason ?? result.finishReason;
+  return isNormalModelStop(stop) || stop==="completed" ||
+    (stop==null && !!result.dispatchedMessages?.length && Object.hasOwn(result,"reportedFinishReason") && Object.hasOwn(result,"finishReason"));
+}
+
 export interface AgentProgress {status:AgentRunReceipt["status"];remoteRunId?:string;lastTool?:string;lastPhase?:AgentRunReceipt["actions"][number]["phase"]}
 export interface RunCandidatePartial {agentProgress?:AgentProgress;candidateId:string;caseId:string;text:string;startedAt:string;checkedInputTokens?:number;usage?:CandidateUsageSample;grading?:{name:string;version:number;startedAt:string}}
 export type RunPartial = Omit<RunCandidatePartial,"startedAt"|"grading"> & {grading?:{name:string;version:number}} | {stage:string;text:string};
@@ -71,6 +87,7 @@ export interface RunManifest {
   prompt:string|null; objective?:string|null; effectiveSystem?:string|null; promptSource?:string;
   tokenBudget?:{inputCap:number|null;outputCap:number|null}; datasetId:string|null; datasetMetadata?:StoredMetadata|null;
   datasetVersion:string|null; split:string|null; industry?:string|null;
+  structuredAnswerPolicy?:typeof structuredAnswerPolicy;
   policyHash:string|null; promptHash:string; caseSetHash:string;
   invocations?:{candidateId:string;adapter:string;template?:string|null;reasoning?:string}[];
   outputPolicy?:{candidateIds?:string[];mode:string;automaticTarget:number;providerFallback:number}|null;
@@ -80,7 +97,7 @@ export interface RunManifest {
 }
 export type CurrentManifest = RunManifest & {tokenBudget:{inputCap:number|null;outputCap:number|null}};
 export interface RunData {status:RunStatus;manifest:RunManifest;results:RunResult[];assessments:RecordedAssessment[];partial:RunPartial|null}
-export interface RunDetail extends RunData {smeFeedbackTargets?:ReturnType<import("./expert-log.cjs").ExpertLog["feedbackTargets"]>;lineage?:import("./run-lineage.cjs").RunLineage;repeatSeriesId?:string;scorecardReviews?:ReturnType<import("./run-report.cjs").RunReports["reviews"]>["scorecardReviews"];scorecardReviewIssue?:string;conflictingReviewGraderIds?:string[];hasSourcedInspectionDecision?:boolean;hasInspectionReference?:boolean;hasInspectionRangeReference?:boolean;liveLaneProgressVersion?:1;candidatePartials?:RunCandidatePartial[];decisionReviewTargets?:Record<string,import("./saved-score-review.cjs").DecisionReviewTarget>;savedReviews?:import('./saved-score-review.cjs').SavedReview[];reviewedVerdict?:import('./saved-score-review.cjs').ReviewSummary;quickFieldGraderIds?:string[];hasPrivateQuickEvidence?:boolean;hasQuickExpectedAnswer?:boolean;liveUsageVersion?:1;report:RunReport|null;liveRevision:number|null}
+export interface RunDetail extends RunData {receivedAnswerCount?:number;smeFeedbackTargets?:ReturnType<import("./expert-log.cjs").ExpertLog["feedbackTargets"]>;lineage?:import("./run-lineage.cjs").RunLineage;repeatSeriesId?:string;scorecardReviews?:ReturnType<import("./run-report.cjs").RunReports["reviews"]>["scorecardReviews"];scorecardReviewIssue?:string;conflictingReviewGraderIds?:string[];hasSourcedInspectionDecision?:boolean;hasInspectionReference?:boolean;hasInspectionRangeReference?:boolean;liveLaneProgressVersion?:1;candidatePartials?:RunCandidatePartial[];decisionReviewTargets?:Record<string,import("./saved-score-review.cjs").DecisionReviewTarget>;savedReviews?:import('./saved-score-review.cjs').SavedReview[];reviewedVerdict?:import('./saved-score-review.cjs').ReviewSummary;quickFieldGraderIds?:string[];hasPrivateQuickEvidence?:boolean;hasQuickExpectedAnswer?:boolean;liveUsageVersion?:1;report:RunReport|null;liveRevision:number|null}
 export interface StartRun {
   candidateScope?:CandidateScope;
   visualEvidence?:VisualCaseLink[];
@@ -125,6 +142,18 @@ export function duplicateKey(text:string) {
   }
   return null;
 }
+export const structuredAnswerPolicy = "unique-json-keys-v1";
+
+export function parseCandidateJson(text:string):{ok:true;value:unknown}|{ok:false;reason:string} {
+  try {
+    const value:unknown=JSON.parse(text);
+    if (duplicateKey(text)!==null) return {ok:false,reason:"The response repeats a JSON field and cannot be interpreted unambiguously."};
+    return {ok:true,value};
+  } catch {
+    return {ok:false,reason:"The response is not valid JSON."};
+  }
+}
+
 export function jsonText(value:unknown):unknown {return JSON.parse(stringValue(value,"stored JSON"));}
 export function errorMessage(error:unknown):string {return error instanceof Error?error.message:String(error);}
 export function stringList(value:unknown):value is string[]{return Array.isArray(value)&&value.every(x=>typeof x==="string");}

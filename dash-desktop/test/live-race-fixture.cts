@@ -25,13 +25,18 @@ export async function verifyLiveRace(wc:WebContents,ollamaModel:string,studioMod
     const lanes=(row)=>Array.from(parse(candidateRace(row)).querySelectorAll(".candidate-race-lane"),l=>[
       l.dataset.state,l.querySelector(".race-course").getAttribute("aria-valuenow"),l.querySelector(".candidate-race-state span").textContent
     ]);
+    const progress=(extra)=>parse(executionProgress({...fixture,manifest:{...fixture.manifest,graders:[]},assessments:[],
+      results:[{candidateId:"one",caseId:"a",output:"Saved answer",error:"Reported tokens exceeded the cap."}],...extra}))
+      .querySelector(".run-activity-counts").textContent;
     return [lanes(fixture),lanes({...fixture,partial:{candidateId:"one",caseId:"a",grading:{name:"Evidence",version:3}}}),
-      lanes({...fixture,partial:null,status:"failed",results:[{candidateId:"one",caseId:"a",error:"synthetic"}]})];
+      lanes({...fixture,partial:null,status:"failed",results:[{candidateId:"one",caseId:"a",error:"synthetic"}]}),
+      progress({receivedAnswerCount:1}),progress({})];
   })()`);
   assert.deepEqual(samples,[
     [["active","1","Waiting for response"],["queued","0","Queued"]],
     [["active","1","Scoring · Evidence v3"],["queued","0","Queued"]],
-    [["error","1","1 interrupted or failed case"],["stopped","0","Stopped"]]
+    [["error","1","1 interrupted or failed case"],["stopped","0","Stopped"]],
+    "1 / 4Answers received1 interrupted or failed","0 / 4Answers received1 interrupted or failed"
   ]);
   const original=await inspect("document.documentElement.dataset.appearance");
   const skin=(theme:unknown)=>inspect("document.documentElement.dataset.appearance="+JSON.stringify(theme));

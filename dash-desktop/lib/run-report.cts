@@ -6,7 +6,7 @@ import type { RunData, RunResult, ScenarioPack } from "./run-types.cjs";
 import type { RecordedAssessment, GraderSpec } from "./grader-types.cjs";
 import type { DatabaseSync } from "node:sqlite";
 import type { RuntimeAdapters } from "./runtime-types.cjs";
-import {jsonText} from "./run-types.cjs";
+import {hasRecordedFinalAnswer,jsonText} from "./run-types.cjs";
 import {opikMetricResult,getOpikTemplate} from "./opik-library.cjs";
 import {graderLibrary} from "./grader-types.cjs";
 import {isInformationalRule} from "./grader-catalog.cjs";
@@ -22,7 +22,7 @@ const decisionEvidence = decisionPolicy.extend({
   status:z.enum(["passed","failed","review","unscored"]),
   ...observationSchema.pick({actualModel:true,probabilityYes:true,usage:true,dispatchedModel:true,fallbackReason:true,identityVerification:true}).partial().shape,
 });
-const scoreValue = z.object({decision:decisionEvidence.optional(),completeness:completenessReceipt.optional(),opikMetric:opikMetricResult.optional(),candidateId:z.string(),score:z.number().nullable(),pass:z.boolean().nullable(),reason:z.string()});
+const scoreValue = z.object({fieldEvaluator:z.string().optional(),decision:decisionEvidence.optional(),completeness:completenessReceipt.optional(),opikMetric:opikMetricResult.optional(),candidateId:z.string(),score:z.number().nullable(),pass:z.boolean().nullable(),reason:z.string()});
 const gradedCase = z.object({caseId:z.string(),values:z.array(scoreValue)});
 const method = z.enum(["deterministic","llm-judge","opik-judge","opik-metric","decision-model"]);
 const lineage = graderLibrary.pick({scope:true,familyId:true,parentRevisionId:true});
@@ -175,7 +175,8 @@ function gradeAt(result:RunResult|undefined, assessment:RecordedAssessment|undef
   }
   if(verifyThreshold && grader && (grader.threshold!==assessment.threshold || assessment.pass!==(assessment.value>=grader.threshold)))
     return missing("The recorded score and verdict disagree with the pinned pass threshold.");
-  return { score: assessment.value, pass: assessment.pass, reason: assessment.reason || "" };
+  return { score: assessment.value, pass: assessment.pass, reason: assessment.reason || "",
+    ...(grader?.type==="field" && assessment.evaluator!==undefined && {fieldEvaluator:assessment.evaluator}) };
 }
 
 function analyzeMetric(spec:MetricSpec, cases:string[], candidates:Candidate[], byCase:Results, judgments:Judgments|undefined, grader:GraderSpec|undefined,checklistHashes?:Record<string,string>,verifyThreshold=false,skipped?:JudgeIssue):Metric {
@@ -188,7 +189,11 @@ function analyzeMetric(spec:MetricSpec, cases:string[], candidates:Candidate[], 
   }));
   // Model aliases can resolve to different served revisions during a run.
   const servedModels = new Set(caseScores.flatMap(row=>row.values.flatMap(v=>v.decision?.actualModel ? [v.decision.actualModel] : [])));
-  const comparisonIssue = servedModels.size > 1 ? "The decision grader served multiple model revisions. Each case keeps its recorded grade, but the rubric has no comparable mean." : undefined;
+  // Earlier field receipts omit the evaluator and used last-key-wins JSON parsing.
+  const fieldPolicies = grader?.type==="field" ? new Set(caseScores.flatMap(row=>
+    row.values.filter(value=>value.score!==null).map(value=>value.fieldEvaluator ?? null))) : undefined;
+  const comparisonIssue = servedModels.size > 1 ? "The decision grader served multiple model revisions. Each case keeps its recorded grade, but the rubric has no comparable mean." :
+    fieldPolicies && fieldPolicies.size>1 ? "The field grader used different JSON parsing policies. Grade the saved answers with the same field policy to compare them." : undefined;
   const paired = comparisonIssue ? [] : caseScores.filter(row => row.values.length && row.values.every(v => v.score !== null));
   const values = candidates.map((c, index) => {
     const scores = paired.map(row => row.values[index]);
@@ -302,13 +307,16 @@ function withTerminalCoverage(run:RunData,report:RunReport):RunReport {
   if(run.status==="completed" || report.verdict!=="incomplete" || !run.results.length)return report;
   const expected=new Set(run.manifest.candidates.flatMap(c=>run.manifest.caseIds.map(caseId=>coordinate(c.id,caseId))));
   if(!expected.size)return report;
-  const answered=new Set(run.results.filter(r=>!r.error && !r.dispatchState && r.output?.trim()).map(r=>coordinate(r.candidateId,r.caseId)).filter(k=>expected.has(k)));
+  const answered=new Set(run.results.filter(hasRecordedFinalAnswer).map(r=>coordinate(r.candidateId,r.caseId)).filter(k=>expected.has(k)));
   const trajectory=new Set(run.manifest.graders.filter(g=>g.type==="trajectory").map(g=>g.id));
   const graded=new Set(report.metrics.filter(m=>!m.informational && !trajectory.has(m.id)).flatMap(m=>m.caseScores.flatMap(c=>
     c.values.filter(v=>v.score!==null && answered.has(coordinate(v.candidateId,c.caseId))).map(v=>coordinate(v.candidateId,c.caseId)))));
   const summary=answered.size+" of "+expected.size+" candidate cases returned a final answer. "+graded.size+
     " had at least one answer-quality score. "+(expected.size-answered.size)+" had no recorded final answer.";
-  return report.summary.startsWith(summary+" ")?report:{...report,summary:summary+" "+report.summary};
+  if (report.summary.startsWith(summary+" ")) return report;
+  // Older caches already contain this generated prefix. Retain the original narrative and assistance.
+  const narrative=report.summary.replace(/^\d+ of \d+ candidate cases returned a final answer\. \d+ had at least one answer-quality score\. \d+ had no recorded final answer\. /,"");
+  return {...report,summary:summary+" "+narrative};
 }
 
 export function buildReport(run:RunData):RunReport|null {

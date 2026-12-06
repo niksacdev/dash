@@ -71,7 +71,7 @@ function modelConfig(): Model<"openai-completions"> {
       supportsUsageInStreaming: true, maxTokensField: "max_tokens" } };
 }
 
-const releaseFiles = ["agent.ts", "public-text.ts", "owner.ts", "owner-store.ts", "owner-projection.ts", "owner-reasoning.ts", "Dockerfile", "package-lock.json", "register.json"];
+export const releaseFiles = ["agent.ts", "public-text.ts", "owner.ts", "owner-store.ts", "owner-projection.ts", "owner-reasoning.ts", "Dockerfile", "package-lock.json", "register.json"];
 export async function piReleases(): Promise<readonly PiRelease[]> {
   const files = await Promise.all(releaseFiles.map(ownerFile));
   const model = modelConfig();

@@ -98,6 +98,52 @@ test("terminal report counts recorded answers with answer-quality scores across 
   }finally{bench.db.close();}
 });
 
+test("an observed model answer can be unscored, and reopening replaces stale terminal counts without changing the cached evidence",()=>{
+  const data=run(),result=data.results[0];
+  data.status="failed";
+  result.error="The runtime reported input usage above the approved cap.";
+  result.score=null;
+  result.trace.finished=recordedAt;
+  result.finishReason="stop";
+  result.reportedFinishReason="eosFound";
+  result.dispatchedMessages=[{role:"user",content:"Inspect the lot."}];
+  const report=present(buildReport(data));
+  assert.match(report.summary,/^4 of 4 candidate cases returned a final answer. 3 had at least one answer-quality score/);
+  assert.equal(report.verdict,"incomplete");
+  assert.ok(report.metrics.every(metric=>metric.caseScores[0].values[0].score===null));
+  const oldCounts="3 of 4 candidate cases returned a final answer. 3 had at least one answer-quality score. 1 had no recorded final answer.";
+  const db=new DatabaseSync(":memory:");
+  try{
+    const reports=new RunReports(db);
+    const narrative="The run ended before all cases could be graded.";
+    const cached={...report,summary:oldCounts+" "+narrative,assistance:{analyzer:{name:"Output Analyzer",status:"verified" as const},
+      reporter:{name:"Report agent",status:"verified" as const},citations:[]}};
+    reports.save(data,cached);
+    const read=present(reports.get(data));
+    assert.equal(read.summary,"4 of 4 candidate cases returned a final answer. 3 had at least one answer-quality score. 0 had no recorded final answer. "+narrative);
+    assert.deepEqual(read.metrics,cached.metrics);
+    assert.deepEqual(read.assistance,cached.assistance);
+  }finally{db.close();}
+  result.reportedFinishReason=null;
+  result.finishReason=null; // A validated provider reply can omit optional stop information.
+  assert.match(present(buildReport(data)).summary,/^4 of 4/);
+  for (const mutate of [
+    (r:RunResult)=>{r.dispatchState="interrupted";},
+    (r:RunResult)=>{r.dispatchState="canceled";},
+    (r:RunResult)=>{r.dispatchState="pending";},
+    (r:RunResult)=>{r.output=" ";},
+    (r:RunResult)=>{delete r.finishReason;delete r.reportedFinishReason;},
+    (r:RunResult)=>{delete r.trace.finished;},
+    (r:RunResult)=>{delete r.dispatchedMessages;},
+    (r:RunResult)=>{r.finishReason="length";r.reportedFinishReason="max_tokens";},
+    (r:RunResult)=>{r.agent={provider:"hermes",sessionKey:"attempt",status:"failed",traceCoverage:"unavailable",actions:[]};},
+  ]) {
+    const copy=structuredClone(data);
+    mutate(copy.results[0]);
+    assert.match(present(buildReport(copy)).summary,/^3 of 4 candidate cases returned a final answer/);
+  }
+});
+
 test("a persistent series pins a candidate, measures matching cases, and explains changes to the yardstick",()=>{
   const bench=new Bench(":memory:");
   const seriesId="0222b34f-cc99-4b6c-9b63-67079c533372", samples=new Map<string,RunData>();

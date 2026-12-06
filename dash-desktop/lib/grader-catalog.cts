@@ -4,7 +4,7 @@ import {graderCatalogSchema,type ScenarioRule} from "./bootstrap-seeds.cjs";
 import {readBootstrapData} from "./bootstrap-catalog.cjs";
 import {isPanelKey,scorePanelInventory} from "./automotive-panel.cjs";
 import { grade, packField, packDecimal } from "./packs.cjs";
-import { isRecord } from "./run-types.cjs";
+import { isRecord,isNormalModelStop } from "./run-types.cjs";
 import type { ScoredPack } from "./run-types.cjs";
 import type { GraderEvidence } from "./grader-types.cjs";
 
@@ -101,9 +101,8 @@ export async function scoreCatalogRule(key:string,e:GraderEvidence,version=1):Pr
   if (!catalogRules.some(rule=>rule.key===key && rule.version===version)) return unscored("This catalog rule revision is unavailable.");
   if (key==="completion") {
     if(e.agentFinalOutputConfirmed)return {value:1,reason:"The agent host confirmed completion and returned the final answer.",evaluator};
+    if (isNormalModelStop(e.finishReason)) return {value:1,reason:"The runtime recorded a normal stop ("+e.finishReason+").",evaluator};
     switch (e.finishReason) {
-      case "stop": case "end_turn": case "stop_sequence": case "eos_token": case "eosFound": case "stopStringFound":
-        return {value:1,reason:"The runtime recorded a normal stop ("+e.finishReason+").",evaluator};
       case "length": case "max_tokens": case "content_filter": case "contextLengthReached": case "maxPredictedTokensReached":
         return {value:0,reason:"The runtime ended generation with "+e.finishReason+".",evaluator};
       default: return unscored("The runtime did not report a recognized final stop reason.");

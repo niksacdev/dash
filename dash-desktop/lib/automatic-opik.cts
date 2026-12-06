@@ -1,5 +1,6 @@
 import {randomUUID} from "node:crypto";
 import type {DatabaseSync} from "node:sqlite";
+import {transaction} from "./domain-profiles.cjs";
 import {isRecord} from "./runtime-types.cjs";
 import {OpikSyncFailure,type OpikConfiguration,type SyncControl} from "./opik-types.cjs";
 
@@ -36,6 +37,10 @@ const messages:Record<AutomaticOpikState,string>={
   "destination-changed":"This run is pinned to another Opik destination. Restore that destination to resume automatic delivery.",
 };
 
+function retryDelay(attempts:number):number {
+  return Math.min(3600000,15000 * 2 ** Math.min(8,attempts-1));
+}
+
 function persistedState(value:unknown):AutomaticOpikState {
   switch(value) {
     case "queued": case "syncing": case "retrying": case "synced": case "paused": case "action-required":return value;
@@ -62,6 +67,7 @@ export class AutomaticOpik {
       CREATE TABLE IF NOT EXISTS opik_auto_jobs(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
         destination TEXT NOT NULL,state TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,
         owner TEXT,pid INTEGER,lease_until INTEGER,message TEXT);
+      CREATE TABLE IF NOT EXISTS opik_auto_backoff(destination TEXT PRIMARY KEY,failures INTEGER NOT NULL,next_at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS opik_auto_due ON opik_auto_jobs(destination,state,next_at);
       CREATE TEMP TABLE IF NOT EXISTS opik_auto_target(id INTEGER PRIMARY KEY CHECK(id=1),destination TEXT);
       CREATE TEMP TRIGGER IF NOT EXISTS opik_enroll_new_run AFTER INSERT ON main.runs
@@ -95,10 +101,15 @@ export class AutomaticOpik {
     return this.settings();
   }
   status(runId:string):AutomaticOpikStatus {
-    const row=this.db.prepare("SELECT state,attempts,next_at,message,destination FROM opik_auto_jobs WHERE run=?").get(runId);
+    const row=this.db.prepare(`SELECT j.state,j.attempts,j.next_at,j.message,j.destination,b.next_at AS destination_next
+      FROM opik_auto_jobs j LEFT JOIN opik_auto_backoff b ON b.destination=j.destination WHERE j.run=?`).get(runId);
     if(!row)return {state:"not-enrolled",attempts:0,nextAttemptAt:null,message:messages["not-enrolled"]};
     let state=persistedState(row.state);
     if(row.destination!==this.target && (state==="queued" || state==="retrying" || state==="syncing"))state="destination-changed";
+    const cooldown=Number(row.destination_next ?? 0);
+    if((state==="queued" || state==="retrying") && cooldown>this.now())return {state,attempts:Number(row.attempts),
+      nextAttemptAt:new Date(Math.max(cooldown,Number(row.next_at))).toISOString(),
+      message:typeof row.message==="string" ? row.message : "Automatic delivery is waiting before checking the Opik destination again."};
     const message=state!=="destination-changed" && typeof row.message==="string" ? row.message : messages[state];
     return {state,attempts:Number(row.attempts),nextAttemptAt:state==="retrying" ? new Date(Number(row.next_at)).toISOString() : null,message};
   }
@@ -144,10 +155,12 @@ export class AutomaticOpik {
       const row=this.db.prepare(`UPDATE opik_auto_jobs SET state='syncing',attempts=attempts+1,owner=?,pid=?,lease_until=?,message=NULL
         WHERE run=(SELECT j.run FROM opik_auto_jobs j JOIN runs r ON r.id=j.run
           WHERE j.destination=? AND (SELECT enabled FROM opik_auto_preference WHERE id=1)=1
+          AND NOT EXISTS(SELECT 1 FROM opik_auto_backoff b WHERE b.destination=j.destination AND b.next_at>?)
+          AND NOT EXISTS(SELECT 1 FROM opik_auto_jobs active WHERE active.destination=j.destination AND active.state='syncing' AND active.lease_until>?)
           AND r.status IN ('completed','interrupted','failed','canceled')
           AND ((j.state IN ('queued','retrying') AND j.next_at<=?) OR (j.state='syncing' AND j.lease_until<=?))
           ORDER BY j.next_at,r.created,j.run LIMIT 1)
-        RETURNING run,attempts`).get(this.owner,process.pid,now+this.attemptTimeoutMs+35000,this.target,now,now);
+        RETURNING run,attempts`).get(this.owner,process.pid,now+this.attemptTimeoutMs+35000,this.target,now,now,now,now);
       if(!row || typeof row.run!=="string")return;
       const run=row.run,attempts=Number(row.attempts);
       if(!this.db.prepare("SELECT 1 FROM results WHERE run=? LIMIT 1").get(run)){
@@ -159,24 +172,37 @@ export class AutomaticOpik {
       const deadline=AbortSignal.timeout(this.attemptTimeoutMs);
       const signal=AbortSignal.any([controller.signal,deadline]);
       const control:SyncControl={signal,check:()=>{
-        if(!this.owns(run))throw new OpikSyncFailure("The automatic delivery was stopped.",true);
+        if(!this.owns(run))throw new OpikSyncFailure("The automatic delivery was stopped.","run");
       }};
       try {
         await this.publisher.sync(run,control);
-        this.finish(run,"synced",0,null);
+        this.finish(run,"synced",0,null,"available");
       } catch(e) {
         if(controller.signal.aborted){this.finish(run,"queued",0,null);return;}
         const failure=e instanceof OpikSyncFailure ? e : undefined;
         const retry=deadline.aborted || failure?.retryable===true;
-        const delay=Math.min(3600000,15000 * 2 ** Math.min(8,attempts-1));
+        const delay=retryDelay(attempts);
         this.finish(run,retry ? "retrying" : "action-required",retry ? this.now()+delay : 0,
           deadline.aborted ? "The delivery request timed out. DASH will resume the saved checkpoints." :
-          failure?.message ?? "DASH could not read or publish this saved evaluation. Inspect its Opik sync details.");
+          failure?.message ?? "DASH could not read or publish this saved evaluation. Inspect its Opik sync details.",
+          failure?.retryScope==="destination" ? "unavailable" : undefined);
       } finally {this.current=undefined;}
     }
   }
-  private finish(run:string,state:AutomaticOpikState,next:number,message:string|null) {
-    this.db.prepare(`UPDATE opik_auto_jobs SET state=?,next_at=?,message=?,owner=NULL,pid=NULL,lease_until=NULL
-      WHERE run=? AND owner=? AND state='syncing'`).run(state,next,message,run,this.owner);
+  private finish(run:string,state:AutomaticOpikState,next:number,message:string|null,availability?:"available"|"unavailable") {
+    // Publish the destination cooldown before releasing the job lease to another process.
+    transaction(this.db,()=>{
+      const updated=this.db.prepare(`UPDATE opik_auto_jobs SET state=?,next_at=?,message=?,owner=NULL,pid=NULL,lease_until=NULL
+        WHERE run=? AND owner=? AND state='syncing'`).run(state,next,message,run,this.owner);
+      if(!updated.changes || !availability)return;
+      if(availability==="available"){
+        this.db.prepare("DELETE FROM opik_auto_backoff WHERE destination=?").run(this.target);
+        return;
+      }
+      const prior=this.db.prepare("SELECT failures FROM opik_auto_backoff WHERE destination=?").get(this.target);
+      const failures=Number(prior?.failures ?? 0)+1;
+      this.db.prepare(`INSERT INTO opik_auto_backoff VALUES(?,?,?) ON CONFLICT(destination)
+        DO UPDATE SET failures=excluded.failures,next_at=excluded.next_at`).run(this.target,failures,this.now()+retryDelay(failures));
+    });
   }
 }

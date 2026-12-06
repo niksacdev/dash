@@ -1,3 +1,4 @@
+import {parseCandidateJson} from "./run-types.cjs";
 import {z} from "zod";
 import { isRecord, type ChatTurn } from "./runtime-types.cjs";
 
@@ -142,8 +143,9 @@ export function previewStructuredMessages(raw:unknown):ChatTurn[] {
 }
 
 export function checkStructuredOutput(text:string,schema:QuickOutputSchema):StructuredOutputCheck {
-  let value:unknown;
-  try {value=JSON.parse(text);} catch {return {valid:false,message:"The response is not valid JSON."};}
+  const answer=parseCandidateJson(text);
+  if (!answer.ok) return {valid:false,message:answer.reason};
+  const value=answer.value;
   if (!isRecord(value)) return {valid:false,message:"The response must be a JSON object."};
   for (const name of schema.required) {
     if (!Object.hasOwn(value,name)) return {valid:false,message:"Missing required field: "+name+"."};

@@ -1,6 +1,6 @@
 import {agentNoAnswer,agentLengthStop,lastLengthLimitedTurn} from "./agent-length-stop.cjs";
 import {randomUUID} from "node:crypto";
-import {AgentCredentialExposure,AgentPrivateChannelExposure,AgentWithheldAnswer,agentAnswerExposure,agentRunReceiptSchema,bindPublicRationale,ProviderPreflightError,ProviderRejectedError,type AgentCandidate,type AgentRunReceipt,type ChatTurn,type RuntimeAdapters} from "./runtime-types.cjs";
+import {AgentCredentialExposure,AgentPrivateChannelExposure,AgentStatusReadFailure,AgentWithheldAnswer,agentAnswerExposure,agentRunReceiptSchema,bindPublicRationale,ProviderPreflightError,ProviderRejectedError,type AgentCandidate,type AgentRunReceipt,type ChatTurn,type RuntimeAdapters} from "./runtime-types.cjs";
 import type {RunResult} from "./run-types.cjs";
 
 // The endpoint owns its system message and conversation. Submit the scenario and
@@ -110,7 +110,8 @@ export async function executeAgentCase(
       result.error=error instanceof ProviderRejectedError?error.message:lastLengthLimitedTurn(result)?agentLengthStop:agentNoAnswer;
     }else{
       result.dispatchState=signal.aborted?"canceled":"interrupted";
-      result.error="DASH could not confirm the agent’s final answer. Inspect the host run before starting another attempt.";
+      result.error=error instanceof AgentStatusReadFailure ? error.message :
+        "DASH could not confirm the agent’s final answer. Inspect the host run before starting another attempt.";
     }
     throw error;
   }finally{observing=false;}

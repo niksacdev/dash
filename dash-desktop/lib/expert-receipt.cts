@@ -2,7 +2,7 @@ import {hash} from "./content-hash.cjs";
 import {analyzeOutputs,type RunReport} from "./run-report.cjs";
 import {isInspectionDecision} from "./inspection-decision.cjs";
 import {parseFieldRule,type GraderSpec} from "./grader-types.cjs";
-import {jsonField,type CaseRow,type RunData,type RunResult,type RunManifest} from "./run-types.cjs";
+import {jsonField,parseCandidateJson,type CaseRow,type RunData,type RunResult,type RunManifest} from "./run-types.cjs";
 import type {Candidate} from "./runtime-types.cjs";
 
 // The log shows bounded text. Media descriptors and wire buffers never participate
@@ -111,9 +111,9 @@ function observedField(g:GraderSpec,output:string,reference:unknown):string|unde
     const {outputField,referenceField}=parseFieldRule(g.criteria);
     const expected=jsonField(reference,referenceField);
     if(expected===undefined)return;
-    let answer:unknown;
-    try {answer=JSON.parse(output);} catch {return "The recorded answer could not be read as JSON. The rule expected “"+excerpt(referenceField,80)+"” from the verified source."; }
-    const actual=jsonField(answer,outputField);
+    const answer=parseCandidateJson(output);
+    if (!answer.ok) return answer.reason+" The rule expected “"+excerpt(referenceField,80)+"” from the verified source.";
+    const actual=jsonField(answer.value,outputField);
     return "Verified "+excerpt(referenceField,80)+" = "+excerpt(referenceExcerpt(expected),200)+". Candidate "+excerpt(outputField,80)+" = "+(actual===undefined?"[missing]":excerpt(referenceExcerpt(actual),200))+".";
   } catch {return;}
 }

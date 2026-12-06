@@ -69,10 +69,58 @@ export function gdpvalRowUrl(rowIndex:number):string {
   return url.href;
 }
 
-export async function readGdpvalRow(rowIndex:number,fetchRows:typeof fetch,signal?:AbortSignal){
-  const url=new URL(gdpvalRowUrl(rowIndex));
+type PublishedRow=z.infer<typeof rowEnvelope>["rows"][number];
+interface PendingRead {
+  controller:AbortController;
+  readers:number;
+  promise:Promise<PublishedRow>;
+}
+// Only identical public GETs on the same transport can share in-flight work. Verified disk entries own reuse after completion.
+const pendingByTransport=new WeakMap<typeof fetch,Map<string,PendingRead>>();
+
+export async function readGdpvalRow(rowIndex:number,fetchRows:typeof fetch,signal?:AbortSignal):Promise<PublishedRow>{
+  signal?.throwIfAborted();
+  const url=gdpvalRowUrl(rowIndex);
+  let pending=pendingByTransport.get(fetchRows);
+  if(!pending){pending=new Map();pendingByTransport.set(fetchRows,pending);}
+  let read=pending.get(url);
+  if(!read){
+    const controller=new AbortController();
+    const promise=Promise.resolve().then(()=>{
+      controller.signal.throwIfAborted();
+      return downloadGdpvalRow(rowIndex,url,fetchRows,controller.signal);
+    });
+    read={controller,readers:0,promise};
+    pending.set(url,read);
+  }
+  const shared=read;
+  shared.readers++;
+  let attached=true;
+  function release(){
+    if(!attached)return;
+    attached=false;
+    if(--shared.readers===0){
+      pending?.delete(url);
+      shared.controller.abort();
+    }
+  }
+  let cancel:(()=>void)|undefined;
+  try{
+    if(!signal)return await shared.promise;
+    const stopped=new Promise<never>((_,reject)=>{
+      cancel=()=>{release();reject(signal.reason);};
+      signal.addEventListener("abort",cancel,{once:true});
+    });
+    return await Promise.race([shared.promise,stopped]);
+  }finally{
+    if(cancel)signal?.removeEventListener("abort",cancel);
+    release();
+  }
+}
+
+async function downloadGdpvalRow(rowIndex:number,url:string,fetchRows:typeof fetch,signal:AbortSignal){
   const timeout=AbortSignal.timeout(15000);
-  const canceled=signal?AbortSignal.any([signal,timeout]):timeout;
+  const canceled=AbortSignal.any([signal,timeout]);
   let response:Response;
   try{response=await fetchRows(url,{signal:canceled,credentials:"omit",redirect:"error"});}
   catch{throw Error("DASH could not reach the public GDPval dataset. Check your connection and retry the import.");}
@@ -151,6 +199,7 @@ export async function findGdpvalCache<T>(directory:string,relative:string,decode
 }
 
 export async function loadGdpvalTask(taskId:string,cacheDirectory:string,options:GdpvalLoadOptions={}):Promise<GdpvalTask>{
+  options.signal?.throwIfAborted();
   const pin=gdpvalTaskPins.find(task=>task.taskId===taskId);
   if(!pin)throw Error("Choose a task from the GDPval catalogue.");
   const relativeDirectory=join("gdpval",gdpvalRevision);
@@ -158,12 +207,15 @@ export async function loadGdpvalTask(taskId:string,cacheDirectory:string,options
   const directory=join(cacheDirectory,relativeDirectory);
   const target=join(cacheDirectory,relative);
   const cached=await findGdpvalCache(cacheDirectory,relative,row=>verifyGdpvalRow(pin,row),options);
+  options.signal?.throwIfAborted();
   if(cached)return cached;
   const entry=await readGdpvalRow(pin.rowIndex,options.fetch??fetch,options.signal);
+  options.signal?.throwIfAborted();
   const parsed=rowSchema.safeParse(entry.row);
   if(entry.truncated_cells.length||!parsed.success)throw Error(integrityMessage);
   const task=verifyGdpvalRow(pin,parsed.data);
   await writeGdpvalCache(directory,target,parsed.data);
+  options.signal?.throwIfAborted();
   return task;
 }
 

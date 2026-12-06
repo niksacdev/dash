@@ -6,7 +6,7 @@ import {panelDecisionReceipt} from "./automotive-visual-contract.cjs";
 import {pinnedVisualCases} from "./visual-cases.cjs";
 import {policySchema} from "./scorecard.cjs";
 import {pinnedMeasure} from "./measure-graders.cjs";
-import {jsonText,isScenarioPack} from "./run-types.cjs";
+import {jsonText,isScenarioPack,structuredAnswerPolicy} from "./run-types.cjs";
 import type {RunManifest,RunResult,ScenarioPack} from "./run-types.cjs";
 import {bindPublicRationale,agentRunReceiptSchema,startEvidenceValues,cachedInputTokenCount,isCandidate,type Candidate} from "./runtime-types.cjs";
 import {decodeGraderSpec} from "./graders.cjs";
@@ -21,12 +21,11 @@ const guardrailShape = {reasoningPolicy:str.optional(),status:z.enum(["verified"
 const guardrail=z.object(guardrailShape).passthrough();
 export const savedMetadata=z.object({industry:str,family:str,category:str,source:str,tags:z.array(str),changeNote:str,parentId:nullable}).passthrough();
 const runSummary=z.object({candidateScope:candidateScope.nullish(),id:str,created:str,status:z.enum(["queued","running","completed","failed","canceled","interrupted"]),title:str,mode:z.enum(["quick","dataset"]),fixture:z.union([z.literal(0),z.literal(1)]),industry:nullable,datasetId:nullable});
-export type RunSummary=Omit<z.infer<typeof runSummary>,"candidateScope"> & {candidateScope:z.infer<typeof candidateScope>};
-export const decodeRunSummary=(row:unknown):RunSummary=>{
-  const summary=runSummary.parse(row);
-  const lanes=z.object({firstKind:z.string().nullish(),secondKind:z.string().nullish()}).parse(row);
-  return {...summary,candidateScope:summary.candidateScope ?? scopeForKinds([lanes.firstKind,lanes.secondKind].filter((k):k is string=>!!k))};
-};
+export const savedRunSummary=runSummary.extend({firstKind:str.nullish(),secondKind:str.nullish()})
+  .transform(({firstKind,secondKind,...summary})=>({...summary,
+    candidateScope:summary.candidateScope ?? scopeForKinds([firstKind,secondKind].filter((kind):kind is string=>!!kind))}));
+export type RunSummary=z.infer<typeof savedRunSummary>;
+export const decodeRunSummary=(row:unknown):RunSummary=>savedRunSummary.parse(row);
 const datasetSummary=z.object({derivedGdpval:z.union([z.literal(0),z.literal(1)]).transform(value=>value===1).optional(),publishedGdpval:z.union([z.literal(0),z.literal(1)]).transform(bound=>bound===1).optional(),id:str,pack:str,name:str,count:num,casesWithoutReference:num,casesWithRubric:num,version:str,split:z.enum(["development","holdout"]),origin:z.enum(["bundled","legacy","import"]),metadata:z.unknown().transform(v=>savedMetadata.parse(jsonText(v)))});
 export type DatasetSummary=z.infer<typeof datasetSummary>;
 export const decodeDatasetSummary=(row:unknown):DatasetSummary=>datasetSummary.parse(row);
@@ -47,6 +46,7 @@ const manifest=z.object({candidateScope:candidateScope.optional(),visualEvidence
   approvedPromptId:nullable.optional(),datasetScorer:z.enum(["scenario","selected-graders","exact-reference"]).nullable().optional(),
   prompt:nullable,effectiveSystem:nullable.optional(),objective:nullable.optional(),promptSource:str.optional(),tokenBudget:budget.optional(),
   datasetId:nullable,datasetMetadata:savedMetadata.partial({industry:true}).nullable().optional(),datasetVersion:nullable,split:nullable,industry:nullable.optional(),
+  structuredAnswerPolicy:z.literal(structuredAnswerPolicy).optional(),
   policyHash:nullable,promptHash:str,caseSetHash:str,invocations:z.array(z.object({candidateId:str,adapter:str,template:nullable.optional(),reasoning:str.optional()}).passthrough()).optional(),
   outputPolicy:z.object({candidateIds:z.array(str).optional(),mode:str,automaticTarget:num,providerFallback:num}).passthrough().nullable().optional(),
   parameters:z.object({maxTokens:num.optional(),temperature:num.optional(),topP:samplingSchema.shape.topP,topK:samplingSchema.shape.topK}).passthrough(),device:z.object({platform:str,arch:str,release:str}).passthrough(),

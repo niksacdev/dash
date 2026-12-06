@@ -31,8 +31,10 @@ export interface Destination {
 export type OpikConfiguration = Destination | {configured:false;error?:string};
 /** Applied only to the automatic operation that owns a delivery attempt. */
 export interface SyncControl {signal:AbortSignal;check:()=>void}
+export type OpikRetryScope="none"|"run"|"destination";
 export class OpikSyncFailure extends Error {
-  constructor(message:string,readonly retryable=false) {super(message);}
+  constructor(message:string,readonly retryScope:OpikRetryScope="none") {super(message);}
+  get retryable():boolean {return this.retryScope!=="none";}
 }
 export interface SyncOptions {env?:NodeJS.ProcessEnv;makeApi?:(c:Destination)=>NativeOpik}
 export type Checkpoint=<T>(key:string,decode:{parse(v:unknown):T},action:()=>Promise<T>)=>Promise<T>;

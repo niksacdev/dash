@@ -8,4 +8,5 @@
 !pi/*.ts
 !pi/packet-review-*.md
 !pi/Dockerfile
+!pi/export-register.py
 !pi/tsconfig.json

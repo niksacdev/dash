@@ -10,7 +10,7 @@ import {graderRequiredEvidence,requireAssessmentEvidence,storedAssessment,type G
 import {quickGradingReference,hasExpectedAnswerFor} from "./grader-types.cjs";
 import {inspectionCaseReference,isInspectionCheck} from "./inspection-decision.cjs";
 import {isInformationalRule} from "./grader-catalog.cjs";
-import {jsonText,type CaseRow,type RunDetail,type RunData} from "./run-types.cjs";
+import {jsonText,structuredAnswerPolicy,type CaseRow,type RunDetail,type RunData} from "./run-types.cjs";
 import {analyzeOutputs,buildReport,type RunReport} from "./run-report.cjs";
 import type {RuntimeAdapters} from "./runtime-types.cjs";
 
@@ -34,8 +34,8 @@ type CaseScores=RunReport["metrics"][number]["caseScores"][number];
 // Called on scores the report has already validated against the pinned grader.
 function completeRevision(cell:CaseScores):string|null|undefined {
   if(!cell.values.length || cell.values.some(v=>v.score===null))return undefined;
-  const revisions=new Set(cell.values.map(v=>v.decision?.actualModel ?? null));
-  return revisions.size===1 ? cell.values[0].decision?.actualModel ?? null : undefined;
+  const revisions=new Set(cell.values.map(v=>v.decision?.actualModel ?? v.fieldEvaluator ?? null));
+  return revisions.size===1 ? revisions.values().next().value : undefined;
 }
 function reviewCoverage(run:RunData,original:RunReport,history:SavedReview[],grader:GraderSpec) {
   const check=original.metrics.find(m=>m.id===grader.id && !m.informational);
@@ -49,13 +49,17 @@ function reviewCoverage(run:RunData,original:RunReport,history:SavedReview[],gra
     if(review.status!=="completed" || review.graderId!==grader.id || review.version!==grader.version ||
        review.grades.length!==run.manifest.candidates.length)continue;
     const metric=reviewMetric(run,review,grader);
-    if(metric?.pairedCases===1)qualified.push({review,revision:metric.caseScores[0].values[0].decision?.actualModel ?? null});
+    if(metric?.pairedCases!==1)continue;
+    const revision=completeRevision(metric.caseScores[0]);
+    if(revision!==undefined)qualified.push({review,revision});
   }
-  // Fix the serving revision without considering who passed. Prefer an original complete pair.
-  // With no complete original, the earliest independently comparable saved pair establishes the revision.
+  // Pick a comparable revision independently of who passed. Keep historical field comparisons
+  // available until a current-policy pair can be used to review the remaining cases.
   const originalRevisions=new Set(originals.values());
-  const revision=grader.type!=="decision" ? null : originalRevisions.has(grader.decision.model) ?
-    grader.decision.model : originals.values().next().value ?? qualified[0]?.revision ?? null;
+  let revision=originals.values().next().value ?? qualified[0]?.revision ?? null;
+  if(grader.type==="decision" && originalRevisions.has(grader.decision.model))revision=grader.decision.model;
+  if(grader.type==="field" && (originalRevisions.has(structuredAnswerPolicy) || qualified.some(pair=>pair.revision===structuredAnswerPolicy)))
+    revision=structuredAnswerPolicy;
   const covered=new Set([...originals].filter(([,served])=>served===revision).map(([id])=>id));
   const selected:SavedReview[]=[];
   for(const pair of qualified) {
@@ -73,7 +77,7 @@ export function reviewResults(run:RunData,original:RunReport|null,history:SavedR
   for(const grader of run.manifest.graders) {
     if(grader.type!=="decision" && !history.some(r=>r.graderId===grader.id))continue;
     const coverage=reviewCoverage(run,original,history,grader);
-    if(coverage.revision)targets[grader.id]={model:coverage.revision,caseIds:run.manifest.caseIds.filter(id=>!coverage.covered.has(id))};
+    if(grader.type==="decision" && coverage.revision)targets[grader.id]={model:coverage.revision,caseIds:run.manifest.caseIds.filter(id=>!coverage.covered.has(id))};
     for(const r of coverage.selected)replacements.set(JSON.stringify([r.caseId,r.graderId]),r);
   }
   const decisionReviewTargets=Object.keys(targets).length ? targets : undefined;
@@ -98,7 +102,7 @@ export class SavedScoreReviews {
   get busy() {return this.active.size>0;}
   constructor(private readonly db:DatabaseSync) {
     db.exec("CREATE TABLE IF NOT EXISTS saved_score_reviews(id TEXT PRIMARY KEY,run TEXT NOT NULL,record TEXT NOT NULL,expected_answer TEXT); CREATE INDEX IF NOT EXISTS score_reviews_by_run ON saved_score_reviews(run)");
-    db.prepare("UPDATE saved_score_reviews SET record=json_set(record,'$.status','interrupted') WHERE json_extract(record,'$.status')='grading'").run();
+    db.prepare("UPDATE saved_score_reviews SET record=json_set(record,'$.status','interrupted') WHERE CASE WHEN json_valid(record) THEN json_extract(record,'$.status')='grading' END").run();
   }
   list(run:string):SavedReview[] {
     return this.db.prepare("SELECT record FROM saved_score_reviews WHERE run=? ORDER BY rowid").all(run).map(r=>reviewSchema.parse(jsonText(r.record)));

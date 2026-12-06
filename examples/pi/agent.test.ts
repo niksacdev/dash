@@ -1,8 +1,30 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { test } from "node:test";
-import { piReleases, publicAnswer, runPi, type PiObservation } from "./agent.ts";
+import { test, type TestContext } from "node:test";
+import {execFileSync} from "node:child_process";
+import {existsSync} from "node:fs";
+import {copyFile,mkdtemp,realpath,rm,symlink,writeFile} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {fileURLToPath,pathToFileURL} from "node:url";
+import * as pi from "./agent.ts";
+import {publicAnswer,type PiObservation} from "./agent.ts";
+
+// The container has the generated public register. Exercise the identical owner from a
+// disposable release directory when developing in a checkout, without altering local files.
+async function sdkFixture(t:TestContext):Promise<typeof pi> {
+  const exporter=new URL("./export-register.py",import.meta.url);
+  if(!existsSync(exporter))return pi;
+  const dir=await mkdtemp(join(tmpdir(),"dash-pi-test-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const sources=[...pi.releaseFiles.filter(file=>file!=="register.json"),"package.json","packet-review-v1.md","packet-review-v2.md"];
+  await Promise.all(sources.map(file=>copyFile(new URL(file,import.meta.url),join(dir,file))));
+  await symlink(await realpath(fileURLToPath(new URL("./node_modules",import.meta.url))),join(dir,"node_modules"),"junction");
+  const register=execFileSync("python3",["-B",fileURLToPath(exporter),fileURLToPath(new URL("../hermes/packet-register/__init__.py",import.meta.url))],{timeout:10000,maxBuffer:64*1024});
+  await writeFile(join(dir,"register.json"),register,{flag:"wx"});
+  return import(pathToFileURL(join(dir,"agent.ts")).href);
+}
 
 test("Pi extracts only public final text and an explicitly present final-answer field",()=>{
   const final='{"handoff":"Request the signed checklist."}';
@@ -21,7 +43,8 @@ test("Pi extracts only public final text and an explicitly present final-answer 
   assert.deepEqual(publicAnswer("No public rationale field."),{output:"No public rationale field."});
 });
 
-test("actual Pi SDK sends the public case and one read-only tool; model turns, projection, usage and reasoning policy follow its observed wire",async()=>{
+test("actual Pi SDK sends the public case and one read-only tool; model turns, projection, usage and reasoning policy follow its observed wire",async t=>{
+  const {piReleases,runPi}=await sdkFixture(t);
   // Only the inference server is simulated. These requests and calls pass through the pinned SDK's agent loop.
   const requests:Record<string,unknown>[]=[];
   const answer='{"disposition":"HOLD","handoff":"The inventory lists B and the index requires C. Request signed C."}';

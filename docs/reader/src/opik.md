@@ -20,6 +20,8 @@ Select the grader version when preparing the run. Failed inference, a missing ju
 
 New live evaluations publish automatically when a destination is configured and automatic sync is enabled. Before launch, read **After this run** for the API address, workspace, project and data scope. **Even a one-case rerun sends the full pinned dataset**, including its held-out answers and expert grading guidance. Opik also receives the evaluated inputs and outputs, available timing and usage, grades, and the approved candidate prompt when present. A reference hidden from candidates can still be visible to the Opik workspace.
 
+If the destination is unavailable, DASH keeps the saved jobs and waits 15 seconds before probing it again. Consecutive outages increase the interval up to one hour. One worker probes that destination when its interval expires. A run-specific conflict or pending indexing delays only the affected job. You can continue inspecting completed cases locally.
+
 To stop publishing new evaluations to Opik and pause queued deliveries, clear **Automatically sync new evaluations to Opik** under **Developer → Run sync and trace review**. Existing published data stays at its destination. You can still review local results and Expert Log findings. Inference has its own destinations. A hosted candidate receives the task, and a hosted decision grader can receive the reference if its evidence settings include it. Review the data in the grading confirmation before sending it.
 
 ## Inspect a Pi evaluation

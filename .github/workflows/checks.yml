@@ -14,6 +14,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: examples/pi/package-lock.json
+      - name: Verify the Pi source checkout before building the owner
+        working-directory: examples/pi
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck && npm test
       - name: Typecheck, test and start the Pi owner
         run: docker compose -f examples/pi/compose.yaml up --build --wait --wait-timeout 60 -d
       - name: Verify owner availability

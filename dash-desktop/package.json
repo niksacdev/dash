@@ -6,15 +6,15 @@
   "private": true,
   "main": "dist/main.cjs",
   "scripts": {
-    "bootstrap": "tsc -p tsconfig.main.json && node dist/scripts/bootstrap.mjs",
+    "bootstrap": "node --experimental-strip-types scripts/check-build-output.mts && tsc -p tsconfig.main.json && node dist/scripts/bootstrap.mjs",
     "bootstrap:gdpval": "npm run bootstrap && node dist/scripts/prefetch-gdpval.mjs",
     "build": "npm run bootstrap && tsc -p tsconfig.ui.json && node dist/scripts/assets.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.main.json && tsc --noEmit -p tsconfig.ui.json && tsc --noEmit -p tsconfig.tests.json",
     "start": "npm run build && electron .",
-    "test": "npm run build:test && node --test dist/test/*.test.cjs",
-    "test:desktop": "npm run build:test && electron dist/test/desktop-smoke.cjs",
-    "test:workflow": "npm run build:test && electron dist/test/workflow-smoke.cjs && electron dist/test/workflow-smoke.cjs --simulation-first && electron dist/test/workflow-smoke.cjs --requested-items && electron dist/test/workflow-smoke.cjs --external-agents && electron dist/test/workflow-smoke.cjs --pi-agents && electron dist/test/workflow-smoke.cjs --cross-agents && electron dist/test/workflow-smoke.cjs --visual-cases && node dist/test/draft-restart.cjs --agent-journeys",
-    "check": "npm run build:test && node --test dist/test/*.test.cjs && electron dist/test/startup-smoke.cjs && electron dist/test/startup-smoke.cjs --missing-catalog && electron dist/test/startup-smoke.cjs --damaged-catalog && electron dist/test/desktop-smoke.cjs && electron dist/test/workflow-smoke.cjs && electron dist/test/workflow-smoke.cjs --simulation-first && electron dist/test/workflow-smoke.cjs --requested-items && electron dist/test/workflow-smoke.cjs --external-agents && electron dist/test/workflow-smoke.cjs --pi-agents && electron dist/test/workflow-smoke.cjs --cross-agents && electron dist/test/workflow-smoke.cjs --visual-cases && electron dist/test/workflow-smoke.cjs --workbench-drafts && node dist/test/draft-restart.cjs && node dist/test/draft-restart.cjs --agent-journeys",
+    "test": "npm run build:test && npm run test:unit:compiled",
+    "test:desktop": "npm run build:test && npm run test:desktop:compiled",
+    "test:workflow": "npm run build:test && npm run test:workflow:compiled",
+    "check": "npm run build:test && npm run test:unit:compiled && npm run test:desktop:compiled && npm run test:workflow:compiled",
     "agent:compare": "docker compose -f ../examples/hermes/versions.compose.yaml up --wait -d && npm run agent:pi -- --with-hermes",
     "agent:pi": "npm run build && install-electron && docker compose -f ../examples/pi/compose.yaml up --build --wait -d && node --experimental-strip-types ../examples/hermes/demo.mts --pi",
     "setup:local": "node --experimental-strip-types scripts/local-opik.mts start",
@@ -23,7 +23,10 @@
     "opik:stop": "node --experimental-strip-types scripts/local-opik.mts stop",
     "build:test": "npm run build && tsc -p tsconfig.tests.json",
     "docs:check": "node --experimental-strip-types scripts/check-docs.mts",
-    "package:mac": "npm run build && install-electron && node --experimental-strip-types scripts/package-mac.mts"
+    "package:mac": "npm run build && install-electron && node --experimental-strip-types scripts/package-mac.mts",
+    "test:unit:compiled": "node --test dist/test/*.test.cjs",
+    "test:desktop:compiled": "electron dist/test/startup-smoke.cjs && electron dist/test/startup-smoke.cjs --missing-catalog && electron dist/test/startup-smoke.cjs --damaged-catalog && electron dist/test/desktop-smoke.cjs",
+    "test:workflow:compiled": "electron dist/test/workflow-smoke.cjs && electron dist/test/workflow-smoke.cjs --simulation-first && electron dist/test/workflow-smoke.cjs --requested-items && electron dist/test/workflow-smoke.cjs --external-agents && electron dist/test/workflow-smoke.cjs --pi-agents && electron dist/test/workflow-smoke.cjs --cross-agents && electron dist/test/workflow-smoke.cjs --visual-cases && electron dist/test/workflow-smoke.cjs --workbench-drafts && node dist/test/draft-restart.cjs && node dist/test/draft-restart.cjs --agent-journeys"
   },
   "engines": {
     "node": ">=22.13"

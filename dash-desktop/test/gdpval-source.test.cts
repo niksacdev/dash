@@ -4,7 +4,7 @@ import {createHash} from "node:crypto";
 import {mkdir,mkdtemp,readFile,rm,symlink,unlink,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {gdpvalCollections,gdpvalRevision,gdpvalTaskPins,findGdpvalCache,loadGdpvalTask,verifyGdpvalRow,type GdpvalTaskPin} from "../lib/gdpval-source.cjs";
+import {gdpvalCollections,gdpvalRevision,gdpvalTaskPins,readGdpvalRow,findGdpvalCache,loadGdpvalTask,verifyGdpvalRow,type GdpvalTaskPin} from "../lib/gdpval-source.cjs";
 
 const publishedId="a2c8ff86-ed50-48f2-a002-50f56dbcfd89";
 const omittedId="6a0aafb0-ff8b-498a-8c5c-9ebd623bb536";
@@ -123,4 +123,45 @@ test("portable task cache verifies pinned content on read and keeps profile data
   assert.equal((await read())?.sha256,pin.sha256);
   await assert.rejects(loadGdpvalTask(gdpvalTaskPins[0].taskId,profile,{offline:true,
     fetch:async()=>assert.fail("Offline verification reached the network")}),/Missing or invalid GDPval cache entry/);
+});
+
+
+test("concurrent public reads share one GET and cancel independently",async()=>{
+  let calls=0;
+  const resolvers:((response:Response)=>void)[]=[];
+  const signals:AbortSignal[]=[];
+  const transport:typeof fetch=async(_input,options)=>{
+    assert.ok(options?.signal);
+    calls++;
+    signals.push(options.signal);
+    return new Promise<Response>((resolve,reject)=>{
+      resolvers.push(resolve);
+      options.signal?.addEventListener("abort",()=>reject(options.signal?.reason),{once:true});
+    });
+  };
+  const row=(index:number)=>new Response(JSON.stringify({rows:[{row_idx:index,row:{},truncated_cells:[]}]}),
+    {headers:{"x-revision":gdpvalRevision}});
+  const canceled=new AbortController();
+  const first=readGdpvalRow(1,transport,canceled.signal);
+  const second=readGdpvalRow(1,transport);
+  const other=readGdpvalRow(2,transport);
+  await Promise.resolve();
+  assert.equal(calls,2);
+  canceled.abort(Error("Left draft"));
+  await assert.rejects(first,/Left draft/);
+  assert.equal(signals[0].aborted,false);
+  resolvers[0](row(1));
+  resolvers[1](row(2));
+  assert.deepEqual((await Promise.all([second,other])).map(r=>r.row_idx),[1,2]);
+
+  const last=new AbortController();
+  const abandoned=readGdpvalRow(1,transport,last.signal);
+  await Promise.resolve();
+  last.abort(Error("Closed"));
+  const retry=readGdpvalRow(1,transport);
+  await assert.rejects(abandoned,/Closed/);
+  assert.equal(signals[2].aborted,true);
+  assert.equal(calls,4);
+  resolvers[3](row(1));
+  await retry;
 });

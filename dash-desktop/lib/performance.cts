@@ -36,11 +36,12 @@ export function performance(db:DatabaseSync, id:string) {
   const candidates = charts.candidateMetrics(m.candidates, results);
   let history: {id:string;created:string;scores:{candidate:string;scored:number;passed:number|null}[]}[] = [];
   if (m.mode === "dataset" && m.datasetId && m.caseSetHash && m.policyHash && m.promptHash) {
-    const comparable = db.prepare(`SELECT id,created FROM runs WHERE status='completed' AND created<=?
+    const comparable = db.prepare(`SELECT id,created FROM runs WHERE status='completed' AND created<=? AND json_valid(manifest)
       AND json_extract(manifest,'$.datasetId')=? AND json_extract(manifest,'$.caseSetHash')=?
       AND json_extract(manifest,'$.policyHash')=? AND json_extract(manifest,'$.promptHash')=?
       AND json_extract(manifest,'$.fixture')=? AND EXISTS (SELECT 1 FROM json_each(runs.manifest,'$.candidates') c
-        WHERE json_extract(c.value,'$.id') IN (SELECT value FROM json_each(?)))
+        WHERE c.type='object' AND json_extract(c.value,'$.id') IN (SELECT value FROM json_each(?)))
+      AND NOT EXISTS (SELECT 1 FROM results WHERE run=runs.id AND NOT json_valid(record))
       ORDER BY created DESC, rowid DESC LIMIT 8`).all(m.created,m.datasetId,m.caseSetHash,m.policyHash,
         m.promptHash,Number(m.fixture),JSON.stringify(candidates.map(c=>c.id)));
     const scores = db.prepare(`SELECT candidate, COUNT(json_extract(record,'$.score.pass')) AS scored,

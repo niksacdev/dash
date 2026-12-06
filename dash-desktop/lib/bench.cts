@@ -54,8 +54,8 @@ import {assessCase,confirmedInputFitsBudget,lengthFailure,reasoningPolicy,autoOu
 import {calibrationTarget} from "./grader-types.cjs";
 import {pinScorecard} from "./scorecard.cjs";
 import {isAgentLaneId,candidateScope as scopeSchema,runLineup,sameLineup,scopeForKinds,type CandidateScope} from "./candidate-scope.cjs";
-import {decodeManifest,decodeResult,decodeRunSummary,decodeDatasetSummary} from "./run-decode.cjs";
-import {errorMessage,isCaseRow,isRecord,jsonText,stringValue,statusValue} from "./run-types.cjs";
+import {decodeManifest,decodeResult,savedRunSummary,decodeDatasetSummary} from "./run-decode.cjs";
+import {errorMessage,hasRecordedFinalAnswer,isCaseRow,isRecord,jsonText,stringValue,statusValue,structuredAnswerPolicy} from "./run-types.cjs";
 import type {CaseRow,DatasetCase,DatasetSnapshot,PackBundle,ScoredPack,RunPartial,RunCandidatePartial,RunLaneCursor,RunLaneProgress,RunData,RunDetail,RunManifest,CurrentManifest,StartRun,RunResult,RunStatus,ScenarioPack} from "./run-types.cjs";
 import {visualCandidateIssue,scenarioCacheSupport,cachedInputTokenCount,ConfirmedInputMismatch, ProviderFailure, ProviderPreflightError, ProviderRejectedError} from "./runtime-types.cjs";
 import type {Candidate,RuntimeAdapters,RuntimeInventory,FixtureCandidate,ModelLoadReceipt} from "./runtime-types.cjs";
@@ -169,7 +169,7 @@ export class Bench {
           '$.error',CASE WHEN json_type(record,'$.agent')='object' THEN 'Agent dispatch was recorded without a final answer. Check the saved host run before starting another attempt.'
           ELSE 'Dispatch was checkpointed without a final response. The final candidate response is unknown.' END)
         WHERE run IN (SELECT id FROM runs WHERE status IN ('running','queued','failed'))
-          AND json_extract(record,'$.dispatchState')='pending';
+          AND CASE WHEN json_valid(record) THEN json_extract(record,'$.dispatchState')='pending' END;
       UPDATE runs SET status='interrupted' WHERE status IN ('running','queued');
       COMMIT;`);
     this.db.exec("CREATE TABLE IF NOT EXISTS quick_expected_answers(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, answer TEXT NOT NULL)");
@@ -499,8 +499,9 @@ export class Bench {
   graderRuns(id:string) {
     this.graders.get(id);
     return this.db.prepare(`SELECT r.id, r.created, json_extract(r.manifest,'$.title') AS title FROM runs r
-      WHERE EXISTS (SELECT 1 FROM json_each(r.manifest,'$.graders') g WHERE json_extract(g.value,'$.id')=?)
-         OR EXISTS (SELECT 1 FROM assessments a WHERE a.run=r.id AND json_extract(a.record,'$.graderId')=?)
+      WHERE json_valid(r.manifest) AND json_type(r.manifest,'$.title')='text' AND (
+        EXISTS (SELECT 1 FROM json_each(r.manifest,'$.graders') g WHERE g.type='object' AND json_extract(g.value,'$.id')=?)
+        OR EXISTS (SELECT 1 FROM assessments a WHERE a.run=r.id AND json_valid(a.record) AND json_extract(a.record,'$.graderId')=?))
       ORDER BY r.created DESC, r.id`).all(id,id)
       .map(row=>({id:stringValue(row.id),created:stringValue(row.created),title:stringValue(row.title)}));
   }
@@ -566,17 +567,35 @@ export class Bench {
     return current;
   }
   list() {
-    const datasets = this.db
-      .prepare(
-        "SELECT d.id,d.pack,d.name,json_array_length(d.rows) AS count, CASE WHEN d.pack='reference' THEN (SELECT COUNT(*) FROM json_each(d.rows) item WHERE json_extract(item.value,'$.reference') IS NULL AND json_extract(item.value,'$.rubric') IS NULL) ELSE 0 END AS casesWithoutReference, CASE WHEN d.pack='reference' THEN (SELECT COUNT(*) FROM json_each(d.rows) item WHERE json_extract(item.value,'$.rubric') IS NOT NULL) ELSE 0 END AS casesWithRubric,c.version,c.split,c.metadata,c.origin,EXISTS(SELECT 1 FROM gdpval_snapshots g WHERE g.dataset_id=d.id) AS publishedGdpval,EXISTS(SELECT 1 FROM gdpval_variation_sets v WHERE v.dataset_id=d.id) AS derivedGdpval FROM datasets d JOIN dataset_catalog c ON c.dataset_id=d.id ORDER BY d.rowid",
-      )
-      .all();
-    const runs = this.db
-      .prepare(
-        "SELECT id,created,status,json_extract(manifest,'$.title') AS title,json_extract(manifest,'$.mode') AS mode,json_extract(manifest,'$.fixture') AS fixture,json_extract(manifest,'$.industry') AS industry,json_extract(manifest,'$.datasetId') AS datasetId,json_extract(manifest,'$.candidateScope') AS candidateScope,COALESCE(json_extract(manifest,'$.candidates[0].kind'),json_extract(manifest,'$.candidates[0].provider')) AS firstKind,COALESCE(json_extract(manifest,'$.candidates[1].kind'),json_extract(manifest,'$.candidates[1].provider')) AS secondKind FROM runs ORDER BY created DESC",
-      )
-      .all();
+    const datasets=this.db.prepare(`SELECT d.id,d.pack,d.name,counts.case_count AS count,
+      counts.without_reference AS casesWithoutReference,counts.with_rubric AS casesWithRubric,
+      c.version,c.split,c.metadata,c.origin,
+      EXISTS(SELECT 1 FROM gdpval_snapshots g WHERE g.dataset_id=d.id) AS publishedGdpval,
+      EXISTS(SELECT 1 FROM gdpval_variation_sets v WHERE v.dataset_id=d.id) AS derivedGdpval
+      FROM datasets d JOIN dataset_catalog c ON c.dataset_id=d.id
+      JOIN dataset_case_counts counts ON counts.dataset_id=d.id ORDER BY d.rowid`).all();
+    // Keep the identity even when SQLite cannot extract the saved manifest.
+    const runRows = this.db.prepare(`SELECT r.id,r.created,r.status,
+      json_extract(s.manifest,'$.title') AS title,json_extract(s.manifest,'$.mode') AS mode,
+      json_extract(s.manifest,'$.fixture') AS fixture,json_extract(s.manifest,'$.industry') AS industry,
+      json_extract(s.manifest,'$.datasetId') AS datasetId,json_extract(s.manifest,'$.candidateScope') AS candidateScope,
+      COALESCE(json_extract(s.manifest,'$.candidates[0].kind'),json_extract(s.manifest,'$.candidates[0].provider')) AS firstKind,
+      COALESCE(json_extract(s.manifest,'$.candidates[1].kind'),json_extract(s.manifest,'$.candidates[1].provider')) AS secondKind
+      FROM runs r LEFT JOIN runs s ON s.rowid=r.rowid AND json_valid(s.manifest)
+      ORDER BY r.created DESC,r.rowid DESC`).iterate();
     const lineages=this.series.lineages.all();
+    const unavailableRunIds:string[]=[];
+    const runs=[];
+    for (const row of runRows) {
+      const parsed=savedRunSummary.safeParse(row);
+      if (!parsed.success) {
+        if (typeof row.id==="string") unavailableRunIds.push(row.id);
+        continue;
+      }
+      const summary=parsed.data;
+      const lineage=lineages.get(summary.id);
+      runs.push({...summary,...(lineage && {lineage}),status:this.visibleStatus(summary.id,summary.status)});
+    }
     return {
       gdpvalSourceReviewVersion:1 as const,
       occupationalExperts:this.workflow.occupationalProfiles.list(),
@@ -584,11 +603,7 @@ export class Bench {
       panelVocabulary:{zones:panelZones,defects:panelDefects},
       packs: this.packs.map(({pack})=>({...pack,...packStarterCatalog(pack.id)})),
       datasets: datasets.map(decodeDatasetSummary),
-      runs:runs.map(row=>{
-        const summary=decodeRunSummary(row);
-        const lineage=lineages.get(summary.id);
-        return {...summary,...(lineage && {lineage}),status:this.visibleStatus(summary.id,summary.status)};
-      }),
+      runs,unavailableRunIds,
       prompts: this.workflow.list(),
       domainRoles: this.workflow.roles(),
       plannerFallback: this.plannerSettings.status(),
@@ -1115,6 +1130,12 @@ export class Bench {
       else if(scorecard){
         manifest.scorecard=pinScorecard(scorecard,manifest);
         manifest.policyHash=hash([manifest.policyHash,manifest.scorecard.id]);
+      }
+      // Preserve stored marks while separating new structured grading from historical last-key-wins results.
+      if (original?.structuredAnswerPolicy || manifest.graders.some(g=>g.type==="field") ||
+          (datasetScorer==="exact-reference" && rows.some(row=>typeof row.reference!=="string"))) {
+        manifest.structuredAnswerPolicy=structuredAnswerPolicy;
+        if (!original?.structuredAnswerPolicy) manifest.policyHash=hash([manifest.policyHash,structuredAnswerPolicy]);
       }
       needsReview=preview && (pinnedVisual.length>0 || hasAgent || manifest.graders.some(g=>g.judge || g.type==="decision"));
       if(needsReview)return;
@@ -1731,7 +1752,7 @@ export class Bench {
     const lineage=this.series.lineages.forRun(id);
     const repeatSeriesId=manifest.mode==="quick"?lineage?.seriesId:undefined;
     const feedback=terminal && manifest.candidates.some(c=>c.kind==="agent") ? this.expertLog.feedbackTargets(id) : [];
-    return {...detail,...(feedback.length && {smeFeedbackTargets:feedback}),...(lineage && {lineage}),...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
+    return {...detail,receivedAnswerCount:detail.results.filter(hasRecordedFinalAnswer).length,...(feedback.length && {smeFeedbackTargets:feedback}),...(lineage && {lineage}),...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
   }
   exportRun(id:string) {return this.exportSnapshot(this.detail(id));}
   opikRun(id:string,destination:string) {

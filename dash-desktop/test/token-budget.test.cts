@@ -366,6 +366,9 @@ test("a completed SDK reply with different token usage retains evidence but earn
   assert.equal(result.dispatchState,undefined);
   assert.match(present(result.error),/reported 33 input tokens after verifying 31/);
   assert.equal(result.score,null);
+  assert.equal(run.receivedAnswerCount,1);
+  assert.equal(run.report?.verdict,"incomplete");
+  assert.match(present(run.report).summary,/1 of 1 candidate cases returned a final answer. 0 had at least one answer-quality score/);
   const diagnosticIds = new Set(run.manifest.graders?.filter(g=>g.library?.automatic).map(g=>g.id));
   assert.ok(run.assessments.length>0);
   assert.ok(run.assessments.every(a=>diagnosticIds.has(a.graderId)));
