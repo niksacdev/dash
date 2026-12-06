@@ -10,7 +10,7 @@ import {bootstrapApplicationId,bootstrapDataKeys,bootstrapPackIds,bootstrapSchem
 function publicFile(root:string,relative:string,maxBytes:number):string {
   const path=join(root,relative);
   const file=statSync(path);
-  if (realpathSync(path)!==path || !file.isFile() || file.size>maxBytes)
+  if (realpathSync(path)!==path || !file.isFile() || file.nlink!==1 || file.size>maxBytes)
     throw Error("Invalid public bootstrap file: "+relative);
   return readFileSync(path,"utf8").replace(/\r\n/g,"\n");
 }

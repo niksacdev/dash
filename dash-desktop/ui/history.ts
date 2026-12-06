@@ -157,8 +157,14 @@ async function historyPage(key:string|undefined, seq:number, fromGroup?:string,a
   if(linked && historyIndustry!=="All industries" && runIndustry(linked)!==historyIndustry) historyIndustry="All industries";
   const selector='<label class="field"><span>Industry</span><select id="history-industry">'+industryOptions(historyIndustry,true)+'</select></label>';
   const runs=state.runs.filter(r=>(!agentsOnly || r.candidateScope==="agents" || r.candidateScope==="legacy-mixed") && (historyIndustry==="All industries" || runIndustry(r)===historyIndustry));
-  const title=heading("Workbench",agentsOnly?"Agent EvalBench · Run history":"Run history")+selector+
+  const unavailable=state.unavailableRunIds ?? [];
+  const unavailableNotice=unavailable.length && !agentsOnly
+    ? '<details class="panel"><summary>'+esc(unavailable.length)+' saved run'+(unavailable.length===1?' has':'s have')+' unreadable history metadata</summary>'+
+      '<p>The original records are still in this workspace. Use these IDs when restoring from a backup.</p><ul>'+
+      unavailable.map(id=>'<li><code>'+esc(id)+'</code></li>').join('')+'</ul></details>' : '';
+  const title=heading("Workbench",agentsOnly?"Agent EvalBench · Run history":"Run history")+selector+unavailableNotice+
     (agentsOnly?'<p>'+link("← Agent EvalBench","eval-agent","link")+'</p>':'');
+  if(key && unavailable.includes(key))return title+'<p class="panel">This run’s saved metadata could not be read. '+link("View other runs",agentsOnly?"history/agents":"history","link")+'</p>';
   if(!runs.length)return title+'<p class="panel">No saved runs match this industry.</p>';
   const selectedRun=runs.find(r=>r.id===key) ?? runs[0];
   const [membership,detail]=await Promise.allSettled([loadHistoryMemberships(runs,seq),api.detail(selectedRun.id)]);

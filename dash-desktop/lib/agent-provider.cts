@@ -5,11 +5,22 @@ import {agentVersionCatalog,agentVersionIdentity,matchesAgentVersion,pinnedAgent
 import {setTimeout as delay} from "node:timers/promises";
 import {performance} from "node:perf_hooks";
 import {
-  agentEvidenceEnvelope, packetToolRequest, requestedToolsSchema, receivedToolResultsSchema, publicAnswerField, agentAnswerExposure, AgentWithheldAnswer, ProviderFailure, ProviderPreflightError, ProviderRejectedError, cachedInputTokenCount, isRecord, reportedTokenCount,
+  agentEvidenceEnvelope, packetToolRequest, requestedToolsSchema, receivedToolResultsSchema, publicAnswerField, agentAnswerExposure, AgentStatusReadFailure, AgentWithheldAnswer, ProviderFailure, ProviderPreflightError, ProviderRejectedError, cachedInputTokenCount, isRecord, reportedTokenCount,
   type AgentCandidate, type AgentInferenceResult, type AgentInvokeOptions, type AgentRunReceipt,
 } from "./runtime-types.cjs";
 
 const maxStatusBytes=4*1024*1024;
+const runObservationMs=10*60*1000;
+const transientStatusCodes=new Set([408,425,429,500,502,503,504]);
+
+function statusReadFailure(response:Response):AgentStatusReadFailure {
+  const value=response.headers.get("Retry-After")?.trim();
+  let milliseconds=0;
+  if (value) milliseconds=/^\d+$/.test(value) ? Number(value)*1000 : Date.parse(value)-Date.now();
+  // The enclosing observation deadline cancels a wait longer than the remaining run window.
+  const retryAfterMs=Number.isNaN(milliseconds) ? 0 : Math.min(runObservationMs,Math.max(0,milliseconds));
+  return new AgentStatusReadFailure(response.status,retryAfterMs);
+}
 const identifier=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 function containsCredential(text:string,key:string):boolean {
   return key.length>0 && text.includes(key);
@@ -38,11 +49,13 @@ function credential(value:string|undefined,endpoint:string,required=false):strin
   return value;
 }
 
-async function request(url:string,key:string,signal:AbortSignal,init:RequestInit={}):Promise<Response>{
+async function request(url:string,key:string,signal:AbortSignal,init:RequestInit={},
+  onHttpFailure?:(response:Response)=>ProviderFailure):Promise<Response>{
   const response=await fetch(url,{...init,signal,redirect:"error",credentials:"omit",cache:"no-store",
     headers:{...(key && {Authorization:"Bearer "+key}),...init.headers}});
   if(!response.ok){
     await response.body?.cancel().catch(()=>{});
+    if(onHttpFailure)throw onHttpFailure(response);
     if([401,403].includes(response.status))throw new ProviderRejectedError("The agent gateway refused this profile key. Check the registered profile address and its key.");
     if(response.status===429)throw new ProviderRejectedError("The agent gateway is at its concurrent-run limit. Wait for a lane to finish before starting another evaluation.");
     throw new ProviderFailure("The agent gateway returned HTTP "+response.status+". Check the run in the connected gateway.");
@@ -413,18 +426,24 @@ async function waitForTerminal(url:string,key:string,signal:AbortSignal,observat
   // The status endpoint can finish independently of a missing or stalled SSE stream.
   // Race only a *terminal* stream result: EOF alone provides no completion evidence.
   const polling=(async()=>{
-    let failedReads=0;
+    let failedReads=0,pollDelayMs=220;
     while(true){
-      await delay(220,undefined,{signal:listenerSignal});
+      await delay(pollDelayMs,undefined,{signal:listenerSignal});
       if(observation.terminal)return observation.terminal;
       let row:Wire;
-      try{row=await jsonBody(await request(url,key,AbortSignal.any([listenerSignal,AbortSignal.timeout(8000)])),maxStatusBytes);}
-      catch(error){
+      try{
+        const readSignal=AbortSignal.any([listenerSignal,AbortSignal.timeout(8000)]);
+        row=await jsonBody(await request(url,key,readSignal,{},statusReadFailure),maxStatusBytes);
+      }catch(error){
         listenerSignal.throwIfAborted();
-        if(++failedReads>=3 || error instanceof ProviderRejectedError)throw new ProviderFailure("DASH lost contact with the accepted agent run. Inspect its run ID before retrying.");
+        failedReads++;
+        const http=error instanceof AgentStatusReadFailure ? error : undefined;
+        if(http && (!transientStatusCodes.has(http.status) || failedReads>=3))throw http;
+        if(failedReads>=3)throw new ProviderFailure("DASH lost contact with the accepted agent run. Inspect its run ID before retrying.");
+        pollDelayMs=Math.max(220*2**(failedReads-1),http?.retryAfterMs ?? 0);
         continue;
       }
-      failedReads=0;
+      failedReads=0;pollDelayMs=220;
       if(!observation.matches(row))
         throw new ProviderFailure("The agent gateway returned a different run or session. Open the recorded run in its gateway.");
       const status=typeof row.status==="string" && Object.hasOwn(statuses,row.status)?statuses[row.status]:undefined;
@@ -583,7 +602,7 @@ export async function invokeAgent(candidate:AgentCandidate,input:string,options:
     throw new ProviderPreflightError("The agent needs a fresh case session and a public task within 1 MiB.");
   const {base,key,toolEvents,toolEvidence,reasoning,maxInputBytes}=await verifiedProfile(candidate,options.apiKey,options.signal);
   if(Buffer.byteLength(input)>maxInputBytes)throw new ProviderPreflightError("The public request exceeds the agent deployment’s input byte limit. Shorten the case before running.");
-  const start=performance.now(),signal=AbortSignal.any([options.signal,AbortSignal.timeout(10*60*1000)]);
+  const start=performance.now(),signal=AbortSignal.any([options.signal,AbortSignal.timeout(runObservationMs)]);
   signal.throwIfAborted();
   let observation:AgentObservation|undefined;
   try{

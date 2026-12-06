@@ -4,8 +4,11 @@ import {once} from "node:events";
 import {DatabaseSync} from "node:sqlite";
 import {Graders} from "../lib/graders.cjs";
 import {test,type TestContext} from "node:test";
+import {invokeAgent} from "../lib/agent-provider.cjs";
+import {executeAgentCase} from "../lib/agent-case.cjs";
+import type {RunResult} from "../lib/run-types.cjs";
 import {discoverHermes,hermesEndpoint,invokeHermes} from "../lib/hermes-provider.cjs";
-import {agentRunReceiptSchema,isCandidate,isModelCandidate,type AgentCandidate,type AgentRunReceipt} from "../lib/runtime-types.cjs";
+import {AgentStatusReadFailure,ProviderRejectedError,agentRunReceiptSchema,isCandidate,isModelCandidate,type AgentCandidate,type AgentRunReceipt} from "../lib/runtime-types.cjs";
 
 const key="synthetic-profile-secret",model="fixture-reader";
 const toolEvent=(seq:number,event:string,fields:Record<string,unknown>={})=>
@@ -13,15 +16,16 @@ const toolEvent=(seq:number,event:string,fields:Record<string,unknown>={})=>
 const completed={output:"Keep the fictional packet open.",usage:{input_tokens:12,output_tokens:7,cache_read_tokens:3},
   runtime:{provider:"lmstudio",model:"fixture-test-model"}};
 type Reply=(request:IncomingMessage,response:ServerResponse)=>void;
-async function serve(t:TestContext,route:Reply,profile=model,expectedKey=key){
+async function serve(t:TestContext,route:Reply,profile=model,expectedKey=key,
+  {provider="hermes",toolEvents=true}:{provider?:"hermes"|"pi";toolEvents?:boolean}={}){
   const requests:string[]=[];
   const server=createServer((req,res)=>{
     requests.push(req.method+" "+req.url);
     if(req.headers.authorization!==(expectedKey?"Bearer "+expectedKey:undefined)){res.writeHead(401);res.end();return;}
-    if(req.url==="/p/reviewer/v1/capabilities")return void res.end(JSON.stringify({platform:"hermes-agent",object:"hermes.api_server.capabilities",model:"default-alias",auth:{type:"bearer",required:!!expectedKey},
-      features:{run_submission:true,run_status:true,run_stop:true,tool_progress_events:true,run_events_sse:true}}));
+    if(req.url==="/p/reviewer/v1/capabilities")return void res.end(JSON.stringify({platform:provider+"-agent",object:provider+".api_server.capabilities",model:"default-alias",auth:{type:"bearer",required:!!expectedKey},
+      features:{run_submission:true,run_status:true,run_stop:true,tool_progress_events:toolEvents,run_events_sse:toolEvents}}));
     if(req.url==="/p/reviewer/v1/models")return void res.end(JSON.stringify({data:[
-      {id:profile,root:profile,parent:null,owned_by:"hermes"},{id:"route-alias",root:"model-weight",parent:profile,owned_by:"hermes"}]}));
+      {id:profile,root:profile,parent:null,owned_by:provider},{id:"route-alias",root:"model-weight",parent:profile,owned_by:provider}]}));
     route(req,res);
   });
   server.listen(0,"127.0.0.1");
@@ -29,7 +33,7 @@ async function serve(t:TestContext,route:Reply,profile=model,expectedKey=key){
   t.after(()=>{server.closeAllConnections();return new Promise<void>(resolve=>server.close(()=>resolve()));});
   const addr=server.address();assert.ok(addr && typeof addr!=="string");
   const endpoint="http://127.0.0.1:"+addr.port+"/p/reviewer/v1";
-  const candidate:AgentCandidate={id:"hermes/fixture",kind:"agent",provider:"hermes",model,endpoint,keyRequired:true,toolEvents:true};
+  const candidate:AgentCandidate={id:provider+"/fixture",kind:"agent",provider,model,endpoint,keyRequired:true,toolEvents};
   return {endpoint,candidate,requests};
 }
 function runOptions(){
@@ -37,6 +41,83 @@ function runOptions(){
   return {receipts,options:{apiKey:key,signal:AbortSignal.timeout(7000),sessionKey:"unique-case-lane",idempotencyKey:"unique-attempt",
     onReceipt:(receipt:AgentRunReceipt)=>receipts.push(agentRunReceiptSchema.parse(receipt))}};
 }
+
+// All transport scenarios use the ordinary Runs adapter against an ephemeral local gateway.
+async function statusGateway(t:TestContext,provider:"hermes"|"pi",statusRead:Reply,rejectAdmission=false) {
+  return serve(t,(req,res)=>{
+    if(req.url?.endsWith("/stop")){res.end('{"status":"stopping"}');return;}
+    if(req.method==="POST"){
+      if(rejectAdmission){res.writeHead(429,{"Retry-After":"1"}).end();return;}
+      const chunks:Buffer[]=[];
+      req.on("data",chunk=>chunks.push(chunk));
+      req.on("end",()=>{
+        const body:unknown=JSON.parse(Buffer.concat(chunks).toString());
+        assert.ok(body && typeof body==="object" && "session_id" in body && typeof body.session_id==="string");
+        res.end(JSON.stringify({provider,session_id:body.session_id,run_id:"run_fixture"}));
+      });
+      return;
+    }
+    if(req.url?.endsWith("/runs/run_fixture")){statusRead(req,res);return;}
+    res.writeHead(404).end();
+  },model,key,{provider,toolEvents:false});
+}
+
+for (const provider of ["hermes","pi"] as const) test(provider+" honors Retry-After on an accepted run without resubmitting",async t=>{
+  const reads:number[]=[];
+  let retryAt=0;
+  const {candidate,requests}=await statusGateway(t,provider,(_req,res)=>{
+    reads.push(Date.now());
+    if(reads.length===1) {
+      const header=provider==="hermes"?"1":new Date(Date.now()+2000).toUTCString();
+      retryAt=header==="1"?Date.now()+1000:Date.parse(header);
+      res.writeHead(provider==="hermes"?429:503,{"Retry-After":header}).end();
+    }else res.end(JSON.stringify({provider,session_id:"unique-case-lane",run_id:"run_fixture",status:"completed",...completed}));
+  });
+  const {options}=runOptions();
+  const run=await invokeAgent(candidate,"Review packet P7.",options);
+  assert.equal(run.output,completed.output);
+  assert.deepEqual(requests.filter(r=>r.startsWith("POST")),["POST /p/reviewer/v1/runs"]);
+  assert.equal(reads.length,2);assert.ok(reads[1]>=retryAt);
+});
+
+test("a rate-limited admission is rejected once and has no status to poll",async t=>{
+  const {candidate,requests}=await statusGateway(t,"hermes",()=>assert.fail("Unexpected status poll"),true);
+  const {options,receipts}=runOptions();
+  await assert.rejects(invokeAgent(candidate,"Review packet P7.",options),ProviderRejectedError);
+  assert.deepEqual(requests.filter(req=>req.includes("/runs")),["POST /p/reviewer/v1/runs"]);
+  assert.equal(receipts.length,0);
+});
+
+for (const status of [401,403,429]) test("accepted run status HTTP "+status+" preserves the run ID and the observation failure",async t=>{
+  const {candidate,requests}=await statusGateway(t,"hermes",(_req,res)=>res.writeHead(status,{"Retry-After":"0"}).end());
+  const result:RunResult={candidateId:candidate.id,caseId:"lot",output:null,score:null,error:null,telemetry:null,
+    trace:{id:"synthetic-trace",runId:"evaluation",candidateId:candidate.id,caseId:"lot",started:new Date().toISOString(),steps:[]}};
+  await assert.rejects(executeAgentCase(candidate,[{role:"user",content:"Review packet P7."}],result,invokeAgent,key,
+    AbortSignal.timeout(7000),()=>{}),AgentStatusReadFailure);
+  assert.equal(result.agent?.remoteRunId,"run_fixture");assert.equal(result.dispatchState,"interrupted");
+  assert.equal(result.output,null);assert.match(result.error ?? "",new RegExp("HTTP "+status));
+  assert.deepEqual(requests.filter(req=>req.startsWith("POST")),["POST /p/reviewer/v1/runs"]);
+  assert.equal(requests.filter(req=>req==="GET /p/reviewer/v1/runs/run_fixture").length,status===429?3:1);
+});
+
+for (const cause of ["operator cancellation","observation deadline"] as const) test(cause+" interrupts Retry-After without polling or resubmitting",async t=>{
+  const controller=new AbortController();
+  const timeout=AbortSignal.timeout.bind(AbortSignal);
+  if(cause==="observation deadline"){
+    // Advance only the adapter's ten-minute deadline after the server receives the status GET.
+    t.mock.method(AbortSignal,"timeout",(ms:number)=>ms===10*60*1000?controller.signal:timeout(ms));
+  }
+  const {candidate,requests}=await statusGateway(t,"pi",(_req,res)=>{
+    res.writeHead(429,{"Retry-After":"3600"}).end();
+    setTimeout(()=>controller.abort(),50);
+  });
+  const {options}=runOptions();
+  const signal=cause==="operator cancellation"?AbortSignal.any([controller.signal,timeout(5000)]):timeout(5000);
+  await assert.rejects(invokeAgent(candidate,"Review packet P7.",{...options,signal}),/requested an interruption/);
+  assert.equal(signal.aborted,cause==="operator cancellation");
+  assert.deepEqual(requests.filter(req=>req.includes("/runs")),[
+    "POST /p/reviewer/v1/runs","GET /p/reviewer/v1/runs/run_fixture","POST /p/reviewer/v1/runs/run_fixture/stop"]);
+});
 
 test("authenticates the routed Hermes agent, submits only the public task, and records public tool lifecycle and actual runtime",async t=>{
   let submitted:unknown;

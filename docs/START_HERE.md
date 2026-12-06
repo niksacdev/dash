@@ -1,6 +1,6 @@
 # DASH documentation
 
-For installation and a first evaluation, open the [DASH Operator Guide](https://niksacdev.github.io/dash/). The [capabilities overview](../README.md#capabilities) follows the six presentation slides and identifies the planned hardware loop. The guide’s [Markdown chapters](reader/src/SUMMARY.md) are also available here. The [workbench guide](guides/workbench.md) covers model selection, grader approval, dataset imports, case reruns, and device measurements.
+For installation and a first evaluation, open the [DASH Operator Guide](https://niksacdev.github.io/dash/). The [evaluation overview](../README.md#how-an-evaluation-works) explains how DASH compares models and deployed agents. The guide’s [Markdown chapters](reader/src/SUMMARY.md) are also available here. The [workbench guide](guides/workbench.md) covers model selection, grader approval, dataset imports, case reruns, and device measurements.
 
 The [runtime agent guide](guides/agents.md) explains how to edit, version and ship agent instructions. The [TypeScript architecture decision](adr/0003-typescript-runtime.md) records the UI, runner and Opik boundaries.
 
@@ -31,3 +31,5 @@ The product reviews cover the [domain workbench](reviews/domain-workbench.md), [
 For development, follow the [pre-commit review workflow](guides/precommit-review.md) and its [acceptance scenarios](reviews/repository-quality.md). The [error-handling review](reviews/error-handling.md) traces failures from external services to the operator.
 
 The [visual comparison specification](reviews/visual-case-evidence.md) covers local image evidence in both run workflows.
+
+The [production regression audit](reviews/production-debt-audit.md) covers grading, local storage, external dependencies and release checks.

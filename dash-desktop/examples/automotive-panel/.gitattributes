@@ -1,0 +1,3 @@
+# The runtime verifies these published fixture bytes on every supported platform.
+cases.jsonl text eol=lf
+SHA256SUMS text eol=lf

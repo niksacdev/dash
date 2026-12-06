@@ -6,7 +6,7 @@ Target `main` for every pull request, including drafts. Use `gh pr create --base
 
 For dependent batches, merge the prerequisite into `main`, fetch `origin/main`, and verify it contains that change. Then open the next PR against `main` and review its remaining diff. Independent changes can each have a PR open against `main`. [Merge policy](../docs/adr/0009-main-pr-target.md)
 
-Run `npm ci`, `npm run docs:check` and `npm run check` inside `dash-desktop/`. Desktop tests require a graphical session. The CI job runs them in an isolated profile.
+Run `npm ci`, `npm run docs:check` and `npm run check` inside `dash-desktop/`. For a focused run, use `npm test` for unit and integration tests, `npm run test:desktop` for startup and desktop smoke tests, or `npm run test:workflow` for workflows and offline restarts. The full check runs these same suites after a single build. Desktop tests require a graphical session. The CI job runs them in an isolated profile.
 
 Update the matching [operator guide chapter](../docs/reader/src/SUMMARY.md) with changes to an operator workflow. Build the reader locally and check the live chapter after its main-branch deployment. [Publish and verify the guide](../docs/reader/README.md)
 

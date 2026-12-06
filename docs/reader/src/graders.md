@@ -5,6 +5,8 @@ Start with a claim you can verify. For a shaft measuring 10.04 mm against a 10.0
 
 **Grading and improvement** · [Choose the grading method](#match-a-grader-to-the-claim) · [Write a G-Eval rubric](#configure-an-opik-g-eval-rubric) · [Calibrate a judge](#calibrate-an-llm-judge)
 
+When the response contract or a field comparison requires one JSON value, repeated keys make the answer ambiguous. For example, two `disposition` fields saying `HOLD` and `RELEASE` fail that check. A JSON syntax check alone can still pass.
+
 ## Match a grader to the claim
 
 <a id="from-an-objective-to-a-score"></a><a id="choose-the-grading-method"></a>

@@ -68,6 +68,59 @@ test("upgrading preserves snapshots, old parent links, raw metadata and run refe
   }
 });
 
+test("legacy case counts are populated once while malformed evidence stays in storage", t => {
+  const db=legacyCatalog();
+  t.after(()=>db.close());
+  const rows=JSON.stringify([
+    {case_id:"hold",dataset_version:"1",split:"holdout",prompt:"Review lot",reference:"HOLD"},
+    {case_id:"discuss",dataset_version:"1",split:"holdout",prompt:"Explain",rubric:"Cite the drawing"},
+    {case_id:"unscored",dataset_version:"1",split:"holdout",prompt:"Inspect"}
+  ]);
+  const insert=db.prepare("INSERT INTO datasets VALUES(?,'reference',?,?)");
+  insert.run("old","Legacy inspection",rows);
+  insert.run("damaged","Damaged source","{");
+  insert.run("incomplete","Missing case metadata",'[{"prompt":"Review"}]');
+  new Catalog(db,[]);
+  const counts=()=>db.prepare("SELECT case_count,without_reference,with_rubric FROM dataset_case_counts WHERE dataset_id='old'").get();
+  assert.deepEqual({...counts()},{case_count:3,without_reference:1,with_rubric:1});
+  assert.equal(db.prepare("SELECT rows FROM datasets WHERE id='damaged'").get()?.rows,"{");
+  assert.equal(db.prepare("SELECT dataset_id FROM dataset_catalog WHERE dataset_id='incomplete'").get(),undefined);
+  db.exec(`CREATE TEMP TRIGGER reject_recount BEFORE INSERT ON dataset_case_counts
+    BEGIN SELECT RAISE(ABORT,'recomputed unchanged snapshot'); END;`);
+  new Catalog(db,[]);
+  assert.equal(counts()?.case_count,3);
+  assert.equal(db.prepare("SELECT rows FROM datasets WHERE id='old'").get()?.rows,rows);
+});
+
+test("the workspace inventory reflects imports, edits, rollbacks and deletes without reparsing unchanged cases", t => {
+  const bench=new Bench(":memory:");
+  const db=bench.db;
+  t.after(()=>db.close());
+  const row={case_id:"lot",dataset_version:"1",split:"development",prompt:"Inspect the lot"};
+  const id=bench.import("reference","QA cases",JSON.stringify(row));
+  const inventory=()=>{
+    const saved=bench.list().datasets.find(dataset=>dataset.id===id);
+    return saved && [saved.count,saved.casesWithoutReference,saved.casesWithRubric];
+  };
+  assert.deepEqual(inventory(),[1,1,0]);
+  const update=db.prepare("UPDATE datasets SET rows=? WHERE id=?");
+  const revised=JSON.stringify([{...row,reference:"HOLD"},{...row,case_id:"part",rubric:"Cite the release record"}]);
+  update.run(revised,id);
+  assert.deepEqual(inventory(),[2,0,1]);
+  db.exec("BEGIN");
+  update.run("{",id);
+  assert.equal(inventory(),undefined);
+  db.exec("ROLLBACK");
+  assert.deepEqual(inventory(),[2,0,1]);
+  assert.equal(db.prepare("SELECT rows FROM datasets WHERE id=?").get(id)?.rows,revised);
+  db.function("json_array_length",{varargs:true},()=>{ throw Error("inventory reread case bytes"); });
+  assert.deepEqual(inventory(),[2,0,1]);
+  db.prepare("DELETE FROM dataset_catalog WHERE dataset_id=?").run(id);
+  db.prepare("DELETE FROM datasets WHERE id=?").run(id);
+  assert.equal(inventory(),undefined);
+  assert.equal(db.prepare("SELECT dataset_id FROM dataset_case_counts WHERE dataset_id=?").get(id),undefined);
+});
+
 test("an interrupted migration rolls back the table replacement and can retry", t => {
   const db = legacyCatalog();
   t.after(()=>db.close());

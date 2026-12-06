@@ -38,6 +38,36 @@ async function finish(b:Bench, config:StartRun) {
   await completion(b);
   return b.exportRun(id);
 }
+test("damaged historical metadata and an interrupted record leave healthy reports available after restart",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"dash-history-recovery-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"runs.db");
+  const original=new Bench(file);
+  const run=await finish(original,fixture(original.list().datasets[0]));
+  const insert=original.db.prepare("INSERT INTO runs VALUES(?,?,?,?)");
+  insert.run("truncated","2000-01-01","completed","{");
+  insert.run("invalid-shape","2000-01-01","running",'{"title":42}');
+  original.db.prepare("INSERT INTO results VALUES('invalid-shape','fixture','unreadable','{')").run();
+  original.db.prepare("INSERT INTO saved_score_reviews VALUES('broken-review','invalid-shape','{',NULL)").run();
+  const sibling={...run.manifest,id:"broken-case",created:"2000-01-01"};
+  insert.run(sibling.id,sibling.created,"completed",JSON.stringify(sibling));
+  original.db.prepare("INSERT INTO results VALUES('broken-case','fixture','unreadable','{')").run();
+  original.db.close();
+
+  const reopened=new Bench(file,{discover:async()=>[],invoke:()=>assert.fail("History must work offline")});
+  t.after(()=>reopened.db.close());
+  const snapshot=reopened.list();
+  assert.deepEqual(snapshot.unavailableRunIds.sort(),["invalid-shape","truncated"]);
+  assert.ok(snapshot.runs.some(r=>r.id===run.manifest.id));
+  assert.deepEqual(reopened.detail(run.manifest.id).results,run.results);
+  const trend=runPerformance(reopened.db,run.manifest.id);
+  assert.deepEqual(trend.history.map(point=>point.id),[run.manifest.id]);
+  assert.equal(reopened.db.prepare("SELECT status FROM runs WHERE id='invalid-shape'").get()?.status,"interrupted");
+  assert.equal(reopened.db.prepare("SELECT manifest FROM runs WHERE id='truncated'").get()?.manifest,"{");
+  assert.equal(reopened.db.prepare("SELECT record FROM results WHERE run='invalid-shape'").get()?.record,"{");
+  assert.equal(reopened.db.prepare("SELECT record FROM saved_score_reviews WHERE id='broken-review'").get()?.record,"{");
+});
+
 test("bundled packs score the recorded responses, preserve trace identities and survive a restart", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dash-test-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

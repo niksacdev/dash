@@ -98,12 +98,14 @@ export function decodeAgentManifest(raw:unknown, effectiveInstructions:ManifestI
 export function readAgentSources(directory:string) {
   const root=realpathSync(directory);
   const manifestFile=realpathSync(join(root,"manifest.json"));
-  if (manifestFile!==join(root,"manifest.json") || statSync(manifestFile).size>1_000_000)
+  const manifest=statSync(manifestFile);
+  if (manifestFile!==join(root,"manifest.json") || !manifest.isFile() || manifest.nlink!==1 || manifest.size>1_000_000)
     throw Error("Invalid bundled agent manifest file.");
   const raw:unknown=JSON.parse(readFileSync(manifestFile,"utf8"));
   function readPrompt(path:string):string {
     const resolved=realpathSync(join(root,path));
-    if (resolved!==join(root,path) || statSync(resolved).size>48_000)
+    const file=statSync(resolved);
+    if (resolved!==join(root,path) || !file.isFile() || file.nlink!==1 || file.size>48_000)
       throw Error("Agent Markdown must be a bounded file inside the bundled prompts directory.");
     const source=readFileSync(resolved,"utf8").replace(/\r\n/g,"\n").trim();
     if(!source || source.length>12000)throw Error("Bundled Markdown must contain 1–12,000 characters.");

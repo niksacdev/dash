@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { findDemoRuntime } from "./demo-runtime.ts";
 
 test("a pre-agent checkout falls back to a compatible installed desktop", async t => {
@@ -27,6 +28,23 @@ test("a pre-agent checkout falls back to a compatible installed desktop", async 
   await assert.rejects(findDemoRuntime(source, { configured: source, launchers: [marker] }), recovery);
   await addFiles(source, adapters);
   assert.equal(await findDemoRuntime(source, { configured: "", launchers: [marker] }), source);
+  await addFiles(source,["dist/lib/bootstrap-catalog.cjs"]);
+  const best={configured:"",launchers:[marker]};
+  assert.equal(await findDemoRuntime(source,best),installed);
+  await assert.rejects(findDemoRuntime(source,{configured:source,launchers:[marker]}),recovery);
+  const catalog=join(source,"dist/bootstrap/dash-bootstrap.sqlite");
+  await addFiles(source,["dist/bootstrap/dash-bootstrap.sqlite"]);
+  await writeFile(catalog,"damaged file");
+  assert.equal(await findDemoRuntime(source,best),installed);
+  await rm(catalog);
+  const db=new DatabaseSync(catalog);
+  try{
+    db.exec("CREATE TABLE unrelated(id INTEGER)");
+    assert.equal(await findDemoRuntime(source,best),installed);
+    db.exec("PRAGMA application_id=0x44415348");
+    assert.equal(await findDemoRuntime(source,best),source);
+  }finally{db.close();}
+
   const options = { configured: "", launchers: [marker], versions: true };
   await assert.rejects(findDemoRuntime(source, options), /Agent EvalBench.*DASH_DESKTOP_DIR/);
   await addFiles(installed, ["dist/lib/agent-versions.cjs"]);

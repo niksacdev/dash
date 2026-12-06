@@ -181,6 +181,7 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-06 | [0095 · Occupation-authored case variations](0095-occupation-authored-case-variations.md) | Accepted | The maintainer requested that the occupational agents generate each case’s ambiguity and other conditions. | [Paired evaluation workflow](../reader/src/datasets.md#test-wording-on-one-task-at-a-time) |
 | 2026-12-06 | [0096 · Define outcome and review its rubric](0096-define-outcome-and-review-rubric.md) | Proposed | Put the original task, its rubric and recovery for a missing measure inside one outcome stage. | [Operator scenario](../reviews/outcome-workflow.md#review-a-published-or-custom-outcome-under-one-stage) |
 | 2026-12-06 | [0096 · Define outcome and review its rubric](0096-define-outcome-and-review-rubric.md) | Accepted | The maintainer requested published task examples, one stage navigator and actionable scoring requirements before a run. | [Operator walkthrough](../reader/src/models.md#try-one-objective-in-quick-compare) |
+| 2026-12-06 | [0097 · Local storage and external recovery](0097-local-storage-and-external-recovery.md) | Proposed | Retain transactional local evidence, maintain derived inventory counts and recover remote work according to its confirmed state. | [Production audit](../reviews/production-debt-audit.md) |
 
 ## Maintaining the history
 

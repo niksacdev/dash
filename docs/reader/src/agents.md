@@ -5,6 +5,8 @@ A commissioning coordinator asks whether packet RC-17 can close today. The index
 
 **Agent evaluation** · [Connect a release](#connect-an-agent) · [Grade tool use](#grade-the-answer-and-the-observed-actions) · [Trace a wrong decision](#diagnose-a-lookup)
 
+Once the host accepts a case, DASH follows its run ID. A temporary status-read failure can trigger another status check. If DASH loses contact, inspect the host run before starting another attempt.
+
 ## Connect an agent
 
 For the bundled RC-17 case, start a single case in **Agent EvalBench**. Review the commissioning question and success criteria under **Define outcome**, select one deployed release or two versions under **Choose agents**, and select checks for the decision and the lookup under **Choose graders**. **Execute** shows the case count and selected endpoints before you start. The saved report opens on the handoff from each release. Follow **Open agent journey** to inspect the register lookup.

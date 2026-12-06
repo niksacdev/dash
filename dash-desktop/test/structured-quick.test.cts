@@ -24,6 +24,8 @@ test("structured contract checks complete JSON independently of business accurac
   const check=(value:string)=>checkStructuredOutput(value,schema).valid;
   assert.ok(check('{"part_id":"P-04","width_mm":null}'));
   assert.ok(check('{"part_id":"wrong part","width_mm":0}'));
+  assert.deepEqual(checkStructuredOutput('{"part_id":"wrong part","part_id":"P-04","width_mm":null}',schema),
+    {valid:false,message:"The response repeats a JSON field and cannot be interpreted unambiguously."});
   for (const invalid of ['invalid','null','[]','{"part_id":"P-04"}','{"part_id":5,"width_mm":2}',
     '{"part_id":"P-04","width_mm":"two"}','{"part_id":"P-04","width_mm":2,"extra":true}']) assert.equal(check(invalid),false);
   for (const invalid of [{...schema,properties:{part_id:{$ref:"#"},width_mm:{type:"number"}}},

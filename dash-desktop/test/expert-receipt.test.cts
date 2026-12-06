@@ -65,6 +65,10 @@ test("field comparisons and partial agent traces expose only the recorded eviden
   const run=graded(field,0,"Output differed.");run.results[0].output='{"part":{"route":"release"}}';
   const measure=expertReceipt(run,rubricRef,{...row,reference:{routing:"hold"}});
   assert.match(measure.targets[0].observation,/Verified routing = hold. Candidate part.route = release/);
+  run.results[0].output='{"part":{"route":"release","route":"hold"}}';
+  const ambiguous=expertReceipt(run,rubricRef,{...row,reference:{routing:"hold"}});
+  assert.match(ambiguous.targets[0].observation,/repeats a JSON field/);
+  assert.doesNotMatch(ambiguous.targets[0].observation,/Candidate part.route =/);
   const trajectory:GraderSpec={...base,type:"trajectory",judge:null,criteria:"read_drawing"};
   const agent=graded(trajectory,1,"Required actions occurred in order.");
   agent.manifest.candidates=[{id:"candidate",kind:"agent",provider:"hermes",model:"inspector",revision:"deploy-4",endpoint:"https://private.invalid",keyRequired:true,toolEvents:true}];

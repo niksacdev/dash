@@ -50,7 +50,7 @@ test("offline retry and preference survive restart; a changed destination receiv
   const dir=mkdtempSync(join(tmpdir(),"dash-auto-opik-")),file=join(dir,"profile.sqlite");t.after(()=>rmSync(dir,{recursive:true,force:true}));
   let now=1000,db=open(file),sends=0;
   const base={...defaults,now:()=>now};
-  let auto=new AutomaticOpik(db,{config:configured,sync:async()=>{sends++;throw new OpikSyncFailure("Opik temporarily unavailable.",true);}},base);
+  let auto=new AutomaticOpik(db,{config:configured,sync:async()=>{sends++;throw new OpikSyncFailure("Opik temporarily unavailable.","destination");}},base);
   auto.start();await auto.wake();add(db,"retry");record(db,"retry");await auto.wake();
   assert.equal(sends,1);
   assert.deepEqual(auto.status("retry"),{state:"retrying",attempts:1,nextAttemptAt:new Date(16000).toISOString(),message:"Opik temporarily unavailable."});
@@ -72,6 +72,76 @@ test("offline retry and preference survive restart; a changed destination receiv
   auto.start();await auto.wake();
   assert.equal(auto.status("disabled").state,"not-enrolled");assert.equal(auto.status("waiting").state,"paused");
   await auto.stop();db.close();
+});
+
+test("an unavailable destination backs off across its backlog and reopens with one leased probe",async t=>{
+  const directory=mkdtempSync(join(tmpdir(),"dash-opik-destination-")),file=join(directory,"shared.sqlite");
+  const db=open(file),other=open(file);
+  t.after(()=>{other.close();db.close();rmSync(directory,{recursive:true,force:true});});
+  let now=1000;
+  const options={...defaults,now:()=>now},calls:string[]=[];
+  let entered!:()=>void,release!:()=>void;
+  const probeStarted=new Promise<void>(resolve=>{entered=resolve;});
+  const probeDone=new Promise<void>(resolve=>{release=resolve;});
+  const publisher={config:configured,sync:async(run:string)=>{
+    calls.push(run);
+    if(calls.length<3)throw new OpikSyncFailure("Opik returned HTTP 503.","destination");
+    if(calls.length===3){entered();await probeDone;}
+  }};
+  const first=new AutomaticOpik(db,publisher,options);
+  const contender=new AutomaticOpik(other,publisher,options);
+  for(let i=0;i<16;i++){
+    const run="run-"+String(i).padStart(2,"0");
+    add(db,run);record(db,run);
+  }
+  first.start();contender.start();
+  await Promise.all([first.wake(),contender.wake()]);
+  assert.equal(calls.length,1);
+  assert.equal(first.status("run-01").attempts,0);
+  assert.equal(first.status("run-01").nextAttemptAt,new Date(16000).toISOString());
+  await first.stop();await contender.stop();
+  const independent=open(file);
+  try {
+    const alternate=configuration({DASH_OPIK_API_URL:"http://127.0.0.1:51735/api"});
+    const sent:string[]=[];
+    const otherTarget=new AutomaticOpik(independent,{config:alternate,sync:async(run)=>{sent.push(run);}},options);
+    add(independent,"different-destination");record(independent,"different-destination");
+    otherTarget.start();await otherTarget.wake();await otherTarget.stop();
+    assert.deepEqual(sent,["different-destination"]);
+  } finally {independent.close();}
+  const resumed=new AutomaticOpik(db,publisher,options);
+  resumed.start();
+  now=15999;await resumed.wake();assert.equal(calls.length,1);
+  now=16000;await resumed.wake();assert.equal(calls.length,2);
+  assert.equal(resumed.status("run-02").nextAttemptAt,new Date(46000).toISOString());
+  contender.start();now=45999;await contender.wake();assert.equal(calls.length,2);
+  now=46000;
+  const active=resumed.wake();
+  try {
+    await probeStarted;
+    await contender.wake();
+    assert.equal(calls.length,3,"Only one automatic publisher probes the recovering destination");
+  } finally {release();await active;}
+  for(let i=0;i<3;i++)await resumed.wake();
+  assert.equal(calls.length,18,"Each of the sixteen saved jobs succeeds, plus the two rejected attempts");
+  assert.equal(new Set(calls).size,16);
+  assert.equal(resumed.status("run-00").state,"synced");
+  assert.equal(resumed.status("run-15").state,"synced");
+  await resumed.stop();await contender.stop();
+});
+
+test("a run awaiting experiment indexing does not delay the next run",async t=>{
+  const db=open();t.after(()=>db.close());
+  const sent:string[]=[];
+  const svc=new AutomaticOpik(db,{config:configured,sync:async(run)=>{
+    sent.push(run);
+    if(run==="a-indexing")throw new OpikSyncFailure("Experiment items still indexing.","run");
+  }},defaults);
+  for(const id of ["a-indexing","b-ready"]){add(db,id);record(db,id);}
+  svc.start();await svc.wake();await svc.stop();
+  assert.deepEqual(sent,["a-indexing","b-ready"]);
+  assert.equal(svc.status("a-indexing").state,"retrying");
+  assert.equal(svc.status("b-ready").state,"synced");
 });
 
 test("no explicit destination never enrolls runs; permanent and unexpected failures stay local and sanitized",async t=>{

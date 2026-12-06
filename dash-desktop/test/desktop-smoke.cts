@@ -1,7 +1,6 @@
 import {checkPlatformTraceWindow} from "./platform-traces-window-smoke.cjs";
 import {checkKnowledgeWindow} from "./expert-knowledge-window-smoke.cjs";
 import {checkProviderReasoning} from "./provider-reasoning-smoke.cjs";
-import {useSavedDataset} from "./runtime-fixtures.cjs";
 import {checkDatasetSourceEntry} from "./dataset-source-window.cjs";
 import {checkGdpvalWindow} from "./gdpval-window-smoke.cjs";
 import {checkOverviewTour} from "./overview-tour-smoke.cjs";
@@ -465,7 +464,7 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
     const overviewLoaded=once(window.webContents,"did-finish-load");
     window.webContents.reload();
     await overviewLoaded;
-    await wait("document.querySelector('#overview-total-runs')?.textContent === '2'");
+    await wait("document.querySelector('#overview-total-runs')?.textContent === '3'");
     await wait(themeIs("light"));
     await key("Tab", 9);
     const actionFocus = await js(`(() => {
@@ -490,7 +489,7 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
     const loaded = once(window.webContents, "did-finish-load");
     window.webContents.reload();
     await loaded;
-    await wait("document.querySelector('#overview-total-runs')?.textContent === '2'");
+    await wait("document.querySelector('#overview-total-runs')?.textContent === '3'");
     await wait(themeIs("dark"));
     assert.notEqual(await js("getComputedStyle(document.documentElement).backgroundColor"), lightCanvas);
     const choices = await js("Array.from(document.querySelectorAll('#appearance input'), r => ({label:r.parentElement.textContent.trim(),value:r.value,checked:r.checked}))");
@@ -645,48 +644,71 @@ app
     await js("document.fonts.ready.then(()=>true)");
     const capture = await window.webContents.capturePage();
     writeFileSync(path.join(temporary, "home.png"), capture.toPNG());
-    await js("location.hash='new'");await useSavedDataset(js,wait);
+    async function clickVisibleLabel(selector:string,label:string) {
+      const control="Array.from(document.querySelectorAll("+JSON.stringify(selector)+")).find(el=>el.checkVisibility() && el.textContent.trim()==="+JSON.stringify(label)+")";
+      await wait("!!"+control);
+      await js(control+".click()");
+    }
+    await js("document.querySelector('#new-run-trigger').click()");
+    await clickVisibleLabel("#new-run-choices button b","Dataset run");
+    await clickVisibleLabel("summary","Use a saved dataset");
+    await js(`(() => {
+      const label=Array.from(document.querySelectorAll("label")).find(el=>el.checkVisibility() && el.querySelector("span")?.textContent==="Saved dataset version");
+      const field=label?.querySelector("select");
+      const option=field && Array.from(field.options).find(el=>el.textContent==="Earnings development seed · 0.1-dev · DASH synthetic fixture · development · 8 cases");
+      if(!option)throw Error("The documented eight-case Earnings development seed is unavailable.");
+      field.value=option.value;
+      field.dispatchEvent(new Event("change",{bubbles:true}));
+    })()`);
     await wait("document.querySelector('#wf-fixture')");
     await checkActionSpacing(window,js,".wf-actions:has(#wf-variant)","form");
     const sourceId=z.string().min(1).parse(await js("document.querySelector('#ds').value"));
-    await js("document.querySelector('.wf-fixture > summary').click()");
-    await wait("document.querySelector('#wf-fixture')?.checkVisibility()");
+    await clickVisibleLabel("summary","Test the scenario grader with saved answers");
     assert.equal(bench.db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,0);
-    await js("document.querySelector('#wf-fixture').click()");
-    const confirmReplay=async(action:"stay"|"leave")=>{
-      const choice='dialog[open] button[value="'+action+'"]';
-      await wait("document.querySelector("+JSON.stringify(choice)+")?.checkVisibility()");
-      assert.match(String(await js("document.querySelector('dialog[open]').innerText")),/Save this evaluation draft/);
+    await clickVisibleLabel("button","Replay saved answers");
+    const confirmReplay=async(label:"Stay here"|"Discard changes")=>{
+      await wait("document.querySelector('dialog[open] h2')?.textContent==='Save this evaluation draft?'");
       assert.equal(bench.db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,0,"A dirty fixture replay must ask before dispatch");
-      await js("document.querySelector("+JSON.stringify(choice)+").click()");
+      await clickVisibleLabel("dialog[open] button",label);
     };
-    await confirmReplay("stay");
+    await confirmReplay("Stay here");
     await wait("location.hash==='#new' && !document.querySelector('dialog[open]') && document.querySelector('#wf-fixture')?.disabled===false");
     assert.equal(await js("document.querySelector('#ds').value"),sourceId);
     assert.equal(bench.db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,0,"Stay keeps the setup without running the fixture");
-    await js("document.querySelector('#wf-fixture').click()");
-    await confirmReplay("leave");
+    await clickVisibleLabel("button","Replay saved answers");
+    await confirmReplay("Discard changes");
     await wait("location.hash.startsWith('#run/') && !!document.querySelector('.er-responses')");
     const [fixtureRun]=z.array(z.object({id:z.string()})).length(1).parse(bench.db.prepare("SELECT id FROM runs").all());
     assert.equal(await js("location.hash"),"#run/"+fixtureRun.id,"Discard opens the one requested fixture replay");
     assert.equal(bench.detail(fixtureRun.id).manifest.datasetId,sourceId);
-    await js("Array.from(document.querySelectorAll('.report-disclosure')).forEach(d=>d.open=true)");
-    await wait(
-      "document.querySelector('#screen').innerText.includes('Mismatch in value')",
-    );
-    assert.equal(
-      await js("document.querySelectorAll('a[href*=\"/0\"]').length>0"),
-      true,
-    );
     await checkActionSpacing(window,js,".workspace-toolbar","toolbar");
-    await js(
-      "Array.from(document.querySelectorAll('a')).find(a=>a.textContent==='eps-gaap').click()",
-    );
-    await wait(
-      "document.querySelector('h1')?.textContent==='eps-gaap' && document.body.innerText.includes('Held-out grading evidence')",
-    );
-    await js("Array.from(document.querySelectorAll('summary')).find(s=>s.textContent==='Held-out grading evidence').click()");
-    await wait("document.body.innerText.includes('Expected response') && document.body.innerText.includes('0.74')");
+    async function checkEarningsEvidence() {
+      await clickVisibleLabel("summary","Run configuration and telemetry");
+      const caseRow="Array.from(document.querySelectorAll('tr')).find(row=>row.checkVisibility() && row.querySelector('a')?.textContent==='eps-gaap')";
+      await wait(caseRow+"?.innerText.includes('Failed check') && "+caseRow+"?.innerText.includes('Mismatch in value')");
+      await clickVisibleLabel("a","eps-gaap");
+      await wait("document.querySelector('h1')?.textContent==='eps-gaap'");
+      const output=z.string().parse(await js("Array.from(document.querySelectorAll('h3')).find(h=>h.textContent==='Candidate output').nextElementSibling.innerText"));
+      const actual=z.object({basis:z.literal("GAAP"),value:z.literal("0.85"),evidence:z.literal("Adjusted diluted EPS: 0.85")});
+      actual.parse(JSON.parse(output));
+      await clickVisibleLabel("summary","Held-out grading evidence");
+      const expected=z.string().parse(await js("Array.from(document.querySelectorAll('h3')).find(h=>h.textContent==='Expected response').nextElementSibling.innerText"));
+      z.object({value:z.literal("0.74"),evidence:z.literal("Diluted GAAP EPS: 0.74")}).parse(JSON.parse(expected));
+    }
+    await checkEarningsEvidence();
+    await clickVisibleLabel("a","Run history");
+    await wait("!!document.querySelector('#history-run')");
+    bench.db.prepare("INSERT INTO runs VALUES('damaged-history','2000-01-01','completed','{')").run();
+    const reloaded=once(window.webContents,"did-finish-load");
+    window.webContents.reload();
+    await reloaded;
+    await clickVisibleLabel("summary","1 saved run has unreadable history metadata");
+    await wait("Array.from(document.querySelectorAll('details[open] code')).some(el=>el.textContent==='damaged-history')");
+    await clickVisibleLabel(".history-choice strong","Earnings release capture");
+    await clickVisibleLabel("a","Open run details →");
+    await wait("location.hash==="+JSON.stringify("#run/"+fixtureRun.id)+" && !!document.querySelector('.er-responses')");
+    await checkEarningsEvidence();
+    assert.equal(bench.db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,2,"Reading the saved verdict must not replay the cases");
     const traceRoute=await js("(()=>{const [,id,record]=trail();const index=runResponseIndex(current,record);const trace=expertTraceId(current.results[index]);return trace?'run/'+id+'/trace-'+trace:null;})()");
     assert.equal(typeof traceRoute,"string","The numeric case has a stored trace");
     await js("location.hash="+JSON.stringify(traceRoute));

@@ -71,7 +71,7 @@ export function isGdpvalKnowledgeHit(value:unknown):value is GdpvalKnowledgeHit 
   return !!pin && digest(JSON.stringify([value.taskId,value.sector,value.occupation,value.excerpt]))===pin.digest;
 }
 
-export async function loadGdpvalExcerpt(pin:GdpvalKnowledgePin,cacheDirectory:string,options:GdpvalLoadOptions={},signal?:AbortSignal):Promise<GdpvalKnowledgeHit>{
+export async function loadGdpvalExcerpt(pin:GdpvalKnowledgePin,cacheDirectory:string,options:GdpvalLoadOptions={},signal:AbortSignal|undefined=options.signal):Promise<GdpvalKnowledgeHit>{
   signal?.throwIfAborted();
   const relativeDirectory=join("gdpval","professional-context",gdpvalRevision);
   const relative=join(relativeDirectory,pin.id+".json");

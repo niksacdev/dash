@@ -2,6 +2,7 @@ import type {OccupationalJudgeLens} from "./occupational-experts.cjs";
 import {isDefaultChatJudge,agentJudgeConflict,judgeMatchesAgentRuntime,independentJudgeIssue,servedJudgeConflict,type JudgeComparison} from "./judge-independence.cjs";
 import {activation,assessCompleteness,completenessPreset,isCompleteness} from "./semantic-completeness.cjs";
 import {measureOptions,measureTaskIntroduction,measureGraderRequest,pinMeasure,gevalEvidenceInstruction,rubricEvidenceInstruction,type PinnedMeasure} from "./measure-graders.cjs";
+import {parseCandidateJson,structuredAnswerPolicy} from "./run-types.cjs";
 import {isExternalOutcomeMetric} from "./metric-audit.cjs";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -149,9 +150,10 @@ const checks={
     const {outputField,referenceField}=parseFieldRule(g.criteria);
     const ref=packField(e.reference,referenceField);
     if(ref===undefined)throw new GradingIssue("The expected answer needs the JSON field "+referenceField+" to score this check.");
-    let obj:unknown;
-    try{obj=JSON.parse(e.output);}catch{return false;}
-    return isDeepStrictEqual(packField(obj,outputField),ref);
+    const answer=parseCandidateJson(e.output);
+    if (!answer.ok) return {passed:false,reason:answer.reason};
+    const passed=isDeepStrictEqual(packField(answer.value,outputField),ref);
+    return {passed,reason:passed ? "Output field matched the reference." : "Output field differed from the reference."};
   },
   trajectory:(g:GraderSpec,e:GraderEvidence)=>{
     if (!e.trajectory) throw new GradingIssue("No candidate tool trajectory was provided for this response.");
@@ -649,11 +651,15 @@ export class Graders {
           : await containsMetric.score({output:e.output,substring:g.criteria});
         ({value,reason}=score);
         base.evaluator=opikVersion;
-      } else if(g.type==="field" || g.type==="trajectory"){
-        const passed=checks[g.type](g,e);
+      } else if(g.type==="field"){
+        const result=checks.field(g,e);
+        value=Number(result.passed);
+        reason=result.reason;
+        base.evaluator=structuredAnswerPolicy;
+      } else if(g.type==="trajectory"){
+        const passed=checks.trajectory(g,e);
         value=Number(passed);
-        reason=({field:passed?"Output field matched the reference.":"Output field differed from the reference or the output was invalid JSON.",
-          trajectory:passed?"The required actions occurred in order.":"One or more required actions were missing or out of order."})[g.type];
+        reason=passed?"The required actions occurred in order.":"One or more required actions were missing or out of order.";
       } else if(g.type==="opik") {
         requireTaskEvidence(g,e);
         if(g.requiredEvidence?.includes("reference") && !hasEvidence(e.reference))throw new GradingIssue(missingExpectedAnswer);

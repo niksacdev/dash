@@ -4,7 +4,7 @@ import {rubricEvidenceInstruction} from "./measure-graders.cjs";
 import {quickStructuredMessages} from "./quick-structure.cjs";
 import {isExternalOutcomeMetric} from "./metric-audit.cjs";
 import { isDeepStrictEqual } from "node:util";
-import { isRecord } from "./run-types.cjs";
+import { isRecord,parseCandidateJson,structuredAnswerPolicy } from "./run-types.cjs";
 import type { CaseRow, CaseScore, RunResult, RunManifest, ScenarioPack, ReferencePack } from "./run-types.cjs";
 import type { LocalCandidate, ChatTurn } from "./runtime-types.cjs";
 import { exactTextScore,opikVersion,decodeGraderSpec } from "./graders.cjs";
@@ -77,10 +77,10 @@ export async function exactReference(row:CaseRow, text:string):Promise<CaseScore
     const score = await exactTextScore(text, row.reference);
     return {pass:score.value === 1, reasons:score.value === 1 ? [] : [score.reason ?? "Answer differs from the case reference"], evaluator:opikVersion};
   }
-  let actual;
-  try { actual = JSON.parse(text); } catch { return {pass:false,reasons:["Expected a JSON value matching the reference"]}; }
-  const pass = isDeepStrictEqual(actual, row.reference);
-  return {pass, reasons:pass ? [] : ["Answer differs from the case reference"]};
+  const answer=parseCandidateJson(text);
+  if (!answer.ok) return {pass:false,reasons:[answer.reason],evaluator:structuredAnswerPolicy};
+  const pass=isDeepStrictEqual(answer.value,row.reference);
+  return {pass,reasons:pass ? [] : ["Answer differs from the case reference"],evaluator:structuredAnswerPolicy};
 }
 
 export function caseJudgeSpec(judge:LocalCandidate|undefined):GraderSpec {
