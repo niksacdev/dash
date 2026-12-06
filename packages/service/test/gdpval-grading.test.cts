@@ -41,5 +41,6 @@ test("published content points survive Opik pinning, partial credit, abstention 
     const grade=await graders.assess(spec,{input,output:"candidate",reference},unavailable,AbortSignal.timeout(5000));
     assert.equal(grade.value,null);
     assert.equal(grade.pass,null);
+    assert.match(grade.reason,/pinned GDPval task rubric.*Reload its source task/);
   }
 });

@@ -13,10 +13,17 @@ export class ProviderFailure extends Error {}
 /** No prediction was submitted. An explicitly configured alternative may be used. */
 export class ProviderPreflightError extends ProviderFailure {}
 /** An explicit provider rejection with a known outcome. Other dispatch errors may follow an accepted request. */
-export class ProviderRejectedError extends ProviderFailure {}
+export const rateLimitSchema=z.strictObject({
+  operation:z.enum(["model_submission","agent_submission","agent_status_read"]),status:z.literal(429),
+  count:z.int().positive(),readRetries:z.int().nonnegative(),retryAfterMs:z.int().nonnegative().optional(),
+}).refine(r=>r.operation==="agent_status_read" ? r.readRetries<=r.count : r.count===1 && r.readRetries===0);
+export type RateLimitEvidence=z.infer<typeof rateLimitSchema>;
+export class ProviderRejectedError extends ProviderFailure {
+  constructor(message:string,readonly rateLimit?:RateLimitEvidence){super(message);}
+}
 /** An admitted agent run is still owned by its gateway when reading its status fails. */
 export class AgentStatusReadFailure extends ProviderFailure {
-  constructor(readonly status:number,readonly retryAfterMs:number) {
+  constructor(readonly status:number,readonly retryAfterMs?:number) {
     super("DASH could not read the accepted agent run (HTTP "+status+"). "+
       (status===401 || status===403 ? "Check the profile credentials and access to the recorded run ID." :
         "Inspect the recorded run ID in the gateway before starting another attempt."));
@@ -56,6 +63,8 @@ interface CandidateIdentity {
   nativeChat?: boolean;
 }
 export interface LocalCandidate extends CandidateIdentity {
+  /** Maximum simultaneous predictions reported for this loaded instance. */
+  parallelCapacity?:number;
   /** Explicit native image-input capability. Older or compatible-only catalogs may omit it. */
   vision?:boolean;
   nativeKey?:string;
@@ -112,6 +121,7 @@ const agentModelIdentity=z.strictObject({provider:hostModel,model:hostModel});
 const turnUsage=z.strictObject({inputTokens:tokenCount.optional(),outputTokens:tokenCount.optional(),cacheReadTokens:tokenCount.optional(),cacheWriteTokens:tokenCount.optional()});
 export const agentRunReceiptSchema=z.strictObject({
   provider:agentProvider,
+  rateLimit:rateLimitSchema.refine(r=>r.operation==="agent_status_read").optional().catch(undefined),
   servedRevision:agentDigest.optional(),
   sessionKey:agentIdentifier,remoteRunId:agentIdentifier.optional(),
   status:z.enum(["accepted","running","completed","failed","cancelled","interrupted","unknown","waiting-for-approval","waiting-for-input"]),
@@ -204,6 +214,7 @@ export function visualCandidateIssue(candidate:Candidate,frames?:readonly Visual
 }
 
 export interface RuntimeInstance {
+  parallelCapacity?:number;
   model: string;
   id: string;
   type: string | null;
@@ -268,12 +279,16 @@ export interface InferenceTelemetry {
   guardrail_ms?: number;
   template_check_ms?: number;
   latency_ms: number;
+  /** Historical storage key for DASH elapsed time until the first visible output fragment. */
   first_token_ms: number | null;
   input_tokens: number | null;
   input_count_difference_within_budget?: true;
   cached_input_tokens?: number | null;
   output_tokens: number | null;
+  /** Runtime-reported latency to the first generated token for this model prediction. */
   provider_first_token_ms?: number | null;
+  /** The runtime identified the requested instance and returned a single prediction. */
+  provider_ttft_scope?: "single-prediction";
   reasoning_tokens?: number | null;
   tokens_per_second?: number | null;
   load_ms?: number | null;
@@ -325,6 +340,15 @@ export function errorText(error: unknown): string {
 export function finite(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
+export function modelPredictionTtft(candidate:Candidate|undefined, telemetry:Partial<InferenceTelemetry>|null|undefined):number|null {
+  if(candidate?.kind!=="model" || telemetry?.provider_ttft_scope!=="single-prediction" ||
+      telemetry.model_instance_id!==candidate.model)return null;
+  return finite(telemetry.provider_first_token_ms);
+}
+export function runtimeSecondsToMs(seconds:unknown):number|null {
+  const value=finite(seconds);
+  return value===null?null:finite(value*1000);
+}
 export function reportedTokenCount(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
@@ -357,6 +381,7 @@ export function supportsScenarioCache(endpoint: string, model: string): boolean 
 
 export function isCandidate(value: unknown): value is Candidate {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.model !== "string") return false;
+  if (value.parallelCapacity!==undefined && (value.provider!=="lmstudio" || !isPositiveInteger(value.parallelCapacity))) return false;
   if (value.loaded != null && typeof value.loaded !== "boolean") return false;
   if (value.loadIssue!==undefined && typeof value.loadIssue!=="string") return false;
   for (const field of ["reasoningOff", "nativeChat", "vision"]) {

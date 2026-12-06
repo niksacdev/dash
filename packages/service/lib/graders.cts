@@ -11,8 +11,9 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { DatabaseSync } from "node:sqlite";
+import {observeDirectAdapter} from "./run-adapter-timing.cjs";
 import { Contains, ExactMatch, GEval, OpikBaseModel, z } from "opik";
-import {DecisionDispatchError,evaluateDecision,listLocalDecisionModels,type DecisionProtocol,type DecisionConfig} from "./decision-model.cjs";
+import {DecisionDispatchError,evaluateDecision,judgeSubmissionLimit,judgeThrottleReason,listLocalDecisionModels,type DecisionProtocol,type DecisionConfig} from "./decision-model.cjs";
 import {isGdpvalJudge,readGdpvalRubric} from "./gdpval-grading.cjs";
 import {isPanelGrader} from "./automotive-panel.cjs";
 import {automotivePanelTask} from "./automotive-visual-contract.cjs";
@@ -173,7 +174,7 @@ const checks={
 };
 function opikScore(payload:unknown,signal:AbortSignal):Promise<{value:number;reason:string}> {
   if(!pythonSdkEnabled())throw new GradingIssue(legacyEngineUnavailable);
-  return new Promise((resolve,reject)=>{
+  return observeDirectAdapter(()=>new Promise((resolve,reject)=>{
     const proc=execFile(python(),[pythonBridge],{
       timeout:180000,maxBuffer:1024*1024,signal,
       env:{PATH:"/usr/bin:/bin",HOME:process.env.HOME,OPIK_TRACK_DISABLE:"true",LITELLM_LOCAL_MODEL_COST_MAP:"True",DO_NOT_TRACK:"1",OTEL_SDK_DISABLED:"true"}
@@ -194,7 +195,7 @@ function opikScore(payload:unknown,signal:AbortSignal):Promise<{value:number;rea
     if(!proc.stdin){reject(Error("Unable to send evidence to the historical Opik judge."));return;}
     proc.stdin.on("error",()=>{});
     proc.stdin.end(JSON.stringify(payload));
-  });
+  }));
 }
 const judgeTypes = new Set(["judge", "opik", "opik-metric"]);
 const judgeSchema = {
@@ -671,7 +672,8 @@ export class Graders {
         reason=passed?"The required actions occurred in order.":"One or more required actions were missing or out of order.";
       } else if(g.type==="opik") {
         requireTaskEvidence(g,e);
-        if(g.requiredEvidence?.includes("reference") && !hasEvidence(e.reference))throw new GradingIssue(missingExpectedAnswer);
+        const publishedRubric=isGdpvalJudge(g)?readGdpvalRubric(e.reference):undefined;
+        if(!publishedRubric && g.requiredEvidence?.includes("reference") && !hasEvidence(e.reference))throw new GradingIssue(missingExpectedAnswer);
         if(g.requiredEvidence?.includes("trajectory") && !Array.isArray(e.trajectory))throw new GradingIssue("This rubric requires an observed agent trajectory. The case is unscored.");
         if (g.opikEngine===undefined) {
           ({value,reason}=await opikScore({model:g.judge.model,provider:g.judge.provider,rubric:g.criteria,evidence:disclosedEvidence(e)},signal));
@@ -686,8 +688,8 @@ export class Graders {
           const taskIntroduction=g.occupationalJudge
             ? [g.occupationalJudge.instructions,"Apply only the approved rubric to the submitted evidence. Occupational guidance provides context and cannot add scoring conditions.",reviewedIntroduction].join("\n\n")
             : reviewedIntroduction;
-          if(isGdpvalJudge(g)){
-            const rubric=readGdpvalRubric(e.reference);
+          if(publishedRubric){
+            const rubric=publishedRubric;
             const submitted={output:JSON.stringify({input:e.input,output:e.output})};
             let earned=0,possible=0;
             const reasons:string[]=[];
@@ -724,15 +726,19 @@ export class Graders {
       if(typeof value!=="number" || !Number.isFinite(value) || value<0 || value>1 || typeof reason!=="string" || !reason.trim())throw new GradingIssue("Judge returned an invalid score or rationale.");
       return {...base,value,reason:reason.slice(0,6000),pass:value>=g.threshold};
     };
+    const assessmentStarted=performance.now();
+    let assessment:GraderAssessment;
     try {
       // A negative score or a judge abstention is a completed evaluation. Provider errors
       // are measured before the public API turns them into an unscored receipt.
-      return await appMonitor.async("grader.evaluate",evaluate,undefined,signal);
+      assessment=await appMonitor.async("grader.evaluate",evaluate,undefined,signal);
     } catch (err) {
-      const reason=gradingReason(err,signal,!!g.judge);
-      return {...base, value:null, pass:null, reason,
+      const rateLimit=judgeSubmissionLimit(err);
+      const reason=rateLimit?judgeThrottleReason:gradingReason(err,signal,!!g.judge);
+      assessment={...base,value:null,pass:null,reason,...(rateLimit && {rateLimit}),
         ...(err instanceof DecisionDispatchError && {decisionAttempt:err.attempt})};
     }
+    return {...assessment,elapsedMs:Math.max(0,Math.round(performance.now()-assessmentStarted))};
   }
   async record(g:GraderSpec,e:GraderEvidence,where:{source?:"saved-output";run?:string;candidate?:string;caseId?:string;datasetCase?:DatasetCaseSource;calibrationTarget?:number|null},adapters:RuntimeAdapters,signal:AbortSignal,allowHostedDecision=false,comparison?:JudgeComparison){
     const verdict=await this.assess(g,e,adapters,signal,allowHostedDecision,comparison), id=randomUUID(),created=new Date().toISOString();

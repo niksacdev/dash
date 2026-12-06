@@ -632,6 +632,7 @@ test("a legacy missing-reference pair accepts verified facts once and grades the
   assert.deepEqual(reviewed.report,before.report);assert.deepEqual(reviewed.assessments,before.assessments);
   assert.equal(reviewed.reviewedVerdict?.verdict,"mixed");
   const group=present(reviewed.savedReviews?.[0]);
+  assert.ok(group.grades.every(grade=>Number.isSafeInteger(grade.elapsedMs) && grade.elapsedMs!>=0));
   assert.equal(group.status,"completed");assert.equal(group.source,"supplied for review");
   assert.deepEqual(group.grades.map(g=>[g.candidate,g.graderId,g.pass]),[[models[0].id,grader,false],[models[1].id,grader,true]]);
   const exported=bench.exportRun(id);

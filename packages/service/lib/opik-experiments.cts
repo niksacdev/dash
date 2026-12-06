@@ -17,7 +17,7 @@ import {prepareInput} from "./guardrail.cjs";
 import {resolveDatasetFamily} from "./opik-dataset-family.cjs";
 import {caseData,nativeVersion,visualReceipt} from "./opik-dataset-versions.cjs";
 import type {RunManifest,CaseRow} from "./run-types.cjs";
-import {cachedInputTokenCount,isRecord} from "./runtime-types.cjs";
+import {cachedInputTokenCount,finite,isRecord,modelPredictionTtft} from "./runtime-types.cjs";
 import {datasetVersion,promptLink,syncReceipt,statusCode,OpikSyncFailure,type SyncControl,type SyncOptions,type SyncStore,type SyncReceipt,type Checkpoint,
   type SavedRun,type PublishState,type OpikConfiguration,type Destination,type NativeOpik,type NativeScore,type NativeTrace,type NativeSpan,type NativeItem} from "./opik-types.cjs";
 export type {PublishState,SyncReceipt} from "./opik-types.cjs";
@@ -427,6 +427,11 @@ export class OpikExperiments {
         if(!data)throw problem("A saved response has no matching source case.");
         const key=prefix+"/case/"+result.caseId, traceId=this.stableId(key+"/trace");
         const tel=result.telemetry || {};
+        const {first_token_ms,provider_first_token_ms:_modelTiming,provider_ttft_scope:_scope,...otherUsage}=tel;
+        const modelTtft=!m.fixture && !result.agent?modelPredictionTtft(candidate,tel):null;
+        const firstVisible=!m.fixture?finite(first_token_ms):null;
+        const actualUsage={...otherUsage,...(modelTtft!==null && {model_ttft_ms:modelTtft}),
+          ...(firstVisible!==null && {dash_first_visible_output_ms:firstVisible})};
         const timedTurns=(result.agent?.turns ?? []).flatMap(turn=>{
           if (!turn.startedAt || !turn.finishedAt) return [];
           const start=new Date(turn.startedAt),end=new Date(turn.finishedAt);
@@ -471,12 +476,13 @@ export class OpikExperiments {
               ...(result.agent.retries && {agent_retries:result.agent.retries.map(({attempt,phase,at,success})=>({attempt,phase,at,success}))}),
               agent_tool_events:result.agent.actions.map(({seq,tool,phase,at,durationMs})=>({seq,tool,phase,at,duration_ms:durationMs}))}),
             dash_steps:result.trace?.steps,case_id:result.caseId,candidate_id:candidate.id,
-            actual_usage:tel,guardrail:result.guardrail,finish_reason:result.finishReason,fixture:m.fixture,
+            actual_usage:actualUsage,guardrail:result.guardrail,finish_reason:result.finishReason,fixture:m.fixture,
             ...(result.structuredOutputCheck && {dash_json_contract_valid:result.structuredOutputCheck.valid}),
             input_provenance:provenance,dispatch_state:result.dispatchState,
             ...(caseGrades.length && {dash_grades:caseGrades}),...(!result.error && typeof result.score?.falseAccept==="boolean" && {dash_false_accept:result.score.falseAccept}),
             ...(decisionGraders.length && {dash_decision_graders:decisionGraders})})};
-        if(typeof tel.first_token_ms==="number" && Number.isFinite(tel.first_token_ms))trace.ttft=tel.first_token_ms;
+        // The installed Opik SDK accepts trace and span TTFT in milliseconds.
+        if(modelTtft!==null)trace.ttft=modelTtft;
         traces.push(trace);
         if(!m.fixture && (result.agent || !result.error || Array.isArray(result.dispatchedMessages) || result.telemetry?.input_tokens!=null)){
           const usage:Record<string,number>={};
@@ -486,7 +492,7 @@ export class OpikExperiments {
           if(reads!==null)usage.cache_read_input_tokens=reads;
           if(usage.prompt_tokens!=null && usage.completion_tokens!=null)usage.total_tokens=usage.prompt_tokens+usage.completion_tokens;
           spans.push({id:this.stableId(key+"/span"),traceId,projectName,name:privacy.label(candidate.model),...(candidate.kind==="agent" ? {type:"general" as const} : {type:"llm" as const,model:privacy.label(candidate.model)}),
-            provider:candidate.provider,startTime,endTime,input,output,source:"experiment",...(!timedTurns.length && Object.keys(usage).length && {usage}),
+            provider:candidate.provider,startTime,endTime,input,output,source:"experiment",...(modelTtft!==null && {ttft:modelTtft}),...(!timedTurns.length && Object.keys(usage).length && {usage}),
             ...(!timedTurns.length && "cost_usd" in tel && typeof tel.cost_usd==="number" && Number.isFinite(tel.cost_usd) && {totalEstimatedCost:tel.cost_usd})});
         }
         if(result.agent) {

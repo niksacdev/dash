@@ -68,7 +68,17 @@ function summarize(runId:string, detail:UiRunDetail){
   const missing=expectedAnswers*business.length-passed-failed;
   const gate=status==="completed" && expectedAnswers>0 && receivedAnswerCount===expectedAnswers &&
     business.length>0 && missing===0 && failed===0 && ["single","winner","tie","mixed"].includes(report.verdict);
+  // Position-based keys keep candidate IDs and customer-owned rubric names out of CI output.
+  const inferenceDiagnostics=report.inferenceDiagnostics?.flatMap(({candidateId,...counts})=>{
+    const index=report.candidates.findIndex(candidate=>candidate.id===candidateId);
+    return index<0?[]:[{candidatePosition:index+1,...counts}];
+  });
+  const pairedVerdicts=report.pairedVerdicts?.flatMap(({metricId,...counts})=>{
+    const index=report.metrics.findIndex(metric=>metric.id===metricId);
+    return index<0?[]:[{criterionPosition:index+1,...counts}];
+  });
   return {runId,status,verdict:report.verdict,fixture:manifest.fixture,expectedAnswers,receivedAnswers:receivedAnswerCount ?? null,
+    ...(inferenceDiagnostics?.length && {inferenceDiagnostics}),...(pairedVerdicts?.length && {pairedVerdicts}),
     businessGrades:{passed,failed,missing},gate:gate?"passed":"failed"};
 }
 

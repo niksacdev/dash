@@ -56,6 +56,13 @@ test("the documented CLI replay passes a correct case, fails a wrong case and re
   assert.equal(summary.gate,"passed");
   assert.equal(summary.expectedAnswers,1);
   assert.equal(summary.receivedAnswers,1);
+  assert.ok(Array.isArray(summary.inferenceDiagnostics));
+  const lane:unknown=summary.inferenceDiagnostics[0];
+  assert.ok(isRecord(lane));
+  assert.equal(lane.candidatePosition,1);
+  assert.equal(lane.confirmedAnswers,1);
+  assert.equal(lane.assignedCases,1);
+  assert.ok(!Object.hasOwn(lane,"candidateId"));
   assert.match(passing.stderr,new RegExp(summary.runId));
   const reopened=runCli("--profile",root,"report",summary.runId);
   assert.equal(reopened.status,0,reopened.stderr);
@@ -121,6 +128,10 @@ test("a simulated candidate returns right, wrong and missing answers through the
   assert.equal(result.summary.runId,admitted);
   assert.equal(result.summary.receivedAnswers,2);
   assert.equal(result.summary.expectedAnswers,3);
+  const lane=result.summary.inferenceDiagnostics?.[0];
+  assert.equal(lane?.confirmedAnswers,2);
+  assert.equal(lane?.assignedCases,3);
+  assert.equal(lane?.candidatePosition,1);
   assert.deepEqual(result.summary.businessGrades,{passed:1,failed:1,missing:1});
   assert.deepEqual(submissions,["Read synthetic case right","Read synthetic case wrong","Read synthetic case outage"]);
   const report=runCli("--profile",root,"report",admitted);

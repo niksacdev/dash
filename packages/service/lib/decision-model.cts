@@ -1,8 +1,9 @@
-import type {UiPlatformActor} from "../contracts/index.cjs";
+import type {UiJudgeRateLimit,UiPlatformActor} from "../contracts/index.cjs";
 import {randomUUID} from "node:crypto";
-import {ProviderFailure} from "./runtime-types.cjs";
-import {httpGuidance} from "./provider-errors.cjs";
+import {ProviderFailure,ProviderRejectedError} from "./runtime-types.cjs";
+import {httpGuidance,submissionLimit} from "./provider-errors.cjs";
 import { isAbsolute } from "node:path";
+import {observeDirectAdapter} from "./run-adapter-timing.cjs";
 import { BaseMetric, z } from "opik";
 import type { GraderEvidence, rubricEvidenceView } from "./grader-types.cjs";
 
@@ -62,10 +63,20 @@ export const fallbackAttemptSchema = z.object({
 });
 export type FallbackAttempt = z.infer<typeof fallbackAttemptSchema>;
 export class DecisionDispatchError extends ProviderFailure {
+  readonly rateLimit?:UiJudgeRateLimit;
   constructor(error: Error, readonly attempt: FallbackAttempt) {
     super(error instanceof ProviderFailure ? error.message : error.name==="AbortError" ? "Decision grading cancelled." : "Decision request failed after dispatch. Check the decision server activity.");
     this.name = error.name === "AbortError" ? "AbortError" : "DecisionDispatchError";
+    this.rateLimit=judgeSubmissionLimit(error);
   }
+}
+
+export const judgeThrottleReason="The judge rate limited this grading request (HTTP 429). This check is unscored.";
+export function judgeSubmissionLimit(error:unknown):UiJudgeRateLimit|undefined {
+  if(error instanceof DecisionDispatchError)return error.rateLimit;
+  if(!(error instanceof ProviderRejectedError) || error.rateLimit?.operation!=="model_submission")return;
+  const retryAfterMs=error.rateLimit.retryAfterMs;
+  return {operation:"judge_submission",status:429,...(retryAfterMs!==undefined && {retryAfterMs})};
 }
 
 export const observationSchema = z.object({
@@ -102,6 +113,7 @@ async function readJson(url: string, options: RequestInit, limit: number, signal
   }
   if (!response.ok || Number(response.headers.get("content-length")) > limit) {
     await response.body?.cancel().catch(() => {});
+    if(response.status===429 && options.method==="POST")throw submissionLimit(response,"model_submission",judgeThrottleReason);
     if (!response.ok) throw new ProviderFailure(`Decision server returned HTTP ${response.status}. ${httpGuidance(response.status)}`);
     throw new ProviderFailure("Decision server response exceeds the size limit.");
   }
@@ -318,7 +330,7 @@ export async function evaluateDecision(config: DecisionConfig, passAt: number, c
     model:checked.data.model,provider:checked.data.provider,inputSummary:"One bounded question and grading evidence"});
   let measurement:Measurement;
   try{
-    measurement=await decisionModels[checked.data.provider].evaluate(checked.data,request,deadline);
+    measurement=await observeDirectAdapter(()=>decisionModels[checked.data.provider].evaluate(checked.data,request,deadline));
     if(trace && step)trace.store.finish(trace.requestId,step.id,{status:deadline.aborted?"canceled":"succeeded",elapsedMs:Date.now()-step.startedAt,
       model:measurement.actualModel,inputTokens:measurement.usage?.inputTokens,outputTokens:measurement.usage?.outputTokens,
       outputSummary:"Provider reported probability "+measurement.probabilityYes+" that the criterion was met"});

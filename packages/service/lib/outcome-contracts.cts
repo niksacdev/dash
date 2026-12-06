@@ -102,6 +102,7 @@ const savedPlanningCall = z.object({
   revision:z.string().nullable().optional(), provider:z.string().optional(), attempt:z.int().positive().optional(),
   requestId:z.string().optional(), queryId:z.string().optional(), reason:z.string().optional(), fallbackReason:z.string().optional(),
   startedAt:z.int().nonnegative().optional().catch(undefined), elapsedMs:z.int().nonnegative().optional().catch(undefined),
+  modelTtftMs:z.number().nonnegative().optional().catch(undefined), firstVisibleOutputMs:z.number().nonnegative().optional().catch(undefined),
   discoveryMs:z.int().nonnegative().optional().catch(undefined), firstTokenMs:z.int().nonnegative().optional().catch(undefined),
   tokensPerSecond:z.number().positive().optional().catch(undefined),
   energy:z.object({scope:z.literal("Whole device"),source:z.string().max(240).nullable(),sampled_seconds:z.number().nonnegative(),

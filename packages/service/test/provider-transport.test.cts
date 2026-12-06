@@ -1,3 +1,6 @@
+import {join} from "node:path";
+import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
+import {reportedRetryAfterMs} from "../lib/provider-errors.cjs";
 import type {CandidateUsage} from "../contracts/index.cjs";
 import {unsafeReasoningText} from "../lib/reasoning-privacy.cjs";
 import {lmStudioReasoning} from "../lib/lmstudio-reasoning.cjs";
@@ -134,7 +137,7 @@ test("each LM Studio candidate request records fresh residency or a stronger nat
     if(String(url).endsWith("/api/v1/models")) return Response.json({models:[{key:"example",type:"llm",loaded_instances:states[inventories++]}]});
     assert.ok(String(url).endsWith("/api/v1/chat"));
     predictions++;
-    return Response.json({output:[{type:"message",content:"ready"}],stats:{time_to_first_token_seconds:.05,
+    return Response.json({model_instance_id:local.model,output:[{type:"message",content:"ready"}],stats:{time_to_first_token_seconds:.05,
       ...(predictions===3 && {model_load_time_seconds:1.25}), ...(predictions===5 && {model_load_time_seconds:0})}});
   });
   for(const state of ["inventory-unloaded","inventory-loaded","runtime-load",undefined,"runtime-load"]){
@@ -145,6 +148,20 @@ test("each LM Studio candidate request records fresh residency or a stronger nat
     assert.ok((telemetry.residency_check_ms ?? -1)>=0);
   }
   assert.equal(inventories,5);assert.equal(predictions,5);
+});
+
+test("native model TTFT requires a valid seconds measurement on the selected single prediction",async t=>{
+  const local:LocalCandidate={kind:"model",id:"lmstudio/example",provider:"lmstudio",model:"example",nativeChat:true};
+  let seconds:unknown=.03125,instance:string|undefined=local.model,tool=false;
+  t.mock.method(globalThis,"fetch",async()=>Response.json({model_instance_id:instance,stats:{time_to_first_token_seconds:seconds},
+    output:[...(tool?[{type:"tool_call"}]:[]),{type:"message",content:"ready"}]}));
+  const read=async()=>(await invoke(local,[{role:"system",content:"Return text."},...prompt],{...options(),structured:{type:"object"}})).telemetry;
+  assert.equal((await read()).provider_first_token_ms,31.25);
+  for(const value of [-1,"0.03",1e308,null,undefined]){seconds=value;assert.equal((await read()).provider_first_token_ms,null);}
+  seconds=0;assert.equal((await read()).provider_first_token_ms,0);
+  for(const value of ["different",undefined]){instance=value;assert.equal((await read()).provider_first_token_ms,null);}
+  instance=local.model;tool=true;
+  const other=await read();assert.equal(other.provider_first_token_ms,null);assert.equal(other.first_token_ms,null);
 });
 
 test("a lost residency lookup preserves one prediction and a canceled probe submits none",async t=>{
@@ -331,6 +348,36 @@ test("hosted rejections cancel error bodies and distinguish definitive from unce
     assert.equal(held.canceled(),1);
     stub.mock.restore();
   }
+});
+
+test("an explicit model submission limit survives an offline reopen without exposing provider text",async t=>{
+  const {directory,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-rate-limit-");
+  const file=join(directory,"cases.sqlite");
+  const adapters={discover:async()=>[],invoke};
+  let bench=new Bench(file,adapters,withoutPower);
+  closeAfterTest(()=>bench.db.close());
+  const candidate=bench.endpoints.save({section:"Hosted",model:"test-model",baseUrl:"https://fixture.invalid/v1",key:""});
+  const datasetId=bench.importRows("reference","Capacity check",[{case_id:"C",prompt:"Status?",reference:"ready",split:"development",dataset_version:"1"}]);
+  const wire=t.mock.method(globalThis,"fetch",async(url:unknown,init:RequestInit)=>{
+    assert.equal(url,"https://fixture.invalid/v1/chat/completions");assert.equal(init.method,"POST");
+    return new Response(marker,{status:429,headers:{"Retry-After":"3","X-Private-Header":marker}});
+  });
+  const id=bench.start({mode:"dataset",datasetId,candidateIds:[candidate],datasetScorer:"exact-reference"});
+  await present(bench.active).done;
+  bench.db.close();
+  bench=new Bench(file,adapters,withoutPower);
+  const [result]=bench.detail(id).results;
+  assert.deepEqual(result.rateLimit,{operation:"model_submission",status:429,count:1,readRetries:0,retryAfterMs:3000});
+  assert.equal(result.output,null);assert.equal(result.dispatchState,undefined);assert.equal(wire.mock.callCount(),1);
+  assert.doesNotMatch(JSON.stringify(result),new RegExp(marker));
+});
+
+test("Retry-After reports only a valid HTTP field without synthesizing a delay",()=>{
+  for(const value of [undefined,"unrelated private value","2.5","-1","9999999999999999999999"]){
+    assert.equal(reportedRetryAfterMs(new Headers(value===undefined?{}:{"retry-after":value})),undefined);
+  }
+  assert.equal(reportedRetryAfterMs(new Headers({"retry-after":"0"})),0);
+  assert.equal(reportedRetryAfterMs(new Headers({"retry-after":"Sun, 06 Nov 1994 08:49:37 GMT"})),0);
 });
 
 test("stream error frames and malformed JSON release readers and keep provider diagnostics private",async t=>{

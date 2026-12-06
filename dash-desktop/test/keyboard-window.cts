@@ -21,7 +21,10 @@ export async function checkKeyboardWindow(win:BrowserWindow,read:Read,wait:Wait,
     await focused("#keyboard-actions button");await wait("document.querySelector('#keyboard-actions').matches(':popover-open')");
   };
   const jump=async(letter:string,selector:string)=>{
-    await open();await key(letter,letter.charCodeAt(0));await focused(selector);
+    await open();
+    // The live run may finish with Shortcuts already open. Only press an advertised key.
+    await wait("document.querySelector('#keyboard-actions:popover-open [data-focus-key="+letter+"]')?.checkVisibility()");
+    await key(letter,letter.charCodeAt(0));await focused(selector);
     assert.equal(await read("document.querySelector('#keyboard-actions').matches(':popover-open')"),false);
   };
   client.attach();
@@ -87,7 +90,7 @@ export async function checkKeyboardWindow(win:BrowserWindow,read:Read,wait:Wait,
       assert.equal(await expanded(first),"false");assert.equal(await expanded(second),"true","Escape belongs to the focused disclosure");
       await focus(second);await key("Escape",27);
     }else{
-      for(const [width,theme] of [[1280,"light"],[390,"dark"],[320,"light"]] as const){
+      for(const width of [1280,390,320])for(const theme of ["light","dark"] as const){
         await client.sendCommand("Emulation.setDeviceMetricsOverride",{width,height:800,deviceScaleFactor:1,mobile:false});
         await read("document.querySelector('#appearance input[value="+theme+"]').closest('label').click()");
         await open();
@@ -97,6 +100,11 @@ export async function checkKeyboardWindow(win:BrowserWindow,read:Read,wait:Wait,
         await key("Enter",13);assert.equal(await read("document.activeElement.parentElement.open"),true);
         await key("Enter",13);await focused("[data-report-scores]");
       }
+      // Refresh the saved report while its shortcut is focused. The destination is now a new DOM node.
+      await open();await key("End",35);await focused("[data-focus-key=E]");
+      await read("render()");
+      await focused("#keyboard-actions [data-focus-key=E]");
+      await key("E",69);await focused("[data-report-scores]");
     }
   }finally{
     await client.sendCommand("Emulation.clearDeviceMetricsOverride");

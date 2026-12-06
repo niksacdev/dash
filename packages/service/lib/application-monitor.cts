@@ -1,6 +1,6 @@
 import {AsyncLocalStorage} from "node:async_hooks";
 import {isIP} from "node:net";
-import type {ExportStatus,MonitorEvent,MonitorOperation,MonitorOutcome,MonitorRow,MonitorSnapshot} from "./application-monitor-types.cjs";
+import type {CaseQueueObservation,ExportStatus,MonitorEvent,MonitorOperation,MonitorOutcome,MonitorRow,MonitorSnapshot} from "./application-monitor-types.cjs";
 export type {MonitorOperation,MonitorOutcome,MonitorRow,MonitorSnapshot} from "./application-monitor-types.cjs";
 
 export const monitorOperations = [
@@ -131,6 +131,16 @@ export class ApplicationMonitor {
     operation,{operation,active:0,completed:0,failed:0,canceled:0,totalMs:0,maxMs:0,lastMs:null},
   ]));
   private readonly recent:MonitorEvent[]=[];
+  private readonly caseQueue=new Map<number,CaseQueueObservation>();
+
+  recordCaseQueueWait(limit:number,waitMs:number):void {
+    if(!Number.isInteger(limit) || limit<1 || limit>4 || !Number.isSafeInteger(waitMs) || waitMs<0)return;
+    const row=this.caseQueue.get(limit) ?? {limit,samples:0,totalWaitMs:0,maxWaitMs:0};
+    row.samples++;
+    row.totalWaitMs+=waitMs;
+    row.maxWaitMs=Math.max(row.maxWaitMs,waitMs);
+    this.caseQueue.set(limit,row);
+  }
   private readonly context=new AsyncLocalStorage<Call>();
   private sequence=0;
   private dropped=0;
@@ -184,7 +194,7 @@ export class ApplicationMonitor {
       else if(this.sink.starting)localPersistence="starting";
       else localPersistence=this.sink.available ? "active" : "unavailable";
     }
-    return {since:this.since,exportStatus:this.exportStatus,dropped:this.dropped,localPersistence,
+    return {since:this.since,...(this.caseQueue.size && {caseQueue:[...this.caseQueue.values()].map(row=>({...row}))}),exportStatus:this.exportStatus,dropped:this.dropped,localPersistence,
       localDropped:(this.sink?.dropped ?? 0)+this.rejectedWrites,
       rows:[...this.rows.values()].map(row=>({...row})),recent:this.recent.map(event=>({...event})).reverse()};
   }

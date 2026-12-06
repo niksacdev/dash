@@ -131,6 +131,10 @@ test("the router selects the domain and the two local domain roles prepare a reu
   assert.equal(saved.requestedMetrics, request.metrics);
   assert.equal(saved.version, 1);
   assert.equal(saved.familyId, saved.id);
+  const receipt={stage:"Prompt review",model:"fixture",status:"succeeded"};
+  const historical=decodeApprovedPrompt({...saved,planningAttempts:[{...receipt,firstTokenMs:15},
+    {...receipt,firstVisibleOutputMs:20,modelTtftMs:9.5},{...receipt,firstVisibleOutputMs:40,modelTtftMs:-1}]}).planningAttempts;
+  assert.deepEqual(historical?.map(c=>[c.firstTokenMs,c.firstVisibleOutputMs,c.modelTtftMs]),[[15,undefined,undefined],[undefined,20,9.5],[undefined,40,undefined]]);
   assert.equal(saved.designer?.model, "lfm3-planner");
   assert.deepEqual(work.get(saved.id), saved);
 });
@@ -477,7 +481,7 @@ test("planning emits bounded numeric progress, measured timings and one terminal
     options.onPlanningProgress?.(reading);
     options.onPlanningProgress?.({...reading,inputTokens:37,cachedInputTokens:19});
     for(let n=0;n<30;n++)options.onPlanningProgress?.({phase:"generating",approximateOutputTokens:n});
-    return inferenceReply('{"domain":"Manufacturing"}',{input_tokens:9,output_tokens:3,first_token_ms:41,provider_first_token_ms:32,tokens_per_second:22});
+    return inferenceReply('{"domain":"Manufacturing"}',{input_tokens:9,output_tokens:3,first_token_ms:41,model_instance_id:_candidate.model,provider_ttft_scope:"single-prediction",provider_first_token_ms:32,tokens_per_second:22});
   };
   t.mock.method(adapters,"invoke",run);
   const route=await PlanningRoute.start(adapters,{},new AbortController().signal,event=>{events.push(event);});
@@ -488,7 +492,8 @@ test("planning emits bounded numeric progress, measured timings and one terminal
   ]);
   assert.equal(route.attempts.length,1);
   const [final]=route.attempts;
-  assert.equal(final.firstTokenMs,32);assert.equal(final.tokensPerSecond,22);
+  assert.equal(final.modelTtftMs,32);assert.equal(final.firstVisibleOutputMs,41);
+  assert.equal(final.firstTokenMs,undefined);assert.equal(final.tokensPerSecond,22);
   assert.ok(typeof final.elapsedMs==="number" && final.elapsedMs>=0);
   assert.ok(typeof final.discoveryMs==="number" && final.discoveryMs>=0);
   assert.equal(final.progress,undefined);

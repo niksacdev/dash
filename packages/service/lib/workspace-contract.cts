@@ -12,6 +12,8 @@ export type WorkspaceReply<K extends WorkspaceOperation>=Awaited<ReturnType<Work
 // Keep routing explicit. TypeScript checks omissions, unknown names, and argument counts against the bridge.
 export const minimumArguments=Object.freeze({
   list:0,
+  caseConcurrencySettings:0,
+  setCaseConcurrency:1,
   applicationMonitoring:0,
   openMonitoringFolder:0,
   refresh:0,

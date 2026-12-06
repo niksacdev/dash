@@ -1,5 +1,8 @@
 import type {CandidateUsage, CandidateUsageSample, UiRunProgress} from "../contracts/index.cjs";
+import type {CaseExecutionPlan} from "../contracts/workbench-types.cjs";
+import {caseConcurrencySettings} from "./case-concurrency.cjs";
 import {appMonitor} from "./application-monitor.cjs";
+import {RunAdapterTiming} from "./run-adapter-timing.cjs";
 import {knowledgeRequest,type ReviewedKnowledge} from "./expert-knowledge-contract.cjs";
 import {gdpvalBootstrapDirectory,gdpvalTaskPins,loadGdpvalTask} from "./gdpval-source.cjs";
 import {loadGdpvalExample,prepareGdpvalVariation,verifiedVariationSet,savedGdpvalTask,gdpvalPlannerCases,setupGdpvalSources,verifyGdpvalSnapshot,quickGdpvalRow} from "./gdpval-example.cjs";
@@ -95,7 +98,24 @@ function mergeCandidateUsage(previous:CandidateUsageSample|undefined, observatio
   return changed ? sample : previous;
 }
 
-interface Job {id:string;hasAgents:boolean;mode:StartRun["mode"];revision:number;controller:AbortController;partial:RunPartial|null;lanes:Map<string,RunCandidatePartial>;done?:Promise<void>}
+function caseKey(candidateId:string,caseId:string):string {
+  return JSON.stringify([candidateId,caseId]);
+}
+
+function planCases(db:DatabaseSync,candidates:readonly Candidate[],caseCount:number):CaseExecutionPlan {
+  const settings=caseConcurrencySettings(db);
+  const targets:CaseExecutionPlan["targets"]=candidates.map(candidate=>{
+    const reported=candidate.kind==="model" && candidate.provider==="lmstudio" ? candidate.parallelCapacity : undefined;
+    // Unknown endpoints keep one request in flight until the operator chooses a manual ceiling.
+    const capacity=reported ?? (settings.mode==="manual" ? settings.limit : 1);
+    const source=reported!==undefined ? "lmstudio-instance" : settings.mode==="manual" ? "manual-setting" : "automatic-fallback";
+    return {candidateId:candidate.id,limit:Math.min(settings.limit,capacity,caseCount),capacity:{source,limit:capacity}};
+  });
+  return {mode:settings.mode,workspaceLimit:settings.limit,
+    limit:Math.min(settings.limit,targets.reduce((total,target)=>total+target.limit,0)),targets};
+}
+
+interface Job {caseQueueReady?:boolean;id:string;hasAgents:boolean;mode:StartRun["mode"];revision:number;controller:AbortController;partial:RunPartial|null;lanes:Map<string,RunCandidatePartial>;done?:Promise<void>}
 export const replayCandidate:FixtureCandidate = {
   id: "fixture/replay-v1",
   kind: "fixture",
@@ -161,7 +181,7 @@ export class Bench {
   get modelLoading():boolean {return this.modelLoad!==null;}
   servers:RuntimeInventory[]=[];
   active:Job|null=null;
-  constructor(file:string, readonly adapters:RuntimeAdapters=providers, readonly powerSampler:typeof startPower=startPower) {
+  constructor(private readonly file:string, readonly adapters:RuntimeAdapters=providers, readonly powerSampler:typeof startPower=startPower) {
     this.db = new DatabaseSync(file);
     try {
       this.db.exec(
@@ -557,8 +577,11 @@ export class Bench {
     return task;
   }
   refresh():Promise<RuntimeInventory[]> {
+    return this.refreshUsing(this.adapters);
+  }
+  private refreshUsing(adapters:RuntimeAdapters):Promise<RuntimeInventory[]> {
     // If inventory requests finish out of order, the older caller also receives the newer result.
-    const current:Promise<RuntimeInventory[]>=Promise.resolve().then(()=>this.adapters.discover()).then(servers=>{
+    const current:Promise<RuntimeInventory[]>=Promise.resolve().then(()=>adapters.discover()).then(servers=>{
       if (this.latestRefresh && this.latestRefresh!==current) return this.latestRefresh;
       this.servers=servers.map(server=>{
         const ids=server.online ? server.models.filter(isDefaultChatJudge).map(model=>model.id) : [];
@@ -634,8 +657,7 @@ export class Bench {
       fixtureId: replayCandidate.id,
     };
   }
-  private async checkAgentDeployments(candidates:Candidate[],signal:AbortSignal,inputs:AgentCaseSize[]) {
-    const probe=this.adapters.checkAgent;
+  private async checkAgentDeployments(candidates:Candidate[],signal:AbortSignal,inputs:AgentCaseSize[],probe=this.adapters.checkAgent) {
     if(!probe)return;
     const checks=await Promise.allSettled(candidates.filter(c=>c.kind==="agent").map(async agent=>{
       let limits;
@@ -1035,10 +1057,13 @@ export class Bench {
     const promptIdentity=pack ? [effectiveSystem,rows.map(row=>candidateMessages({pack,effectiveSystem},row))] :
       approved?.outputSchema ? [candidateMessages({prompt,approvedPrompt:approved},{}),approved.outputSchema] : prompt;
     const id = randomUUID();
+    const caseExecution=mode==="dataset" ? planCases(this.db,candidates,rows.length) : undefined;
+    const concurrent=(caseExecution?.limit ?? candidates.length)>1;
     const manifest:CurrentManifest = {
       format: 2,
       candidateScope:scope,
-      executionMode:candidates.length===2 ? "parallel-lanes" : "single-lane",
+      executionMode:concurrent ? (caseExecution?.targets.some(target=>target.limit>1) ? "parallel-cases" : "parallel-lanes") : "single-lane",
+      ...(caseExecution && {caseExecution}),
       ...(inspectionOnly && {inspectionOnly}),
       id,
       created: now(),
@@ -1260,6 +1285,7 @@ export class Bench {
     const signal=AbortSignal.any([job.controller.signal,fatal.signal]);
     let expertFlags:ReturnType<typeof flaggedCases>|undefined;
     const fail=(error:unknown)=>{if(!fatal.signal.aborted)fatal.abort(error);};
+    const overlapping=m.executionMode==="parallel-lanes" || m.executionMode==="parallel-cases";
     let nextResultIndex=0;
     const status = (value:RunStatus) => {
       try {
@@ -1268,15 +1294,36 @@ export class Bench {
       }
       catch (cause) {throw new RunCheckpointError("DASH could not save the run status. Check available storage and workspace access.",{cause});}
     };
+    const external=new RunAdapterTiming();
+    const readiness=external.adapters(this.adapters,"readiness");
+    const candidates=external.adapters(this.adapters,"candidate");
+    const judges=external.adapters(this.adapters,"judge");
+    const timing:NonNullable<RunManifest["harnessTiming"]>={};
+    m.harnessTiming=timing;
+    let preflightStart:number|undefined;
     let errors = 0;
     try {
       const writeResult=this.db.prepare(`INSERT INTO results VALUES(?,?,?,?)
         ON CONFLICT(run,candidate,case_id) DO UPDATE SET record=excluded.record`);
+      const writeGradingTiming=this.db.prepare("UPDATE results SET record=json_set(record,'$.dashEvaluation',json(?)) WHERE run=? AND candidate=? AND case_id=?");
+      const addGradingTime=(result:RunResult,started:number,judge:boolean)=>{
+        const elapsed=performance.now()-started;
+        const timing=result.dashEvaluation ??= {};
+        timing.gradingMs=(timing.gradingMs ?? 0)+elapsed;
+        if(judge)timing.judgeGradingMs=(timing.judgeGradingMs ?? 0)+elapsed;
+      };
       const saveResult=(result:RunResult)=>{
         try {
           // Case links use numeric indices. An earlier pending dispatch must not displace a visible result.
-          if(m.executionMode==="parallel-lanes" && result.dispatchState!=="pending")result.finalizedIndex ??= nextResultIndex++;
-          appMonitor.sync("case.checkpoint",()=>writeResult.run(m.id,result.candidateId,result.caseId,JSON.stringify(result)));
+          if(overlapping && result.dispatchState!=="pending")result.finalizedIndex ??= nextResultIndex++;
+          appMonitor.sync("case.checkpoint",()=>{
+            const started=performance.now();
+            writeResult.run(m.id,result.candidateId,result.caseId,JSON.stringify(result));
+            // Only a later natural snapshot can include this completed write's measured duration.
+            const timing=result.dashEvaluation ??= {};
+            timing.checkpointMs=(timing.checkpointMs ?? 0)+(performance.now()-started);
+            timing.checkpointWrites=(timing.checkpointWrites ?? 0)+1;
+          });
           if (result.dispatchState!=="pending") job.revision++;
         } catch (cause) {
           const error=new RunCheckpointError("Could not persist a case checkpoint. The job stopped.",{cause});fail(error);throw error;
@@ -1284,18 +1331,19 @@ export class Bench {
       };
       status("running");
       job.revision++;
+      preflightStart=performance.now();
       // Complete all lane/case checks before generating the first candidate response.
       type TimedDecision = GuardrailDecision & { checkMs:number };
       const decisions = new Map<string,Map<string,TimedDecision>>();
       const visuals=new Map(m.visualEvidence?.map(item=>[item.caseId,item.evidenceId]));
       if(m.visualEvidence?.length && !judgesChecked){
-        await this.refresh();
+        await this.refreshUsing(readiness);
         this.checkVisualCandidates(m.candidates,m.visualEvidence);
         await this.verifyVisualFrames(m.visualEvidence,signal);
       }
       if(!judgesChecked){
-        await this.checkAgentDeployments(m.candidates,signal,agentCaseSizes(m,rows));
-        const checks=await checkRunJudges(m.graders,this.adapters,signal,m.candidates);
+        await this.checkAgentDeployments(m.candidates,signal,agentCaseSizes(m,rows),readiness.checkAgent);
+        const checks=await external.directCallsDuring("readiness",()=>checkRunJudges(m.graders,readiness,signal,m.candidates));
         const issue=checks.warnings[0];
         if(issue)throw Error(issue.graders.join(", ")+" · "+(issue.issue==="native"?"Could not verify the local decision model. ":"")+judgeReadinessReasons[issue.issue]+" No candidate requests were sent.");
       }
@@ -1313,7 +1361,7 @@ export class Bench {
                 candidate, messages: candidateMessages(m, row), serializedCaseInput: !!m.pack && m.pack.kind !== "reference" && !row.prompt && !row.messages,
                 mode: m.mode, structured: m.pack?.outputSchema ?? m.approvedPrompt?.outputSchema, budget: m.tokenBudget,
                 defaultOutput: m.parameters.maxTokens ?? providers.settings.maxTokens,
-                visualInput:visuals.has(row.case_id),checkInputBudget:this.adapters.checkInputBudget,signal,
+                visualInput:visuals.has(row.case_id),checkInputBudget:readiness.checkInputBudget,signal,
               });
               cases.set(row.case_id, {...decision, checkMs:Math.round(performance.now()-checkStarted)});
             } catch (error) {
@@ -1324,239 +1372,281 @@ export class Bench {
           }
         }
       }
+      timing.preflightMs=Math.round(performance.now()-preflightStart);
+      preflightStart=undefined;
       const hasAgent=m.candidates.some(candidate=>candidate.kind==="agent");
-      const needsRuntimeIdentity=(grader:GraderSpec)=>hasAgent && (!!grader.judge || grader.type==="decision");
+      const usesJudge=(grader:GraderSpec)=>!!grader.judge || grader.type==="decision";
+      const needsRuntimeIdentity=(grader:GraderSpec)=>hasAgent && usesJudge(grader);
       const gradeCase=async(scorer:GraderSpec,rec:RunResult,row:CaseRow)=>{
         if(skippedGraders.has(scorer.id))return;
-        job.lanes.set(rec.candidateId,{candidateId:rec.candidateId,caseId:row.case_id,text:"",startedAt:rec.trace.started,
+        job.lanes.set(caseKey(rec.candidateId,row.case_id),{candidateId:rec.candidateId,caseId:row.case_id,text:"",startedAt:rec.trace.started,
           grading:{name:scorer.name,version:scorer.version,startedAt:now()}});
         job.revision++;
-        const evidence=graderEvidence(m,row,rec,scorer.type==="catalog",scorer.id);
-        if(m.mode==="quick" && graderRequiredEvidence(scorer).includes("reference"))
-          evidence.reference=quickGradingReference(scorer,this.quickExpectedAnswer(m.id,scorer));
-        await this.graders.record(scorer,evidence,{run:m.id,candidate:rec.candidateId,caseId:row.case_id},
-          this.adapters,signal,m.hostedDecisionApproved===true,comparison);
+        const started=performance.now();
+        try{
+          const evidence=graderEvidence(m,row,rec,scorer.type==="catalog",scorer.id);
+          if(m.mode==="quick" && graderRequiredEvidence(scorer).includes("reference"))
+            evidence.reference=quickGradingReference(scorer,this.quickExpectedAnswer(m.id,scorer));
+          await external.directCallsDuring("judge",()=>this.graders.record(scorer,evidence,{run:m.id,candidate:rec.candidateId,caseId:row.case_id},
+            judges,signal,m.hostedDecisionApproved===true,comparison));
+        } finally {
+          // Includes evidence preparation, the grader path (possibly a model call), and assessment persistence.
+          addGradingTime(rec,started,usesJudge(scorer));
+          // Selected and deferred grades run after the answer checkpoint. Update only their measured evidence.
+          try {writeGradingTiming.run(JSON.stringify(rec.dashEvaluation),m.id,rec.candidateId,rec.caseId);}
+          catch { /* Optional timing cannot replace an answer or mask an assessment failure. */ }
+        }
         job.revision++;
       };
-      const runLane=async(c:Candidate)=>{
-        for (const row of rows) {
-          if (signal.aborted) break;
-          const trace:RunResult["trace"] = {
-            id: randomUUID(),
-            runId: m.id,
-            candidateId: c.id,
-            caseId: row.case_id,
-            started: now(),
-            steps: [],
-          };
-          const rec:RunResult = {
-            candidateId: c.id,
-            caseId: row.case_id,
-            trace,
-            output: null,
-            score: null,
-            error: null,
-            telemetry: null,
-          };
-          const decision=decisions.get(c.id)?.get(row.case_id);
-          const checkedInputTokens=decision?.receipt?.tokens;
-          const lane:RunCandidatePartial={candidateId:c.id,caseId:row.case_id,startedAt:trace.started,text:"",...(checkedInputTokens!=null && {checkedInputTokens})};
-          job.lanes.set(c.id,lane);
-          let observedOutput = false;
-          if (!m.fixture) job.revision++;
-          const key=c.kind==="agent"?this.agentEndpoints.keys.get(c.id):this.endpoints.keys.get(c.id);
-          const captureReasoning=(turn:number,text:string,truncated=false)=>{
-            if((key && text.includes(key)) || signal.aborted)return;
-            try{this.providerReasoning.save(trace,turn,text,truncated);}
-            catch{/* Storage is optional after the inference has been dispatched. */}
-          };
-          const candidateStep={at:now(),action:m.fixture ? "Read recorded fixture response" : "Invoke "+c.provider};
-          trace.steps.push(candidateStep);
-          try {
-            if (m.fixture) {
-              rec.output = JSON.stringify(replay[row.case_id]);
-              observedOutput = typeof rec.output === "string";
+      const runCase=async(c:Candidate,row:CaseRow,waitMs?:number)=>{
+        if (signal.aborted) return;
+        const trace:RunResult["trace"] = {
+          id: randomUUID(),
+          runId: m.id,
+          candidateId: c.id,
+          caseId: row.case_id,
+          started: now(),
+          steps: [],
+        };
+        const rec:RunResult = {
+          ...(waitMs!==undefined && {dashQueue:{waitMs}}),
+          candidateId: c.id,
+          caseId: row.case_id,
+          trace,
+          output: null,
+          score: null,
+          error: null,
+          telemetry: null,
+        };
+        const decision=decisions.get(c.id)?.get(row.case_id);
+        const checkedInputTokens=decision?.receipt?.tokens;
+        const lane:RunCandidatePartial={candidateId:c.id,caseId:row.case_id,startedAt:trace.started,text:"",...(checkedInputTokens!=null && {checkedInputTokens})};
+        job.lanes.set(caseKey(c.id,row.case_id),lane);
+        let observedOutput = false;
+        if (!m.fixture) job.revision++;
+        const key=c.kind==="agent"?this.agentEndpoints.keys.get(c.id):this.endpoints.keys.get(c.id);
+        const captureReasoning=(turn:number,text:string,truncated=false)=>{
+          if((key && text.includes(key)) || signal.aborted)return;
+          try{this.providerReasoning.save(trace,turn,text,truncated);}
+          catch{/* Storage is optional after the inference has been dispatched. */}
+        };
+        const candidateStep={at:now(),action:m.fixture ? "Read recorded fixture response" : "Invoke "+c.provider};
+        trace.steps.push(candidateStep);
+        try {
+          if (m.fixture) {
+            rec.output = JSON.stringify(replay[row.case_id]);
+            observedOutput = typeof rec.output === "string";
+          }
+          else if(c.kind==="agent") {
+            await executeAgentCase(c,candidateMessages(m,row),rec,candidates.invokeAgent,
+              key,signal,()=>{
+                saveResult(rec);
+                if(rec.agent) {
+                  const last=rec.agent.actions.at(-1);
+                  lane.agentProgress={status:rec.agent.status,remoteRunId:rec.agent.remoteRunId,lastTool:last?.tool,lastPhase:last?.phase};
+                  job.revision++;
+                }
+              },c.provider==="pi"?captureReasoning:undefined);
+            observedOutput=rec.output!=null;
+            if(rec.error)throw Error(rec.error);
+            if(rec.output && m.approvedPrompt?.outputSchema) {
+              rec.structuredOutputCheck=checkStructuredOutput(rec.output,m.approvedPrompt.outputSchema);
+              trace.steps.push({at:now(),action:rec.structuredOutputCheck.valid ? "Approved JSON contract passed" : "Approved JSON contract failed"});
             }
-            else if(c.kind==="agent") {
-              await executeAgentCase(c,candidateMessages(m,row),rec,this.adapters.invokeAgent,
-                key,signal,()=>{
-                  saveResult(rec);
-                  if(rec.agent) {
-                    const last=rec.agent.actions.at(-1);
-                    lane.agentProgress={status:rec.agent.status,remoteRunId:rec.agent.remoteRunId,lastTool:last?.tool,lastPhase:last?.phase};
-                    job.revision++;
+          }
+          else {
+            if(!decision || c.provider==="fixture")throw Error("Missing dispatch plan");
+            const { receipt: inputBudget, guardrail, preparedMessages } = decision;
+            const messages = preparedMessages ?? candidateMessages(m, row);
+            rec.guardrail = guardrail;
+            trace.steps.unshift({ at: trace.started, action: "Check model capacity", guardrail });
+            if (inputBudget) rec.inputBudget = { cap: m.tokenBudget.inputCap, tokens: inputBudget.tokens, source: inputBudget.source };
+            const powerUnavailable=()=>trace.steps.push({ at:now(),action:"Device power measurement unavailable" });
+            let finishPower:Awaited<ReturnType<typeof startPower>>|undefined;
+            if(!overlapping) {
+              try {finishPower=await this.powerSampler();} catch {powerUnavailable();}
+            }
+            let observing=true;
+            let lastCheckpoint=-Infinity;
+            // The native SDK catches exceptions from fragment handlers. A request-local
+            // signal retains the first storage error even when the adapter later resolves.
+            const checkpointAbort = new AbortController();
+            try {
+              signal.throwIfAborted();
+              const evidenceId=visuals.get(row.case_id);
+              const visualFrames=evidenceId ? this.visualEvidence.readFrames(evidenceId) : undefined;
+              rec.dispatchedMessages = messages;
+              rec.dispatchState = "pending";
+              saveResult(rec);
+              const response = await appMonitor.async("model.infer",()=>candidates.invoke(c, messages, {
+                observeStart: true,
+                ...(visualFrames && {visualFrames}),
+                ...(c.provider!=="alpamayo" && c.provider!=="d1-omni" && {sampling:savedSampling(m.parameters)}),
+                signal: AbortSignal.any([signal, checkpointAbort.signal]),
+                apiKey: key,
+                ...(c.provider==="lmstudio" && {onProviderReasoning:(turn:number,text:string,truncated?:boolean)=>{
+                  if(observing && turn===1)captureReasoning(turn,text,truncated);
+                }}),
+                ...(m.pack && m.pack.kind !== "reference" && m.effectiveSystem && {sharedScenarioSystem:m.effectiveSystem}),
+                ...(guardrail.outputReserve!==null && {maxTokens:guardrail.outputReserve}),
+                inputBudget,
+                structured: m.pack?.outputSchema ?? m.approvedPrompt?.outputSchema,
+                ...(m.approvedPrompt?.outputSchema && {strictSchema:true}),
+                onCandidateUsage: observed => {
+                  if (!observing || signal.aborted) return;
+                  lane.usage=mergeCandidateUsage(lane.usage,observed);
+                },
+                onText: text => {
+                  if (!observing || signal.aborted) return;
+                  if (job.mode==="quick") lane.text=text;
+                  rec.output=text;
+                  // Store the first visible response and at most one update per second.
+                  const elapsed=performance.now();
+                  if (elapsed-lastCheckpoint>=1000) {
+                    try {
+                      saveResult(rec);
+                      lastCheckpoint=elapsed;
+                    } catch (error) {
+                      observing=false;
+                      checkpointAbort.abort(error);
+                    }
                   }
-                },c.provider==="pi"?captureReasoning:undefined);
-              observedOutput=rec.output!=null;
-              if(rec.error)throw Error(rec.error);
-              if(rec.output && m.approvedPrompt?.outputSchema) {
+                },
+              }).catch((error:unknown) => {
+                if (!(error instanceof ConfirmedInputMismatch)) throw error;
+                const confirmed=error.response;
+                if (inputBudget && c.provider==="lmstudio" && confirmedInputFitsBudget(guardrail,confirmed))
+                  return {...confirmed,telemetry:{...confirmed.telemetry,input_count_difference_within_budget:true as const}};
+                rec.error=error.message;
+                return confirmed;
+              }),result=>rec.error || !result.output.trim()?"failed":"success",job.controller.signal);
+              checkpointAbort.signal.throwIfAborted();
+              observing=false;
+              trace.finished=now();
+              delete rec.dispatchState;
+              rec.output=response.output;
+              if(response.panelDecision)rec.panelDecision=response.panelDecision;
+              observedOutput=true;
+              rec.finishReason=response.finishReason ?? null;
+              rec.reportedFinishReason=response.reportedFinishReason === undefined ? rec.finishReason : response.reportedFinishReason;
+              rec.telemetry=response.telemetry && {...response.telemetry, guardrail_ms:decision.checkMs};
+              if(overlapping && rec.telemetry)delete rec.telemetry.device_power;
+              if (m.tokenBudget.inputCap != null && (response.telemetry?.input_tokens ?? 0) > m.tokenBudget.inputCap)
+                rec.error??="The runtime reported input usage above the approved cap.";
+              else if (guardrail.outputReserve!==null && (response.telemetry?.output_tokens ?? 0) > guardrail.outputReserve)
+                rec.error??=`The runtime reported ${response.telemetry.output_tokens} output tokens above its ${guardrail.outputReserve}-token allocation.`;
+              else if (guardrail.outputReserve!==null && rec.finishReason === "length") rec.error??=lengthFailure(guardrail, rec.telemetry);
+              else if (!rec.output.trim()) rec.error??="Provider completed without visible response content.";
+              if (!rec.error && m.approvedPrompt?.outputSchema) {
                 rec.structuredOutputCheck=checkStructuredOutput(rec.output,m.approvedPrompt.outputSchema);
                 trace.steps.push({at:now(),action:rec.structuredOutputCheck.valid ? "Approved JSON contract passed" : "Approved JSON contract failed"});
               }
-            }
-            else {
-              if(!decision || c.provider==="fixture")throw Error("Missing dispatch plan");
-              const { receipt: inputBudget, guardrail, preparedMessages } = decision;
-              const messages = preparedMessages ?? candidateMessages(m, row);
-              rec.guardrail = guardrail;
-              trace.steps.unshift({ at: trace.started, action: "Check model capacity", guardrail });
-              if (inputBudget) rec.inputBudget = { cap: m.tokenBudget.inputCap, tokens: inputBudget.tokens, source: inputBudget.source };
-              const powerUnavailable=()=>trace.steps.push({ at:now(),action:"Device power measurement unavailable" });
-              let finishPower:Awaited<ReturnType<typeof startPower>>|undefined;
-              if(m.executionMode!=="parallel-lanes") {
-                try {finishPower=await this.powerSampler();} catch {powerUnavailable();}
-              }
-              let observing=true;
-              let lastCheckpoint=-Infinity;
-              // The native SDK catches exceptions from fragment handlers. A request-local
-              // signal retains the first storage error even when the adapter later resolves.
-              const checkpointAbort = new AbortController();
-              try {
-                signal.throwIfAborted();
-                const evidenceId=visuals.get(row.case_id);
-                const visualFrames=evidenceId ? this.visualEvidence.readFrames(evidenceId) : undefined;
-                rec.dispatchedMessages = messages;
-                rec.dispatchState = "pending";
-                saveResult(rec);
-                const response = await appMonitor.async("model.infer",()=>this.adapters.invoke(c, messages, {
-                  observeStart: true,
-                  ...(visualFrames && {visualFrames}),
-                  ...(c.provider!=="alpamayo" && c.provider!=="d1-omni" && {sampling:savedSampling(m.parameters)}),
-                  signal: AbortSignal.any([signal, checkpointAbort.signal]),
-                  apiKey: key,
-                  ...(c.provider==="lmstudio" && {onProviderReasoning:(turn:number,text:string,truncated?:boolean)=>{
-                    if(observing && turn===1)captureReasoning(turn,text,truncated);
-                  }}),
-                  ...(m.pack && m.pack.kind !== "reference" && m.effectiveSystem && {sharedScenarioSystem:m.effectiveSystem}),
-                  ...(guardrail.outputReserve!==null && {maxTokens:guardrail.outputReserve}),
-                  inputBudget,
-                  structured: m.pack?.outputSchema ?? m.approvedPrompt?.outputSchema,
-                  ...(m.approvedPrompt?.outputSchema && {strictSchema:true}),
-                  onCandidateUsage: observed => {
-                    if (!observing || signal.aborted) return;
-                    lane.usage=mergeCandidateUsage(lane.usage,observed);
-                  },
-                  onText: text => {
-                    if (!observing || signal.aborted) return;
-                    if (job.mode==="quick") lane.text=text;
-                    rec.output=text;
-                    // Store the first visible response and at most one update per second.
-                    const elapsed=performance.now();
-                    if (elapsed-lastCheckpoint>=1000) {
-                      try {
-                        saveResult(rec);
-                        lastCheckpoint=elapsed;
-                      } catch (error) {
-                        observing=false;
-                        checkpointAbort.abort(error);
-                      }
-                    }
-                  },
-                }).catch((error:unknown) => {
-                  if (!(error instanceof ConfirmedInputMismatch)) throw error;
-                  const confirmed=error.response;
-                  if (inputBudget && c.provider==="lmstudio" && confirmedInputFitsBudget(guardrail,confirmed))
-                    return {...confirmed,telemetry:{...confirmed.telemetry,input_count_difference_within_budget:true as const}};
-                  rec.error=error.message;
-                  return confirmed;
-                }),result=>rec.error || !result.output.trim()?"failed":"success",job.controller.signal);
-                checkpointAbort.signal.throwIfAborted();
-                observing=false;
-                trace.finished=now();
-                delete rec.dispatchState;
-                rec.output=response.output;
-                if(response.panelDecision)rec.panelDecision=response.panelDecision;
-                observedOutput=true;
-                rec.finishReason=response.finishReason ?? null;
-                rec.reportedFinishReason=response.reportedFinishReason === undefined ? rec.finishReason : response.reportedFinishReason;
-                rec.telemetry=response.telemetry && {...response.telemetry, guardrail_ms:decision.checkMs};
-                if(m.executionMode==="parallel-lanes" && rec.telemetry)delete rec.telemetry.device_power;
-                if (m.tokenBudget.inputCap != null && (response.telemetry?.input_tokens ?? 0) > m.tokenBudget.inputCap)
-                  rec.error??="The runtime reported input usage above the approved cap.";
-                else if (guardrail.outputReserve!==null && (response.telemetry?.output_tokens ?? 0) > guardrail.outputReserve)
-                  rec.error??=`The runtime reported ${response.telemetry.output_tokens} output tokens above its ${guardrail.outputReserve}-token allocation.`;
-                else if (guardrail.outputReserve!==null && rec.finishReason === "length") rec.error??=lengthFailure(guardrail, rec.telemetry);
-                else if (!rec.output.trim()) rec.error??="Provider completed without visible response content.";
-                if (!rec.error && m.approvedPrompt?.outputSchema) {
-                  rec.structuredOutputCheck=checkStructuredOutput(rec.output,m.approvedPrompt.outputSchema);
-                  trace.steps.push({at:now(),action:rec.structuredOutputCheck.valid ? "Approved JSON contract passed" : "Approved JSON contract failed"});
-                }
-                // A confirmed answer belongs on disk before any sensor read, grader, or report.
-                saveResult(rec);
-                if (rec.error) throw Error(rec.error);
-              } catch (error) {
-                observing=false;
-                checkpointAbort.signal.throwIfAborted();
-                if (error instanceof RunCheckpointError) throw error;
-                if (rec.dispatchState === "pending") {
-                  if ((error instanceof ProviderRejectedError || error instanceof ProviderPreflightError) && rec.output == null) {
-                    trace.finished=now();
-                    delete rec.dispatchState;
-                    if (error instanceof ProviderPreflightError) {
-                      candidateStep.action="Prepare candidate request";
-                      delete rec.dispatchedMessages;
-                      trace.steps.push({at:now(),action:"The runtime check ended before candidate inference was sent"});
-                    }
-                    rec.error=error.message;
-                  } else {
-                    rec.dispatchState=job.controller.signal.aborted ? "canceled" : "interrupted";
-                    rec.error=job.controller.signal.aborted ? "Observation canceled after dispatch. The final candidate response is unknown." :
-                      "Observation interrupted after dispatch. The final candidate response is unknown.";
-                    trace.steps.push({at:now(),action:"DASH stopped observing this request"});
-                    if (!signal.aborted && error instanceof ProviderFailure)
-                      trace.steps.push({at:now(),action:publicProviderError(error.message)});
+              // A confirmed answer belongs on disk before any sensor read, grader, or report.
+              saveResult(rec);
+              if (rec.error) throw Error(rec.error);
+            } catch (error) {
+              observing=false;
+              checkpointAbort.signal.throwIfAborted();
+              if (error instanceof RunCheckpointError) throw error;
+              if(error instanceof ProviderRejectedError && error.rateLimit)rec.rateLimit=error.rateLimit;
+              if (rec.dispatchState === "pending") {
+                if ((error instanceof ProviderRejectedError || error instanceof ProviderPreflightError) && rec.output == null) {
+                  trace.finished=now();
+                  delete rec.dispatchState;
+                  if (error instanceof ProviderPreflightError) {
+                    candidateStep.action="Prepare candidate request";
+                    delete rec.dispatchedMessages;
+                    trace.steps.push({at:now(),action:"The runtime check ended before candidate inference was sent"});
                   }
-                  saveResult(rec);
+                  rec.error=error.message;
+                } else {
+                  rec.dispatchState=job.controller.signal.aborted ? "canceled" : "interrupted";
+                  rec.error=job.controller.signal.aborted ? "Observation canceled after dispatch. The final candidate response is unknown." :
+                    "Observation interrupted after dispatch. The final candidate response is unknown.";
+                  trace.steps.push({at:now(),action:"DASH stopped observing this request"});
+                  if (!signal.aborted && error instanceof ProviderFailure)
+                    trace.steps.push({at:now(),action:publicProviderError(error.message)});
                 }
-                throw error;
-              } finally {
-                if (finishPower) {
-                  try { rec.telemetry={...rec.telemetry,device_power:await finishPower()}; }
-                  catch { powerUnavailable(); }
-                }
+                saveResult(rec);
+              }
+              throw error;
+            } finally {
+              if (finishPower) {
+                try { rec.telemetry={...rec.telemetry,device_power:await finishPower()}; }
+                catch { powerUnavailable(); }
               }
             }
-            if (!signal.aborted && rec.output!==null && m.pack && m.datasetScorer !== "selected-graders") {
-              try {
-                const output=rec.output, pack=m.pack;
-                if (m.datasetScorer === "exact-reference") rec.score = await appMonitor.async("grader.evaluate",()=>exactReference(row,output));
-                else if(pack.kind !== "reference") rec.score = appMonitor.sync("grader.evaluate",()=>grade(pack,row,output));
-                trace.steps.push({at:now(),action:"Grade with " + m.pack.scorer});
-              } catch {
-                rec.gradingError="The pinned dataset scorer could not evaluate this case. Check the reference and scorer revision.";
-                trace.steps.push({at:now(),action:rec.gradingError});
-              }
-            }
-          } catch (e) {
-            if (e instanceof RunCheckpointError) throw e;
-            if (signal.aborted && !rec.dispatchedMessages && !trace.finished) break;
-            errors++;
-            rec.error ??= errorMessage(e);
           }
-          if (!rec.dispatchState) trace.finished ??= now();
-          saveResult(rec);
-          if (!signal.aborted && (observedOutput || rec.agent?.remoteRunId)) {
-            for (const scorer of m.graders || []) {
-              if (signal.aborted) break;
-              const actionOnly=scorer.type==="trajectory" && !!rec.agent?.remoteRunId;
-              if (needsRuntimeIdentity(scorer) || (!actionOnly && (!observedOutput || (rec.error && !scorer.library?.automatic)))) continue;
-              await gradeCase(scorer,rec,row);
+          if (!signal.aborted && rec.output!==null && m.pack && m.datasetScorer !== "selected-graders") {
+            const started=performance.now();
+            try {
+              const output=rec.output, pack=m.pack;
+              if (m.datasetScorer === "exact-reference") rec.score = await appMonitor.async("grader.evaluate",()=>exactReference(row,output));
+              else if(pack.kind !== "reference") rec.score = appMonitor.sync("grader.evaluate",()=>grade(pack,row,output));
+              trace.steps.push({at:now(),action:"Grade with " + m.pack.scorer});
+            } catch {
+              rec.gradingError="The pinned dataset scorer could not evaluate this case. Check the reference and scorer revision.";
+              trace.steps.push({at:now(),action:rec.gradingError});
+            } finally {
+              if(m.datasetScorer==="exact-reference" || m.pack.kind!=="reference")addGradingTime(rec,started,false);
             }
+          }
+        } catch (e) {
+          if (e instanceof RunCheckpointError) throw e;
+          if (signal.aborted && !rec.dispatchedMessages && !trace.finished) return;
+          errors++;
+          rec.error ??= errorMessage(e);
+        }
+        if (!rec.dispatchState) trace.finished ??= now();
+        saveResult(rec);
+        if (!signal.aborted && (observedOutput || rec.agent?.remoteRunId)) {
+          for (const scorer of m.graders || []) {
+            if (signal.aborted) break;
+            const actionOnly=scorer.type==="trajectory" && !!rec.agent?.remoteRunId;
+            if (needsRuntimeIdentity(scorer) || (!actionOnly && (!observedOutput || (rec.error && !scorer.library?.automatic)))) continue;
+            await gradeCase(scorer,rec,row);
           }
         }
       };
-      // The validated starting line has at most two workers. A fatal write stops both;
-      // allSettled keeps the job and its shared sensor owned until every worker exits.
+      const observeCase=async(candidate:Candidate,row:CaseRow,waitMs?:number)=>{
+        try {await runCase(candidate,row,waitMs);}
+        catch(error){fail(error);}
+        finally {job.lanes.delete(caseKey(candidate.id,row.case_id));job.revision++;}
+      };
       let finishShared:Awaited<ReturnType<typeof startPower>>|undefined;
-      if(m.executionMode==="parallel-lanes" && !m.candidates.some(c=>c.kind==="agent") && !signal.aborted) {
+      if(overlapping && !m.candidates.some(c=>c.kind==="agent") && !signal.aborted) {
         try {finishShared=await this.powerSampler(undefined,1000,"aggregate");} catch { /* No host observation available. */ }
       }
       try {
-        await Promise.allSettled(m.candidates.map(async c=>{
-          try {await runLane(c);}
-          catch(error){fail(error);}
-          finally {job.lanes.delete(c.id);job.revision++;}
-        }));
+        if(m.caseExecution){
+          const {runCaseQueue}=await import("./effect-case-queue.mjs");
+          const candidates=new Map(m.candidates.map(candidate=>[candidate.id,candidate]));
+          const cases=new Map(rows.map(row=>[row.case_id,row]));
+          const alreadyRecorded=this.db.prepare("SELECT 1 FROM results WHERE run=? AND candidate=? AND case_id=?");
+          const queueFailure=()=>fail(new RunCheckpointError("DASH could not schedule the remaining cases. Check the workspace storage and reopen the saved results."));
+          try {
+            await runCaseQueue({databaseFile:this.file,runId:m.id,caseIds:m.caseIds,targets:m.caseExecution.targets,
+              limit:m.caseExecution.limit,signal,onReady:()=>{job.caseQueueReady=true;job.revision++;}},async(candidateId,caseId,waitMs)=>{
+              const candidate=candidates.get(candidateId),row=cases.get(caseId);
+              if(!candidate || !row)throw Error("Queued case does not match the approved evaluation.");
+              // A durable checkpoint proves an attempt already entered the runner.
+              // Redelivery must never submit its candidate or append its grader receipts a second time.
+              if(alreadyRecorded.get(m.id,candidateId,caseId))return;
+              appMonitor.recordCaseQueueWait(m.caseExecution!.limit,waitMs);
+              await observeCase(candidate,row,waitMs);
+            },queueFailure);
+          } catch {
+            if(!signal.aborted)queueFailure();
+            signal.throwIfAborted();
+          } finally {job.caseQueueReady=false;job.revision++;}
+        } else {
+          await Promise.allSettled(m.candidates.map(async candidate=>{
+            for(const row of rows){
+              if(signal.aborted)break;
+              await observeCase(candidate,row);
+            }
+          }));
+        }
         fatal.signal.throwIfAborted();
       } finally {
         if(finishShared) {
@@ -1583,35 +1673,44 @@ export class Bench {
           try{
             for(const row of rows){
               if(signal.aborted)break;
+              job.lanes.clear();
               const saved=read.get(m.id,c.id,row.case_id);if(!saved)continue;
-              const result=decodeResult(saved.record);
+              const result=decodeResult(saved.record,m.candidates);
               if(result.output===null || result.dispatchState)continue;
               for(const grader of deferred){
                 if(signal.aborted)break;
                 if(!result.error || grader.library?.automatic)await gradeCase(grader,result,row);
               }
             }
-          }finally{job.lanes.delete(c.id);job.revision++;}
+          }finally{job.lanes.clear();job.revision++;}
         }
       }
       if (!m.fixture && !errors && !signal.aborted && typeof this.adapters.reportStage === "function") {
-        const completed:RunData = { ...this.detail(m.id), status: "completed" };
-        await this.reports.finalize(completed, this.adapters, signal, stage => {
-          job.partial = { stage, text: "" };
-          job.revision++;
-        });
+        const started=performance.now();
+        try {
+          const completed:RunData = { ...this.detail(m.id), status: "completed" };
+          await this.reports.finalize(completed, external.adapters(this.adapters,"report"), signal, stage => {
+            job.partial = { stage, text: "" };
+            job.revision++;
+          });
+        } finally { timing.reportMs=Math.round(performance.now()-started); }
       }
       if(!signal.aborted && !m.fixture && this.adapters.expertLogStage){
+        const started=performance.now();
         try{
           expertFlags=flaggedCases({...this.detail(m.id),status:errors?"failed":"completed"});
           if(expertFlags.length){
             job.partial={stage:"Domain expert reviewing below-threshold scores",text:""};job.revision++;
-            await consultExpert(expertFlags,this.workflow.roles(),this.servers,this.adapters,signal);
+            await consultExpert(expertFlags,this.workflow.roles(),this.servers,external.adapters(this.adapters,"expertReview"),signal);
           }
         }catch{ /* The original results remain authoritative. Unavailable advice uses the local scoring rule. */ }
+        finally { timing.expertReviewMs=Math.round(performance.now()-started); }
       }
+      Object.assign(timing,external.finish());
       status(signal.aborted ? "canceled" : errors ? "failed" : "completed");
     } catch (e) {
+      Object.assign(timing,external.finish());
+      if(preflightStart!==undefined)timing.preflightMs=Math.round(performance.now()-preflightStart);
       try {
         if (job.controller.signal.aborted && !fatal.signal.aborted && !(e instanceof RunCheckpointError) && !(e instanceof AssessmentStorageError)) status("canceled");
         else {
@@ -1645,9 +1744,10 @@ export class Bench {
     const updates:Extract<RunLaneProgress,{kind:"lanes"}>["updates"]=[];
     const seen=new Set<string>();
     for(const cursor of cursors) {
-      const lane=job.lanes.get(cursor.candidateId);
-      if(!lane || seen.has(lane.candidateId) || lane.caseId!==cursor.caseId || cursor.offset>lane.text.length)return {kind:"refresh"};
-      seen.add(lane.candidateId);
+      const key=caseKey(cursor.candidateId,cursor.caseId);
+      const lane=job.lanes.get(key);
+      if(!lane || seen.has(key) || cursor.offset>lane.text.length)return {kind:"refresh"};
+      seen.add(key);
       const usage=lane.usage && lane.usage.revision!==cursor.usageRevision ? lane.usage : undefined;
       const text=job.mode==="quick" ? lane.text.slice(cursor.offset) : "";
       if(text || usage)updates.push({candidateId:lane.candidateId,caseId:lane.caseId,...(text && {text}),...(usage && {usage})});
@@ -1729,7 +1829,7 @@ export class Bench {
         .prepare("SELECT record FROM results WHERE run=? AND (? OR json_extract(record,'$.dispatchState') IS NOT 'pending') ORDER BY rowid")
         .all(id,Number(terminal))
         .map(r=>{
-          const result=decodeResult(r.record);
+          const result=decodeResult(r.record,manifest.candidates);
           // A failed final SQLite update can leave only the pre-dispatch checkpoint readable.
           if (result.dispatchState==="pending") {
             result.dispatchState="interrupted";
@@ -1741,7 +1841,7 @@ export class Bench {
       assessments: this.graders.recorded(id),
       partial: this.active?.id === id ? this.legacyPartial(this.active) : null,
     };
-    if(manifest.executionMode==="parallel-lanes")
+    if(manifest.executionMode==="parallel-lanes" || manifest.executionMode==="parallel-cases")
       detail.results.sort((a,b)=>(a.finalizedIndex ?? Number.MAX_SAFE_INTEGER)-(b.finalizedIndex ?? Number.MAX_SAFE_INTEGER));
     const runtimes=reportedAgentRuntimes(detail.results);
     const reviewGraders=terminal ? [...this.graders.list(),...manifest.graders] : manifest.graders;
@@ -1770,7 +1870,7 @@ export class Bench {
     const lineage=this.series.lineages.forRun(id);
     const repeatSeriesId=manifest.mode==="quick"?lineage?.seriesId:undefined;
     const feedback=terminal && manifest.candidates.some(c=>c.kind==="agent") ? this.expertLog.feedbackTargets(id) : [];
-    return {...detail,receivedAnswerCount:detail.results.filter(hasRecordedFinalAnswer).length,...(feedback.length && {smeFeedbackTargets:feedback}),...(lineage && {lineage}),...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
+    return {...detail,...(this.active?.id===id && manifest.caseExecution && {caseQueueReady:this.active.caseQueueReady===true}),receivedAnswerCount:detail.results.filter(hasRecordedFinalAnswer).length,...(feedback.length && {smeFeedbackTargets:feedback}),...(lineage && {lineage}),...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
   }
   exportRun(id:string) {return this.exportSnapshot(this.detail(id));}
   opikRun(id:string,destination:string) {

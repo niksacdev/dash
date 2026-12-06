@@ -46,6 +46,10 @@ test("dataset execution pins the decision grader revision on case reruns and new
   await present(bench.active).done;
   assert.equal(bench.detail(run).status,"completed");
   assert.equal(bench.detail(run).assessments[0].value,1);
+  const roleMs=present(bench.detail(run).manifest.harnessTiming?.externalByRoleMs);
+  assert.ok(present(roleMs.judge)>=0);
+  assert.ok(present(roleMs.readiness)>=0);
+  assert.equal(roleMs.candidate,undefined); // Replaying a saved answer spends no time in a candidate adapter.
   const second = save(aliases[1]);
   assert.notEqual(first,second);
   const rerun = bench.start({...params,parentId:run});

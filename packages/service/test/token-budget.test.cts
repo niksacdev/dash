@@ -75,11 +75,11 @@ function fixture(t: TestContext, progress = {cachedTokenCount:0,totalPromptToken
 
 test("budgeted LM Studio attaches only its selected instance's final SDK reasoning channel to the direct candidate turn",async t=>{
   const text="Fixture SDK channel.",captures:string[]=[],visible:string[]=[],modelInfo={identifier:candidate.model};
-  let round=0;
+  let round=0,seconds:number|undefined=.0235;
   const {model}=sdkFixture(t,candidate.model,{template:JSON.stringify,count:()=>12,context:128,
     respond(_chat,opts){
       opts.onPredictionFragment?.({content:"intermediate private fragment",tokensCount:2,containsDrafted:false,isStructural:false,reasoningType:"reasoning"});
-      return {stats:{promptTokensCount:12,predictedTokensCount:6,stopReason:"eosFound"},modelInfo,roundIndex:round,nonReasoningContent:"HOLD",reasoningContent:text};
+      return {stats:{promptTokensCount:12,predictedTokensCount:6,stopReason:"eosFound",timeToFirstTokenSec:seconds},modelInfo,roundIndex:round,nonReasoningContent:"HOLD",reasoningContent:text};
     }});
   const adapter=createTokenBudget(async()=>[model]),inputBudget=present(await adapter.checkInputBudget({candidate,messages,cap:40}));
   const run=()=>adapter.invokeBudgeted(candidate,messages,{inputBudget,maxTokens:20,signal,
@@ -89,9 +89,15 @@ test("budgeted LM Studio attaches only its selected instance's final SDK reasoni
   const result=await run();
   assert.equal(result.output,"HOLD");assert.deepEqual(visible,[]);assert.deepEqual(captures,[text]);
   assert.equal(JSON.stringify(result).includes(text),false);
-  modelInfo.identifier="different-instance";await run();
-  modelInfo.identifier=candidate.model;round=1;await run();
+  assert.equal(result.telemetry.provider_first_token_ms,23.5);
+  assert.equal(result.telemetry.first_token_ms,null,"private reasoning cannot establish time to first visible output");
+  modelInfo.identifier="different-instance";assert.equal((await run()).telemetry.provider_first_token_ms,null);
+  modelInfo.identifier=candidate.model;round=1;assert.equal((await run()).telemetry.provider_first_token_ms,null);
   assert.deepEqual(captures,[text]);
+  round=0;
+  for(const value of [-1,NaN,Infinity,1e308,undefined]){
+    seconds=value;assert.equal((await run()).telemetry.provider_first_token_ms,null);
+  }
 });
 
 test("native planning only attaches an independently identified SDK reasoning channel for its own model",async t=>{

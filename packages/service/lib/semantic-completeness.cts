@@ -1,5 +1,5 @@
 import {z} from "opik";
-import {decisionConfig,evaluateDecision,observationSchema,type DecisionConfig,type DecisionTraceContext} from "./decision-model.cjs";
+import {decisionConfig,evaluateDecision,judgeSubmissionLimit,judgeThrottleReason,observationSchema,type DecisionConfig,type DecisionTraceContext} from "./decision-model.cjs";
 import {isRecord,ProviderFailure,type ChatTurn} from "./runtime-types.cjs";
 import type {GraderEvidence} from "./grader-types.cjs";
 
@@ -137,6 +137,7 @@ export async function assessCompleteness(config:DecisionConfig,passAt:number,e:G
   const deadline=AbortSignal.any([signal,AbortSignal.timeout(90000)]);
   const items:CompletenessReceipt["items"]=[];
   let failure:string|undefined;
+  let rateLimit:ReturnType<typeof judgeSubmissionLimit>;
   for(const requirement of checklist.items){
     if(!failure){
       try {
@@ -144,7 +145,8 @@ export async function assessCompleteness(config:DecisionConfig,passAt:number,e:G
         items.push({requirement,pass:result.pass,value:result.pass===null ? null : result.pass ? 1 : 0,reason:result.reason,decision:result.decision});
         continue;
       } catch(error) {
-        failure=deadline.aborted ? deadline.reason?.name==="TimeoutError" ? "Deliverable grading timed out." : "Deliverable grading canceled." :
+        rateLimit=judgeSubmissionLimit(error);
+        failure=rateLimit?judgeThrottleReason:deadline.aborted ? deadline.reason?.name==="TimeoutError" ? "Deliverable grading timed out." : "Deliverable grading canceled." :
           error instanceof ProviderFailure ? error.message.slice(0,700) : "The local decision server did not produce a verified receipt.";
         items.push({requirement,value:null,pass:null,reason:failure});
         continue;
@@ -156,5 +158,5 @@ export async function assessCompleteness(config:DecisionConfig,passAt:number,e:G
   const value=coverageValue(completeness,config,passAt) ?? null;
   const reason=failure ?? (value===1 ? "The answer supplies every listed deliverable." :
     value===0 ? "The answer is missing at least one listed deliverable." : "One or more deliverables need review.");
-  return {value,pass:value===null ? null : value===1,reason,completeness};
+  return {value,pass:value===null ? null : value===1,reason,completeness,...(rateLimit && {rateLimit})};
 }

@@ -1,4 +1,17 @@
-import {isRecord} from "./runtime-types.cjs";
+import {isRecord,ProviderRejectedError,type RateLimitEvidence} from "./runtime-types.cjs";
+
+// Keep only an HTTP delay, never the provider's literal header or response body.
+export function reportedRetryAfterMs(headers:Headers):number|undefined {
+  const value=headers.get("retry-after")?.trim();
+  if(!value)return;
+  const httpDate=/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+  const ms=/^\d+$/.test(value)?Number(value)*1000:httpDate.test(value)?Math.max(0,Date.parse(value)-Date.now()):NaN;
+  return Number.isSafeInteger(ms)?ms:undefined;
+}
+export function submissionLimit(response:Response,operation:Exclude<RateLimitEvidence["operation"],"agent_status_read">,message:string):ProviderRejectedError {
+  const retryAfterMs=reportedRetryAfterMs(response.headers);
+  return new ProviderRejectedError(message,{operation,status:429,count:1,readRetries:0,...(retryAfterMs!==undefined && {retryAfterMs})});
+}
 
 // Only DASH-authored text belongs in a diagnostic. Runtime exception messages and
 // HTTP response bodies can include the full rendered prompt, credentials, or local paths.

@@ -1,6 +1,8 @@
 # 0101. Give the evaluation service its own package
 
-**Status** Proposed
+**Status** Accepted
+
+The desktop and headless clients adopted the standalone service in [PR #123](https://github.com/niksacdev/dash/pull/123).
 
 ## Operator objective
 

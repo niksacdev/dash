@@ -79,6 +79,64 @@ test("paired GDPval reports compare the same candidate and published rubric on e
   assert.equal(buildReport(sample)?.variationScores,undefined,"Historical runs and unregistered lookalike case IDs have no paired comparison");
 });
 
+test("model diagnostics distinguish provider stops, effective token reserves and checked output from streamed fragments",()=>{
+  const data=run(),base=data.results[0];
+  data.manifest={...data.manifest,caseIds:["capped","auto","unknown","partial","absent"]};
+  const guardrail={status:"verified" as const,requestedInputCap:null,requestedOutputCap:16,inputTokens:12,contextTokens:20,
+    outputReserve:8,source:"synthetic tokenizer",message:""};
+  const checks={valid:true,message:"Checked approved schema."};
+  data.results=[
+    {...base,caseId:"capped",guardrail,telemetry:reply("",{output_tokens:8}).telemetry,finishReason:"length",
+      reportedFinishReason:"max_tokens",output:"fragment",error:"Budget exhausted",structuredOutputCheck:{...checks,valid:false}},
+    {...base,caseId:"auto",guardrail:{...guardrail,requestedOutputCap:null,outputReserve:6},
+      telemetry:reply("",{output_tokens:5}).telemetry,finishReason:"stop",reportedFinishReason:"eosFound",structuredOutputCheck:checks},
+    {...base,caseId:"unknown",finishReason:"length",reportedFinishReason:null},
+    {...base,caseId:"partial",guardrail,telemetry:reply("",{output_tokens:8}).telemetry,reportedFinishReason:"max_tokens",
+      dispatchState:"interrupted",structuredOutputCheck:checks},
+    {...base,caseId:"outside-snapshot",reportedFinishReason:"max_tokens",structuredOutputCheck:checks},
+  ];
+  const diagnostics=present(buildReport(data)).inferenceDiagnostics;
+  assert.deepEqual(diagnostics,[{candidateId:"a",assignedCases:5,confirmedAnswers:2,stopReasons:{known:2,length:1},
+    outputBudget:{measured:2,reached:1},structuredOutput:{checked:2,valid:1}},
+    {candidateId:"b",assignedCases:5,confirmedAnswers:0}]);
+  assert.equal(buildReport({...data,status:"running"}),null);
+});
+
+test("agent stop and tool diagnostics use the observed final turn and terminal events from complete, admitted traces",()=>{
+  const data=run(),base=data.results[0];
+  const agent={id:"agent",kind:"agent" as const,provider:"hermes" as const,model:"paired",endpoint:"http://127.0.0.1:8000",
+    revision:"r1",toolEvents:true,keyRequired:false};
+  const ids=["complete","ambiguous","partial","preflight"];
+  data.manifest={...data.manifest,candidates:[agent],caseIds:ids};
+  const row={...base,candidateId:agent.id};
+  const receipt={provider:"hermes" as const,sessionKey:"test",servedRevision:"r1",status:"completed" as const,
+    traceCoverage:"complete" as const,actions:[{seq:1,tool:"read",phase:"started" as const},
+      {seq:2,tool:"read",phase:"completed" as const},{seq:3,tool:"write",phase:"failed" as const}]};
+  data.results=[
+    {...row,caseId:"complete",agent:{...receipt,remoteRunId:"one",turns:[{turn:2,stopReason:"length"},{turn:1,stopReason:"toolUse"}]}},
+    {...row,caseId:"ambiguous",agent:{...receipt,remoteRunId:"two",actions:[],turns:[{turn:2,stopReason:"stop"},{turn:2,stopReason:"length"}]}},
+    {...row,caseId:"partial",agent:{...receipt,remoteRunId:"three",traceCoverage:"partial",turns:[{turn:2,stopReason:"stop"}]}},
+    {...row,caseId:"preflight",error:"readiness failed",output:null,score:null},
+  ];
+  assert.deepEqual(buildReport(data)?.inferenceDiagnostics,[{candidateId:"agent",assignedCases:4,confirmedAnswers:3,
+    stopReasons:{known:1,length:1},agentTraces:{admittedCases:3,completeCases:2,toolClosures:{observed:2,successful:1}}}]);
+});
+
+test("equal paired means retain the gained and lost threshold verdicts and omit a grade missing from one lane",()=>{
+  const data=run([.9,.3,.3,.9]);
+  data.manifest={...data.manifest,caseIds:[...cases,"missing-peer"]};
+  data.results.push(...candidates.map(c=>({...data.results[0],candidateId:c.id,caseId:"missing-peer"})));
+  data.assessments.push({...data.assessments[0],id:"only-one",caseId:"missing-peer"});
+  const report=present(buildReport(data)),metric=present(report.metrics.find(m=>m.id===judge.id));
+  assert.equal(metric.values[0].score,metric.values[1].score);
+  assert.deepEqual(metric.values.map(value=>value.availableCases),[3,2]);
+  assert.deepEqual(report.pairedVerdicts?.find(row=>row.metricId===judge.id),
+    {metricId:judge.id,paired:2,gained:1,lost:1,unchanged:0});
+  assert.ok(report.pairedVerdicts?.every(row=>!report.metrics.find(m=>m.id===row.metricId)?.informational));
+  data.manifest={...data.manifest,candidates:[candidates[0]]};
+  assert.equal(buildReport(data)?.pairedVerdicts,undefined);
+});
+
 test("terminal report counts recorded answers with answer-quality scores across candidate cases",()=>{
   const sample=run(),last=sample.results.at(-1)!;
   sample.status="failed";last.output=null;last.error="No final answer.";last.score=null;
@@ -118,8 +176,13 @@ test("an observed model answer can be unscored, and reopening replaces stale ter
     const narrative="The run ended before all cases could be graded.";
     const cached={...report,summary:oldCounts+" "+narrative,assistance:{analyzer:{name:"Output Analyzer",status:"verified" as const},
       reporter:{name:"Report agent",status:"verified" as const},citations:[]}};
+    delete cached.inferenceDiagnostics;
+    delete cached.pairedVerdicts;
+    assert.equal(reportSchema.parse(cached).inferenceDiagnostics,undefined);
     reports.save(data,cached);
     const read=present(reports.get(data));
+    assert.deepEqual(read.inferenceDiagnostics,report.inferenceDiagnostics);
+    assert.deepEqual(read.pairedVerdicts,report.pairedVerdicts);
     assert.equal(read.summary,"4 of 4 candidate cases returned a final answer. 3 had at least one answer-quality score. 0 had no recorded final answer. "+narrative);
     assert.deepEqual(read.metrics,cached.metrics);
     assert.deepEqual(read.assistance,cached.assistance);
@@ -383,6 +446,7 @@ test("decision rubrics compare recorded categorical grades from a consistent ser
   assert.deepEqual(mixed.metrics[0].values.map(v=>v.score),[null,null]);
   assert.deepEqual(mixed.metrics[0].values.map(v=>v.availableCases),[2,2]);
   assert.match(present(mixed.metrics[0].comparisonIssue),/multiple model revisions/);
+  assert.ok(!mixed.pairedVerdicts?.some(row=>row.metricId===mixed.metrics[0].id));
 });
 
 test("a local fallback grade requires the pinned alternate and transport; mixed judges or a failed switch cannot declare a winner", async ()=>{
@@ -549,6 +613,7 @@ test("a two-model run compares actual persisted judge and deterministic assessme
   assert.doesNotMatch(JSON.stringify(flags.entries),/PRIVATE_RUBRIC_MARKER/);
   assert.equal(detail.report.assistance.analyzer.status, "verified");
   assert.equal(detail.report.assistance.reporter.status, "verified");
+  assert.ok(present(detail.manifest.harnessTiming?.externalByRoleMs?.report)>=0);
   assert.equal(detail.report.assistance.citations[0].metricId, judgeId);
   assert.deepEqual(present(bench.exportRun(runId).report).assistance, detail.report.assistance);
   assert.deepEqual(detail.report.metrics.filter(m=>!m.informational).map(m => m.values.map(v => v.score)), [[.9, .2], [1, 0]]);

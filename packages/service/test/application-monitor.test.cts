@@ -204,3 +204,15 @@ test("an export burst counts dropped records and preserves every application com
     assert.equal(snapshot.rows.find(r=>r.operation==="case.checkpoint")?.completed,300);
   } finally {await monitor.stop();await close(server);}
 });
+
+test("queue delay stays in four local limit buckets with no identifiers or operation export",()=>{
+  const monitor=new ApplicationMonitor();
+  monitor.recordCaseQueueWait(2,13);monitor.recordCaseQueueWait(2,17);
+  monitor.recordCaseQueueWait(1,0);monitor.recordCaseQueueWait(0,20);monitor.recordCaseQueueWait(5,20);
+  monitor.recordCaseQueueWait(2,Number.POSITIVE_INFINITY);
+  const snapshot=monitor.snapshot();
+  assert.deepEqual(snapshot.caseQueue,[{limit:2,samples:2,totalWaitMs:30,maxWaitMs:17},{limit:1,samples:1,totalWaitMs:0,maxWaitMs:0}]);
+  assert.equal(snapshot.recent.length,0);
+  snapshot.caseQueue[0].samples=321;
+  assert.equal(monitor.snapshot().caseQueue?.[0].samples,2);
+});

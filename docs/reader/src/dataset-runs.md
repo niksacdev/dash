@@ -30,3 +30,11 @@ Under **Define outcome**, select a GDPval collection and choose a condition sepa
 The first run is the baseline. From its report, choose **Start next iteration**. To compare models, keep the cases, prompt, references and graders fixed. To test prompt wording, keep the model and grading rules fixed and use **Test a prompt variant**. Compare the same cases in **Run history** and inspect any that changed from pass to fail. [Read a comparison](results.md#track-improvement-across-runs)
 
 DASH can send requests to both models concurrently. A shared server may still make one wait. If a run stops partway through, inspect the saved case trace and confirm whether the runtime finished before choosing **Rerun case**. The rerun links back to the original. For a deployed agent, choose **Agent EvalBench → Dataset** to test its answers and tool calls against a snapshot. [Evaluate an agent](agents.md)
+
+## Choose case concurrency
+
+Open **Developer → Case concurrency** to choose how many dataset cases may run at once in this workspace. **Automatic** estimates a ceiling from the computer’s available processors and memory. DASH also respects the prediction slots reported by a loaded LM Studio model. An endpoint with unknown capacity starts at one active request in automatic mode. Select **1 case**, **2 cases**, **3 cases** or **4 cases** to set the workspace ceiling yourself. The setting applies to subsequent dataset runs, including runs against deployed agents. Each agent keeps its full tool session for a case.
+
+The report records the limit used for that run. To tune it, use the same dataset, model revision, settings and graders. Compare time to the first answer and the whole batch, then inspect paired scores and truncated responses. A shorter batch can still mean a slower individual response. Stopping a run closes admission to new cases while DASH finishes observing active requests. Reopening an interrupted run shows saved answers and flags any dispatch whose final answer could not be confirmed.
+
+Open **DASH case concurrency** in the run to see the workspace setting, the effective ceiling for each candidate and its source. A ceiling limits simultaneous cases. Only an endpoint response establishes that the endpoint rate-limited a request. [Read performance measurements](results.md#separate-candidate-and-harness-measurements)

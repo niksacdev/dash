@@ -84,6 +84,7 @@ function traceTime(stamp:string|undefined) {
 }
 function agentAdmissionLabel(result:UiResult|undefined,provider:string){
   if(result?.agent?.remoteRunId)return "Request accepted by "+provider;
+  if(result?.rateLimit?.operation==="agent_submission")return provider+" returned HTTP 429 on submission";
   return result?.dispatchedMessages?.length || result?.dispatchState?"Acceptance unconfirmed":"No dispatch recorded";
 }
 

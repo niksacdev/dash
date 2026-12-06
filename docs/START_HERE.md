@@ -20,6 +20,8 @@ These seven Library artifacts were verified on November 22, 2026. Revisions refe
 
 ## Design and architecture
 
+Follow a case across the client, workspace service, external model or agent host, grading and persistence in the [animated architecture guide](reader/src/architecture.md).
+
 The [service package](../packages/service/package.json) owns the evaluation runner, grading, providers, persistence and public contracts. The [desktop host](../dash-desktop/desktop.cts) connects Electron to the same service that a CI job can use. See the [source layout decision](adr/0101-service-package-layout.md).
 
 Read the [chronological decision log](adr/README.md) for status, rationale, related decisions and the PR that reviewed each material product, design or architecture choice. The [workspace service plan](reviews/workspace-service.md) covers desktop and headless execution, proposed durable run admission and crash recovery. Use the [workspace API](guides/headless.md) to call DASH from TypeScript or [run an evaluation from CI](reader/src/ci.md) with the foreground Node client.

@@ -342,6 +342,7 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     assert.equal(gateway.requests.length,3);assert.equal(gateway.requests[1].input,gateway.requests[2].input);
     assert.ok(gateway.requests[2].input.includes("RC-18"));assert.ok(gateway.requests.every(row=>!row.input.includes(heldOut)));
     const result=z.object({results:z.array(z.object({candidateId:z.string(),agent:z.object({remoteRunId:z.string(),traceCoverage:z.string()})})),
+      report:z.object({candidates:z.array(z.object({id:z.string(),label:z.string()}))}),
       assessments:z.array(z.object({candidate:z.string(),graderId:z.string(),value:z.number().nullable()}))}).parse(await js("window.dash.detail("+q(run.id)+")"));
     for(const grade of [action,answer]){
       assert.equal(result.assessments.find(row=>row.candidate===current && row.graderId===grade)?.value,1);
@@ -349,6 +350,27 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     }
     await route("history");await click('a.history-choice[href^="#history/'+run.id+'"]');
     await click('.inspected-run a[href="#run/'+run.id+'"]');
+    const summary="Array.from(document.querySelectorAll('details>summary')).find(s=>s.textContent==='Inference reliability and paired results')";
+    await wait(()=>js("!!("+summary+")"),"The saved report offers inference reliability and paired results");
+    await js(summary+".click()");
+    const disclosure=summary+".parentElement";
+    await wait(()=>js(disclosure+".open"),"Open the reliability tables");
+    const [counts,pairs]=z.tuple([z.array(z.array(z.string())),z.array(z.array(z.string()))]).parse(await js(
+      "Array.from("+disclosure+".querySelectorAll('table'),table=>Array.from(table.rows,row=>Array.from(row.cells,cell=>cell.textContent.trim())))"));
+    assert.deepEqual(counts[0],["Candidate","Measurement","Count / eligible observations"]);
+    assert.deepEqual(result.report.candidates.map(c=>c.id),[archive,current]);
+    const [before,after]=result.report.candidates.map(c=>c.label);
+    for(const [label,closures] of [[before,"0 / 1"],[after,"1 / 1"]]){
+      const measurement=(name:string)=>counts.find(row=>row[0]===label && row[1]===name)?.[2];
+      assert.equal(measurement("Final answers / assigned cases"),"1 / 1");
+      assert.equal(measurement("Complete tool traces / admitted agent cases"),"1 / 1");
+      assert.equal(measurement("Successful tool calls / observed terminal tool events"),closures);
+    }
+    assert.ok((await text(disclosure+".innerText")).includes(after+" compared with "+before));
+    assert.deepEqual(pairs[0],["Grading criterion","Paired cases","Gained a pass","Lost a pass","Same verdict"]);
+    for(const name of ["Read the current packet","Verified packet hold"]){
+      assert.deepEqual(pairs.find(row=>row[0]===name),[name,"1","1","0","0"]);
+    }
     const index=result.results.findIndex(r=>r.candidateId===archive);assert.ok(index>=0);
     await click('a[href="#run/'+run.id+'/'+index+'"]');await ui.reload();
     await wait(()=>js("document.querySelector('.journey-heading>span')?.textContent==="+q(providerName)),"Saved case reopens with its tool receipt");

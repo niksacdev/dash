@@ -3,14 +3,14 @@ import {supportedSampling,type CandidateSampling} from "./candidate-sampling.cjs
 import {loadSdkModel,type LoadedHandle} from "./lmstudio-load.cjs";
 import { checkInputBudget, invokeBudgeted, invokeJudge, invokePlanner } from "./token-budget.cjs";
 import { readProviderJson, parseProviderObject, providerChunks } from "./provider-response.cjs";
-import {httpGuidance, reportsTemplateFailure, templateAdvice, visualIdentityChanged, visualIdentityMissing} from "./provider-errors.cjs";
+import {submissionLimit,httpGuidance, reportsTemplateFailure, templateAdvice, visualIdentityChanged, visualIdentityMissing} from "./provider-errors.cjs";
 import {publicFrameLabel} from "./visual-cases.cjs";
 import {d1ChatLoadIssue} from "./automotive-visual-contract.cjs";
 import {discoverD1Panel,invokeD1Panel} from "./d1-panel-provider.cjs";
 import {alpamayoChatIssue} from "./alpamayo-contract.cjs";
 import {discoverAlpamayo,invokeAlpamayo} from "./alpamayo-provider.cjs";
 import {VISUAL_FRAME_LIMIT,type VisualWireFrame} from "./visual-evidence.cjs";
-import { visualCandidateIssue, ProviderFailure, ProviderPreflightError, ProviderRejectedError, isRecord, finite, errorText, isPositiveInteger, cachedInputTokenCount, reportedTokenCount, supportsScenarioCache, type StartEvidence, type LocalProvider, type LocalCandidate, type RuntimeInstance,
+import { visualCandidateIssue, ProviderFailure, ProviderPreflightError, ProviderRejectedError, isRecord, finite, runtimeSecondsToMs, errorText, isPositiveInteger, cachedInputTokenCount, reportedTokenCount, supportsScenarioCache, type StartEvidence, type LocalProvider, type LocalCandidate, type RuntimeInstance,
   type RuntimeInventory, type ModelLoadReceipt, type ModelCandidate, type InvokeOptions, type ChatTurn, type InferenceResult, type InferenceTelemetry } from "./runtime-types.cjs";
 export { checkInputBudget };
 export async function probeChatJudge(judge:LocalCandidate,signal:AbortSignal):Promise<void> {
@@ -38,7 +38,9 @@ function modelId(value: unknown): string {
   if (typeof value !== "string" || !value || value.length > 300) throw Error("Invalid model ID");
   return value;
 }
-function httpFailure(status:number, message:string):Error {
+function httpFailure(response:Response,message:string,submitted:boolean):Error {
+  const status=response.status;
+  if(submitted && status===429)return submissionLimit(response,"model_submission",message);
   // A timeout or server error does not confirm that generation was rejected.
   return [400,401,403,404,405,413,415,422,429].includes(status) ? new ProviderRejectedError(message) : new ProviderFailure(message);
 }
@@ -65,7 +67,7 @@ async function request(provider: LocalProvider, route: string, options: RequestI
       if (await hasTemplateError(response)) advice=templateAdvice;
       else if (strictSchema) advice="Check that the selected model accepts JSON Schema, or approve a plain-text revision.";
     } else await response.body?.cancel().catch(()=>{});
-    throw httpFailure(response.status, titles[provider] + " " + route + " returned HTTP " + response.status + ". " + advice);
+    throw httpFailure(response,titles[provider]+" "+route+" returned HTTP "+response.status+". "+advice,options.method==="POST");
   }
   return response;
 }
@@ -88,8 +90,11 @@ function nativeModel(raw: Record<string,unknown>): NativeModel {
   const publisher=string(raw.publisher);
   return { key, type, remote, quantization,...(typeof vision==="boolean" && {vision}),...(publisher && /^[a-z0-9][a-z0-9_.-]{0,127}$/i.test(publisher) && {publisher}), parameterSize:string(raw.params_string), maxContextTokens:tokens(raw.max_context_length),
     maxOutputTokens:tokens(raw.max_output_tokens), reasoningOff:Array.isArray(modes) && modes.includes("off"),
-    instances:instances.map(i=>({ model:key, type, id:modelId(i.id), quantization,
-      context:isRecord(i.config) ? tokens(i.config.context_length) : null })),
+    instances:instances.map(i=>{
+      const config=isRecord(i.config)?i.config:{};
+      return {model:key,type,id:modelId(i.id),quantization,context:tokens(config.context_length),
+        ...(type==="llm" && isPositiveInteger(config.parallel) && {parallelCapacity:config.parallel})};
+    }),
   };
 }
 async function nativeInventory(signal = AbortSignal.timeout(3000)):Promise<NativeModel[]> {
@@ -198,6 +203,7 @@ async function inventory(provider: LocalProvider): Promise<RuntimeInventory> {
         parameterSize:meta?.parameterSize ?? string(details.parameter_size),
         quantization:string(details.quantization_level) ?? meta?.quantization ?? null,
         loaded:ollama ? running?.has(model) ?? null : meta ? meta.instances.length > 0 : null,
+        ...(instance?.parallelCapacity && {parallelCapacity:instance.parallelCapacity}),
         contextTokens:(ollama ? running?.get(model) : instance?.context) ?? null,
         maxOutputTokens:meta?.maxOutputTokens ?? tokens(m.max_output_tokens), maxContextTokens:meta?.maxContextTokens ?? null,
         ...(meta?.type==="llm" && meta.vision!==undefined && {vision:meta.vision}),
@@ -242,13 +248,13 @@ async function nativeDataset(candidate: ModelCandidate, messages: ChatTurn[], si
   const payload = await readProviderJson(response, 4_000_000,deadline);
   const items=entries(payload.output);
   const output = items.map(item => item.type === "message" ? string(item.content) ?? "" : "").join("");
-  if(onReasoning && payload.model_instance_id===candidate.model && !items.some(item=>item.type==="tool_call" || item.type==="invalid_tool_call")){
+  const singlePrediction=payload.model_instance_id===candidate.model && !items.some(item=>item.type==="tool_call" || item.type==="invalid_tool_call");
+  if(onReasoning && singlePrediction){
     const reasoning=lmStudioReasoning(onReasoning);
     for(const item of items)if(item.type==="reasoning")reasoning?.append(item.content,true);
     reasoning?.publish();
   }
   const stats = isRecord(payload.stats) ? payload.stats : {};
-  const ttft = finite(stats.time_to_first_token_seconds);
   const loadSeconds = finite(stats.model_load_time_seconds);
   return {
     output,
@@ -260,10 +266,8 @@ async function nativeDataset(candidate: ModelCandidate, messages: ChatTurn[], si
     telemetry: {
       latency_ms: Math.round(performance.now() - start),
       first_token_ms: null,
-      provider_first_token_ms:
-        ttft === null
-          ? null
-          : ttft * 1000,
+      ...(singlePrediction && {provider_ttft_scope:"single-prediction" as const}),
+      provider_first_token_ms:singlePrediction?runtimeSecondsToMs(stats.time_to_first_token_seconds):null,
       input_tokens: reportedTokenCount(stats.input_tokens),
       output_tokens: finite(stats.total_output_tokens),
       reasoning_tokens: finite(stats.reasoning_output_tokens),
@@ -428,7 +432,7 @@ async function invokeRequest(candidate: ModelCandidate, messages: ChatTurn[], { 
   if (!r.ok) {
     await r.body?.cancel().catch(()=>{});
     const formatHint=strictSchema && [400,415,422].includes(r.status) ? ". Check that the selected model accepts JSON Schema, or approve a plain-text revision." : "";
-    throw httpFailure(r.status,"Model endpoint returned HTTP " + r.status + formatHint);
+    throw httpFailure(r,"Model endpoint returned HTTP "+r.status+formatHint,true);
   }
   let output = "",
     first: number | null = null,

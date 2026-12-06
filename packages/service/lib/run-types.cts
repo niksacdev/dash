@@ -3,7 +3,7 @@ import type {CandidateScope} from "./candidate-scope.cjs";
 import type {PinnedVisualCase,VisualCaseLink} from "./visual-cases.cjs";
 import type {CandidateSampling} from "./candidate-sampling.cjs";
 import type { StructuredOutputCheck } from "./quick-structure.cjs";
-import type { Candidate, ChatTurn, AgentRunReceipt, InferenceTelemetry } from "./runtime-types.cjs";
+import type { Candidate, ChatTurn, AgentRunReceipt, RateLimitEvidence, InferenceTelemetry } from "./runtime-types.cjs";
 import type { Guardrail } from "./guardrail.cjs";
 import type { StoredPower } from "./run-decode.cjs";
 import type { GraderSpec, RecordedAssessment } from "./graders.cjs";
@@ -38,8 +38,11 @@ export type StoredGuardrail=Omit<Guardrail,LaterGuardrailFields> & Partial<Pick<
 export type StoredMetadata=Omit<DatasetMetadata,"industry"> & {industry?:string};
 export interface TraceStep {at:string; action:string; guardrail?:StoredGuardrail;}
 export interface RunResult {
+  dashQueue?:{waitMs:number};
+  dashEvaluation?:import("../contracts/workbench-types.cjs").CaseEvaluationTiming;
   panelDecision?:import("./automotive-visual-contract.cjs").PanelDecisionReceipt;
   agent?:AgentRunReceipt;
+  rateLimit?:RateLimitEvidence;
   finalizedIndex?:number;
   structuredOutputCheck?:StructuredOutputCheck;
   candidateId:string; caseId:string; output:string|null; error:string|null; score:CaseScore|null; gradingError?:string; finishReason?:string|null; reportedFinishReason?:string|null;
@@ -71,10 +74,12 @@ export interface RunLaneCursor {candidateId:string;caseId:string;offset:number;u
 export type RunLaneProgress={kind:"refresh"}|{kind:"lanes";updates:{candidateId:string;caseId:string;text?:string;usage?:CandidateUsageSample}[]};
 export interface SharedDevicePower {scope:"Whole device";source:string|null;samples:number;average_w:number|null;peak_w:number|null;sampled_seconds:number;estimated_energy_j:number|null}
 export interface RunManifest {
+  harnessTiming?:import("../contracts/workbench-types.cjs").HarnessRunTiming;
   gdpvalVariationPairs?:import("./gdpval-variation-pairs.cjs").GdpvalVariationPair[];
   candidateScope?:CandidateScope;
   visualEvidence?:PinnedVisualCase[];
-  executionMode?:"single-lane"|"parallel-lanes";sharedDevicePower?:SharedDevicePower;
+  caseExecution?:import("../contracts/workbench-types.cjs").CaseExecutionPlan;
+  executionMode?:"single-lane"|"parallel-lanes"|"parallel-cases";sharedDevicePower?:SharedDevicePower;
   format:number; id:string; created:string; mode:RunMode; fixture:boolean; title:string; hostedDecisionApproved?:boolean;
   candidates:Candidate[]; caseIds:string[]; pack:ScenarioPack|null; graders:GraderSpec[];
   inspectionOnly?:true;
@@ -98,7 +103,7 @@ export interface RunManifest {
 }
 export type CurrentManifest = RunManifest & {tokenBudget:{inputCap:number|null;outputCap:number|null}};
 export interface RunData {status:RunStatus;manifest:RunManifest;results:RunResult[];assessments:RecordedAssessment[];partial:RunPartial|null}
-export interface RunDetail extends RunData {receivedAnswerCount?:number;smeFeedbackTargets?:ReturnType<import("./expert-log.cjs").ExpertLog["feedbackTargets"]>;lineage?:import("./run-lineage.cjs").RunLineage;repeatSeriesId?:string;scorecardReviews?:ReturnType<import("./run-report.cjs").RunReports["reviews"]>["scorecardReviews"];scorecardReviewIssue?:string;conflictingReviewGraderIds?:string[];hasSourcedInspectionDecision?:boolean;hasInspectionReference?:boolean;hasInspectionRangeReference?:boolean;liveLaneProgressVersion?:1;candidatePartials?:RunCandidatePartial[];decisionReviewTargets?:Record<string,import("./saved-score-review.cjs").DecisionReviewTarget>;savedReviews?:import('./saved-score-review.cjs').SavedReview[];reviewedVerdict?:import('./saved-score-review.cjs').ReviewSummary;quickFieldGraderIds?:string[];hasPrivateQuickEvidence?:boolean;hasQuickExpectedAnswer?:boolean;liveUsageVersion?:1;report:RunReport|null;liveRevision:number|null}
+export interface RunDetail extends RunData {caseQueueReady?:boolean;receivedAnswerCount?:number;smeFeedbackTargets?:ReturnType<import("./expert-log.cjs").ExpertLog["feedbackTargets"]>;lineage?:import("./run-lineage.cjs").RunLineage;repeatSeriesId?:string;scorecardReviews?:ReturnType<import("./run-report.cjs").RunReports["reviews"]>["scorecardReviews"];scorecardReviewIssue?:string;conflictingReviewGraderIds?:string[];hasSourcedInspectionDecision?:boolean;hasInspectionReference?:boolean;hasInspectionRangeReference?:boolean;liveLaneProgressVersion?:1;candidatePartials?:RunCandidatePartial[];decisionReviewTargets?:Record<string,import("./saved-score-review.cjs").DecisionReviewTarget>;savedReviews?:import('./saved-score-review.cjs').SavedReview[];reviewedVerdict?:import('./saved-score-review.cjs').ReviewSummary;quickFieldGraderIds?:string[];hasPrivateQuickEvidence?:boolean;hasQuickExpectedAnswer?:boolean;liveUsageVersion?:1;report:RunReport|null;liveRevision:number|null}
 export interface StartRun {
   candidateScope?:CandidateScope;
   visualEvidence?:VisualCaseLink[];

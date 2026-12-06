@@ -6,6 +6,7 @@ import type { RunData, RunResult, ScenarioPack } from "./run-types.cjs";
 import type { RecordedAssessment, GraderSpec } from "./grader-types.cjs";
 import type { DatabaseSync } from "node:sqlite";
 import type { RuntimeAdapters } from "./runtime-types.cjs";
+import {inferenceDiagnostics,pairedVerdicts} from "./inference-diagnostics.cjs";
 import {hasRecordedFinalAnswer,jsonText} from "./run-types.cjs";
 import {opikMetricResult,getOpikTemplate} from "./opik-library.cjs";
 import {graderLibrary} from "./grader-types.cjs";
@@ -46,7 +47,13 @@ const assistanceSchema = z.object({analyzer:stage,reporter:stage,reason:z.string
   observation,values:z.array(z.object({candidateId:z.string(),score:z.number().nullable()})),
 }))});
 export type Assistance = z.infer<typeof assistanceSchema>;
-export const reportSchema = z.object({version:z.literal(1),analyzer:attribution,reporter:attribution,decisionRule:z.string(),
+const count=z.number().int().nonnegative();
+const inference=z.object({candidateId:z.string(),assignedCases:count,confirmedAnswers:count,
+  stopReasons:z.object({known:count,length:count}).optional(),outputBudget:z.object({measured:count,reached:count}).optional(),
+  structuredOutput:z.object({checked:count,valid:count}).optional(),agentTraces:z.object({admittedCases:count,completeCases:count,
+    toolClosures:z.object({observed:count,successful:count}).optional()}).optional()});
+const paired=z.object({metricId:z.string(),paired:count,gained:count,lost:count,unchanged:count});
+export const reportSchema = z.object({inferenceDiagnostics:z.array(inference).optional(),pairedVerdicts:z.array(paired).optional(),version:z.literal(1),analyzer:attribution,reporter:attribution,decisionRule:z.string(),
   variationScores:z.array(variationScore).optional(),
   caseCount:z.number(),candidates:z.array(reportCandidate),metrics:z.array(reportMetric),targets:z.array(z.string()),summary:z.string(),
   winnerId:z.string().nullable(),verdict,assistance:assistanceSchema.optional(),cacheIssue:z.string().optional(),scorecard:scorecardResult.optional(),
@@ -319,9 +326,14 @@ function withTerminalCoverage(run:RunData,report:RunReport):RunReport {
   return {...report,summary:summary+" "+narrative};
 }
 
+function withInferenceEvidence(run:RunData,report:RunReport):RunReport {
+  const pairs=pairedVerdicts(report.metrics,report.candidates.map(c=>c.id),run.manifest.caseIds);
+  return {...report,inferenceDiagnostics:inferenceDiagnostics(run),...(pairs.length>0 && {pairedVerdicts:pairs})};
+}
+
 export function buildReport(run:RunData):RunReport|null {
   const report=buildVerdict(run);
-  return report?withTerminalCoverage(run,report):null;
+  return report?withInferenceEvidence(run,withTerminalCoverage(run,report)):null;
 }
 
 function buildVerdict(run:RunData):RunReport|null {
@@ -401,7 +413,8 @@ export class RunReports {
       if (existing?.signature===signature) {
         const report=reportSchema.parse(jsonText(existing.report));
         // Refresh older terminal summaries without replacing their saved grader receipts or report assistance.
-        return withTerminalCoverage(run,report);
+        const covered=withTerminalCoverage(run,report);
+        return covered.inferenceDiagnostics ? covered : this.save(run,withInferenceEvidence(run,covered),signature);
       }
     } catch { /* A missing or damaged cache must leave the primary evidence accessible. */ }
     return this.save(run, buildReport(run), signature);
