@@ -110,6 +110,8 @@ function startDesktopMonitoring():void {
 function initialize(prepared?:Bench):void {
   if (cancelPlanning) return;
   const bench = prepared ?? new Bench(path.join(app.getPath("userData"), "dash.sqlite"));
+  // Open the journal only after the workspace and its bootstrap catalog are usable.
+  startDesktopMonitoring();
   // Give an admitted host run time to receive its stop request and save its receipt.
   const opik = new OpikExperiments(bench);
   const postRun=startPostRunServices(bench,opik);
@@ -383,7 +385,6 @@ export function currentWindow():BrowserWindow|null {return win;}
 export function openWindow():Promise<BrowserWindow> { return openWorkspaceWindow(); }
 export async function openWorkspaceWindow(prepared?:Bench):Promise<BrowserWindow> {
   if (win && !win.isDestroyed()) return win;
-  startDesktopMonitoring();
   return appMonitor.async("workspace.open",async()=>{
     initialize(prepared);
     const window=new BrowserWindow({
