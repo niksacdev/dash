@@ -20,7 +20,7 @@ These seven Library artifacts were verified on November 22, 2026. Revisions refe
 
 ## Design and architecture
 
-Read the [chronological decision log](adr/README.md) for status, rationale, related decisions and the PR that reviewed each material product, design or architecture choice.
+Read the [chronological decision log](adr/README.md) for status, rationale, related decisions and the PR that reviewed each material product, design or architecture choice. The [workspace service plan](reviews/workspace-service.md) covers desktop and headless execution, proposed durable run admission and crash recovery. Use the [workspace API](guides/headless.md) to call DASH from TypeScript or [run an evaluation from CI](reader/src/ci.md) with the foreground Node client.
 
 The [design assets](design/README.md) include screenshots of the running app and the source of the circuit artwork. Accepted decisions cover the [domain hierarchy](adr/0001-domain-workbench.md) and [Opik integration](adr/0002-opik-and-offline-runs.md). The [decision grader ADR](adr/0005-decision-model-graders.md) explains model selection, missing evidence and abstention.
 

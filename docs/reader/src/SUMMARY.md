@@ -9,6 +9,7 @@
 
 - [Compare two models on one task](models.md)
 - [Test a decision across many cases](dataset-runs.md)
+- [Run an evaluation from CI](ci.md)
 - [Choose datasets and GDPval tasks](datasets.md)
 - [Inspect automotive defects](visual-evaluation.md)
 
