@@ -1,5 +1,7 @@
+import {appMonitor} from "./application-monitor.cjs";
 import {agentNoAnswer,agentLengthStop,lastLengthLimitedTurn} from "./agent-length-stop.cjs";
 import {randomUUID} from "node:crypto";
+import {AsyncResource} from "node:async_hooks";
 import {AgentCredentialExposure,AgentPrivateChannelExposure,AgentStatusReadFailure,AgentWithheldAnswer,agentAnswerExposure,agentRunReceiptSchema,bindPublicRationale,ProviderPreflightError,ProviderRejectedError,type AgentCandidate,type AgentRunReceipt,type ChatTurn,type RuntimeAdapters} from "./runtime-types.cjs";
 import type {RunResult} from "./run-types.cjs";
 
@@ -25,11 +27,14 @@ export async function executeAgentCase(
   result.agent={provider:candidate.provider,sessionKey,status:"unknown",traceCoverage:"unavailable",actions:[]};
   save();
   let observing=true,confirmed=false;
+  let markAnswerSaved=()=>{};
+  const answerSaved=new Promise<void>(resolve=>{markAnswerSaved=resolve;});
   let checkpointFailure:unknown;
-  const write=()=>{
+  // Host receipts may outlive the inference span. Their writes belong to the executing run.
+  const write=AsyncResource.bind(()=>{
     try{save();}
     catch(error){checkpointFailure=error;throw error;}
-  };
+  });
   const matchedReceipt=(raw:unknown,answer:string|null=result.output)=>{
     const receipt=agentRunReceiptSchema.parse(raw);
     if(receipt.provider!==candidate.provider || receipt.sessionKey!==sessionKey || (result.agent?.remoteRunId && receipt.remoteRunId!==result.agent.remoteRunId))
@@ -77,13 +82,24 @@ export async function executeAgentCase(
     result.trace.finished=new Date().toISOString();
     write();
     confirmed=true;
+    markAnswerSaved();
   };
-  try {
+  const receive=async()=>{
     const response=await invoke(candidate,input,{apiKey,signal,sessionKey,idempotencyKey,onReceipt,onConfirmedAnswer,
       ...(onProviderReasoning && {onProviderReasoning:(turn,text,truncated)=>{if(observing && !signal.aborted)onProviderReasoning(turn,text,truncated);}})});
     if(response.agent.status!=="completed")throw Error("The agent has no confirmed completed answer.");
     if(!confirmed && response.output.trim())onConfirmedAnswer(response.output,response.agent);
     else onReceipt(response.agent);
+    return response;
+  };
+  try {
+    const {pending}=await appMonitor.async("agent.infer",async()=>{
+      const pending=receive();
+      // A provider may continue reading usage or traces after it checkpoints a matched answer.
+      await Promise.race([answerSaved,pending]);
+      return {pending};
+    },()=>confirmed?"success":"failed",signal);
+    const response=await pending;
     result.telemetry=response.telemetry;
     result.finishReason=response.finishReason;
     result.reportedFinishReason=response.reportedFinishReason ?? response.finishReason;

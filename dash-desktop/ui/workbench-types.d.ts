@@ -234,7 +234,10 @@ interface UiPlanningAttempt {
 interface UiPlanningEvent extends UiPlanningAttempt {
   mode:UiMode|"grader"; requestId:string; queryId:string; provider:string; attempt:number;
 }
+type UiMonitorSnapshot = import("../lib/application-monitor-types.cjs").MonitorSnapshot;
 interface DashBridge {
+ applicationMonitoring():Promise<UiMonitorSnapshot>;
+ openMonitoringFolder():Promise<void>;
  readProviderReasoning(runId:string,traceId:string,turn:number):Promise<{text:string;truncated:boolean}|null>;
  expertRetest(request:ExpertRetestRef):Promise<ExpertRetestView>;
  expertReceipt(ref:ExpertSourceRef):Promise<ExpertCardView>;

@@ -1,3 +1,4 @@
+import {appMonitor} from "./application-monitor.cjs";
 import {feedbackNameDigest,readPublishedCase,type PublishedCase} from "./opik-review-read.cjs";
 import {savedSampling} from "./candidate-sampling.cjs";
 import {AsyncLocalStorage} from "node:async_hooks";
@@ -296,10 +297,13 @@ export class OpikExperiments {
     const finish=(state:"synced"|"partial",data:SyncReceipt|{error:string})=>this.db.prepare("UPDATE opik_export_jobs SET state=?,receipt=?,owner=NULL,pid=NULL,expires=NULL WHERE destination=? AND run=? AND owner=?")
       .run(state,JSON.stringify(data),dest,runId,owner);
     try {
-      const api=this.api ??= this.makeApi(this.destination);
-      const receipt=await this.send(api,saved,checkpoint);
-      if (!finish("synced",receipt).changes) throw problem("Another session resumed this export. Refresh its sync status.",true);
-      return receipt;
+      // Coalesced callers and already-synced receipts do not start another publication.
+      return await appMonitor.async("opik.sync",async()=>{
+        const api=this.api ??= this.makeApi(this.destination);
+        const receipt=await this.send(api,saved,checkpoint);
+        if (!finish("synced",receipt).changes) throw problem("Another session resumed this export. Refresh its sync status.",true);
+        return receipt;
+      },undefined,deliveryScope.getStore()?.signal);
     } catch (e) {
       const message=safeFailure(e);
       finish("partial",{error:message});

@@ -1,4 +1,5 @@
 import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
+import {operationCounts} from "./monitor-observations.cjs";
 import {auditReply} from "./audit-fixture.cjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -142,6 +143,7 @@ test("model boundary excludes reference labels and distinguishes runtime failure
   const d = b.list().datasets[0];
   const draft = await b.designPrompt({mode:"dataset", datasetId:d.id, objective:"Extract the disclosed EPS."});
   const approved = b.workflow.approve({draftId:draft.draftId, prompt:draft.prompt});
+  const beforeInference=operationCounts("model.infer"),beforeExecution=operationCounts("run.execute");
   const run = await finish(b, {
       approvedPromptId: approved.id,
       mode: "dataset",
@@ -150,6 +152,9 @@ test("model boundary excludes reference labels and distinguishes runtime failure
     });
   assert.equal(run.status, "failed");
   assert.equal(run.results.length, 8);
+  assert.equal(calls,8);
+  assert.deepEqual(operationCounts("model.infer"),{...beforeInference,completed:beforeInference.completed+7,failed:beforeInference.failed+1});
+  assert.deepEqual(operationCounts("run.execute"),{...beforeExecution,failed:beforeExecution.failed+1});
   assert.equal(scoreOf(run.results[0]).review, true);
   assert.equal(run.results[1].score, null);
   assert.equal(b.detail(run.manifest.id).results[1].error,"test provider refused this request");
@@ -159,6 +164,7 @@ test("model boundary excludes reference labels and distinguishes runtime failure
   b.db.close();
 });
 test("cancellation preserves the run and stops work", async () => {
+  const admission=operationCounts("run.admit"),execution=operationCounts("run.execute");
   const b = new Bench(":memory:"),
     d = b.list().datasets[0],
     id = b.start(fixture(d));
@@ -167,6 +173,8 @@ test("cancellation preserves the run and stops work", async () => {
   await completion(b);
   assert.equal(b.detail(id).status, "canceled");
   assert.equal(b.detail(id).results.length, 0);
+  assert.deepEqual(operationCounts("run.admit"),{...admission,completed:admission.completed+1,failed:admission.failed+1});
+  assert.deepEqual(operationCounts("run.execute"),{...execution,canceled:execution.canceled+1});
   b.db.close();
 });
 test("dataset imports reject duplicates, report line numbers and preserve snapshots", () => {
@@ -422,12 +430,15 @@ test("storage errors stop a queued job before inference and terminal report erro
   const datasetId=b.import("reference","Store test",JSON.stringify(row));
   const start=()=>b.start({mode:"dataset",datasetId,candidateIds:[c.id],datasetScorer:"exact-reference"});
   b.db.exec("CREATE TRIGGER deny_result BEFORE INSERT ON results BEGIN SELECT RAISE(FAIL,'storage unavailable'); END");
+  const writes=operationCounts("case.checkpoint"),inference=operationCounts("model.infer");
   const failed=start();await completion(b);
   assert.equal(b.active,null);
   const first=b.detail(failed);
   assert.equal(first.status,"failed");
   assert.match(present(first.manifest.error),/persist a case checkpoint/);
   assert.equal(calls,0);
+  assert.deepEqual(operationCounts("model.infer"),inference);
+  assert.deepEqual(operationCounts("case.checkpoint"),{...writes,failed:writes.failed+1});
   b.db.exec("DROP TRIGGER deny_result");
   b.db.exec("CREATE TRIGGER deny_final BEFORE UPDATE ON results BEGIN SELECT RAISE(FAIL,'storage unavailable'); END");
   const unconfirmed=start();await completion(b);

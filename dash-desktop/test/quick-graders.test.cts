@@ -12,6 +12,7 @@ import {graderEvidence} from "../lib/evaluation-cases.cjs";
 import {exportDiagnostics,operatorRunDetail} from "../lib/export-diagnostics.cjs";
 import {historicalOpenFailure} from "../lib/judge-readiness.cjs";
 import { Bench } from "../lib/bench.cjs";
+import {launchEvaluation} from "../lib/evaluation-launch.cjs";
 
 import { opikJudgeRequest, judgeEvidence } from "./opik-judge-fixture.cjs";
 import { inventory,reply,withoutPower,present } from "./runtime-fixtures.cjs";
@@ -1156,9 +1157,11 @@ test("Quick Fix preserves the confirmed setup and Continue skips only failed jud
   }),/No evaluation started/);
   assert.equal(bench.list().runs.length,0);
   assert.equal(bench.graders.list().length,count);
-  const id=await bench.startReviewed(request,async()=>true);
+  const id=await launchEvaluation(bench,{...request,datasetId:null},{decideJudgeReadiness:async()=>true});
   await present(bench.active).done;
   const result=operatorRunDetail(bench.detail(id));
+  assert.equal(result.manifest.approvedPromptId,approved.id);
+  assert.equal(result.manifest.prompt,approved.prompt);
   assert.equal(checked,2);
   assert.equal(judgeCalls.length,0);
   assert.equal(result.manifest.skippedJudges?.length,1);

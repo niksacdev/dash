@@ -43,7 +43,7 @@ export function runElectronProfile(name:Smoke,phases:readonly string[][],options
         stdio:"inherit",timeout:options.timeout,
       });
       if(run.error)throw run.error;
-      if(run.status!==0)throw Error([name,...args].join(" ")+" smoke failed.");
+      if(run.status!==0)throw Error([name,...args].join(" ")+" smoke failed ("+(run.signal ?? "exit "+String(run.status))+").");
     }
     passed=true;
   }finally{

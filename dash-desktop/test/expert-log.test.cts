@@ -1,3 +1,4 @@
+import {operationCounts} from "./monitor-observations.cjs";
 import {DatabaseSync} from "node:sqlite";
 import {test} from "node:test";
 import assert from "node:assert/strict";
@@ -27,6 +28,7 @@ test("a scored case produces a durable reviewed observation, filters independent
   await bench.refresh();
   const data={case_id:"secret-case",dataset_version:"v1",split:"development",prompt:"SECRET_TASK",reference:"yes",sme_rationale:"SECRET_REASON"};
   const id=bench.import("reference","Temperature release V1",JSON.stringify(data),{industry:"Manufacturing",family:"Temperature release",category:"Receiving"});
+  const reviews=operationCounts("expert.review");
   const run=bench.start({mode:"dataset",datasetId:id,candidateIds:models.map(m=>m.id),datasetScorer:"exact-reference"});
   await present(bench.active).done;
   const get=()=>bench.expertLog.list({status:"pending"},id=>bench.detail(id));
@@ -67,6 +69,7 @@ test("a scored case produces a durable reviewed observation, filters independent
   const forged=flaggedCases(original);
   await consultExpert(forged,bench.workflow.roles(),[inventory(models)],{...bench.adapters,expertLogStage:async()=>reply('{"findings":[{"id":0,"option":99}]}')},new AbortController().signal);
   assert.equal(forged[0].entry.source,"Trace and scoring rule");
+  assert.deepEqual(operationCounts("expert.review"),{...reviews,completed:reviews.completed+1,failed:reviews.failed+1});
   for(const unsafe of [
     {citations:["grade","disposition"],investigation:"Test whether the rule changes with another measurement."},
     {citations:["grade"],target:"judge",investigation:"Compare prior years using the same inspection."},

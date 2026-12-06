@@ -4,6 +4,7 @@ import {gdpvalCatalog,previewGdpvalTask,loadGdpvalExample,useGdpvalVariations} f
 import {ExpertRetests} from "./lib/expert-retests.cjs";
 import {connectLocalPiSample} from "./lib/local-agent-sample.cjs";
 import {candidateScope} from "./lib/candidate-scope.cjs";
+import {launchEvaluation} from "./lib/evaluation-launch.cjs";
 import {judgeReadinessReasons} from "./lib/judge-readiness.cjs";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, shell } from "electron";
 import * as path from "node:path";
@@ -15,14 +16,14 @@ import { z } from "zod";
 import {previewStructuredMessages} from "./lib/quick-structure.cjs";
 import {calibrationTarget} from "./lib/grader-types.cjs";
 import {weightsSchema} from "./lib/scorecard.cjs";
-import {taskIntroductionSchema} from "./lib/grader-types.cjs";
-import {measureGraderRequest} from "./lib/measure-graders.cjs";
 import {operatorRunDetail} from "./lib/export-diagnostics.cjs";
 import { desktopFailure } from "./lib/desktop-errors.cjs";
 import {alpamayoFrameIssue} from "./lib/alpamayo-contract.cjs";
 import {loadAutomotiveExample} from "./lib/automotive-example.cjs";
 import type {VisualDescriptor} from "./lib/visual-evidence.cjs";
 import type {JudgeComparison} from "./lib/judge-independence.cjs";
+import {appMonitor} from "./lib/application-monitor.cjs";
+import {startOperationsLog} from "./lib/operations-log.cjs";
 import { WorkbenchDrafts } from "./lib/workbench-drafts.cjs";
 import { Bench } from "./lib/bench.cjs";
 import { scenarioCacheSupport } from "./lib/runtime-types.cjs";
@@ -35,8 +36,8 @@ import { diagnostics } from "./lib/diagnostics.cjs";
 import { performance } from "./lib/performance.cjs";
 import { createDeviceSampler } from "./lib/device-stats.cjs";
 import { readPower } from "./lib/power.cjs";
-import { isRecord, type DatasetCase, type StartRun } from "./lib/run-types.cjs";
-import { caseAnswerKeySchema, quickGradingReference, graderRequiredEvidence, requireAssessmentEvidence, type GraderEvidence } from "./lib/grader-types.cjs";
+import { isRecord, type DatasetCase } from "./lib/run-types.cjs";
+import { quickGradingReference, graderRequiredEvidence, requireAssessmentEvidence, type GraderEvidence } from "./lib/grader-types.cjs";
 
 const page = path.join(__dirname, "ui", "index.html");
 const pageUrl = pathToFileURL(page).href;
@@ -56,30 +57,9 @@ function bind<K extends Command>(name:K, handler:(...args:unknown[])=>Reply<K>|P
   });
 }
 
-import {visualCaseLinks} from "./lib/visual-cases.cjs";
-import {samplingSchema} from "./lib/candidate-sampling.cjs";
 
 const idSchema=z.string().min(1).max(200);
 const modelId=z.string().min(1).max(400);
-const tokenCap=z.number().int().min(1).max(1_000_000).nullish();
-const startRequest=z.object({
-  candidateScope:candidateScope.optional(),
-  visualEvidence:visualCaseLinks.optional(),
-  sampling:samplingSchema.optional(),
-  mode:z.enum(["quick","dataset"]), candidateIds:z.array(modelId).min(1).max(2),
-  datasetId:idSchema.nullish(),caseId:idSchema.optional(),parentId:idSchema.optional(),
-  lineageParentId:z.uuid().optional(),launchRequestId:z.uuid().optional(),workbenchDraftId:z.uuid().optional(),
-  repeatOf:z.uuid().optional(),repeatRequestId:z.uuid().optional(),
-  approvedPromptId:idSchema.nullish(),caseJudgeId:modelId.optional(),graderIds:z.array(idSchema).max(8).optional(),
-  allowHostedDecision:z.boolean().optional(),animation:z.boolean().optional(),inputCap:tokenCap,outputCap:tokenCap,
-  datasetScorer:z.enum(["scenario","selected-graders","exact-reference"]).nullish(),
-  inspectionOnly:z.literal(true).optional(),
-  expectedAnswer:z.string().trim().min(1).max(12000).optional(),
-  caseAnswerKey:caseAnswerKeySchema.optional(),
-  scorecard:weightsSchema.optional(),measureGraders:measureGraderRequest.optional(),
-  outcomeRubric:z.object({type:z.enum(["opik","judge"]).optional(),judgeId:modelId,taskIntroduction:taskIntroductionSchema.optional(),
-    criteria:z.string().min(1).max(6000).optional(),threshold:z.number().positive().max(1).optional()}).nullish(),
-}).refine(request=>!!request.repeatOf===!!request.repeatRequestId,{path:["repeatRequestId"],message:"Repeat needs its saved run and a request ID."});
 const caseAssessment=z.strictObject({allowHostedDecision:z.boolean().optional(),grader:idSchema,run:idSchema,index:z.number().int().nonnegative()});
 const sampleAssessment=z.strictObject({calibrationTarget,allowHostedDecision:z.boolean().optional(),grader:idSchema,evidence:z.object({
   output:z.string().min(1).max(100000),input:z.unknown().optional(),reference:z.unknown().optional(),trajectory:z.array(z.unknown()).optional(),
@@ -95,17 +75,19 @@ function owner():BrowserWindow {
   return win;
 }
 
-function initialize(prepared?:Bench):void {
-  if (cancelPlanning) return;
-  const bench = prepared ?? new Bench(path.join(app.getPath("userData"), "dash.sqlite"));
-  // Give an admitted host run time to receive its stop request and save its receipt.
-  const opik = new OpikExperiments(bench);
-  const postRun=startPostRunServices(bench,opik);
-  let draining=false;
-  let drained=false;
+let monitoringStarted=false;
+let monitoringDirectory:string|undefined;
+let stopWorkspace:(()=>Promise<unknown>)|undefined;
+
+function startDesktopMonitoring():void {
+  if(monitoringStarted)return;
+  monitoringStarted=true;
+  try {monitoringDirectory=path.join(app.getPath("userData"),"logs");}
+  catch { /* The sink reports an unavailable local log when the OS cannot supply a directory. */ }
+  void appMonitor.start({sink:startOperationsLog(monitoringDirectory ?? "")});
+  let draining=false,drained=false;
   app.on("before-quit",event=>{
     if(drained)return;
-    const done=Promise.allSettled([bench.beginShutdown(),postRun.stop()]);
     event.preventDefault();
     if(draining)return;
     draining=true;
@@ -116,8 +98,24 @@ function initialize(prepared?:Bench):void {
       app.quit();
     };
     const deadline=setTimeout(finish,5000);
-    void done.then(finish,finish);
+    // Finish the runner's durable writes first. Monitoring shares the existing quit deadline.
+    const drain=async()=>{
+      try {await stopWorkspace?.();}
+      finally {await appMonitor.stop();}
+    };
+    void drain().then(finish,finish);
   });
+}
+
+function initialize(prepared?:Bench):void {
+  if (cancelPlanning) return;
+  const bench = prepared ?? new Bench(path.join(app.getPath("userData"), "dash.sqlite"));
+  // Open the journal only after the workspace and its bootstrap catalog are usable.
+  startDesktopMonitoring();
+  // Give an admitted host run time to receive its stop request and save its receipt.
+  const opik = new OpikExperiments(bench);
+  const postRun=startPostRunServices(bench,opik);
+  stopWorkspace=()=>Promise.allSettled([bench.beginShutdown(),postRun.stop()]);
   const historyRestore=new AbortController();
   app.once("will-quit",()=>historyRestore.abort());
   void bench.series.lineages.restore(historyRestore.signal).catch(()=>console.error("Historical run versions will resume on the next workspace launch."));
@@ -127,7 +125,18 @@ function initialize(prepared?:Bench):void {
   session.defaultSession.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
 
   bind("list",()=>({...bench.list(),automaticOpik:postRun.automatic.settings()}));
-  bind("refresh",()=>bench.refresh());
+  bind("applicationMonitoring",()=>{
+    try {return appMonitor.snapshot();}
+    catch {throw Error("The application monitoring summary is unavailable.");}
+  });
+  bind("openMonitoringFolder",async()=>{
+    if(!monitoringDirectory)throw Error("The operations log folder is unavailable.");
+    try {
+      if((await fs.lstat(monitoringDirectory)).isDirectory() && !await shell.openPath(monitoringDirectory))return;
+    } catch { /* The OS may include the private folder path in its error. */ }
+    throw Error("The operations log folder could not be opened. Check that your profile is available and try again.");
+  });
+  bind("refresh",()=>appMonitor.async("catalog.refresh",()=>bench.refresh()));
   bind("loadLocalModel",raw=>bench.loadLocalModel(z.string().min(1).max(300).parse(raw)));
   const visualReview=(value:VisualDescriptor):UiVisualEvidence=>({...value,alpamayoFrameIssue:alpamayoFrameIssue(value.frames)});
   const normalizeVisual=(bytes:Buffer,width:number,height:number)=>{
@@ -171,12 +180,18 @@ function initialize(prepared?:Bench):void {
   bind("guidePrompt",value=>bench.active || bench.modelLoading ? {status:"busy"} : bench.withRuntimeUse(()=>guide.suggest(value)));
   bind("cancelGuide",()=>guide.cancel());
   const onStage=(stage:UiPlanningEvent)=>win?.webContents.send("dash:planningStage",stage);
-  bind("generatePrompt",value=>{guide.cancel();return isRecord(value) && value.workflowVersion!==undefined ? bench.generateQuickPrompt(value,onStage) : bench.designPrompt(value,onStage,"generate");});
+  bind("generatePrompt",value=>appMonitor.async("prompt.prepare",async()=>{
+    guide.cancel();
+    return isRecord(value) && value.workflowVersion!==undefined ? bench.generateQuickPrompt(value,onStage) : bench.designPrompt(value,onStage,"generate");
+  }));
   bind("generateSuccessCriteria",value=>{guide.cancel();return bench.generateSuccessCriteria(value,onStage);});
   bind("generateSimulation",value=>{guide.cancel();return bench.generateSimulation(value,onStage);});
   bind("simulateDraft",value=>{guide.cancel();return bench.optimizeDraft(value,onStage,true);});
   bind("optimizeDraft",value=>{guide.cancel();return bench.optimizeDraft(value,onStage);});
-  bind("designPrompt",value=>{guide.cancel();return bench.designPrompt(value,onStage,"draft");});
+  bind("designPrompt",value=>appMonitor.async("prompt.prepare",()=>{
+    guide.cancel();
+    return bench.designPrompt(value,onStage,"draft");
+  }));
   bind("suggestMetrics",value=>{guide.cancel();return bench.designPrompt(value,onStage,"suggest");});
   bind("previewStructuredPrompt",value=>previewStructuredMessages(value));
   const drafts=new WorkbenchDrafts(bench.db,bench.workflow);
@@ -313,38 +328,16 @@ function initialize(prepared?:Bench):void {
     try { await shell.openExternal(opik.config.dashboard); }
     catch { throw Error("DASH could not open the Opik dashboard in your browser. Check the default browser and the configured dashboard address."); }
   });
-  bind("start",value=>{
-    const parsed=startRequest.safeParse(value);
-    if (!parsed.success) {
-      const field=parsed.error.issues[0]?.path[0];
-      const guidance:Record<string,string>={
-        mode:"Open Quick compare, Dataset run or Agent EvalBench to select a run type.",
-        candidateScope:"Reopen the evaluation setup to choose the intended model or agent workflow.",
-        candidateIds:"Choose a supported model or agent lineup from the current roster.",
-        datasetId:"Select the dataset snapshot again.",
-        approvedPromptId:"Choose an approved prompt version.",
-        repeatRequestId:"Reopen the original Quick compare and choose Run again to restore the repeat request.",
-        graderIds:"Choose up to eight saved grader versions.",
-        caseAnswerKey:"Supply the private case facts for the selected graders. Each section accepts 1 to 12,000 characters.",
-        expectedAnswer:"Enter the expected answer or verified facts in 1 to 12,000 characters.",
-        measureGraders:"Review each measure, its selected grader and pass threshold.",
-        inputCap:"Use a positive whole number for the input token limit.",
-        outputCap:"Use a positive whole number for the output token limit.",
-      };
-      const next=typeof field==="string" ? guidance[field] : undefined;
-      throw Error("Invalid run configuration. "+(next ?? "Review the run setup and its selected versions."));
-    }
-    const request:StartRun={...parsed.data,datasetId:parsed.data.datasetId ?? undefined};
-    if (request.parentId) bench.detail(request.parentId);
-    guide.cancel();
-    return bench.startReviewed(request,async warnings=>{
+  bind("start",value=>launchEvaluation(bench,value,{
+    onValidated:()=>guide.cancel(),
+    decideJudgeReadiness:async warnings=>{
       const detail=warnings.map(w=>w.model+" · "+w.graders.join(", ")+"\n"+judgeReadinessReasons[w.issue]).join("\n\n");
       const choice=await dialog.showMessageBox(owner(),{type:"warning",title:"Judge readiness",message:"Some graders cannot score this evaluation.",
         detail:detail+"\n\nContinue to collect candidate responses and run the remaining checks. The affected scores will be missing.",
         buttons:["Fix setup","Continue without these scores"],defaultId:0,cancelId:0,noLink:true});
       return choice.response===1;
-    });
-  });
+    },
+  }));
   bind("stop",value=>bench.stop(identifier(value)));
   bind("import",async value=>{
     const pack=identifier(value);
@@ -392,17 +385,19 @@ export function currentWindow():BrowserWindow|null {return win;}
 export function openWindow():Promise<BrowserWindow> { return openWorkspaceWindow(); }
 export async function openWorkspaceWindow(prepared?:Bench):Promise<BrowserWindow> {
   if (win && !win.isDestroyed()) return win;
-  initialize(prepared);
-  const window=new BrowserWindow({
-    title:"DASH",width:1310,height:910,minWidth:760,minHeight:590,backgroundColor:"#edf3f6",show:false,
-    webPreferences:{preload:path.join(__dirname,"preload.cjs"),sandbox:true,contextIsolation:true,nodeIntegration:false,webviewTag:false},
+  return appMonitor.async("workspace.open",async()=>{
+    initialize(prepared);
+    const window=new BrowserWindow({
+      title:"DASH",width:1310,height:910,minWidth:760,minHeight:590,backgroundColor:"#edf3f6",show:false,
+      webPreferences:{preload:path.join(__dirname,"preload.cjs"),sandbox:true,contextIsolation:true,nodeIntegration:false,webviewTag:false},
+    });
+    win=window;
+    window.removeMenu();
+    window.webContents.setWindowOpenHandler(()=>({action:"deny"}));
+    window.webContents.on("will-navigate",e=>e.preventDefault());
+    window.once("ready-to-show",()=>window.show());
+    window.on("closed",()=>{if (win===window) {cancelPlanning?.();win=null;}});
+    await window.loadFile(page,{hash:process.argv.includes("--developer") ? "developer" : "home"});
+    return window;
   });
-  win=window;
-  window.removeMenu();
-  window.webContents.setWindowOpenHandler(()=>({action:"deny"}));
-  window.webContents.on("will-navigate",e=>e.preventDefault());
-  window.once("ready-to-show",()=>window.show());
-  window.on("closed",()=>{if (win===window) {cancelPlanning?.();win=null;}});
-  await window.loadFile(page,{hash:process.argv.includes("--developer") ? "developer" : "home"});
-  return window;
 }

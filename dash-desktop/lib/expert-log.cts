@@ -1,3 +1,4 @@
+import {appMonitor} from "./application-monitor.cjs";
 import {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
 import {agentPin,loadAgent} from "../agents/registry.cjs";
@@ -143,7 +144,8 @@ export async function consultExpert(flags:Flag[],roles:DomainRole[],inventory:Ru
   const first=flags[0];
   const model=selectLocalPlanner(inventory.filter(s=>s.online));
   const expert=roles.find(r=>r.role==="expert" && r.domain===first?.entry.industry) ?? roles.find(r=>r.role==="expert" && r.domain==="General");
-  if(!first || !model || !expert || !adapters.expertLogStage || signal.aborted)return;
+  const stage=adapters.expertLogStage;
+  if(!first || !model || !expert || !stage || signal.aborted)return;
   const profile=loadAgent("expert-log-review");
   // Bound the call independently of dataset size. Only cases actually
   // shown to the model may be attributed to the expert.
@@ -171,15 +173,16 @@ export async function consultExpert(flags:Flag[],roles:DomainRole[],inventory:Ru
   });
   const instructions=expert.instructions+"\n\n"+profile.instructions;
   const bounded=AbortSignal.any([signal,AbortSignal.timeout(12000)]);
-  try{
-    const result=await adapters.expertLogStage(model,[{role:"system",content:instructions},
+  const review=async()=>{
+    const result=await stage.call(adapters,model,[{role:"system",content:instructions},
       {role:"user",content:JSON.stringify({cases:payload})}],{signal:bounded,structured:schema,maxTokens:1000});
     bounded.throwIfAborted();
-    if(result.finishReason==="length" || typeof result.output!=="string" || result.output.length>8000)return;
+    if(result.finishReason==="length" || typeof result.output!=="string" || result.output.length>8000)return false;
     // An invalid finding must not discard independent, valid findings from the batch.
     const {findings}=z.strictObject({findings:z.array(z.unknown()).min(1).max(sample.length)}).parse(JSON.parse(result.output));
     const ids=findings.map(item=>z.object({id:z.number().int()}).safeParse(item).data?.id);
     const pin=agentPin(profile);
+    let applied=false;
     for(const raw of findings){
       const decoded=recommended.safeParse(raw);
       if(!decoded.success)continue;
@@ -187,12 +190,16 @@ export async function consultExpert(flags:Flag[],roles:DomainRole[],inventory:Ru
       if(!flag || ids.indexOf(d.id)!==ids.lastIndexOf(d.id))continue;
       const proposal=proposedInvestigation(flag,d,instructions);
       if(!proposal)continue;
+      applied=true;
       Object.assign(flag.entry,{category:proposal.category,citations:d.citations,improvement:proposal.improvement,
         focus:"For “"+flag.entry.metric+"” on case "+flag.entry.caseId+": "+proposal.retest,
         source:expert.domain+" expert · "+model.model+(proposal.authored?" · model-authored investigation":" · model-selected target, receipt-based retest"),
         expertRevision:expert.domain+" expert v"+expert.version+" · "+expert.hash+" · "+pin.id+" v"+pin.version+" · "+pin.hash+" · "+model.provider+"/"+model.model+" · "+(model.revision||"model revision unreported")});
     }
-  }catch{ /* Keep the grounded policy suggestion; model output is optional and never a score. */ }
+    return applied;
+  };
+  try{await appMonitor.async("expert.review",review,applied=>applied?"success":"failed",signal);}
+  catch{ /* Keep the grounded policy suggestion; model output is optional and never a score. */ }
 }
 function decode(raw:unknown,rawReview:unknown,count:unknown=0):ExpertObservation {
   if(typeof raw!=="string" || (rawReview!==null && typeof rawReview!=="string"))throw Error("This Expert Log entry could not be read.");
