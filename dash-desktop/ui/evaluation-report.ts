@@ -393,7 +393,7 @@ function responseComparison(run:UiRunDetail) {
       (!run.manifest.fixture && validTiming(elapsed)?' · '+esc(timingDuration(elapsed))+' request':'')+'</dd></div>';
   }).join("")+'</dl>':"";
   const conclusion=report ? reviews.filter(r=>r.finding).map(r=>'<p><strong>'+esc(r.graderName+" v"+r.version)+'</strong> · '+esc(reviewFinding(r,report))+'</p>').join("") : "";
-  return '<section class="panel er-responses" data-response-case="'+esc(caseId)+'" data-case-index="'+index+'" aria-label="Responses and grader results"><div class="er-response-heading"><h2>Candidate outputs</h2><span class="er-case-id">Case · '+esc(caseId)+'</span>'+picker+'</div>'+
+  return '<section class="panel er-responses" data-response-case="'+esc(caseId)+'" data-case-index="'+index+'" aria-label="Responses and grader results"><div class="er-response-heading"><h2 data-report-outputs tabindex="-1">Candidate outputs</h2><span class="er-case-id">Case · '+esc(caseId)+'</span>'+picker+'</div>'+
     comparison+visualReport(run.manifest,caseId)+'<div class="er-response-grid">'+cards+'</div>'+conclusion+
     (isReportChallenge(run)?'<button type="button" data-open-challenge>Challenge verdict</button>':'')+'</section>';
 }

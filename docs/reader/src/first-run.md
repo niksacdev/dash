@@ -47,6 +47,8 @@ The first two Tab stops let you **Skip to workspace content** or **Jump to a wor
 | R | Candidate outputs in a saved report |
 | E | Evaluation scores and evidence in a saved report |
 
+You can leave the shortcuts list open while a run finishes. R and E appear as their report sections become available. If the same report refreshes while either section has focus, you can continue using the keyboard from that section.
+
 **Quick compare**, **Agent EvalBench** and **Dataset run** use the same stage controls. With a stage button focused, Left and Right move focus through available stages. Home and End reach the first and last available stage. Press Enter or Space to switch. Within **New run** and the shortcuts list, use Up and Down to move between choices. The letters above apply only inside the shortcuts list, so you can type them normally in a task or answer field.
 
 ### Open DASH from Finder on macOS

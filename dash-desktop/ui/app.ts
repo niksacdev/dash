@@ -1197,6 +1197,9 @@ async function render(discardEdits=false) {
     const editing = active?.closest(".wf-page") && active.id && active.matches("input,textarea") ? active.id : null;
     const selection = editing && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && active.selectionStart!==null ? [active.selectionStart,active.selectionEnd] as const : null;
     const focus = active instanceof HTMLElement ? active.dataset.act : undefined;
+    const reportFocus = route==="run" && !replacing
+      ? ["[data-report-outputs]","[data-report-scores]"].find(selector=>active?.matches(selector))
+      : undefined;
     const open = Array.from(
       document.querySelectorAll("details[open]:not([data-own-open]) > summary"),
       (el) => el.textContent,
@@ -1250,6 +1253,7 @@ async function render(discardEdits=false) {
         evidence.scrollIntoView({block:"center"});
       }
     }
+    if (reportFocus) screen.querySelector<HTMLElement>(reportFocus)?.focus({preventScroll:true});
     if (focus)
       document
         .querySelector<HTMLElement>('[data-act="' + CSS.escape(focus) + '"]')

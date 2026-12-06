@@ -5,7 +5,7 @@ import {z} from "zod";
 
 type Read=(source:string)=>Promise<unknown>;
 type Wait=(predicate:string)=>Promise<void>;
-type KeyboardSurface="entry"|"dataset"|"report"|"catalog";
+type KeyboardSurface="entry"|"dataset"|"catalog"|{finishReplay:()=>void};
 
 /** Trusted keys target the normal page controls in an isolated Electron profile. */
 export async function checkKeyboardWindow(win:BrowserWindow,read:Read,wait:Wait,surface:KeyboardSurface){
@@ -20,13 +20,13 @@ export async function checkKeyboardWindow(win:BrowserWindow,read:Read,wait:Wait,
     await focus("#keyboard-open");await key("Enter",13);
     await focused("#keyboard-actions button");await wait("document.querySelector('#keyboard-actions').matches(':popover-open')");
   };
-  const jump=async(letter:string,selector:string)=>{
-    await open();
+  const useShortcut=async(letter:string,selector:string)=>{
     // The live run may finish with Shortcuts already open. Only press an advertised key.
     await wait("document.querySelector('#keyboard-actions:popover-open [data-focus-key="+letter+"]')?.checkVisibility()");
     await key(letter,letter.charCodeAt(0));await focused(selector);
     assert.equal(await read("document.querySelector('#keyboard-actions').matches(':popover-open')"),false);
   };
+  const jump=async(letter:string,selector:string)=>{await open();await useShortcut(letter,selector);};
   client.attach();
   try{
     // The smoke window is shown without activation. Give keyboard traversal
@@ -90,12 +90,27 @@ export async function checkKeyboardWindow(win:BrowserWindow,read:Read,wait:Wait,
       assert.equal(await expanded(first),"false");assert.equal(await expanded(second),"true","Escape belongs to the focused disclosure");
       await focus(second);await key("Escape",27);
     }else{
+      // Open Shortcuts on the real queued replay. Its poll will paint the terminal report.
+      await open();
+      for(const letter of ["R","E"]){
+        assert.equal(await read("!!document.querySelector('#keyboard-actions [data-focus-key="+letter+"]')"),false,
+          letter+" must only be advertised once the report contains its destination");
+        await key(letter,letter.charCodeAt(0));await focused("#keyboard-actions button");
+      }
+      surface.finishReplay();
+      await useShortcut("R",".er-response-heading h2");
+      assert.equal(await read("document.activeElement.textContent"),"Candidate outputs");
+      await read("render()");await focused(".er-response-heading h2");
+      await jump("E","[data-report-scores]");
+      await read("render()");await focused("[data-report-scores]");
+      assert.equal(await read("document.activeElement.parentElement.open"),false);
+
       for(const width of [1280,390,320])for(const theme of ["light","dark"] as const){
         await client.sendCommand("Emulation.setDeviceMetricsOverride",{width,height:800,deviceScaleFactor:1,mobile:false});
         await read("document.querySelector('#appearance input[value="+theme+"]').closest('label').click()");
         await open();
         assert.ok(await read("(()=>{const p=document.querySelector('#keyboard-actions').getBoundingClientRect();return p.x>=0 && p.right<=innerWidth+1 && p.y>=0 && p.bottom<=innerHeight+1})()"),"Shortcuts remain inside the "+width+"px "+theme+" viewport");
-        await key("R",82);await focused(".er-response-heading h2");await jump("E","[data-report-scores]");
+        await useShortcut("R",".er-response-heading h2");await jump("E","[data-report-scores]");
         assert.equal(await read("document.activeElement.parentElement.open"),false);
         await key("Enter",13);assert.equal(await read("document.activeElement.parentElement.open"),true);
         await key("Enter",13);await focused("[data-report-scores]");

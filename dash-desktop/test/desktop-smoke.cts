@@ -905,12 +905,20 @@ app
     assert.equal(await js("document.querySelector('#ds').value"),sourceId);
     assert.equal(bench.db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,0,"Stay keeps the setup without running the fixture");
     await clickVisibleLabel("button","Replay saved answers");
-    await confirmReplay("Discard changes");
-    await wait("location.hash.startsWith('#run/') && !!document.querySelector('.er-responses')");
+    let finishReplay!:()=>void;
+    const replayGate=new Promise<void>(resolve=>{finishReplay=resolve;});
+    const execute=bench.execute.bind(bench);
+    const heldReplay=mock.method(bench,"execute",async(...args:Parameters<typeof execute>)=>{
+      await replayGate;return execute(...args);
+    });
+    try{
+      await confirmReplay("Discard changes");
+      await wait("location.hash.startsWith('#run/') && document.querySelector('.er-response-heading h2')?.textContent==='Case status'");
+      await checkKeyboardWindow(window,js,wait,{finishReplay});
+    }finally{finishReplay();heldReplay.mock.restore();}
     const [fixtureRun]=z.array(z.object({id:z.string()})).length(1).parse(bench.db.prepare("SELECT id FROM runs").all());
     assert.equal(await js("location.hash"),"#run/"+fixtureRun.id,"Discard opens the one requested fixture replay");
     assert.equal(bench.detail(fixtureRun.id).manifest.datasetId,sourceId);
-    await checkKeyboardWindow(window,js,wait,"report");
     await checkActionSpacing(window,js,".workspace-toolbar","toolbar");
     async function checkEarningsEvidence() {
       await clickVisibleLabel("summary","Run configuration and telemetry");

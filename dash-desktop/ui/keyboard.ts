@@ -26,7 +26,7 @@ function plainNavigationKey(event:KeyboardEvent):boolean {
       ["S","Save draft",available("[data-save-run-draft]")],
       ["T","Evaluation stages",available(".run-stages [aria-current=step]")],
       ["C","",available('[data-stage-surface] :is(#wf-design,#wf-approve,#wf-generate-criteria,[data-gdpval-load],.stage-next,[data-picker-submit])')],
-      ["R","Candidate outputs",available(".er-response-heading h2")],
+      ["R","Candidate outputs",available("[data-report-outputs]")],
       ["E","Evaluation scores and evidence",available("[data-report-scores]")],
     ];
     const choices=actions.flatMap(([key,label,control])=>{
