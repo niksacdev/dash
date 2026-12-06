@@ -565,7 +565,7 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
     await wait("document.querySelector('#new-run-choices').matches(':popover-open')");
     const menuBounds=rectShape.parse(await js("document.querySelector('#new-run-choices').getBoundingClientRect().toJSON()"));
     assert.ok(menuBounds.left>=0 && menuBounds.right<=390,"The run menu fits at phone width");
-    await key("Tab",9);await wait("document.activeElement.dataset.newRun==='quick'");
+    await wait("document.activeElement.dataset.newRun==='quick'");
     await key("Tab",9);await wait("document.activeElement.hasAttribute('data-new-agent-bench')");
     await key("Tab",9);await wait("document.activeElement.dataset.newRun==='dataset'");
     await key("Escape",27);await wait("!document.querySelector('#new-run-choices').matches(':popover-open')");

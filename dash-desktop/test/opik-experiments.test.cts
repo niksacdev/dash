@@ -316,7 +316,8 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   const {directory:temp,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-opik-test-");
   const file=path.join(temp,"jobs.sqlite");
   const saved=savedRun(),env={DASH_OPIK_API_URL:service.apiUrl,OPIK_WORKSPACE:"test",OPIK_PROJECT_NAME:"QA"};
-  let db=new DatabaseSync(file);
+  // Use the same file-backed journal and initialization that a reopened DASH workspace uses.
+  let db=new Bench(file).db;
   closeAfterTest(()=>db.close());
   let svc=new OpikExperiments(bench(db,saved),{env});
   const beforeSync=svc.status(saved.manifest.id);assert.ok(beforeSync.configured);
@@ -327,8 +328,18 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   await assert.rejects(first,/503/);
   const afterFailure=svc.status(saved.manifest.id);assert.ok(afterFailure.configured);
   assert.equal(afterFailure.state,"partial");
-  db.close();db=new DatabaseSync(file);svc=new OpikExperiments(bench(db,saved),{env});
-  const receipt=await svc.sync(saved.manifest.id);
+  db.close();db=new Bench(file).db;svc=new OpikExperiments(bench(db,saved),{env});
+  const reader=new DatabaseSync(file,{readOnly:true});
+  let receipt:SyncReceipt;
+  try{
+    reader.exec("BEGIN");
+    const state=reader.prepare("SELECT state FROM opik_export_jobs WHERE run=?");
+    assert.equal(state.get(saved.manifest.id)?.state,"partial");
+    receipt=await svc.sync(saved.manifest.id);
+    assert.equal(state.get(saved.manifest.id)?.state,"partial","the open reader retains its snapshot");
+    reader.exec("COMMIT");
+    assert.equal(state.get(saved.manifest.id)?.state,"synced","a fresh read observes the committed receipt");
+  }finally{reader.close();}
   assert.deepEqual(failures,[]);
   const firstVersion=historyFor(receipt.datasetId)[0],version=firstVersion.id,items=rowsFor(receipt.datasetId);
   assert.equal(receipt.versionId,version);assert.equal(receipt.experiments.length,2);
