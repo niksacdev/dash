@@ -4,7 +4,7 @@ The [published reader](https://niksacdev.github.io/dash/) is the canonical user 
 
 ## Preview a change
 
-Install Node.js 22.13 or later and [mdBook 0.5.4](https://github.com/rust-lang/mdBook/releases/tag/v0.5.4). Put the executable on your PATH or set `MDBOOK` to its path. From the repository root:
+Install Node.js 22.16 or later and [mdBook 0.5.4](https://github.com/rust-lang/mdBook/releases/tag/v0.5.4). Put the executable on your PATH or set `MDBOOK` to its path. From the repository root:
 
 ```sh
 npm --prefix dash-desktop ci

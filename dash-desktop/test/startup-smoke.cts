@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
-import {cpSync,mkdirSync,mkdtempSync,symlinkSync,writeFileSync,rmSync} from "node:fs";
+import {cpSync,mkdirSync,symlinkSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
-import {tmpdir} from "node:os";
+import {freshSmokeProfile} from "./electron-profile-runner.cjs";
 import {app,dialog} from "electron";
 import {mock} from "node:test";
 
 // Exercise the production startup/dialog boundary in fresh Electron processes.
 const missing=process.argv.includes("--missing-catalog");
 const damaged=process.argv.includes("--damaged-catalog");
-const profile=mkdtempSync(join(tmpdir(),"dash-startup-smoke-"));
+const profile=freshSmokeProfile("startup");
 app.setPath("userData",profile);
 app.dock?.hide();
 const dist=join(__dirname,"..");
@@ -43,5 +43,4 @@ app.once("before-quit",event=>{
     app.exit(0);
   } catch(error) { console.error(error);app.exit(1); }
 });
-app.once("quit",()=>{try {rmSync(profile,{recursive:true,force:true});} catch { /* The OS can still own the profile on exit. */ }});
 void import(pathToFileURL(entry).href).catch(error=>{console.error(error);app.exit(1);});

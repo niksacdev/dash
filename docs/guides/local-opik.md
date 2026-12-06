@@ -4,7 +4,7 @@ DASH can show a Financial Services or Manufacturing evaluation in a local Opik d
 
 ## First start
 
-Install Node.js 22.13 or later, Git, and Docker with the Compose plugin (2.24.4 or later). On macOS or Windows, start Docker Desktop once and complete its onboarding. Choose a local Docker socket or named pipe. Docker Desktop licensing depends on your organization. Opik’s self-hosted service requires no Opik account, subscription, or API key.
+Install Node.js 22.16 or later, Git, and Docker with the Compose plugin (2.24.4 or later). On macOS or Windows, start Docker Desktop once and complete its onboarding. Choose a local Docker socket or named pipe. Docker Desktop licensing depends on your organization. Opik’s self-hosted service requires no Opik account, subscription, or API key.
 
 ```sh
 git clone https://github.com/niksacdev/dash.git

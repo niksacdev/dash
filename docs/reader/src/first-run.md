@@ -23,7 +23,7 @@ Replay shows whether the grading rule catches this error. To see whether *your m
 
 ## Open the desktop app
 
-Install Git, Node.js 22.13 or later, and npm. The first installation downloads the app dependencies and Electron. From a terminal, run the following commands.
+Install Git, Node.js 22.16 or later, and npm. The first installation downloads the app dependencies and Electron. From a terminal, run the following commands.
 
 ```sh
 git clone https://github.com/niksacdev/dash.git
@@ -31,6 +31,8 @@ cd dash/dash-desktop
 npm ci
 npm start
 ```
+
+Use a graphical desktop on Windows or Linux. The TypeScript 7 native compiler builds the app for Electron. The workbench uses the Node runtime embedded in Electron for local files and SQLite. Device energy is available on supported Macs with a readable power sensor.
 
 ### Open DASH from Finder on macOS
 

@@ -1,0 +1,2 @@
+# Git for Windows runs this hook through its POSIX shell.
+pre-commit text eol=lf

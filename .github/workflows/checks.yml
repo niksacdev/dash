@@ -30,6 +30,37 @@ jobs:
         if: always()
         run: docker compose -f examples/pi/compose.yaml down --volumes
 
+  native-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: dash-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ runner.os == 'Linux' && '22.16.0' || '22' }}
+          cache: npm
+          cache-dependency-path: dash-desktop/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build:test
+      - run: npm run test:unit:compiled
+      - name: Run Electron on Windows
+        if: runner.os == 'Windows'
+        run: |
+          npm run test:desktop:compiled
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:workflow:compiled
+      - name: Run Electron with a virtual Linux display
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" sh -ec 'npm run test:desktop:compiled && npm run test:workflow:compiled'
+
   desktop:
     runs-on: macos-latest
     timeout-minutes: 15

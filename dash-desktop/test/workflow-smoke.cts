@@ -1,7 +1,7 @@
 // Run the compiled test with npm run test:workflow.
 import assert from "node:assert/strict";
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
-import * as os from "node:os";
+import {mkdtempSync, readFileSync, writeFileSync} from "node:fs";
+import {freshSmokeProfile} from "./electron-profile-runner.cjs";
 import * as path from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {mock} from "node:test";
@@ -30,7 +30,7 @@ import {verifyLiveRace} from "./live-race-fixture.cjs";
 
 const restartPhase=process.argv.includes("--workbench-restart-write")?"write":process.argv.includes("--workbench-restart-read")?"read":null;
 const journeyPhase=process.argv.includes("--agent-journeys-write")?"write":process.argv.includes("--agent-journeys-read")?"read":null;
-const profile = journeyPhase?z.string().min(1).parse(process.env.DASH_AGENT_JOURNEY_PROFILE):restartPhase?z.string().min(1).parse(process.env.DASH_DRAFT_SMOKE_PROFILE):mkdtempSync(path.join(os.tmpdir(), "dash-workflow-smoke-"));
+const profile = journeyPhase?z.string().min(1).parse(process.env.DASH_AGENT_JOURNEY_PROFILE):restartPhase?z.string().min(1).parse(process.env.DASH_DRAFT_SMOKE_PROFILE):freshSmokeProfile("workflow");
 app.setPath("userData", profile);
 let pausedSave:{channel:string;gate:Promise<void>;received:number}|null=null;
 let failWorkbenchSave=false,failSeriesSave=false,previousPromptReply=false;
@@ -3797,7 +3797,6 @@ app.whenReady().then(smoke).then(() => {
   else if(process.argv.includes("--simulation-first"))console.log("Sequential Quick compare smoke passed for plain and modified prompts, independent criteria, responsive highlighting and structured dispatch.");
   else if(process.argv.includes("--structured-quick"))console.log("Structured Quick smoke passed: opt-in, input and schema approval, token preflight, matching dispatch and distinct per-model format results.");
   else console.log("Workflow smoke passed: mobile planning, mapped Quick graders, mixed verdict and case rationale, blocked preflight, direct dataset runs, approved variants, revisions, decision-grader consent, catalog forks, pinned prior revisions across two runs, native metric defaults, version-specific run links and structured Quick conformance.");
-  if(!restartPhase && !journeyPhase)rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   app.exit(0);
 }).catch(err => {
   console.error(err, "\nIsolated test profile:", profile);

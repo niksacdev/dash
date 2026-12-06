@@ -1,10 +1,12 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {mkdir,mkdtemp,readFile,rm,symlink,unlink,writeFile} from "node:fs/promises";
+import {mkdir,mkdtemp,readFile,rm,unlink,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {gdpvalCollections,gdpvalRevision,gdpvalTaskPins,readGdpvalRow,findGdpvalCache,loadGdpvalTask,verifyGdpvalRow,type GdpvalTaskPin} from "../lib/gdpval-source.cjs";
+import {gdpvalCollections,gdpvalRevision,gdpvalTaskPins,readGdpvalCache,readGdpvalRow,findGdpvalCache,loadGdpvalTask,verifyGdpvalRow,type GdpvalTaskPin} from "../lib/gdpval-source.cjs";
+
+import {linkTestFile} from "./filesystem-links.cjs";
 
 const publishedId="a2c8ff86-ed50-48f2-a002-50f56dbcfd89";
 const omittedId="6a0aafb0-ff8b-498a-8c5c-9ebd623bb536";
@@ -94,14 +96,15 @@ test("GDPval treats oversized cache files and links as cache misses",async t=>{
   await writeFile(entry,Buffer.alloc(256*1024+1));
   await assert.rejects(loadGdpvalTask(pin.taskId,cache,{fetch:offline}));
   assert.equal(calls,1);
-  if(process.platform==="win32")return; // Symlink creation requires additional Windows privileges.
   await unlink(entry);
   const target=join(cache,"other-file");
-  await writeFile(target,"leave this file alone");
-  await symlink(target,entry);
+  const sample=synthetic(),contents=JSON.stringify(sample.row);
+  await writeFile(target,contents);
+  linkTestFile(target,entry);
+  assert.equal(await readGdpvalCache(entry,row=>verifyGdpvalRow(sample.pin,row)),undefined);
   await assert.rejects(loadGdpvalTask(pin.taskId,cache,{fetch:offline}));
   assert.equal(calls,2);
-  assert.equal(await readFile(target,"utf8"),"leave this file alone");
+  assert.equal(await readFile(target,"utf8"),contents);
 });
 
 test("portable task cache verifies pinned content on read and keeps profile data independent",async t=>{
