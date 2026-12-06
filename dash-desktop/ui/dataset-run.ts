@@ -95,7 +95,7 @@ function referenceScoringIssue() {
   const method=datasetScoringMethod(d);
   if(method==="case-judge"){
     const judge=datasetCaseJudge(workflows.dataset);
-    if(!judge || !localChatJudges().some(m=>m.loaded && m.id===judge))return "Choose an independent local judge, or use an applicable saved grader.";
+    if(!judge || !localChatJudges().some(m=>m.loaded && m.id===judge))return gdpvalSnapshot(d)?"Choose an independent local judge for the approved GDPval criteria.":"Choose an independent local judge, or use an applicable saved grader.";
     const issue=judgeOverlap("dataset",datasetGradingChoices.modelCandidateConflicts,judge);
     if(issue)return issue;
   }
@@ -127,7 +127,7 @@ function datasetScoreReadiness() {
   const selected=[...options.automatic,...options.available.filter(g=>ids.has(g.id))].filter(g=>!options.diagnosticIds?.includes(g.id));
   const checks:ScoreSetupCheck[]=selected.map(g=>({label:g.name,correction:datasetGraderEvidenceIssue(g,options,d.count)}));
   if(pack()?.kind!=="reference")checks.unshift({label:"Scenario check"});
-  else if(mode!=="selected-graders")checks.unshift({label:mode==="exact-reference"?"Exact reference match":"Case reference and rubric",correction:referenceScoringIssue() || (mode==="case-judge" && !models().some(m=>m.loaded)?"Choose a local judge":"")});
+  else if(mode!=="selected-graders")checks.unshift({label:mode==="exact-reference"?"Exact reference match":gdpvalSnapshot(d)?gdpvalScoreName:"Case reference and rubric",correction:referenceScoringIssue() || (mode==="case-judge" && !models().some(m=>m.loaded)?"Choose a local judge":"")});
   return renderScoreLanes("dataset",checks);
 }
 function updateDatasetGradingControls() {
@@ -151,7 +151,6 @@ function datasetScorerControl() {
   const d=dataset(),scenario=pack(),w=workflows.dataset;
   if(!d || !scenario || w.approved)return "";
   const method=datasetScoringMethod(d),reference=scenario.kind==="reference";
-  if(gdpvalSnapshot(d))return '<input type="hidden" name="datasetScorer" value="case-judge">'+caseJudgePicker(w);
   return (reference ? '<label class="field"><span>Scoring method</span><select name="datasetScorer">'+
       opt("case-judge","Use Opik G-Eval on case references and rubrics",method)+
       opt("selected-graders","Use saved graders",method)+opt("exact-reference","Match the reference exactly",method)+'</select></label>'+
@@ -332,7 +331,7 @@ document.addEventListener("submit",async e=>{
     workflow.error="";await finishRunLaunch(workflow,run,ownsSetup);
   } catch (err) {
     const msg=errorText(err);
-    if (f.id==="dataset-run-form") {workflow.busy="";workflow.error=msg;if(stillHere() && workflows.dataset===workflow)await render();}
+    if (f.id==="dataset-run-form") {workflow.busy="";workflow.error=msg;if(stillHere() && workflows.dataset===workflow){await render();restoreJudgeDecisionFocus(workflow);}}
     else inlineError(f,err);
   } finally {
     if (f.id==="dataset-run-form") workflow.busy="";

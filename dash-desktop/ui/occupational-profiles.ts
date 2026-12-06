@@ -37,7 +37,7 @@ function occupationalGuidance(profile:UiOccupationalProfile){
   const rows=knowledgeRole(profile.domain)?.knowledge?.filter(item=>item.occupation===profile.occupation) ?? [];
   return '<details data-own-open><summary>Adopted guidance · '+rows.length+'</summary>'+
     (rows.length?rows.map(row=>knowledgeText(row)).join(""):'<p>This specialist has no adopted occupational guidance yet.</p>')+
-    '<button type="button" class="quiet" data-profile-sources>Review '+esc(profile.domain)+' source tasks</button></details>';
+    '<a class="link" data-profile-sources href="#roles/industry/'+esc(encodeURIComponent(profile.id))+'">Review '+esc(profile.domain)+' source tasks</a></details>';
 }
 function occupationalCard(profile:UiOccupationalProfile,terms:string[]){
   const id=esc(profile.id),occupation=esc(profile.occupation);
@@ -49,19 +49,23 @@ function occupationalCard(profile:UiOccupationalProfile,terms:string[]){
     '<div data-profile-guidance>'+occupationalGuidance(profile)+'</div><details data-own-open data-profile-history><summary aria-label="Version history for '+occupation+'">Version history</summary><div data-profile-revisions></div></details></article>';
 }
 function occupationalDirectory(){
-  const profiles=state.occupationalExperts ?? [];
-  if(!profiles.length)return "";
+  const profiles=state.occupationalExperts;
+  const header='<section class="wf-page">'+heading("Domain agents","Occupational experts","Find a specialist by occupation, expertise or industry. Open a specialist to review its instructions, model and saved versions.");
+  const settings=link("Industry settings","roles/industry","link");
+  if(!profiles?.length){
+    const reason=profiles ? "No occupational specialists are available in this workspace." : "Quit and reopen DASH to load occupational specialists with the updated runner.";
+    return header+'<p role="status">'+reason+'</p>'+settings+'</section>';
+  }
   const domains=[...new Set(profiles.map(p=>p.domain))],terms=occupationalSearchTerms(occupationalSearch);
   const shown=profiles.filter(p=>matchingOccupationalProfile(p,terms)).length;
-  return '<section class="occupational-directory" aria-labelledby="occupational-heading"><h2 id="occupational-heading">Occupational experts</h2>'+
-    '<p>DASH matches new work to a specialist using the task and industry. Choose a different expert in planning options, or customize an individual specialist here.</p>'+
+  return header+'<section class="occupational-directory" aria-labelledby="occupational-heading"><h2 id="occupational-heading" class="visually-hidden">Specialists by industry</h2>'+
     '<label class="field"><span>Search occupational experts</span><input id="occupational-search" type="search" value="'+esc(occupationalSearch)+'" placeholder="Name, expertise or industry"></label>'+
     '<p class="wf-hint" role="status" data-profile-count>'+esc(occupationalCount(shown,profiles.length))+'</p>'+
     domains.map(domain=>{
       const group=profiles.filter(p=>p.domain===domain);
       return '<section data-profile-industry="'+esc(domain)+'"'+(group.some(p=>matchingOccupationalProfile(p,terms))?'':' hidden')+'><h3>'+esc(domain)+'</h3>'+
         '<div class="occupational-grid">'+group.map(p=>occupationalCard(p,terms)).join("")+'</div></section>';
-    }).join("")+'</section>';
+    }).join("")+'</section>'+settings+'</section>';
 }
 function occupationalCount(matches:number,total:number){
   return matches?matches+" of "+total+" specialists":"No matching specialists. Try another name, expertise or industry.";
@@ -146,20 +150,18 @@ document.addEventListener("toggle",event=>{
   }
   if(details.open && details.hasAttribute("data-profile-history"))void readOccupationalHistory(card,details);
 },true);
+function openOccupationalSources(encodedProfileId:string){
+  const profile=state.occupationalExperts?.find(row=>encodeURIComponent(row.id)===encodedProfileId);
+  if(!profile)return;
+  const panel=document.querySelector<HTMLDetailsElement>('[data-knowledge-domain="'+CSS.escape(profile.domain)+'"]');
+  if(!panel)return;
+  panel.dataset.forOccupation=profile.occupation;
+  panel.open=true;
+  if(knowledgePanels.has(panel))selectKnowledgeOccupation(panel);
+  panel.querySelector("summary")?.focus();
+  panel.scrollIntoView({block:"start"});
+}
 document.addEventListener("click",event=>{
-  const source=event.target instanceof Element && event.target.closest("[data-profile-sources]");
-  const sourceCard=source && source.closest<HTMLElement>("[data-occupational-card]");
-  if(sourceCard){
-    const p=profileForCard(sourceCard);
-    const panel=p && document.querySelector<HTMLDetailsElement>('[data-knowledge-domain="'+CSS.escape(p.domain)+'"]');
-    if(p && panel){
-      panel.dataset.forOccupation=p.occupation;panel.open=true;
-      if(knowledgePanels.has(panel))selectKnowledgeOccupation(panel);
-      panel.querySelector("summary")?.focus();
-      panel.scrollIntoView({block:"start"});
-    }
-    return;
-  }
   const button=event.target instanceof Element && event.target.closest("[data-profile-history-retry]");
   if(!button)return;
   const card=button.closest<HTMLElement>("[data-occupational-card]"),history=card?.querySelector<HTMLDetailsElement>("[data-profile-history]");

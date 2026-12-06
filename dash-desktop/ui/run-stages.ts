@@ -12,6 +12,13 @@ function currentRunStage(w:UiWorkflow):RunStage {
   if(!runInputReady(w) || w.viewedStep!==undefined || w.quickStep!==undefined)return "input";
   return w.runStage ?? (w.approved?"candidates":"input");
 }
+function stageAfterOutcome(w:UiWorkflow):RunStage {
+  const ids=selectedModels(w.mode);
+  const ready=activeScopes[w.mode]==="agents" && ids.length>=1 && ids.length<=2 &&
+    !selectedCandidateUnavailable(w.mode) && !visualLaunchIssue(w) && selectedAgentLanes(w.mode).length===ids.length &&
+    selectedAgentLanes(w.mode).every(agent=>!capacityIssue(agent,w.approved));
+  return ready?"graders":"candidates";
+}
 function runStageName(w:UiWorkflow,stage:RunStage) {
   if(stage==="candidates")return activeScopes[w.mode]==="agents"?"Choose agents":activeScopes[w.mode]==="legacy-mixed"?"Choose candidates":"Choose models";
   return {input:"Define outcome",graders:"Choose graders",execute:"Execute"}[stage];
@@ -65,6 +72,22 @@ function stageActions(w:UiWorkflow,back?:RunStage,next?:RunStage) {
     (next?'<button type="button" class="stage-next primary-action" data-stage-target="'+next+'">'+(next==="execute"?"Review and execute":runStageName(w,next))+' →</button>':'')+'</div>';
 }
 function executionGrading(w:UiWorkflow) {
+  if(!w.repeat && usesGdpvalScoring(w.mode)){
+    const quick=w.mode==="quick",plan=quick?quickGradePlan():undefined;
+    const options=quick?plan?.options:datasetGradingChoices;
+    if(!options)return '<p data-gdpval-execute>Review the GDPval judge and grading checks before starting.</p>';
+    const selected=quick?new Set(quickGradePayload(plan).graderIds):datasetGradeSelection(activeDatasetGraderScope());
+    const judgeId=datasetCaseJudge(w),judge=localChatJudges().find(m=>m.loaded && m.id===judgeId);
+    const conflict=judge && judgeOverlap(w.mode,caseJudgeConflicts(w),judgeId);
+    const status=plan?.inspectionOnly?"Answer inspection · GDPval source scoring is off.":
+      !judge?"Choose an independent local judge for the GDPval source criteria.":conflict ||
+      gdpvalScoreName+" · Opik G-Eval · "+judge.model+" · pass at 80% of each case’s selected points.";
+    const names=(items:UiGrader[])=>items.map(g=>g.name+" v"+g.version).join(", ");
+    const extra=options.available.filter(g=>selected.has(g.id) && !options.automatic.some(a=>a.id===g.id));
+    return '<div data-gdpval-execute><strong>'+esc(status)+'</strong>'+
+      (options.automatic.length?'<p>Automatic checks · '+esc(names(options.automatic))+'</p>':'')+
+      (extra.length?'<p>Supplemental graders · '+esc(names(extra))+'</p>':'')+'</div>';
+  }
   const rules=w.repeat?.pins?.graders.map(g=>g.name+" v"+g.version) ?? scoreCriteria(w.mode).map(row=>row.label);
   if(rules.length)return '<ul>'+rules.map(rule=>'<li>'+esc(rule)+'</li>').join("")+'</ul>';
   if(w.mode==="quick")return esc(quickGradeSummary().coverage || "Review grader selection");
@@ -87,12 +110,15 @@ function executionSummary(w:UiWorkflow) {
     (names.length?'<ul>'+names.join("")+'</ul>':'Select a candidate')+'</dd></div><div><dt>Grading</dt><dd>'+
     executionGrading(w)+'</dd></div></dl>';
 }
-function focusCandidateHeading(mode:UiMode) {
-  const target=document.querySelector<HTMLElement>('[data-picker-mode="'+mode+'"] .picker-heading h2');
+function focusOutcomeNextStage(mode:UiMode) {
+  const target=currentRunStage(workflows[mode])==="graders"
+    ? document.querySelector<HTMLElement>('.run-stages [aria-current="step"]')
+    : document.querySelector<HTMLElement>('[data-picker-mode="'+mode+'"] .picker-heading h2');
   if(target){target.tabIndex=-1;target.focus({preventScroll:true});target.scrollIntoView({block:"nearest"});}
 }
 async function showRunStage(w:UiWorkflow,stage:RunStage,focus=true) {
   if((stage!=="input" && !runInputReady(w)) || w.busy)return;
+  if(stage!=="input" && pendingGdpvalChoice(w))return;
   const app=document.querySelector<HTMLElement>('[data-guided-run="'+w.mode+'"]');
   if(!app)return;
   const preparing=!app.querySelector('[data-stage-surface="execute"]');

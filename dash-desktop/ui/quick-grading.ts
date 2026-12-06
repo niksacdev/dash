@@ -597,9 +597,7 @@ function quickGradePicker() {
   if(!plan || !options || plan.error)return runGraderPanel("quick",scope,plan?quickSelectedVersions(plan):selectedRunGraders("quick",scope,[]),
     plan?.error?quickGraderFailure(plan):'<p role="status">Loading grading options…</p>');
   if(workflows.quick.approved?.gdpvalSource){
-    const controls='<h3 class="qc-line-label">GDPval text assessment</h3><label class="choice"><input type="checkbox" data-qc-inspect '+
-      (plan.inspectionOnly?'checked':'')+'>Inspect answers without a quality verdict</label>'+
-      '<div data-gdpval-judge>'+ (plan.inspectionOnly?'':caseJudgePicker(workflows.quick))+'</div><p id="qc-grade-status" class="'+(quickGradingProblem(plan)?'grader-blocked':'')+'">'+esc(quickGradeSummary().workload)+'</p>'+graderNotice(quickGradingProblem(plan));
+    const controls='<p id="qc-grade-status" class="'+(quickGradingProblem(plan)?'grader-blocked':'')+'">'+esc(quickGradeSummary().workload)+'</p>'+graderNotice(quickGradingProblem(plan));
     return runGraderPanel("quick",scope,quickSelectedVersions(plan),controls,options.automatic);
   }
   const expected=quickCaseKeyPanel(plan);

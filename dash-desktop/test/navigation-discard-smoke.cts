@@ -22,6 +22,15 @@ export async function verifyDiscardedSetups({chooseSaved,click,fill,wait,js,exis
   await click(nav("drafts"));await click('[data-open-run-draft="'+quickDraftId+'"]');
   await wait(()=>exists("#qc-inspection-key"),"Explicit Resume restores the saved approval and graders");
   assert.equal(await value("#qc-inspection-key"),"");
+  for(const entry of [nav("compare"),'.overview-work .tile[href="#compare"]']){
+    await click(nav("home"));await wait(()=>exists(".overview-work"),"Leave the saved Quick setup");
+    await reload();await wait(()=>exists(".overview-work"),"Restart Overview with the approved setup on disk");
+    await click(entry);await wait(()=>exists("#wf-objective"),"Quick compare starts at Define outcome from "+entry);
+    assert.equal(await value("#wf-objective"),"");
+    assert.equal(await js("document.querySelector('.run-stages [aria-current=step]').dataset.stageTarget"),"input");
+    await click(nav("drafts"));await click('[data-open-run-draft="'+quickDraftId+'"]');
+    await wait(()=>exists("#qc-inspection-key"),"Resume still opens the saved grading setup");
+  }
   await click(nav("new"));await chooseSaved();const cap='#dataset-run-form [name=outputCap]';
   await fill(cap,"125");await click("[data-save-run-draft]");
   await wait(()=>js("document.querySelector('[data-saved-time]')?.textContent.includes('Saved draft')"),"Dataset budget saved");

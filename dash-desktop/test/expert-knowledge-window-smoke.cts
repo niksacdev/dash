@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {mock} from "node:test";
+import {checkOccupationalDirectory} from "./occupational-directory-window.cjs";
 import {BrowserWindow} from "electron";
 import {industrialCriterion as criterion,industrialWindowTask} from "./gdpval-window-fixture.cjs";
 import source=require("../../packages/service/dist/lib/gdpval-source.cjs");
@@ -38,9 +39,7 @@ export async function checkKnowledgeWindow(bench:Bench,js:(expression:string)=>P
   };
   try{
     await bench.refresh();
-    await js("location.hash='roles'");
-    await arrive(panel);await wait("document.querySelectorAll('[data-occupational-card]').length>=4");
-    assert.equal(await js("document.querySelectorAll('[data-wf-role]').length>=4"),true);
+    await checkOccupationalDirectory(bench,js,wait);
     const buyer='[data-occupational-card="manufacturing-purchasing-expert"]',engineer='[data-occupational-card="industrial-engineering-expert"]';
     const visible="[data-occupational-card]:not([hidden])";
     await set("#occupational-search","manufacturing");assert.equal(await js("document.querySelectorAll("+q(visible)+").length"),2);
@@ -103,12 +102,12 @@ export async function checkKnowledgeWindow(bench:Bench,js:(expression:string)=>P
     const first=String(await js("document.querySelector("+q(history(originalBuyer.version))+").textContent"));
     assert.ok(!first.includes(buyerInstructions));assert.ok(first.includes("lookup · Allowed"));
     assert.equal(await js("document.querySelector("+q(engineer+" [data-profile-version]")+").textContent"),firstEngineer);
+    await click(buyer+" [data-profile-guidance] summary");await click(buyer+" [data-profile-sources]");
+    await wait(at(panel+" [data-knowledge-extract]"));
     const role='[data-wf-role][data-role="expert"][data-domain="Manufacturing"]';
     const editor=role+" [name=instructions]";
     const current=String(await js("document.querySelector("+q(editor)+").value"));
     const unsaved=current+"\nSynthetic local editor change.";await set(editor,unsaved);
-    await click(buyer+" [data-profile-guidance] summary");await click(buyer+" [data-profile-sources]");
-    await wait(at(panel+" [data-knowledge-extract]"));
     assert.match(String(await js("document.querySelector("+q(panel+' [name=source]')+").selectedOptions[0].textContent")),/Buyers and Purchasing/);
     await set(panel+" [name=source]",pin.taskId);
     await click('[data-knowledge-domain="Financial Services"]>summary');
@@ -141,10 +140,11 @@ export async function checkKnowledgeWindow(bench:Bench,js:(expression:string)=>P
     assert.ok(bench.workflow.roles().find(r=>r.domain==="Manufacturing" && r.role==="expert")?.knowledge?.some(k=>k.id===result.id));
     await js("location.reload()");await wait(at(panel));await js("document.querySelector("+q(panel)+").open=true");
     await wait(at(panel+" [data-knowledge-group=adopted]"));
-    assert.ok(String(await js("document.querySelector("+q(engineer+" [data-profile-guidance]")+").textContent")).includes(edited));
-    assert.ok(!String(await js("document.querySelector("+q(buyer+" [data-profile-guidance]")+").textContent")).includes(edited));
     const receipt=String(await js("document.querySelector("+q(card)+").textContent"));
     for(const fact of [edited,proposed,pin.taskId,pin.rubricItemIds[0],author.model,"Operator-edited guidance"])assert.ok(receipt.includes(fact),fact);
+    await click('#screen a[href="#roles"]');await wait(at(engineer));
+    assert.ok(String(await js("document.querySelector("+q(engineer+" [data-profile-guidance]")+").textContent")).includes(edited));
+    assert.ok(!String(await js("document.querySelector("+q(buyer+" [data-profile-guidance]")+").textContent")).includes(edited));
     await click("#new-run-trigger");await click("[data-new-run=quick]");await arrive('[name=expertOccupation]');
     const occupation='[name=expertOccupation]';
     assert.equal(await js("document.querySelector("+q(occupation)+").selectedOptions[0].textContent"),"Choose from task");

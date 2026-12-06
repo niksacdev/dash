@@ -413,6 +413,9 @@ aside {overflow-y:auto}
 .agent-version-title {font-size:1rem}
 .agent-version-note {color:var(--ink);font-weight:400;line-height:1.45}
 .agent-version-meta {font-weight:400}
+.roster-model small.agent-version-meta {display:flex}
+.agent-roster-toolbar,#roster-groups > .agent-family {grid-column:1/-1}
+#roster-groups > .agent-family {margin-block:0}
 .agent-version-meta code {font-size:.95em}
 .agent-version-issue {font-weight:650;color:var(--warning-ink)}
 .agent-local-connect {margin-block:1rem}
@@ -436,7 +439,10 @@ aside {overflow-y:auto}
 .gdpval-review-actions {display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;margin-block:.85rem}
 .gdpval-saved {margin-block:.8rem}
 form:has([data-gdpval-mode][open][data-reviewing-case]) [data-custom-outcome] {display:none}
-.gdpval-picker .cols {margin-bottom:.7rem}
+.gdpval-filters {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.85rem;margin-block:1rem}
+.gdpval-browse {margin-block:.8rem}
+.outcome-criteria {margin-block:1rem}
+.outcome-criteria > summary {font-weight:650}
 .gdpval-picker select {width:100%;min-width:0}
 .gdpval-provenance {display:grid;gap:.1rem}
 .gdpval-citation {margin-block:.65rem}

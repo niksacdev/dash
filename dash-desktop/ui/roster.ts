@@ -125,6 +125,7 @@ function scheduleBudgetPreview() {
   },120);
 }
 function quickSetupProblem():SetupProblem|null {
+  if(pendingGdpvalChoice(workflows.quick))return setupProblem("Approve the selected GDPval task or return to your previous setup.","input","[data-gdpval-load]","Review the task");
   const approved=workflows.quick.approved;
   if (!approved) return setupProblem("Approve a task to start.","input","#wf-objective","Define outcome");
   if (state.active) return setupProblem("Wait for the active run to finish.");
@@ -228,6 +229,7 @@ function scorecardProblem(mode:UiMode) {
   return issue?graderProblem(issue,"[data-card-mode]","Review weights"):null;
 }
 function datasetSetupProblem():SetupProblem|null {
+  if(pendingGdpvalChoice(workflows.dataset))return setupProblem("Approve the selected GDPval task or return to your previous setup.","input","[data-gdpval-load]","Review the task");
   if(state.active)return setupProblem("Wait for the active run to finish.");
   if(workflows.dataset.busy || gradeDesignerDraft(activeDatasetGraderScope()).busy)return setupProblem("Wait for the current preparation to finish.");
   const visual=visualLaunchIssue(workflows.dataset);
@@ -287,7 +289,7 @@ function updateGrid(picker:HTMLElement) {
   if (focus) picker.querySelector<HTMLButtonElement>('[data-model="'+CSS.escape(focus)+'"]')?.focus({preventScroll:true});
 }
 function endpointForm(mode:UiMode="quick"){
-  if(activeScopes[mode]==="agents")return "";
+  if(activeScopes[mode]==="agents")return agentConnections(false);
   const settings = state.endpoints.length ? '<label class="field"><span>Saved endpoint</span><select name="savedEndpoint">'+
     opt("","New endpoint","")+state.endpoints.map(c=>opt(c.id,c.model+" · "+c.endpoint,"")).join("")+'</select></label>' : "";
   const policy = state.scenarioCacheSupport;

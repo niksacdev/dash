@@ -3,6 +3,7 @@ import {createWorkspaceService} from "../../packages/service/dist/lib/workspace-
 import {launchEvaluation,type EvaluationLaunchRequest} from "../../packages/service/dist/lib/evaluation-launch.cjs";
 import {operationCounts} from "../../packages/service/dist/test/monitor-observations.cjs";
 import {checkPlatformTraceWindow} from "./platform-traces-window-smoke.cjs";
+import {checkOccupationalDirectory} from "./occupational-directory-window.cjs";
 import {checkKnowledgeWindow} from "./expert-knowledge-window-smoke.cjs";
 import {checkProviderReasoning} from "./provider-reasoning-smoke.cjs";
 import {checkDatasetSourceEntry} from "./dataset-source-window.cjs";
@@ -574,7 +575,7 @@ async function checkReadRecovery(js:RendererEval,wait:(source:string)=>Promise<v
     await wait("document.querySelector('[data-act=export]') && !document.querySelector('#live-read-status')");
     assert.equal(polls,2);
     assert.equal(await js("window.dash.list().then(s=>s.runs.length)"),2);
-    await js("location.hash='roles'");
+    await js("location.hash='roles/industry'");
     await wait("!!document.querySelector('#planner-fallback')");
     await js("(() => {const f=document.querySelector('#planner-fallback');f.closest('details').open=true;f.elements.model.value='invalid model name';f.requestSubmit()})()");
     await wait("document.querySelector('#planner-fallback [role=alert]')?.textContent.includes('valid OpenAI model ID')");
@@ -839,6 +840,9 @@ app
       await checkProviderReasoning(path.join(temporary,"dash.sqlite"),bench,js,wait);
       await checkPlatformTraceWindow(bench,window,js,wait,temporary);
       console.log("Developer platform trace window passed; screenshots in "+temporary);app.exit(0);return;
+    }
+    if(process.argv.includes("--occupational-directory")){
+      await checkOccupationalDirectory(bench,js,wait);console.log("Domain agents directory round trip passed");app.exit(0);return;
     }
     if(process.argv.includes("--expert-knowledge")){
       await checkKnowledgeWindow(bench,js,wait);console.log("Occupational knowledge window smoke passed");app.exit(0);return;

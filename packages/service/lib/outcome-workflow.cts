@@ -594,6 +594,9 @@ export class OutcomeWorkflow {
     if(request.datasetId)throw Error("A simulated Quick request cannot use a dataset snapshot.");
     const priorId=optional(raw.priorDraftId,"Previous Quick draft",128);
     const previous=priorId?this.preparedForSave(priorId):null;
+    const asWritten=raw.asWritten===true;
+    if(raw.asWritten!==undefined && (typeof raw.asWritten!=="boolean" || !promptOnly || (asWritten && (requested.length || request.structuredOutput || previous))))
+      throw Error("Use your wording with a plain-text request and no selected real-world conditions.");
     if(previous?.workflowVersion===2 && !promptOnly)throw Error("Use Generate prompt to revise this Quick draft.");
     const parent=request.parentId?this.get(request.parentId):null;
     if(parent && parent.mode!=="quick")throw Error("Choose an approved Quick prompt for this revision.");
@@ -630,7 +633,7 @@ export class OutcomeWorkflow {
     // case describes other people, documents and possible outcomes.
     const statedTask=promptOnly && !!publicCase.objective && !publicCase.record.includes(publicCase.objective) &&
       !obviousClarification(publicCase.objective);
-    let originalOnly=promptOnly && !hasDraftFocus(publicCase,starter?.simulationSubject);
+    let originalOnly=asWritten || promptOnly && !hasDraftFocus(publicCase,starter?.simulationSubject);
     const missingFact=requested.includes("false-premise") && !conflictingFacts(source.verifiedSource ?? source.source).length;
     const omittedDifficulties:NonNullable<PromptDraft["omittedDifficulties"]>=promptOnly?requested.flatMap(kind=>{
       if(kind==="false-premise" && missingFact)return [{kind,reason:"The public task provides no factual statement to contradict. Add a source statement to include this condition."}];
@@ -698,7 +701,7 @@ export class OutcomeWorkflow {
       const directVisual=promptOnly && !structured && !selected.length && !preference &&
         context.hasVerifiedVisualEvidence && explicitVisualRequest({objective:request.objective,record:""});
       let scene=matchedScene;
-      let retainedReason:string|undefined;
+      let retainedReason=asWritten?"Using the wording you entered.":undefined;
       if(!directVisual && route && !scene && (selected.length || !starter)){
         try{
           const plan=await planPublicScene(route,domain,publicCase,this.sceneInstructions(),starter?.simulationSubject,promptOnly,statedTask);
@@ -949,9 +952,11 @@ export class OutcomeWorkflow {
       const draft = this.drafts.get(draftKey);
       if (!draft) throw Error("This draft has expired. Prepare the prompt again before approval.");
       const parent = draft.parentId ? this.get(draft.parentId) : null;
-      if (parent) {
-        const latest = this.db.prepare("SELECT MAX(version) AS version FROM outcome_prompts WHERE family=?").get(parent.familyId);
-        if (latest?.version !== parent.version) throw Error("A newer revision was approved. Start from the latest catalogue version.");
+      // A published case can inspire independent workplace evaluations, each with its own revision history.
+      const versionParent=parent?.gdpvalSource && !draft.gdpvalSource ? null : parent;
+      if (versionParent) {
+        const latest = this.db.prepare("SELECT MAX(version) AS version FROM outcome_prompts WHERE family=?").get(versionParent.familyId);
+        if (latest?.version !== versionParent.version) throw Error("A newer revision was approved. Start from the latest catalogue version.");
       }
       const id = randomUUID();
       const finalMetrics=approvedMetrics ?? explicitChecks?.map(r=>r.metric) ?? businessChecks?.map(row=>row.metric) ?? draft.metrics;
@@ -1018,7 +1023,7 @@ export class OutcomeWorkflow {
         ...record,...(schemaReview && {schemaReview:{...schemaReview,taskEdited:schemaReview.taskEdited || !unchanged}}),...(outputSchema && {outputSchema,input:taskInput}),...(finalRationale && {promptRationale:finalRationale}),
         ...(finalBusiness && {successCriteria:finalBusiness}),...(finalSimulation && {simulationMeasures:finalSimulation}),...(simulation && unchanged && {simulation}),
         ...(simulation && !unchanged && draft.workflowVersion===2 && {authorReceipt:{prompt:draft.prompt,simulation}}),...(metricAudit && (finalBusiness || (unchanged && sameMetrics)) && {metricAudit:metricAudit.filter(row=>finalBusiness ?
-          finalBusiness.some(c=>(c.source==="expert" || c.source==="scenario") && c.metric===row.metric && c.criterion===row.criterion) : !explicitChecks || explicitChecks.some(c=>c.metric===row.metric && c.criterion===row.criterion))}), id, familyId:parent?.familyId ?? id, version:parent ? parent.version + 1 : 1,
+          finalBusiness.some(c=>(c.source==="expert" || c.source==="scenario") && c.metric===row.metric && c.criterion===row.criterion) : !explicitChecks || explicitChecks.some(c=>c.metric===row.metric && c.criterion===row.criterion))}), id, familyId:versionParent?.familyId ?? id, version:versionParent ? versionParent.version + 1 : 1,
         prompt:approvedText, metrics:finalMetrics, requirements:finalRequirements,
         metricCriteria:finalMetrics.flatMap(metric=>{
           const criterion=reviewedCriteria.get(metric);

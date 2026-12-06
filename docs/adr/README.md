@@ -189,6 +189,7 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-06 | [0100 · Shared workspace service](0100-workspace-service.md) | Accepted | Desktop and CI now use the shared evaluation service on main at `313e6dc0`. Durable multi-run scheduling remains proposed. | [Merged PR #122](https://github.com/niksacdev/dash/pull/122) |
 | 2026-12-06 | [0101 · Evaluation service package](0101-service-package-layout.md) | Accepted | Desktop and CI ship the same installable evaluation service with its native package check. | [Merged PR #123](https://github.com/niksacdev/dash/pull/123) |
 | 2026-12-06 | [0102 · Local case concurrency](0102-local-case-concurrency.md) | Proposed | Pin a hardware-aware case limit for each dataset run and execute the work inside the bundled service. | [Operator guide](../reader/src/dataset-runs.md#choose-case-concurrency) |
+| 2026-12-06 | [0103 · Occupation-led outcomes](0103-occupation-outcomes.md) | Proposed | Offer independent editable workplace tasks and reproducible occupational dataset runs through shared preparation and grading. | [Acceptance scenario](../reviews/outcome-workflow.md#an-occupation-manager-adapts-a-published-example) |
 
 ## Maintaining the history
 

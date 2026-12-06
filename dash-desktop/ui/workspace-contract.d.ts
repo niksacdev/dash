@@ -135,7 +135,9 @@ type UiWeights = import("@dash/service/contracts").UiWeights;
 type WorkbenchDraftBody = import("@dash/service/contracts").WorkbenchDraftBody;
 type WorkbenchDraftInfo = import("@dash/service/contracts").WorkbenchDraftInfo;
 type WorkbenchDraftRecord = import("@dash/service/contracts").WorkbenchDraftRecord;
+interface UiJudgeReadinessItem {model:string;graders:string[];reason:string}
 type DashBridge = import("@dash/service/contracts").WorkspaceCommands & {
+  onJudgeReadinessDismissed(callback:(choice:"fix"|"cancel")=>void):void;
   onPlanningStage(callback:(event:UiPlanningEvent)=>void):void;
 };
 interface Window {dash:DashBridge}

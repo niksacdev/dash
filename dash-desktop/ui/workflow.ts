@@ -156,7 +156,7 @@ async function loadPanelExample(button:HTMLButtonElement,mode:UiMode){
     clearBudgetPreviews();installScorecardDraft(mode,cardScope(mode),null);
     if(mode==="quick")rememberQuickLineup(true);else rememberDatasetSetup();
     await render(true);
-    focusCandidateHeading(mode);
+    focusOutcomeNextStage(mode);
   }catch(error){if(button.isConnected && pendingPanelReads.get(prior)===ticket)status.textContent=errorText(error);}
   finally{button.disabled=false;noise.disabled=false;if(pendingPanelReads.get(prior)===ticket)pendingPanelReads.delete(prior);}
 }
@@ -269,6 +269,11 @@ const draftFirstRestart="Save your draft, quit DASH completely, then reopen the 
 function updateQuickPromptButtons(w:UiWorkflow) {
   const generate=dashElement("#wf-design-form #wf-design",HTMLButtonElement);
   if(generate)generate.disabled=!!w.busy || !!visualEditorState(w).operation || !w.objective.trim();
+  const use=dashElement("#wf-as-written",HTMLButtonElement);
+  if(use){
+    use.hidden=!!w.structuredOutput || !!selectedChallenges(w).length;
+    use.disabled=!!generate?.disabled || use.hidden;
+  }
 }
 function workflowCompose(w:UiWorkflow, grader=false) {
   const busy = !!w.busy;
@@ -276,15 +281,22 @@ function workflowCompose(w:UiWorkflow, grader=false) {
   const sequential=quick && !grader;
   const generate='<button class="yellow" id="wf-design" type="submit"'+(sequential && !w.objective.trim()?' disabled':'')+'>'+(w.busy==="design" ? "Generating prompt…" : grader ? "Draft evaluation prompt →" : "Generate prompt →")+'</button>';
   const previousReply=sequential && w.clarification?.reply?.trim() ? '<details class="wf-options" id="wf-previous-reply"><summary>Unsubmitted note from this saved draft</summary><div class="wf-options-body"><p>Copy any part you want to include into the task objective. This note stays in your saved draft.</p><p class="wf-local-note">'+esc(w.clarification.reply)+'</p></div></details>' : '';
+  const source=w.parentId?workflowRecord(w.parentId):null;
+  const inspiration=sequential && source?.gdpvalSource;
   const objectiveHint = w.mode === "dataset" ? "What decision should these cases help you make?" : "What should a successful response help you do?";
   return '<form id="wf-design-form" class="wf-panel"><h2>Define outcome</h2>'+
-    (grader || w.mode==="dataset"?'':gdpvalPicker(w))+'<fieldset class="wf-fields" data-custom-outcome' + (busy ? ' disabled' : '') + '>' +
+    (grader || w.mode==="dataset" || inspiration?'':gdpvalPicker(w))+'<fieldset class="wf-fields" data-custom-outcome' + (busy ? ' disabled' : '') + '>' +
     (!grader && quick && w.sourceRunId && w.parentId ? '<p>Editing a new prompt revision. <button type="button" class="quiet" data-wf-use="'+esc(w.parentId)+'" data-repeat-run="'+esc(w.sourceRunId)+'">Use the approved prompt and continue to setup →</button></p>':'') +
     (!grader && w.mode === "dataset" ? (w.parentId ? scenarioContract({...w,mode:"dataset"}) : pickers()) : '') +
+    (inspiration?'<p class="gdpval-citation"><strong>Your version of '+esc(source.title)+'</strong><br>Adapt the task, evidence and success criteria for your workplace. This version uses the criteria you approve.</p>':'')+
     '<label class="field wf-primary"><span>Task objective</span><textarea id="wf-objective" required maxlength="12000" placeholder="' +
-    objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + previousReply + (grader?'':visualEditor(w)) +
+    objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + previousReply +
+    (sequential?'<p class="wf-hint">Include the records or figures the candidate can use.</p>':'')+
+    (grader?'':visualEditor(w)) +
+    (sequential && activeScopes.quick==="agents" && !w.visualEvidence?.length?'<p class="wf-hint">Connected agent profiles accept text. Include case records in the task objective.</p>':'')+
     (quick && grader ? '<div class="wf-actions">'+generate+'</div>' : '') +
     (sequential ? '<section class="quick-modifiers"><h3>Real-world conditions <small>Optional</small></h3>'+challengePicker(w)+'</section>' : '')+
+    (sequential?outcomeCriteriaEditor(w):'')+
     (!sequential ? '<section class="wf-measures" id="wf-measures" aria-label="Success measures">'+measuresSection(w)+'</section>' : '')+
     '<details class="wf-options"><summary>'+(sequential?'Advanced options':'Domain and token budgets')+'</summary><div class="wf-options-body">'+
     (sequential ? '<label class="wf-json-toggle"><input type="checkbox" id="wf-structured" '+(w.structuredOutput?'checked':'')+'><span>Structured output (JSON)<small>Review the input fields and required response format before either model runs.</small></span></label>' : '') +
@@ -292,7 +304,7 @@ function workflowCompose(w:UiWorkflow, grader=false) {
     esc(w.inputCap) + '" placeholder="Runtime default"></label><label class="field"><span>Output token limit</span><input type="number" min="1" max="1000000" step="1" id="wf-output-cap" value="' +
     esc(w.outputCap) + '" placeholder="Runtime default"></label></div><p class="muted">A hard input limit requires exact token counting for the selected runtime. DASH stops before inference if it cannot verify every case against the limit.</p></div></details>' +
     '<div class="wf-actions"><span class="wf-hint">' + (w.sourceRunId?'Revising from run '+esc(w.sourceRunId.slice(0,8))+'. Changing domain starts fresh preparation.':w.parentId?'Revising a saved prompt version.':'The domain agents draft a prompt for your review.') +
-    '</span>'+(w.draft && sequential?'<button type="button" class="quiet" data-wf-step="1">Return to prepared prompt →</button>':'')+(quick ? (sequential?generate:'') : '<button class="yellow" id="wf-design" type="submit">'+(w.busy === 'design' ? 'Drafting prompt…' : 'Draft evaluation prompt →')+'</button>')+'</div></fieldset></form>' +
+    '</span>'+(w.draft && sequential?'<button type="button" class="quiet" data-wf-step="1">Return to prepared prompt →</button>':'')+(quick ? (sequential?generate+(!w.draft?'<button class="quiet" id="wf-as-written" type="submit" value="as-written"'+(selectedChallenges(w).length || w.structuredOutput?' hidden disabled':!w.objective.trim()?' disabled':'')+'>Use my wording</button>':''):'') : '<button class="yellow" id="wf-design" type="submit">'+(w.busy === 'design' ? 'Drafting prompt…' : 'Draft evaluation prompt →')+'</button>')+'</div></fieldset></form>' +
     planningActivity(w) +
     (!grader && w.mode === "dataset" ? fixtureControl(w) : '');
 }
@@ -528,8 +540,8 @@ function promptCatalogPage() {
 function domainRolesPage() {
   const roles = state.domainRoles || [];
   const domains = [...new Set(roles.map(r=>r.domain))];
-  return '<section class="wf-page">' + heading("Workspace", "Domain agents", "Manage the specialists and industry agents DASH uses to plan and evaluate work.") +
-    occupationalDirectory() + plannerSettingsPanel() + (domains.length ? domains.map(domain => '<section class="wf-domain-section"><h2>' + esc(domain) + '</h2><div class="wf-role-grid">' +
+  return '<section class="wf-page">' + heading("Domain agents", "Industry settings", "Manage industry-wide planning roles and source tasks.") +
+    link("Back to occupational experts","roles","link") + plannerSettingsPanel() + (domains.length ? domains.map(domain => '<section class="wf-domain-section"><h2>' + esc(domain) + '</h2><div class="wf-role-grid">' +
       roles.filter(r=>r.domain===domain).map(roleEditor).join("") + '</div>'+knowledgeEntry(domain)+'</section>').join("") :
       '<p class="wf-error">No domain agent profiles were returned by the workspace.</p>') + '</section>';
 }
@@ -863,8 +875,9 @@ document.addEventListener("change",e=>{
   if (!textInput(e.target)) return;
 
   const w=activeWorkflow();
-  if(w?.mode==="quick" && !w.busy && e.target instanceof HTMLInputElement && e.target.id==="wf-structured")
-    w.structuredOutput=e.target.checked;
+  if(w?.mode==="quick" && !w.busy && e.target instanceof HTMLInputElement && e.target.id==="wf-structured"){
+    w.structuredOutput=e.target.checked;updateQuickPromptButtons(w);
+  }
   if (w && !w.busy && e.target.name==="wf-domain" && w.domain !== e.target.value) {
     w.domain=e.target.value;delete w.expertOccupation;
     invalidateSuggestions(w);
@@ -1017,6 +1030,8 @@ async function submitWorkflowPreparation(form:HTMLFormElement,intent:string) {
       const sequential=w.mode==="quick" && !grader;
       if(!sequential && !api.designPrompt)throw Error("The planning service is unavailable in this session. Reopen DASH to load the domain agents.");
       if(sequential && !api.generatePrompt)throw Error(draftFirstRestart);
+      if(intent==="as-written" && state.asWrittenPromptVersion!==1)
+        throw Error("Save your draft, quit DASH and reopen it to use your exact wording.");
       const request=workflowDesignInput(w);
       if(sequential){delete request.measures;delete request.suggestionId;request.metrics="";}
       const prior=w.draft;
@@ -1034,7 +1049,7 @@ async function submitWorkflowPreparation(form:HTMLFormElement,intent:string) {
       const visualEvidenceId=sequential?w.visualEvidence?.find(ref=>ref.caseId==="prompt")?.evidenceId:undefined;
       if(sequential && visualEditorState(w).operation)throw Error("Wait for the attachment before generating the prompt.");
       const reply=sequential ? await api.generatePrompt({...request,workflowVersion:2,difficulties:selectedChallenges(w),
-        ...(visualEvidenceId && {visualEvidenceId}),
+        ...(visualEvidenceId && {visualEvidenceId}),...(intent==="as-written" && {asWritten:true}),
         ...(reuseContract && {priorDraftId:prior.draftId}),
         ...(reuseContract && prior.criteriaStage==="review" && {reviewedSuccessCriteria:quickBusinessRows(w).map(({metric,criterion})=>({metric,criterion}))}),...(contract.input && contract.outputSchema && {reviewedContract:{input:contract.input,outputSchema:contract.outputSchema}})}) : await api.designPrompt(request);
       if(!stillCurrent())return;
@@ -1051,7 +1066,7 @@ async function submitWorkflowPreparation(form:HTMLFormElement,intent:string) {
       w.reviewSchema=draft.outputSchema ? JSON.stringify(draft.outputSchema,null,2) : undefined;
       if(sequential){
         w.quickStep=retainedCriteria?1:undefined;w.sourceOffset=undefined;w.inlineMarks=undefined;
-        w.reviewPairs=retainedCriteria ? [...(draft.successCriteria ?? quickBusinessRows(w))] : carriedBusinessEdits(w,draft);
+        w.reviewPairs=retainedCriteria ? [...(draft.successCriteria ?? quickBusinessRows(w))] : prior?carriedBusinessEdits(w,draft):w.reviewPairs;
         w.reviewBindings=draft.input?JSON.stringify(draft.input.inputs,null,2):undefined;
       }
       w.draft=draft; w.reviewPrompt=draft.prompt; w.reviewMetrics=draft.metrics.join("\n");
@@ -1076,7 +1091,7 @@ async function submitWorkflowPreparation(form:HTMLFormElement,intent:string) {
         ...(business && {successCriteria:business,metricCriteria:business.map(({metric,criterion})=>({metric,criterion}))}),
         ...(rows && {metricCriteria:rows.map(({metric,criterion})=>({metric,criterion})),simulationMeasures:rows}),...(sequential?quickStructuredApproval(w):structuredApproval(w))});
       if(!stillCurrent())return;
-      w.approved=approved;w.runStage="candidates";w.quickStep=undefined;
+      w.approved=approved;w.runStage=stageAfterOutcome(w);w.quickStep=undefined;
       if(grader){
         if(!state.prompts.some(p=>p.id===w.approved?.id))state.prompts=[w.approved,...state.prompts];
         await proposeReviewedGraders(grader);
@@ -1120,6 +1135,7 @@ document.addEventListener("click", async e=>{
     const choices=selectedChallenges(w);
     w.difficulties=choices.includes(choice.id)?choices.filter(id=>id!==choice.id):[...choices,choice.id];
     chip.setAttribute("aria-pressed",String(w.difficulties.includes(choice.id)));
+    updateQuickPromptButtons(w);
     const button=document.querySelector<HTMLButtonElement>("#wf-optimize, #wf-simulate-first, #wf-sim-regenerate");
     if(button)button.disabled=!w.difficulties.length || (button.id==="wf-simulate-first" && !w.objective.trim());
     markDraftInput(e);

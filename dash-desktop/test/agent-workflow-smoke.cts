@@ -13,6 +13,8 @@ import type {RunManifest} from "../../packages/service/dist/lib/run-types.cjs";
 import {verifyDelayedGraderScope,verifyLegacyGrading} from "./agent-workbench-recovery-smoke.cjs";
 import {agentJourneyCases} from "./agent-journey-cases.cjs";
 import {verifyAgentCaseReview} from "./agent-case-review-smoke.cjs";
+import gdpval=require("../../packages/service/dist/lib/gdpval-source.cjs");
+import {industrialWindowTask} from "./gdpval-window-fixture.cjs";
 
 export interface WindowChecks {
   chooseSaved():Promise<void>;
@@ -34,7 +36,7 @@ export interface WindowChecks {
 
 export async function agentGateway(provider:"pi"|"hermes",key="session-only-fixture",fixedDecision?:"HOLD"|"CLOSE",journeys=false) {
   const versions=[{label:"v2",digest:"2".repeat(64),model:"current-receiver"},{label:"v1",digest:"1".repeat(64),model:"archive-receiver"}];
-  let published=2;
+  let published=2, waitingRun:string|undefined;
   const requests:{profile:string;session_id:string;input:string;id:string}[]=[];
   const visits:string[]=[];
   const withoutEvents=new Set<string>();
@@ -70,7 +72,7 @@ export async function agentGateway(provider:"pi"|"hermes",key="session-only-fixt
         requests.push({...task,id,profile:name});
         res.setHeader("X-Dash-Agent-Version",digest);res.writeHead(202);return void res.end(JSON.stringify({run_id:id,status:"started",provider,session_id:task.session_id}));
       }
-      if(req.method==="POST" && route==="runs/run-4/stop"){
+      if(req.method==="POST" && route==="runs/"+waitingRun+"/stop"){
         // An unresponsive stop endpoint must not block quitting or imply that the worker exited.
         return;
       }
@@ -107,9 +109,9 @@ export async function agentGateway(provider:"pi"|"hermes",key="session-only-fixt
       }
       if(events==="/tool-evidence"){
         assert.ok(digest);res.setHeader("X-Dash-Agent-Version",digest);
-        const packetId=known.input.match(/RC-\d+/)?.[0];assert.ok(packetId);
-        return void res.end(JSON.stringify({schema:1,digest,runId:id,sessionId:known.session_id,actions:[{callId:"call-1",tool:"lookup_packet",
-          evidence:{kind:"commissioning-packet",status:"found",packetId,requiredSignedRevision:"C",signedRevisions:["B"]}}]}));
+        const packetId=known.input.match(/RC-\d+/)?.[0];
+        return void res.end(JSON.stringify({schema:1,digest,runId:id,sessionId:known.session_id,actions:packetId?[{callId:"call-1",tool:"lookup_packet",
+          evidence:{kind:"commissioning-packet",status:"found",packetId,requiredSignedRevision:"C",signedRevisions:["B"]}}]:[]}));
       }
       const disposition=fixedDecision ?? (name==="current"?"HOLD":"CLOSE");
       const rationale="The register and packet list different checklist revisions.";
@@ -118,7 +120,7 @@ export async function agentGateway(provider:"pi"|"hermes",key="session-only-fixt
       if(events) {
         res.writeHead(200,{"content-type":"text/event-stream"});
         res.write(frame(0,"run.started"));
-        if(id==="run-4"){res.write(frame(1,"clarify.request"));return;}
+        if(id===waitingRun){res.write(frame(1,"clarify.request"));return;}
         const first=id==="run-1" && pendingReview;
         if(first){
           res.write(frame(1,"approval.request"));
@@ -142,7 +144,7 @@ export async function agentGateway(provider:"pi"|"hermes",key="session-only-fixt
         }
         return void res.end(frame(seq,"run.completed",completed));
       }
-      if(id==="run-4")return void res.end(JSON.stringify({...identity,status:"waiting_for_input"}));
+      if(id===waitingRun)return void res.end(JSON.stringify({...identity,status:"waiting_for_input"}));
       if(id==="run-1" && pendingReview)return void res.end(JSON.stringify({...identity,status:"waiting_for_approval"}));
       return void res.end(JSON.stringify({...identity,status:"completed",...completed}));
     }catch(error){
@@ -152,7 +154,7 @@ export async function agentGateway(provider:"pi"|"hermes",key="session-only-fixt
   });
   server.listen(0,"127.0.0.1");await once(server,"listening");
   const address=server.address();assert.ok(address && typeof address!=="string");
-  return {requests,visits,errors,withoutEvents,reviewedInGateway,publish(count:0|1|2){published=count;},origin:"http://127.0.0.1:"+address.port,async close(){
+  return {requests,visits,errors,withoutEvents,reviewedInGateway,waitForInputOnNext(){return waitingRun="run-"+(requests.length+1);},publish(count:0|1|2){published=count;},origin:"http://127.0.0.1:"+address.port,async close(){
     reviewedInGateway();server.closeAllConnections();await new Promise<void>(done=>server.close(()=>done()));
   }};
 }
@@ -165,6 +167,65 @@ export async function attachGrader(ui:WindowChecks,id:string) {
   await ui.wait(()=>ui.exists('[data-selected-graders] [data-run-remove="'+id+'"]'),"Pinned grader attaches inline");
   assert.equal(await ui.text("location.hash"),page);
   assert.ok(await ui.exists(choice+'[aria-pressed="true"]'));
+}
+
+async function verifyPiGdpvalDataset(ui:WindowChecks,gateway:Awaited<ReturnType<typeof agentGateway>>,archive:string,current:string) {
+  const {route,click,wait,js,text}=ui,q=JSON.stringify;
+  const pin=gdpval.gdpvalTaskPins.find(task=>task.collectionId==="manufacturing");assert.ok(pin);
+  const sample=industrialWindowTask(pin);
+  const source=mock.method(gdpval,"loadGdpvalTask",async(taskId:string)=>{assert.equal(taskId,pin.taskId);return sample;});
+  try {
+    await route("eval-agent");gateway.publish(2);gateway.withoutEvents.delete("archive");
+    await click("[data-agent-refresh]");
+    const checkbox=(id:string)=>'input[data-agent-version="'+id+'"]';
+    await wait(()=>js("document.querySelector("+q(checkbox(archive))+")?.disabled===false"),"Both immutable Pi releases are available");
+    for(const id of [archive,current]){
+      const control=checkbox(id);
+      if(await js("document.querySelector("+q(control)+").checked"))await click(control);
+    }
+    await click(checkbox(archive));await click(checkbox(current));
+    const before=gateway.requests.length;
+    const completed=z.number().parse(await js("window.dash.list().then(s=>s.runs.filter(r=>r.status==='completed').length)"));
+    await click('[data-agent-launch="dataset"]');
+    const picker='[data-gdpval-mode="dataset"]';
+    await click(picker+' [data-gdpval-sample="'+pin.taskId+'"]');
+    await wait(()=>js("document.querySelector("+q(picker+' [data-gdpval-load]')+")?.disabled===false"),"The published task and scored criteria are ready for approval");
+    assert.deepEqual(await js("Array.from(document.querySelectorAll('[data-gdpval-scored] li'),e=>e.firstElementChild.textContent)"),
+      sample.rubric.map(item=>item.criterion));
+    await click(picker+" [data-gdpval-load]");
+    await wait(()=>js("document.querySelector('.run-stages [aria-current=step]')?.dataset.stageTarget==='graders'"),"Approving GDPval goes directly to Choose graders for the two releases already selected");
+    assert.deepEqual(await js("modelSelections.dataset.lanes"),[archive,current]);
+    const design='[data-stage-surface="graders"] details[data-gd-scope]';
+    const summary=design+">summary";
+    assert.ok(await js("document.querySelector("+q(summary)+")?.checkVisibility()"),"The grader designer is reachable without revisiting candidates");
+    assert.equal(await text("document.querySelector("+q(summary)+").textContent"),"Design your grader");
+    await click(summary);assert.ok(await js("document.querySelector("+q(design)+").open"));
+    const judge=await text("document.querySelector('#dataset-run-form [name=caseJudgeId]').value");
+    assert.ok(judge);assert.equal(gateway.requests.length,before);
+    await click('.stage-next[data-stage-target="execute"]');
+    await click('[data-picker-submit="dataset"]');
+    const run=await ui.completedRun(completed+1);
+    assert.equal(run.candidateScope,"agents");assert.deepEqual(run.caseIds,[pin.taskId]);assert.deepEqual(run.candidates.map(c=>c.id),[archive,current]);
+    const criterion=run.graders.find(g=>g.id.startsWith("gdpval-content-v1/"));assert.ok(criterion);assert.equal(criterion.judge?.id,judge);
+    assert.equal(criterion.name,"GDPval · written-content points");
+    const dataset=z.object({rows:z.array(z.object({case_id:z.string(),source_locator:z.object({taskId:z.string(),revision:z.string(),sha256:z.string(),sourceUrl:z.string()}),
+      reference:z.object({items:z.array(z.object({id:z.string(),criterion:z.string(),points:z.number()}))})}))})
+      .parse(await js("window.dash.dataset("+q(run.datasetId)+")"));
+    assert.equal(dataset.rows.length,1);
+    const saved=dataset.rows[0];assert.equal(saved.case_id,pin.taskId);
+    assert.deepEqual(saved.source_locator,{taskId:pin.taskId,revision:gdpval.gdpvalRevision,sha256:pin.sha256,sourceUrl:gdpval.gdpvalSourceUrl});
+    assert.deepEqual(saved.reference.items,sample.rubric.map(({id,criterion,weight})=>({id,criterion,points:weight})));
+    const detail=z.object({results:z.array(z.object({candidateId:z.string(),agent:z.object({servedRevision:z.string()})})),
+      assessments:z.array(z.object({candidate:z.string(),graderId:z.string(),value:z.number().nullable()}))}).parse(await js("window.dash.detail("+q(run.id)+")"));
+    for(const [id,digest] of [[archive,"1".repeat(64)],[current,"2".repeat(64)]]){
+      assert.equal(detail.results.find(r=>r.candidateId===id)?.agent.servedRevision,digest);
+      assert.ok(detail.assessments.some(r=>r.candidate===id && r.graderId===criterion.id && r.value!==null));
+    }
+    const submitted=gateway.requests.slice(before);
+    assert.deepEqual(submitted.map(r=>r.profile).sort(),["archive","current"]);
+    assert.equal(submitted[0].input,submitted[1].input);assert.ok(submitted[0].input.startsWith(sample.prompt));
+    assert.ok(sample.rubric.every(r=>!submitted[0].input.includes(r.criterion)));
+  } finally {source.mock.restore();}
 }
 
 export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes") {
@@ -190,6 +251,24 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
   const catalogue=(id:string)=>'[data-agent-version="'+id+'"]';
   const choose=async(id:string)=>click(card(id));
   const chooseGrader=(id:string)=>attachGrader(ui,id);
+  async function reconnectFromRoster(mode:"quick"|"dataset",id:string){
+    const picker="#"+mode+"-models",stage='.run-stages [data-stage-target="candidates"]';
+    await click(stage);
+    const lanes=await js("modelSelections."+mode+".lanes.slice()"),requests=gateway.requests.length;
+    // Present the same session-expired inventory the service returns after restarting.
+    await js("state.agentEndpoints.forEach(a=>{if(a.flow?.endpoint==="+q(gateway.origin+"/v1")+")a.needsKey=true;});updateGrid(document.querySelector("+q(picker)+"));true");
+    const action=picker+" [data-agent-reconnect]";
+    await wait(()=>exists(action),"Unavailable family has a reconnect action at the selection step");
+    assert.match(await text("document.querySelector("+q(picker+" .agent-family")+").innerText"),/Session key required/);
+    await click(action);
+    assert.ok(await js("document.activeElement.matches('#agent-endpoint-form [name=key]')"));
+    assert.equal(await text("document.querySelector('#agent-endpoint-form [name=baseUrl]').value"),gateway.origin+"/v1");
+    await fill(form+" [name=key]","session-only-fixture");await click(form+" button[type=submit]");
+    await wait(()=>js("document.activeElement?.matches('[data-model]:enabled')"),"Discovery returns focus to a selectable agent version");
+    assert.ok(await exists(card(id)));
+    assert.deepEqual(await js("modelSelections."+mode+".lanes"),lanes);
+    assert.equal(gateway.requests.length,requests,"Reconnect must only discover versions");
+  }
   try{
     await route("eval-agent");
     await wait(()=>js("document.querySelector('#screen h1')?.textContent==='Agent EvalBench'"),"Agent EvalBench offers the live catalogue");
@@ -218,6 +297,7 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     assert.equal(await exists(imageUpload),false,"A single-case agent task offers no empty image upload");
     await click("#wf-design");await fill("#wf-prompt",singleTask);await ui.generateCriteria();await click("#wf-approve");
     await wait(()=>exists("#setup"),"Approved Quick opens the shared roster");
+    assert.deepEqual(await js("modelSelections.quick.lanes"),[current,null],"Approving the task retains the single release selected on the landing page");
     const stages='.run-stages [data-stage-target="';
     assert.match(await text("document.querySelector("+q(stages+'input"]')+").textContent"),/Define outcome/);
     assert.match(await text("document.querySelector("+q(stages+'candidates"]')+").textContent"),/Choose agents/);
@@ -228,6 +308,7 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     assert.equal(gateway.requests.length,0,"Inspecting an approved setup cannot dispatch an agent");
     assert.equal(await exists(imageUpload),false,"Single-case agent setup only offers evidence its endpoints can receive");
     assert.deepEqual(await js("modelSelections.quick.lanes"),[current,null]);
+    await reconnectFromRoster("quick",current);
     await click('a[href^="#agents/agent-quick/"].link');
     await wait(()=>exists('[data-agent-attach="quick"]'),"Contextual agent catalogue opens for this approved Quick case");
     await ui.reload();
@@ -330,6 +411,7 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     await click('a[href^="#agents/agent-dataset/"].link');
     await ui.reload();await click('[data-agent-attach="dataset"]');
     await wait(()=>exists("#dataset-models"),"Reloaded catalogue returns to the same Dataset setup");
+    await reconnectFromRoster("dataset",archive);
     assert.deepEqual(await js("modelSelections.dataset.lanes"),[archive,current],"Keep lane order even when catalogue order differs");
     await chooseGrader(action);await chooseGrader(answer);
     assert.equal(await exists(card("lmstudio/qa-ledger-2b")),false,"Agent dataset setup excludes ordinary models");
@@ -428,10 +510,12 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     await wait(()=>js("document.querySelector("+q(catalogue(current))+")?.disabled===false"),"Reconnect reactivates the owner’s republished version");
     assert.deepEqual(gateway.errors,[]);assert.equal(gateway.requests.length,3);
     await verifyLegacyGrading(ui,baseline.approvedPromptId,datasetId,current,answer,action);
-    // Send a real app quit while a fourth admitted agent is waiting on the host.
+    if(provider==="pi")await verifyPiGdpvalDataset(ui,gateway,archive,current);
+    // Send a real app quit while the next admitted agent is waiting on the host.
+    const beforeQuitRequests=gateway.requests.length,waitingRun=gateway.waitForInputOnNext();
     // Cancel only the final will-quit so the smoke can inspect the durable checkpoint.
     const closingRun=await text("window.dash.start("+q({mode:"dataset",datasetScorer:"exact-reference",datasetId,candidateIds:[current]})+")");
-    await wait(()=>js("window.dash.detail("+q(closingRun)+").then(d=>d.candidatePartials?.[0]?.agentProgress?.status==='waiting-for-input')"),"Fourth case is admitted before quitting");
+    await wait(()=>js("window.dash.detail("+q(closingRun)+").then(d=>d.candidatePartials?.[0]?.agentProgress?.status==='waiting-for-input')"),"The waiting case is admitted before quitting");
     let finished:()=>void=()=>{};
     const quiesced=new Promise<void>(resolve=>{finished=resolve;});
     const keepTestProcess=(event:Electron.Event)=>{event.preventDefault();finished();};
@@ -441,13 +525,13 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
       app.quit();app.quit();
       await Promise.race([quiesced,new Promise<never>((_,reject)=>timeout.addEventListener("abort",()=>reject(Error("Agent quit did not drain within eight seconds")),{once:true}))]);
     }finally{app.removeListener("will-quit",keepTestProcess);}
-    assert.equal(gateway.visits.filter(route=>route==="current runs/run-4/stop").length,1);
-    assert.equal(gateway.requests.length,4);
+    assert.equal(gateway.visits.filter(route=>route==="current runs/"+waitingRun+"/stop").length,1);
+    assert.equal(gateway.requests.length,beforeQuitRequests+1);
     const afterQuit=new DatabaseSync(join(ui.profile,"dash.sqlite"),{readOnly:true});
     try{
       assert.equal(afterQuit.prepare("SELECT status FROM runs WHERE id=?").get(closingRun)?.status,"canceled");
       const row=afterQuit.prepare("SELECT json_extract(record,'$.agent.remoteRunId') remote,json_extract(record,'$.agent.status') observed,json_extract(record,'$.output') answer,json_extract(record,'$.dispatchState') dispatch FROM results WHERE run=?").get(closingRun);
-      assert.equal(row?.remote,"run-4");assert.equal(row.observed,"waiting-for-input");assert.equal(row.answer,null);assert.equal(row.dispatch,"canceled");
+      assert.equal(row?.remote,waitingRun);assert.equal(row.observed,"waiting-for-input");assert.equal(row.answer,null);assert.equal(row.dispatch,"canceled");
     }finally{afterQuit.close();}
   }finally{ui.allowOrigin("");await gateway.close();}
 }

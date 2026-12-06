@@ -103,7 +103,7 @@ async function checkDesktop(directory:string,sources:{quick:string;dataset:strin
   const window=await (await import("../dist/desktop.cjs")).openWorkspaceWindow(options=>createWorkspaceService(bench,options,()=>{}));
   const js=(source:string):Promise<unknown>=>window.webContents.executeJavaScript(source);
   // Headless and preloaded surfaces must agree on every public command, including new ones.
-  assert.deepEqual(await js("Object.keys(window.dash).sort()"),[...workspaceOperations,"onPlanningStage"].sort());
+  assert.deepEqual(await js("Object.keys(window.dash).sort()"),[...workspaceOperations,"onPlanningStage","onJudgeReadinessDismissed"].sort());
   assert.equal(await js("typeof window.dash.dispatch"),"undefined");
   const foreign=new BrowserWindow({show:false,webPreferences:{preload:join(__dirname,"../dist/preload.cjs"),sandbox:true,contextIsolation:true,nodeIntegration:false}});
   try {
@@ -141,6 +141,75 @@ async function checkDesktop(directory:string,sources:{quick:string;dataset:strin
   const seen=await js("(async()=>{const events=[];window.dash.onPlanningStage(e=>{if(e.requestId==="+JSON.stringify(requestId)+")events.push(e.status)});"+
     "await window.dash.suggestMetrics("+JSON.stringify(eventRequest)+");return events;})()");
   assert.ok(z.array(z.string()).parse(seen).includes("succeeded"));
+  // A lost document cannot pass a judge decision to the next document in the same window.
+  adapters.probeChatJudge=async()=>{throw Error("PRIVATE_JUDGE_DIAGNOSTIC");};
+  const startWithMissing=()=>js("globalThis.reviewDeclined=false;void window.dash.start("+JSON.stringify(request)+").then(id=>{globalThis.reviewedRun=id},()=>{globalThis.reviewDeclined=true});true");
+  const waitFor=async(expression:string,label:string)=>{
+    const until=Date.now()+10000;
+    while(Date.now()<until){if(await js(expression))return;await new Promise(resolve=>setTimeout(resolve,25));}
+    throw Error(label);
+  };
+  const modal="document.querySelector('#judge-readiness')?.matches(':modal')";
+  const before=bench.list().runs.length;
+  await startWithMissing();await waitFor(modal,"The pinned judge needs review");
+  assert.ok(!z.string().parse(await js("document.querySelector('#judge-readiness').textContent")).includes("PRIVATE_JUDGE_DIAGNOSTIC"));
+  const loaded=once(window.webContents,"did-finish-load");window.webContents.reload();await loaded;
+  assert.equal(bench.list().runs.length,before);
+  assert.equal(calls.length,4);
+  await startWithMissing();await waitFor(modal,"The reloaded window gets a fresh decision");
+  await js("document.querySelector('#judge-readiness button[value=cancel]').click()");
+  await waitFor("globalThis.reviewDeclined","Cancel returns a declined launch");
+  assert.equal(bench.list().runs.length,before);assert.equal(calls.length,4);
+  const client=window.webContents.debugger;client.attach();
+  const affirmative='#judge-readiness button[value=continue]';
+  const pointer=async(selector:string)=>{
+    const point=z.object({x:z.number(),y:z.number()}).parse(await js("(()=>{const r=document.querySelector("+JSON.stringify(selector)+").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()"));
+    for(const type of ["mousePressed","mouseReleased"])await client.sendCommand("Input.dispatchMouseEvent",{type,button:"left",clickCount:1,...point});
+  };
+  const key=async(key:string,code:number)=>{
+    for(const type of ["keyDown","keyUp"])await client.sendCommand("Input.dispatchKeyEvent",{type,key,code:key,windowsVirtualKeyCode:code,...(key==="Enter" && type==="keyDown" && {text:"\r"})});
+  };
+  try {
+    await startWithMissing();await waitFor(modal,"A new launch asks again after Cancel");
+    await js("document.querySelector("+JSON.stringify(affirmative)+").click()");
+    assert.equal(await js(modal),true);
+    await js("document.querySelector('#judge-readiness').close('continue')");
+    await waitFor("globalThis.reviewDeclined","Scripted dismissal returns to setup");
+    assert.equal(bench.list().runs.length,before);assert.equal(calls.length,4);
+    await startWithMissing();await waitFor(modal,"Review after scripted dismissal");
+    // An unrelated real click must not authorize the page to infer a positive reply.
+    await js("document.querySelector('#judge-readiness button[value=cancel]').addEventListener('click',()=>document.querySelector("+JSON.stringify(affirmative)+").click(),{once:true})");
+    await pointer("#judge-readiness button[value=cancel]");
+    await waitFor("globalThis.reviewDeclined","Trusted Cancel still declines");
+    assert.equal(bench.list().runs.length,before);assert.equal(calls.length,4);
+    await startWithMissing();await waitFor(modal,"Review with the exact issued copy");
+    await js("document.querySelector("+JSON.stringify(affirmative)+").textContent='Preview these scores'");
+    await pointer(affirmative);
+    assert.equal(await js(modal),true,"A relabeled control cannot collect consent");
+    await js("document.querySelector('#judge-readiness').close()");
+    await waitFor("globalThis.reviewDeclined","Dismissing the relabeled prompt declines");
+    await startWithMissing();await waitFor(modal,"Review with the current document");
+    await js("document.querySelector('#judge-readiness').remove()");
+    await waitFor("globalThis.reviewDeclined","Removing the issued dialog declines its launch");
+    assert.equal(bench.list().runs.length,before);assert.equal(calls.length,4);
+    for(const method of ["keyboard","pointer"]){
+      await js("delete globalThis.reviewedRun");
+      await startWithMissing();await waitFor(modal,"Explicit approval by "+method);
+      if(method==="keyboard"){
+        await key("Tab",9);
+        assert.equal(await js("document.activeElement===document.querySelector("+JSON.stringify(affirmative)+")"),true);
+        await key("Enter",13);
+      }else await pointer(affirmative);
+      await waitFor("typeof globalThis.reviewedRun==='string'","Trusted "+method+" activation admits a run");
+      const reviewedId=z.uuid().parse(await js("globalThis.reviewedRun"));
+      await bench.active?.done;
+      const reviewed=await readDetail(reviewedId);
+      assert.deepEqual(bench.detail(reviewedId).manifest.skippedJudges,[{graderId:grader.id,issue:"unverified"}]);
+      const scores=present(reviewed.report?.metrics.find(metric=>metric.id===grader.id));
+      assert.ok(present(scores.caseScores)[0].values.every(value=>value.score===null && value.reason.includes("operator continued")));
+    }
+    assert.equal(calls.length,8);assert.equal(bench.list().runs.length,before+2);
+  }finally{client.detach();}
   console.log("Node and authenticated Electron returned matching pinned Quick and Dataset outcomes. Verified profile ownership during active inference, workspace command names, planning events and foreign-window rejection.");
 }
 

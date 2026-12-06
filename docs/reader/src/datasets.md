@@ -39,7 +39,7 @@ For a published-task comparison, keep the verified request and source revision f
 
 ## Test wording on one task at a time
 
-Open **GDPval work samples**, choose a published task and expand **Test a wording variation**. Select the condition you want to investigate. **Ambiguity** makes a phrase less explicit. **Incidental detail** adds nearby work context. A **False premise** introduces a belief the supplied evidence contradicts. **Anchoring bias** tests whether a sender’s preference for one available option sways the response.
+Open **GDPval work samples**, choose a published task and open **Business outcome settings · Real-world conditions**. Select the condition you want to investigate. **Ambiguity** makes a phrase less explicit. **Incidental detail** adds nearby work context. A **False premise** introduces a belief the supplied evidence contradicts. **Anchoring bias** tests whether a sender’s preference for one available option sways the response.
 
 The task’s occupation agent writes the change. A model pinned in **Domain agents** runs locally. If you enabled a direct OpenAI planning fallback, an unpinned author or review step can send the public task, specialist instructions, selected guidance and proposed wording to that model. The preview shows this setting before generation. A second agent checks it against the original assignment and the selected condition. Review the highlighted passage, original request, author, model and reviewer observation. Approve it only if the same evidence still supports the same deliverable. The Developer trace shares the proposal’s ID.
 

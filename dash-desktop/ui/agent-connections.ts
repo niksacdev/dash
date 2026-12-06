@@ -14,7 +14,7 @@ function isAgentId(id:string) {return agentIdProvider(id)!==undefined;}
 function qualifiedAgentName(name:string,provider:string|undefined) {return isAgentProvider(provider)?agentProviderName(provider)+" · "+name:name;}
 function agentUnavailable(agent:UiModel) {
   if(agent.flow?.available===false)return "No longer served by this endpoint";
-  return agent.needsKey ? "Reconnect for this session" : "";
+  return agent.needsKey ? "Session key required" : "";
 }
 function candidateName(model:UiModel|undefined,fallback="") {
   if(!model)return fallback;
@@ -92,12 +92,14 @@ function agentFamilyView(family:UiModel[],mode:UiMode|null,catalog:boolean) {
   const served=family.filter(agent=>agent.flow?.available!==false);
   const needsKey=(served.length?served:family).some(agent=>agent.needsKey);
   let action="";
-  if(catalog && needsKey){
+  if(needsKey && (catalog || served.length)){
     action=localPiSupported() && localPiConnection(representative)?localPiButton(true):'';
     action+='<button class="agent-secondary" type="button" data-agent-reconnect="'+esc(representative.id)+'">Reconnect with key</button>';
   }else if(catalog && f){
     action='<button class="agent-secondary" type="button" data-agent-refresh="'+esc(representative.id)+'">Refresh versions</button>';
   }
+  const reconnectHint=needsKey && served.length
+    ? '<p class="agent-version-issue">Reconnect this endpoint to select a version. DASH keeps its access key for the current session.</p>' : "";
   const hosting='<div class="agent-hosting"><dt>Hosting</dt><dd><strong>'+agentHosting(endpoint)+'</strong>'+
     (endpoint?'<details><summary>Endpoint address</summary><code>'+esc(endpoint)+'</code></details>':'')+'</dd></div>';
   const purpose=f?.description?.trim();
@@ -107,7 +109,7 @@ function agentFamilyView(family:UiModel[],mode:UiMode|null,catalog:boolean) {
     (action?'<div class="agent-family-actions">'+action+'</div>':'')+'</div>'+
     (catalog?'<dl class="agent-facts"><div><dt class="visually-hidden">Business purpose</dt><dd class="agent-purpose">'+esc(purpose || "The owner hasn’t supplied a business purpose.")+
       '</dd></div>'+hosting+'</dl>':(purpose?'<p class="agent-purpose">'+esc(purpose)+'</p>':''))+
-    '<fieldset class="agent-release-options"><legend>Versions</legend><div class="agent-version-list">'+rows+'</div></fieldset></section>';
+    reconnectHint+'<fieldset class="agent-release-options"><legend>Versions</legend><div class="agent-version-list">'+rows+'</div></fieldset></section>';
 }
 function agentCatalogPage(bench=false) {
   const mode=runAgentCatalogMode(), valid=mode && "#"+runAgentCatalogPath(mode)===visibleHash.split("?")[0];
@@ -185,9 +187,11 @@ document.addEventListener("click",async event=>{
   if(!agent)return;
   if(button.hasAttribute("data-agent-reconnect")){
     const input=document.querySelector<HTMLInputElement>("#agent-endpoint-form [name=baseUrl]");
-    if(input?.form && isAgentProvider(agent.provider)){
+    if(input?.form && !input.form.matches("[data-nav-saving]") && isAgentProvider(agent.provider)){
       const details=input.closest("details");if(details)details.open=true;
       setConnectionProvider(input.form,agent.provider,agent.flow?.endpoint ?? agent.endpoint ?? "");
+      const revision=input.form.elements.namedItem("revision");
+      if(!agent.flow && agent.revision && revision instanceof HTMLInputElement)revision.value=agent.revision;
       input.form.querySelector<HTMLInputElement>("[name=key]")?.focus();
     }
     return;
@@ -314,7 +318,8 @@ document.addEventListener("submit",async event=>{
     if(stillHere()){
       await render();
       if(!stillHere())return;
-      if(local)document.querySelector<HTMLInputElement>('[data-agent-version="'+CSS.escape(id)+'"]:enabled')?.focus();
+      const version=CSS.escape(id);
+      document.querySelector<HTMLElement>('[data-model="'+version+'"]:enabled,[data-agent-version="'+version+'"]:enabled')?.focus();
       message(local?"Local Pi sample connected. Its published versions are available.":"Agent profile connected. Select it in the run roster.");
     }
   }catch(error){inlineError(statusHost,error);}

@@ -192,15 +192,24 @@ function quickBusinessFields(w:UiWorkflow) {
     '<button type="button" class="criteria-secondary criteria-remove" data-remove-business="'+i+'" aria-label="Remove measure '+(i+1)+'">Remove</button></div></div>'
   ).join("")+'</div>';
 }
+function addBusinessMeasure(count:number) {
+  return '<div class="criteria-add"><button type="button" class="criteria-secondary" id="wf-add-business"'+(count>=8?' disabled':'')+'><span aria-hidden="true">+</span> Add business measure</button>'+
+    '<small id="wf-business-limit"'+(count>=8?'':' hidden')+'>All 8 measures are in use.</small></div>';
+}
+function outcomeCriteriaEditor(w:UiWorkflow) {
+  const rows=quickBusinessRows(w);
+  return '<details class="outcome-criteria" data-outcome-criteria'+(rows.length?' open':'')+'><summary>Business success criteria'+(rows.length?'':' · Optional')+'</summary>'+
+    '<p>What would make the answer useful in your work? Add a measure now or have the occupation expert suggest criteria after you review the prompt.</p>'+
+    quickBusinessFields(w)+addBusinessMeasure(rows.length)+'</details>';
+}
 function quickCriteriaStage(w:UiWorkflow) {
   const count=quickBusinessRows(w).length;
   const issue=quickCriteriaError(w),notice=w.draft?.criteriaNotice;
-  const next=activeScopes[w.mode]==="agents"?"Approve &amp; choose agents":"Approve &amp; choose models";
+  const next=stageAfterOutcome(w)==="graders"?"Approve &amp; choose graders":activeScopes[w.mode]==="agents"?"Approve &amp; choose agents":"Approve &amp; choose models";
   return '<h2>Review success criteria</h2><p>Each grader checks a candidate’s answer against the business measure and pass condition you approve.</p>'+
     '<div class="criteria-recovery"'+(notice || !count?'':' hidden')+'>'+ (notice?'<p role="status">'+esc(notice)+'</p>':'')+
     '<button type="button" class="criteria-secondary" id="wf-retry-criteria">Retry industry expert</button></div>'+
-    quickBusinessFields(w)+'<div class="criteria-add"><button type="button" class="criteria-secondary" id="wf-add-business"'+(count>=8?' disabled':'')+'><span aria-hidden="true">+</span> Add business measure</button>'+
-    '<small id="wf-business-limit"'+(count>=8?'':' hidden')+'>All 8 measures are in use.</small></div>'+
+    quickBusinessFields(w)+addBusinessMeasure(count)+
     '<p class="wf-hint" role="status" id="wf-criteria-issue"'+(issue?'':' hidden')+'>'+esc(issue)+'</p>'+
     '<div class="criteria-navigation"><button type="button" class="criteria-secondary" data-wf-step="1"><span aria-hidden="true">←</span> Back to prompt</button>'+
     '<button class="primary-action" id="wf-approve" type="submit" aria-describedby="wf-criteria-issue"'+(issue?' disabled':'')+'>'+(w.busy==="approve"?'Saving…':next+' <span aria-hidden="true">→</span>')+'</button></div>';
@@ -238,7 +247,7 @@ document.addEventListener("scroll",e=>{
   }
 },true);
 function onQuickEditorInput(w:UiWorkflow,field:HTMLTextAreaElement|HTMLInputElement,event:Event) {
-  if(w.draft?.workflowVersion!==2)return false;
+  if(w.draft?.workflowVersion!==2 && !field.closest("[data-outcome-criteria]"))return false;
   if(field.id==="wf-prompt" && field instanceof HTMLTextAreaElement){
     changeQuickText(w,field.value,quickEditSelection.get(field),event instanceof InputEvent && (event.inputType==="historyUndo" || event.inputType==="historyRedo"));quickEditSelection.delete(field);
     refreshPromptPaint(w,field);
@@ -270,11 +279,11 @@ function onQuickEditorInput(w:UiWorkflow,field:HTMLTextAreaElement|HTMLInputElem
 }
 document.addEventListener("click",async event=>{
   const button=event.target instanceof Element?event.target.closest<HTMLButtonElement>("#wf-restore-source,#wf-add-business,[data-remove-business]"):null;
-  const w=activeWorkflow();if(!button || w?.draft?.workflowVersion!==2 || w.busy)return;
+  const w=activeWorkflow();if(!button || !w || w.busy || (w.draft?.workflowVersion!==2 && !button.closest("[data-outcome-criteria]")))return;
   if(button.id==="wf-restore-source"){
     const field=dashElement("#wf-prompt",HTMLTextAreaElement);if(!field)return;
     const source=quickSource(w);
-    const prefix=w.reviewPrompt.slice(0,sourceOffset(w)).trimEnd() || w.draft.prompt.slice(0,-source.length).trimEnd();
+    const prefix=w.reviewPrompt.slice(0,sourceOffset(w)).trimEnd() || w.draft!.prompt.slice(0,-source.length).trimEnd();
     const restored=prefix+"\n\n"+source;
     changeQuickText(w,restored);field.value=restored;refreshPromptPaint(w,field);field.focus();
     return;
@@ -296,7 +305,7 @@ document.addEventListener("click",async event=>{
   const list=document.getElementById("wf-business-checks");if(list)list.outerHTML=quickBusinessFields(w);
   const add=dashElement("#wf-add-business",HTMLButtonElement);if(add)add.disabled=rows.length>=8;
   const limit=document.getElementById("wf-business-limit");if(limit)limit.hidden=rows.length<8;
-  const recovery=document.querySelector<HTMLElement>(".criteria-recovery");if(recovery)recovery.hidden=!!rows.length && !w.draft.criteriaNotice;
+  const recovery=document.querySelector<HTMLElement>(".criteria-recovery");if(recovery)recovery.hidden=!!rows.length && !w.draft?.criteriaNotice;
   const metric=document.querySelector<HTMLInputElement>('[data-business-field="metric"][data-business-index="'+focusRow+'"]');
   (metric ?? add)?.focus();
 });
