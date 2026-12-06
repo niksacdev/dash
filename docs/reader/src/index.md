@@ -1,12 +1,12 @@
 # Evaluate models and agents on professional tasks
 
-DASH compares the work that two models or agent versions produce from the same request. For its published work samples, **GDPval supplies the assignment and the expert-written scoring criteria. Opik G-Eval uses an independent language model to judge the answer against each selected criterion.** DASH records the answer, points and judge’s explanation so a domain reviewer can check the assessment. [GDPval](https://openai.com/index/gdpval/) · [Opik G-Eval](https://www.comet.com/docs/opik/evaluation/metrics/g_eval)
+DASH compares the work that two models or agent versions produce from the same request. For its published work samples, **GDPval supplies the assignment and the expert-written scoring criteria. Opik G-Eval uses an independent language model to judge the answer against each selected criterion.** DASH records the answer, points and judge’s explanation so a domain reviewer can check the assessment. [OpenAI’s GDPval study](https://openai.com/index/gdpval/) · [Published dataset](https://huggingface.co/datasets/openai/gdpval) · [Opik’s G-Eval metric](https://www.comet.com/docs/opik/evaluation/metrics/g_eval)
 
 **Evaluation method** · [Automotive sourcing](#what-an-automotive-sourcing-score-tells-you) · [Choose a workflow](#choose-a-workflow) · [Compare with a baseline](#compare-a-change-with-the-baseline)
 
 ## What an automotive sourcing score tells you
 
-A GDPval assignment asks a purchasing manager to revise the sourcing process for automotive electronics. One criterion asks what happens to the supplier quote if the design changes after the supplier has been nominated. An answer earns **2 points** for explaining that only the affected pricing modules need revision. “Update the quote” leaves the buyer guessing whether to repeat the entire quotation process.
+A GDPval assignment asks a purchasing manager to revise the sourcing process for automotive electronics. One criterion asks what happens to the supplier quote if the design changes after the supplier has been nominated. An answer earns **2 points** for explaining that only the affected pricing modules need revision. “Update the quote” leaves the buyer guessing whether to repeat the entire quotation process. [Original purchasing assignment and rubric](https://huggingface.co/datasets/openai/gdpval/viewer/default/train?row=15)
 
 DASH scores six criteria observable in the written response, worth **11 points** altogether. A response that meets the other five and misses this one would earn **9/11**. An engineer can run two candidate models on the same published assignment and inspect the passages behind their scores. A purchasing lead can then check which proposal tells the buyer what to reprice. The original assignment has 51 criteria and also calls for a Word document. The DASH score covers the selected written requirements. [Try this work sample](datasets.md#try-a-published-gdpval-task)
 

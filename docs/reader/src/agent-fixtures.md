@@ -42,7 +42,7 @@ npm --prefix dash-desktop run setup:local
 npm --prefix dash-desktop run agent:compare
 ```
 
-The first command starts Opik and checks its dashboard and API. The second starts the versioned Hermes and Pi services, waits for their Compose health checks and opens Agent EvalBench with both catalogues. You can run the second command alone for a comparison with local DASH traces. To check an existing installation without running a case, use `npm --prefix dash-desktop run opik:status` and check the agent gateways at `http://127.0.0.1:18654/health` (Pi) and `http://127.0.0.1:18652/health` (Hermes).
+The first command starts Opik and checks its dashboard and API. The second starts the versioned Hermes and Pi services, waits for their Compose health checks and opens Agent EvalBench with both catalogues. You can run the second command alone for a comparison with local DASH traces. To check an existing installation without running a case, use `npm --prefix dash-desktop run opik:status` and check the agent gateways at `http://127.0.0.1:18654/health` (Pi) and `http://127.0.0.1:18652/health` (Hermes). [Docker Compose startup and health checks](https://docs.docker.com/reference/cli/docker/compose/up/)
 
 Select one release from each owner and use the same cases and graders. For RC-17, check that each agent called `lookup_packet`, received the register entry and produced a handoff. To confirm publication, inspect the saved run’s sync status and matching Opik trace. [Opik publication and data scope](opik.md#control-automatic-sync)
 
