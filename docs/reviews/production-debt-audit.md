@@ -51,6 +51,8 @@ All 1,920 submissions produced persisted passing grades. The larger file-backed 
 
 The largest measured workspace showed a 5.3 ms difference (4.8%) between file and in-memory median run times. Timer scheduling, warm-up and host load affect these figures. The experiment covers one local filesystem, short answers and this history range. Long tool traces, large media, slow disks and sustained concurrent writers require separate load tests. Use the benchmark to compare later changes under equivalent conditions.
 
+The [single-run dataset capacity study](dataset-scale.md) separately measures hundreds of thousands of cases under one run ID and checks what the current public importer and reports support.
+
 ### Integration checks
 
 One real, preloaded local `lfm3-1.7b` received a synthetic 10.6 mm shaft case with a 10.2 mm maximum. It returned `HOLD`, recorded 55 input tokens and 211 output tokens, and earned 1 on the exact disposition check. One real local Pi commissioning run on RC-17 returned `HOLD` and requested the missing signed C checklist. Its reopened record contained two model turns, the start and completion of `lookup_packet`, and full credit for disposition and observed lookup. These examples verify the recording chain for the sampled deployments. Automated five-case agent journeys use controlled transports for repeatable failures. No external customer cases are needed for these checks.
