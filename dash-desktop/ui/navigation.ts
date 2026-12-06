@@ -316,7 +316,14 @@ function navDiscardLabel(hash:string) {
 document.addEventListener("click",async event=>{
   if (event.button!==0 || event.defaultPrevented || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey || !(event.target instanceof Element)) return;
   const anchor=event.target.closest<HTMLAnchorElement>('a[href^="#"]');
-  if (!anchor || anchor.hash===visibleHash || anchor.target || anchor.hasAttribute("download"))return;
+  if (!anchor || anchor.target || anchor.hasAttribute("download"))return;
+  // Workbench entry points start a case. Contextual returns and reload keep the open setup.
+  if(anchor.hash==="#compare" && (anchor.closest("#work") || anchor.matches(".overview-work .tile"))){
+    event.preventDefault();
+    try{await startFreshRun("quick");}catch(error){message(errorText(error));}
+    return;
+  }
+  if(anchor.hash===visibleHash)return;
   navigationAttempts++;
   const loss=navigationLoss(),draft=departureMode(anchor.hash);
   if(!loss && !draft)return;

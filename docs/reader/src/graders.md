@@ -45,6 +45,8 @@ Opik normalizes 5/10 to 0.5. With a pass threshold of 1, that answer earns parti
 
 GDPval supplies the occupational task, human-authored criteria and their original point weights. For a published work sample, DASH uses an independent local G-Eval judge to assess each selected written criterion. A met criterion earns its published points. The total is earned points divided by the selected points available. An invalid or missing judgment leaves the combined score unavailable. [Tasks and coverage](datasets.md#try-a-published-gdpval-task)
 
+In **Choose graders**, review the selected GDPval rule, its point threshold and its independent judge. Additional graders can measure other aspects alongside it.
+
 For the automotive sourcing task, limiting repricing to the affected modules when a design changes after supplier nomination is worth 2 points. If the judge awards those points to an answer that merely says “review costs,” inspect its explanation against the actual passage. Test that near miss before using the score to choose a model. [Purchasing rubric in GDPval](https://huggingface.co/datasets/openai/gdpval/viewer/default/train?row=15)
 
 ## Supply a case answer key
@@ -99,4 +101,4 @@ For MLX-VLM, use **Find decision models** to read the preloaded checkpoint from 
 ## When a judge cannot score
 
 <a id="choose-the-scoring-model"></a>
-Before starting, check coverage for each case and make sure the selected judge is available and independent of the candidates. **Fix setup** lets you supply missing evidence or load the model. **Continue without these scores** still spends candidate tokens and saves answers for later grading. After correcting the issue, grade the saved answers with the intended version. Deterministic checks require no judge call. [Grade saved answers](results.md#grade-saved-answers)
+Before starting, check coverage for each case and make sure the selected judge is available and independent of the candidates. If a selected judge fails the launch check, DASH opens a dialog naming the affected model and graders. **Fix setup** returns to **Choose graders**. **Cancel** or Escape returns to the launch action before any candidates run. **Continue without these scores** still spends candidate tokens and saves answers for later grading. After correcting the issue, grade the saved answers with the intended version. Deterministic checks require no judge call. [Grade saved answers](results.md#grade-saved-answers)

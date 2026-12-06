@@ -42,7 +42,7 @@ export function setupGdpvalSources(db:DatabaseSync):void {
 }
 
 export function gdpvalCatalog():UiGdpvalCollection[] {
-  return gdpvalCollections.map(c=>({id:c.id,title:c.title,industry:c.industry,revision:gdpvalRevision,sourceUrl:gdpvalSourceUrl,
+  return gdpvalCollections.map(c=>({id:c.id,title:c.title,industry:c.industry,occupationLabel:c.occupationLabel,revision:gdpvalRevision,sourceUrl:gdpvalSourceUrl,
     tasks:gdpvalTaskPins.filter(p=>p.collectionId===c.id).map(p=>({id:p.taskId,title:p.title,occupation:p.occupation,sector:p.sector,scope:textScope,referenceFiles:[],status:"ready"}))}));
 }
 

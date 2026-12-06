@@ -9,8 +9,21 @@ const gdpvalReads=new WeakMap<HTMLDetailsElement,symbol>();
 function finishGdpvalRead(panel:HTMLDetailsElement,ticket:symbol){
   if(gdpvalReads.get(panel)===ticket)gdpvalReads.delete(panel);
 }
+const previewTriggers=new WeakMap<HTMLDetailsElement,HTMLElement>();
 const gdpvalReviewed=new WeakMap<HTMLDetailsElement,UiGdpvalTask[]>();
 const gdpvalSelections=new WeakMap<UiWorkflow,{collectionId:string;source:UiGdpvalTask;companions:UiGdpvalTask[]}>();
+const pendingGdpvalChoices=new WeakSet<UiWorkflow>();
+function pendingGdpvalChoice(w:UiWorkflow) {return pendingGdpvalChoices.has(w);}
+function lockGdpvalStages(panel:HTMLDetailsElement,locked:boolean) {
+  const w=pickerWorkflow(panel);
+  if(!w)return;
+  if(locked)pendingGdpvalChoices.add(w);else pendingGdpvalChoices.delete(w);
+  for(const step of document.querySelectorAll<HTMLButtonElement>('.run-stages [data-stage-target]:not([data-stage-target=input])')){
+    step.disabled=locked || !runInputReady(w);
+    if(locked)step.setAttribute("aria-describedby","gdpval-choice-help");
+    else if(step.getAttribute("aria-describedby")==="gdpval-choice-help")step.removeAttribute("aria-describedby");
+  }
+}
 function pickerWorkflow(panel:HTMLDetailsElement){
   const mode=panel.dataset.gdpvalMode;
   return mode==="quick" || mode==="dataset"?workflows[mode]:undefined;
@@ -38,11 +51,20 @@ function gdpvalTaskOptions(collection:UiGdpvalCollection) {
   return collection.tasks.map(task=>'<option value="'+esc(task.id)+'">'+esc(task.title+(task.status==="blocked"?" · unavailable":""))+'</option>').join("");
 }
 
+function gdpvalOccupationLabel(collection:UiGdpvalCollection) {
+  return collection.occupationLabel || collection.tasks[0]?.occupation || collection.title;
+}
+function gdpvalOccupationOptions(industry:string) {
+  return (gdpvalCollections ?? []).filter(collection=>collection.industry===industry)
+    .map(collection=>opt(collection.id,gdpvalOccupationLabel(collection),"")).join("");
+}
 function selectGdpvalCase(panel:HTMLDetailsElement,collectionId:string,taskId:string){
   const collection=gdpvalCollections?.find(c=>c.id===collectionId);
   if(!collection?.tasks.some(t=>t.id===taskId))return false;
   const filter=requireElement("[data-gdpval-collection]",HTMLSelectElement,panel);
   const task=requireElement("[data-gdpval-task]",HTMLSelectElement,panel);
+  requireElement("[data-gdpval-industry]",HTMLSelectElement,panel).value=collection.industry;
+  filter.innerHTML=gdpvalOccupationOptions(collection.industry);
   filter.value=collectionId;task.innerHTML=gdpvalTaskOptions(collection);task.value=taskId;
   panel.dataset.reviewingCase=taskId;
   return true;
@@ -63,7 +85,7 @@ function validGdpvalRubric(source:UiGdpvalTask){
     new Set(items.map(item=>item.id)).size===items.length &&
     items.every(item=>item.id && item.criterion.trim() && Number.isSafeInteger(item.points) && item.points>0);
 }
-function gdpvalRubricContent(source:UiGdpvalTask,showScope=true){
+function gdpvalRubricContent(source:UiGdpvalTask,showScope=true,outcome=false){
   const items=source.rubricItems ?? [],points=items.reduce((sum,item)=>sum+item.points,0);
   const scored=new Set(items.map(item=>item.id));
   const itemRows=(rows:typeof items,full=false)=>'<ol class="gdpval-criteria">'+rows.map(item=>
@@ -74,9 +96,9 @@ function gdpvalRubricContent(source:UiGdpvalTask,showScope=true){
     dataset:"openai/gdpval",config:"default",split:"train",revision,offset:String(row),length:"1"}),revision):"OpenAI GDPval";
   const full=source.publishedRubric?.length===source.totalRubricItems && source.publishedRubric;
   const valid=validGdpvalRubric(source);
-  return '<section data-gdpval-scored><h4>What the grader scores</h4>'+(showScope?'<p>'+esc(source.scope)+'</p>':'')+
+  return '<section data-gdpval-scored><h4>'+(outcome?'Business success criteria':'What the grader scores')+'</h4>'+(showScope?'<p>'+esc(source.scope)+'</p>':'')+
     (valid?'<p><strong>'+items.length+' of '+esc(source.totalRubricItems)+' published criteria · '+points+' possible points</strong></p>'+
-      itemRows(items)+'<p class="wf-hint">Pass at 80% of the selected points. Candidates receive the task. The judge receives these criteria after they answer.</p>':
+      itemRows(items)+(outcome?'':'<p class="wf-hint">Pass at 80% of the selected points. Candidates receive the task. The judge receives these criteria after they answer.</p>'):
       '<p role="alert">The verified point values or scoring criteria are missing. Retry the preview to review and approve this rubric.</p>')+'</section>'+
     '<details data-gdpval-full><summary>All '+esc(source.totalRubricItems ?? "published")+' criteria</summary>'+
     (full?itemRows(full,true):'<p>The complete published rubric is available from the source. The saved scoring criteria are listed above.</p>')+'</details>'+
@@ -93,12 +115,14 @@ function displayGdpvalPreview(panel:HTMLDetailsElement,source:UiGdpvalTask,compa
     gdpvalStatus(panel,restartGdpvalReview);
     return;
   }
-  body.innerHTML='<h4>Task objective</h4><pre class="gdpval-request" tabindex="0">'+esc(source.prompt || "")+'</pre>'+gdpvalRubricContent(source)+
-    companions.map(task=>'<details class="gdpval-slice-case"><summary>'+esc(task.title)+'</summary><pre class="gdpval-request">'+esc(task.prompt ?? "")+'</pre>'+gdpvalRubricContent(task)+'</details>').join("");
+  body.innerHTML='<h4>Task objective</h4><pre class="gdpval-request" tabindex="0">'+esc(source.prompt || "")+'</pre>'+gdpvalRubricContent(source,false,true)+
+    companions.map(task=>'<details class="gdpval-slice-case"><summary>'+esc(task.title)+'</summary><pre class="gdpval-request">'+esc(task.prompt ?? "")+'</pre>'+gdpvalRubricContent(task,false,true)+'</details>').join("");
   const valid=previews.every(task=>task.status==="ready" && validGdpvalRubric(task));
   approve.disabled=!valid;
+  const customize=panel.querySelector<HTMLButtonElement>("[data-gdpval-customize]");
+  if(customize)customize.disabled=!valid;
   retry.hidden=valid;
-  gdpvalStatus(panel,valid?"Ready for your review and approval.":"Approval needs a verified request and scored criteria with source points.");
+  gdpvalStatus(panel,valid?"Review the success criteria and approve this sample, or return to your task.":"Approval needs a verified request and scored criteria with source points.");
   if(!valid)return;
   gdpvalReviewed.set(panel,[source,...companions]);
   requireElement("[data-gdpval-variation-host]",HTMLElement,panel).innerHTML=variationPanel(panel,source);
@@ -133,18 +157,21 @@ function showGdpvalTask(panel:HTMLDetailsElement) {
   gdpvalReviewed.delete(panel);
   panel.querySelectorAll<HTMLButtonElement>("[data-gdpval-sample]").forEach(button=>
     button.setAttribute("aria-pressed",String(!!panel.dataset.reviewingCase && button.dataset.gdpvalSample===task.id)));
+  lockGdpvalStages(panel,panel.hasAttribute("data-reviewing-case"));
   if(!panel.hasAttribute("data-reviewing-case")){
     view.replaceChildren();
     return;
   }
   const disabled=quick?task.status==="blocked":!ready.length;
-  view.innerHTML='<div class="gdpval-provenance"><strong>'+esc(task.title)+'</strong><small>'+esc(task.occupation+' · '+task.sector)+'</small></div>'+
+  view.innerHTML='<div class="gdpval-provenance"><strong>'+esc(task.title)+'</strong><small>'+esc('GDPval occupation · '+task.occupation+' · Source sector · '+task.sector)+'</small></div>'+
     (quick?'':'<p>'+esc(task.occupation)+' · '+ready.length+' published '+(ready.length===1?'case':'cases')+' in this dataset. Each case uses its own source rubric.</p>')+
     '<div data-gdpval-preview-body></div>'+
-    '<p role="status" data-gdpval-status>'+(disabled?esc(task.reason || "This case requires source files unavailable in this evaluation."):"Review the verified scoring criteria before approving.")+'</p>'+
-    '<div class="gdpval-review-actions"><button type="button" data-gdpval-load disabled>'+esc(quick?"Approve source rubric and continue":"Approve source rubric and use dataset")+'</button>'+
+    '<p role="status" id="gdpval-choice-help" data-gdpval-status>'+(disabled?esc(task.reason || "This case requires source files unavailable in this evaluation."):"Review the verified scoring criteria before approving.")+'</p>'+
+    '<div data-gdpval-variation-host></div><div class="gdpval-review-actions">'+
+    (quick?'<button type="button" data-gdpval-customize disabled>Customize this task</button>':'')+
+    '<button type="button" class="quiet" data-gdpval-load disabled>'+esc(quick?"Approve source rubric and continue":"Approve source rubric and use dataset")+'</button>'+
     '<button type="button" class="quiet" data-gdpval-preview>Retry preview</button>'+
-    '<button type="button" class="quiet" data-gdpval-close>Return to my task</button></div><div data-gdpval-variation-host></div>';
+    '<button type="button" class="quiet" data-gdpval-close>Return to my task</button></div>';
   const owner=pickerWorkflow(panel);
   const prior=owner && gdpvalSelections.get(owner);
   if(prior?.collectionId===collection.id && prior.source.id===task.id)displayGdpvalPreview(panel,prior.source,prior.companions);
@@ -166,13 +193,15 @@ async function showGdpvalCatalog(panel:HTMLDetailsElement) {
     if(!first){body.textContent="The GDPval catalogue has no available collections.";return;}
     const dataset=panel.dataset.gdpvalMode==="dataset";
     const cards=collections.flatMap(collection=>(dataset?collection.tasks.slice(0,1):collection.tasks).map(task=>'<button type="button" class="gdpval-sample quiet" aria-pressed="false" data-gdpval-sample="'+esc(task.id)+'" data-collection="'+esc(collection.id)+'"><strong>'+esc(dataset?task.occupation:task.title)+'</strong><small>'+esc(dataset?(collection.id==="automotive"?"Automotive":collection.industry)+" · "+collection.tasks.length+" published "+(collection.tasks.length===1?"case":"cases"):task.occupation)+'</small></button>')).join("");
+    const industries=[...new Set(collections.map(collection=>collection.industry))];
     const scoringScopes=dataset?[...new Set(collections.flatMap(collection=>collection.tasks.map(task=>task.scope)))]:[];
-    body.innerHTML='<div class="gdpval-samples" aria-label="Published GDPval cases">'+cards+'</div>'+
-      scoringScopes.map(scope=>'<p data-gdpval-score-scope>'+esc(scope)+'</p>').join("")+
-      '<details class="gdpval-filters"><summary>Browse by collection</summary><div class="cols"><label class="field"><span>Collection</span><select data-gdpval-collection>'+
-      collections.map(item=>'<option value="'+esc(item.id)+'">'+esc(item.id==="automotive"?"Automotive":item.industry)+'</option>').join("")+'</select></label>'+
-      '<label class="field"><span>Published task</span><select data-gdpval-task>'+gdpvalTaskOptions(first)+'</select></label></div></details>'+
-      '<div data-gdpval-case></div>';
+    body.innerHTML='<div class="gdpval-filters"><label class="field"><span>Industry</span><select data-gdpval-industry>'+
+      industries.map(name=>opt(name,name,first.industry)).join("")+'</select></label>'+
+      '<label class="field"><span>Occupation</span><select data-gdpval-collection>'+gdpvalOccupationOptions(first.industry)+'</select></label>'+
+      '<label class="field"><span>Published task</span><select data-gdpval-task>'+gdpvalTaskOptions(first)+'</select></label></div>'+
+      '<details class="gdpval-browse"><summary>Browse all '+(dataset?'occupation samples':'sample tasks')+'</summary><div class="gdpval-samples">'+cards+'</div></details>'+
+       '<button type="button" class="quiet" data-gdpval-view>View selected task</button>'+
+      scoringScopes.map(scope=>'<p data-gdpval-score-scope>'+esc(scope)+'</p>').join("")+'<div data-gdpval-case></div>';
     const owner=pickerWorkflow(panel);
     const prior=owner && gdpvalSelections.get(owner);
     if(prior)selectGdpvalCase(panel,prior.collectionId,prior.source.id);
@@ -213,9 +242,11 @@ async function previewGdpvalRequest(panel:HTMLDetailsElement,button:HTMLButtonEl
 async function loadGdpvalSelection(panel:HTMLDetailsElement,button:HTMLButtonElement,variationIds?:string[]) {
   const {collection,task}=gdpvalSelection(panel),mode=panel.dataset.gdpvalMode;
   if((mode!=="quick" && mode!=="dataset") || !collection || !task || button.disabled)return;
+  const customize=mode==="quick" && button.hasAttribute("data-gdpval-customize");
   const reviews=gdpvalReviewed.get(panel) ?? [];
   const reviewed=reviews.find(item=>item.id===task.id);
   if(reviewed?.id!==task.id || !reviewed.reviewDigest){gdpvalStatus(panel,"Review the verified source criteria for this task before approval.");return;}
+  const agentLineup=activeScopes[mode]==="agents"?[...modelSelections[mode].lanes]:undefined;
   let prior=workflows[mode],savedDraft=captureRunDraft(mode),privateVersion=mountedDrafts.get(mode)?.privateVersion;
   const owns=launchOwnsSetup();
   const ticket=Symbol();gdpvalReads.set(panel,ticket);
@@ -242,12 +273,27 @@ async function loadGdpvalSelection(panel:HTMLDetailsElement,button:HTMLButtonEle
       throw Error("The saved sample is incomplete. Quit and reopen the updated app.");
     gdpvalSelections.delete(prior);state=latest;detachWorkbenchDraft(mode);
     if(sample.mode==="quick"){
-      useWorkflowPrompt(sample.approved,false,null);
-      const scope="prompt:"+sample.approved.id;
-      writeGraderAttachment(scope,sample.graderIds,false,sample.graderIds.map((id,index)=>({id,index})));
-      quickGradingPlans.delete(sample.approved.id);resumedQuickId=null;rememberQuickLineup();
+      useWorkflowPrompt(sample.approved,customize,null);
+      if(agentLineup)modelSelections.quick={...emptySelection(),lanes:agentLineup};
+      if(!customize)workflows.quick.runStage=stageAfterOutcome(workflows.quick);
+      if(customize){
+        const copy=workflows.quick;
+        copy.domain=sample.approved.domain;
+        copy.expertOccupation=reviewed.occupation;
+        copy.objective=reviewed.prompt!;
+        copy.chosenMetrics=null;copy.criteria="";
+        syncReviewPairs(copy,(reviewed.rubricItems ?? []).map((item,i)=>({
+          kind:"business",source:"operator",metric:"Requirement "+(i+1),criterion:item.criterion
+        })));
+      }else{
+        const scope="prompt:"+sample.approved.id;
+        writeGraderAttachment(scope,sample.graderIds,false,sample.graderIds.map((id,index)=>({id,index})));
+        quickGradingPlans.delete(sample.approved.id);resumedQuickId=null;rememberQuickLineup();
+      }
     }else{
-      packId=dataset.pack;datasetId=dataset.id;workflows.dataset=plannerState("dataset");workflows.dataset.datasetId=dataset.id;workflows.dataset.runStage="candidates";
+      packId=dataset.pack;datasetId=dataset.id;workflows.dataset=plannerState("dataset");workflows.dataset.datasetId=dataset.id;
+      if(agentLineup)modelSelections.dataset={...emptySelection(),lanes:agentLineup};
+      workflows.dataset.runStage=stageAfterOutcome(workflows.dataset);
       readDatasetSetup=true;missingDatasetSetup=false;
       datasetScorerChoices.set(dataset.id,"case-judge");
       const scope=activeDatasetGraderScope();
@@ -256,7 +302,7 @@ async function loadGdpvalSelection(panel:HTMLDetailsElement,button:HTMLButtonEle
     }
     clearBudgetPreviews();installScorecardDraft(mode,cardScope(mode),null);
     await render(true);
-    focusCandidateHeading(mode);
+    if(customize)document.getElementById("wf-objective")?.focus();else focusOutcomeNextStage(mode);
   }catch(error){if(owned())gdpvalStatus(panel,errorText(error));}
   finally{finishGdpvalRead(panel,ticket);if(button.isConnected)button.disabled=false;}
 }
@@ -271,7 +317,12 @@ document.addEventListener("toggle",event=>{
     return;
   }
   if(!panel.matches("[data-gdpval-mode]"))return;
-  if(panel.open)void showGdpvalCatalog(panel);else {gdpvalReads.delete(panel);cancelVariation(panel);}
+  if(panel.open){
+    if(panel.hasAttribute("data-reviewing-case"))lockGdpvalStages(panel,true);
+    void showGdpvalCatalog(panel);
+  }else{
+    lockGdpvalStages(panel,false);gdpvalReads.delete(panel);cancelVariation(panel);
+  }
 },true);
 document.addEventListener("change",event=>{
   const field=event.target;
@@ -281,13 +332,18 @@ document.addEventListener("change",event=>{
   }
   const panel=field.closest<HTMLDetailsElement>("[data-gdpval-mode]");
   if(!panel)return;
-  if(field.matches("[data-gdpval-collection]")){
-    const collection=gdpvalCollections?.find(item=>item.id===field.value);
+  if(field.matches("[data-gdpval-industry]")){
+    requireElement("[data-gdpval-collection]",HTMLSelectElement,panel).innerHTML=gdpvalOccupationOptions(field.value);
+  }
+  if(field.matches("[data-gdpval-industry],[data-gdpval-collection]")){
+    const occupation=requireElement("[data-gdpval-collection]",HTMLSelectElement,panel);
+    const collection=gdpvalCollections?.find(item=>item.id===occupation.value);
     if(collection)requireElement("[data-gdpval-task]",HTMLSelectElement,panel).innerHTML=gdpvalTaskOptions(collection);
   }
-  if(field.matches("[data-gdpval-collection],[data-gdpval-task]")){
+  if(field.matches("[data-gdpval-industry],[data-gdpval-collection],[data-gdpval-task]")){
     const {task}=gdpvalSelection(panel),owner=pickerWorkflow(panel);
     if(!task)return;
+    previewTriggers.set(panel,field);
     if(owner)gdpvalSelections.delete(owner);
     panel.dataset.reviewingCase=task.id;
     if(panel.dataset.gdpvalMode==="quick")variationDrafts.delete(panel);
@@ -303,17 +359,25 @@ document.addEventListener("click",event=>{
   }
   const panel=button && button.closest<HTMLDetailsElement>("[data-gdpval-mode]");
   if(!button || !panel)return;
-  if(button.dataset.gdpvalSample && selectGdpvalCase(panel,button.dataset.collection || "",button.dataset.gdpvalSample)){
+  if(button.hasAttribute("data-gdpval-view")){
+    const {collection,task}=gdpvalSelection(panel);
+    if(!collection || !task || !selectGdpvalCase(panel,collection.id,task.id))return;
+    previewTriggers.set(panel,button);
+    showGdpvalTask(panel);void previewGdpvalRequest(panel,requireElement("[data-gdpval-preview]",HTMLButtonElement,panel));
+  }else if(button.dataset.gdpvalSample && selectGdpvalCase(panel,button.dataset.collection || "",button.dataset.gdpvalSample)){
+    previewTriggers.set(panel,button);
     const owner=pickerWorkflow(panel);if(owner)gdpvalSelections.delete(owner);
     if(panel.dataset.gdpvalMode==="quick")variationDrafts.delete(panel);
     showGdpvalTask(panel);void previewGdpvalRequest(panel,requireElement("[data-gdpval-preview]",HTMLButtonElement,panel));
   }else if(button.hasAttribute("data-gdpval-close")){
     const owner=pickerWorkflow(panel);if(owner)gdpvalSelections.delete(owner);
-    const selected=panel.dataset.reviewingCase;delete panel.dataset.reviewingCase;
+    delete panel.dataset.reviewingCase;
     variationDrafts.delete(panel);showGdpvalTask(panel);
-    Array.from(panel.querySelectorAll<HTMLButtonElement>("[data-gdpval-sample]")).find(b=>b.dataset.gdpvalSample===selected)?.focus();
+    const trigger=previewTriggers.get(panel);
+    (trigger?.isConnected && trigger.checkVisibility()?trigger:panel.querySelector<HTMLElement>("[data-gdpval-view]"))?.focus();
+    previewTriggers.delete(panel);
   }else if(button.matches("[data-gdpval-preview]"))void previewGdpvalRequest(panel,button);
-  else if(button.matches("[data-gdpval-load]"))void loadGdpvalSelection(panel,button);
+  else if(button.matches("[data-gdpval-load],[data-gdpval-customize]"))void loadGdpvalSelection(panel,button);
   else if(button.matches("[data-gdpval-generate]"))void generateGdpvalVariation(panel);
   else if(button.hasAttribute("data-gdpval-drop")){
     variationDrafts.get(panel)?.delete(button.dataset.gdpvalDrop || "");showGdpvalTask(panel);
@@ -341,7 +405,7 @@ function variationPanel(panel:HTMLDetailsElement,task:UiGdpvalTask){
   const quick=panel.dataset.gdpvalMode==="quick",drafts=variationDrafts.get(panel);
   const kind=drafts?.get(task.id)?.kind ?? "ambiguity";
   const rows=Array.from(drafts?.values() ?? []);
-  return '<details class="gdpval-variations" data-variation-panel'+(rows.length?' open':'')+'><summary>Test a wording variation</summary>'+
+  return '<details class="gdpval-variations" data-variation-panel'+' open><summary>Business outcome settings · Real-world conditions</summary>'+
     '<p>Generate a change for this task using its occupation agent. '+(quick?'Review the exact request before using it.':'Each approved task contributes a clean control and one variation to a new dataset.')+'</p>'+
     (state.plannerFallback?.enabled && state.plannerFallback.hasKey?'<p class="wf-hint">Your OpenAI planning fallback ('+esc(state.plannerFallback.model)+') is enabled. An unpinned step may send the public task, specialist instructions, selected guidance and proposed wording there.</p>':'')+
     '<label class="field"><span>Condition for this task</span><select data-case-condition>'+

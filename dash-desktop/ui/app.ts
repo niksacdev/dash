@@ -1147,7 +1147,7 @@ async function render(discardEdits=false) {
       case "eval-agent": html=agentEvalWorkbench();break;
       case "agents": html=agentCatalogPage();break;
       case "roles":
-        html = domainRolesPage();
+        html = id==="industry" ? domainRolesPage() : occupationalDirectory();
         break;
       case "datasets":
         html = await catalogPage(id);
@@ -1225,6 +1225,7 @@ async function render(discardEdits=false) {
     if(connectionForm)syncLocalPiAction(connectionForm);
     if(route==="agents" || route==="eval-agent")syncAgentCatalog();
     if(route==="history" && replacing)revealHistorySelection(screen,Boolean(selectedFromList));
+    if(replacing && route==="roles" && id==="industry" && segment)openOccupationalSources(segment);
     if(route==="expert-log" && replacing)screen.querySelector<HTMLElement>("[data-expert-title]")?.focus();
     renderedLocation=place;
     if(route==="compare" || route==="new")establishDraft(route==="new"?"dataset":"quick");
@@ -1381,7 +1382,7 @@ document.addEventListener("submit", async (e) => {
 
   } finally {
     w.busy = "";
-    if (showCurrentWorkflow(w)) await render();
+    if (showCurrentWorkflow(w)) {await render();restoreJudgeDecisionFocus(w);}
   }
 });
 document.addEventListener("click", async (e) => {

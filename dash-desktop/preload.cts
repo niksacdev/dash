@@ -1,6 +1,6 @@
 import {contextBridge, ipcRenderer} from "electron";
 
-type Command = Exclude<keyof DashBridge, "onPlanningStage">;
+type Command = keyof import("@dash/service/contracts").WorkspaceCommands;
 type Reply<K extends Command> = Awaited<ReturnType<DashBridge[K]>>;
 
 // Only explicit methods below can invoke the main process. IPC handlers enforce the same reply contract.
@@ -60,7 +60,83 @@ function isPlanningEvent(value:unknown):value is Omit<UiPlanningEvent,"energy"> 
     "attempt" in value && typeof value.attempt==="number" && Number.isSafeInteger(value.attempt);
 }
 
+function judgeReadinessItems(value:unknown):value is UiJudgeReadinessItem[] {
+  return Array.isArray(value) && value.length>0 && value.every((item:unknown)=>!!item && typeof item==="object" &&
+    "model" in item && typeof item.model==="string" && "reason" in item && typeof item.reason==="string" &&
+    "graders" in item && Array.isArray(item.graders) && item.graders.every((g:unknown)=>typeof g==="string"));
+}
+let judgeDismissed:((choice:"fix"|"cancel")=>void)|undefined;
+let judgeReviewOpen=false;
+ipcRenderer.on("dash:judgeReadiness",(event,items:unknown)=>{
+  const port=event.ports[0];
+  if(!port)return;
+  if(!judgeReadinessItems(items) || !document.body || judgeReviewOpen){port.postMessage(false);port.close();return;}
+  judgeReviewOpen=true;
+  const dialog=document.createElement("dialog");
+  dialog.id="judge-readiness";
+  dialog.setAttribute("aria-labelledby","judge-readiness-title");
+  dialog.setAttribute("aria-describedby","judge-readiness-description");
+  const form=document.createElement("form");
+  form.method="dialog";
+  // Construct a fresh prompt in the isolated world for the specific host-issued port.
+  form.innerHTML='<h2 id="judge-readiness-title">Some graders cannot score this evaluation</h2>'+
+    '<p id="judge-readiness-description">Fix the judge setup or continue to collect candidate responses. Continuing runs the remaining checks and leaves the affected scores missing.</p>'+
+    '<ul data-judge-warnings></ul><div class="judge-readiness-actions"><button value="fix" autofocus>Fix setup</button>'+
+    '<button type="button" value="continue">Continue without these scores</button><button value="cancel" class="quiet">Cancel</button></div>';
+  const warnings=form.querySelector("ul")!, button=form.querySelector<HTMLButtonElement>('button[value="continue"]')!;
+  for(const {model,graders,reason} of items){
+    const item=document.createElement("li"),name=document.createElement("strong"),checks=document.createElement("p"),advice=document.createElement("p");
+    name.textContent=model;checks.textContent=graders.join(", ");advice.textContent=reason;
+    item.append(name,checks,advice);warnings.append(item);
+  }
+  dialog.append(form);
+  const issuedDialog=dialog.cloneNode(true);
+  if(!(issuedDialog instanceof HTMLDialogElement)){port.postMessage(false);port.close();judgeReviewOpen=false;return;}
+  issuedDialog.open=true;
+  let settled=false;
+  function finish(allow:boolean,choice:"fix"|"cancel"="cancel"){
+    if(settled)return;
+    settled=true;
+    lifetime.disconnect();
+    window.removeEventListener("pagehide",cancel);
+    window.removeEventListener("hashchange",cancel);
+    button.removeEventListener("click",activate,true);
+    dialog.removeEventListener("close",closed);
+    if(dialog.open)dialog.close();
+    dialog.remove();
+    judgeReviewOpen=false;
+    try {if(!allow)judgeDismissed?.(choice);}
+    finally {port.postMessage(allow);port.close();}
+  }
+  function cancel(){finish(false);}
+  function closed(){finish(false,dialog.returnValue==="fix"?"fix":"cancel");}
+  function activate(input:MouseEvent){
+    // Neither a form submission, script-generated click nor a page-written returnValue authorizes inference.
+    if(!input.isTrusted || input.target!==button || input.button!==0 || !dialog.matches(":modal") ||
+      !button.isConnected || button.disabled || dialog.parentElement!==document.body || dialog.firstElementChild!==form ||
+      form.querySelector('button[value="continue"]')!==button || !dialog.isEqualNode(issuedDialog) ||
+      !button.checkVisibility({opacityProperty:true,visibilityProperty:true}))return;
+    const bounds=button.getBoundingClientRect();
+    const keyboard=input.detail===0;
+    if(keyboard && document.activeElement!==button)return;
+    const x=keyboard?bounds.left+bounds.width/2:input.clientX,y=keyboard?bounds.top+bounds.height/2:input.clientY;
+    if(document.elementFromPoint(x,y)!==button)return;
+    input.preventDefault();
+    finish(true);
+  }
+  const lifetime=new MutationObserver(()=>{if(!dialog.isConnected || dialog.parentElement!==document.body)cancel();});
+  lifetime.observe(document.documentElement,{childList:true});
+  lifetime.observe(document.body,{childList:true});
+  button.addEventListener("click",activate,true);
+  dialog.addEventListener("close",closed);
+  window.addEventListener("pagehide",cancel,{once:true});
+  window.addEventListener("hashchange",cancel,{once:true});
+  try {document.body.append(dialog);dialog.showModal();}
+  catch {cancel();}
+});
+
 const bridge:DashBridge = {
+  onJudgeReadinessDismissed(callback){if(!judgeDismissed && typeof callback==="function")judgeDismissed=callback;},
   onPlanningStage(callback) {
     if (typeof callback !== "function") return;
     ipcRenderer.on("dash:planningStage",(_event, stage:unknown) => {

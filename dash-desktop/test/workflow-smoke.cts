@@ -2016,22 +2016,32 @@ async function smoke() {
   await wait(()=>js("document.querySelector('#setup .go-button')?.disabled===false"),"Ready after restoring approved scoring rubric");
   assert.deepEqual(await js("window.dash.runProgress('previous-session',0,0)"),{kind:"refresh"},"Prior preload argument count");
   await click("#setup [data-weight-toggle]");
-  const readinessDialog=mock.method(dialog,"showMessageBox",async(_owner:unknown,options:{buttons?:string[];detail?:string;defaultId?:number;cancelId?:number})=>{
-    assert.deepEqual(options.buttons,["Fix setup","Continue without these scores"]);
-    assert.ok(options.detail?.includes(independentJudge));
-    assert.equal(options.defaultId,0);assert.equal(options.cancelId,0);
-    return {response:0,checkboxChecked:false};
-  });
   try{
     hideJudgeInFreshInventory=true;
     const before=calls.length;
-    await click("#setup .go-button");
-    await wait(()=>js("document.getElementById('screen')?.textContent.includes('No evaluation started.')"),"Fix setup keeps the approved Quick run open");
+    const openJudgeReview=async()=>{
+      await click("#setup .go-button");
+      await wait(()=>js("document.querySelector('#judge-readiness')?.matches(':modal')"),"Judge readiness opens inside the run window");
+      assert.equal(await js("document.activeElement?.value"),"fix");
+      assert.ok((await text("document.querySelector('#judge-readiness ul').textContent")).includes(independentJudge));
+      assert.ok(await js("document.querySelector('#judge-readiness').getBoundingClientRect().width<=innerWidth"));
+    };
+    await openJudgeReview();
+    const client=win.webContents.debugger,attached=client.isAttached();
+    if(!attached)client.attach();
+    try {
+      for(const type of ["keyDown","keyUp"])await client.sendCommand("Input.dispatchKeyEvent",{type,key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+    }finally{if(!attached)client.detach();}
+    await wait(()=>js("document.activeElement===document.querySelector('#setup .go-button')"),"Escape returns focus to the enabled launch action");
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,0);
     assert.equal(calls.length,before);
-    assert.equal(readinessDialog.mock.callCount(),1);
+    await openJudgeReview();
+    await click('#judge-readiness button[value="fix"]');
+    await wait(()=>js("document.querySelector('.run-stages [aria-current=step]')?.dataset.stageTarget==='graders' && document.activeElement===document.querySelector('.run-stages [aria-current=step]')"),"Fix setup opens and focuses the grader stage");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,0);
+    assert.equal(calls.length,before);
     assert.equal(await text("document.querySelector("+q(controls(rowB,"choice"))+").value"),"saved:"+markerGrader);
-  }finally{hideJudgeInFreshInventory=false;readinessDialog.mock.restore();}
+  }finally{hideJudgeInFreshInventory=false;}
   streamedCache.armed=true;streamedQuick.armed=true;
   await click("#setup .go-button");
   const studioId="lmstudio/"+models.lmstudio,ollamaId="ollama/"+models.ollama;
@@ -2224,7 +2234,7 @@ async function smoke() {
   assert.ok(await js("document.activeElement.matches("+q(evidenceSelector+" > summary")+") && document.activeElement.checkVisibility()"),"Metric links focus the visible grader evidence");
   await click(evidenceSelector+" a");
   await wait(() => exists('[data-guardrail="unverified"]'), "Per-response capacity evidence");
-  await route("roles");
+  await route("roles/industry");
   const role = 'form[data-wf-role][data-domain="Manufacturing"][data-role="expert"]';
   const area = role + ' textarea[name="instructions"]';
   await wait(() => exists(area), "Manufacturing expert editor");
@@ -3491,8 +3501,8 @@ async function smoke() {
   await wait(()=>exists(stay),"Replacing an unapproved objective requires a decision");
   await js("document.querySelector('dialog[open]').requestClose()");
   await wait(()=>js("!document.querySelector('dialog[open]')"),"Escape dismisses without opening the target");
-  await click('#work a[href="#compare"]');
-  await wait(()=>js("document.querySelector('#wf-objective')?.value==='Check tolerance against the active drawing.'"),"Safe route return retains the objective");
+  await js("history.back()");
+  await wait(()=>js("document.querySelector('#wf-objective')?.value==='Check tolerance against the active drawing.'"),"Browser Back retains the objective");
   await route("prompts");await click('[data-wf-use="'+first.id+'"]');await click(leave);
   await wait(()=>exists("#quick-models"),"Accepted replacement opens the selected approved evaluation");
   assert.equal(calls.length,beforePromptSwitch,"Browsing and replacing drafts never requests inference");
@@ -3533,13 +3543,13 @@ async function smoke() {
   await click(cacheToggle);
   await click("#endpoint-form button");
   await wait(()=>js("state.endpoints.find(c=>c.model==='anthropic/claude-sonnet-4.6')?.cacheScenarioInstructions!==true"),"Saved endpoint cache preference can be switched off");
-  await route("roles");await reveal("#planner-fallback [name=model]");
+  await route("roles/industry");await reveal("#planner-fallback [name=model]");
   await fill("#planner-fallback [name=scopeReviewer]","ollama/"+models.ollama);
   await fill("#planner-fallback [name=model]","test-fallback-only");await fill("#planner-fallback [name=key]","synthetic-only-fallback");
   await verifyWriteLock("#planner-fallback","savePlannerFallback","#planner-fallback button","leave");
   await wait(()=>exists(".overview"),"Leave after saving opens the originally chosen destination");
-  await route("roles");await wait(()=>js("document.querySelector('#planner-fallback [name=model]')?.value==='test-fallback-only'"),"The saved fallback is durable after Leave");
-  await wait(()=>js("document.querySelector('#planner-fallback [name=scopeReviewer]')?.value==="+q("ollama/"+models.ollama)),"The selected local reviewer persists after leaving and reopening Domain agents");
+  await route("roles/industry");await wait(()=>js("document.querySelector('#planner-fallback [name=model]')?.value==='test-fallback-only'"),"The saved fallback is durable after Leave");
+  await wait(()=>js("document.querySelector('#planner-fallback [name=scopeReviewer]')?.value==="+q("ollama/"+models.ollama)),"The selected local reviewer persists after leaving and reopening Industry settings");
   await wait(()=>js("document.querySelector('#planner-fallback [name=key]')?.value==='' && !document.querySelector('#planner-fallback button').disabled"),"Fallback settings saved without retaining the secret in the form");
   // Open an unused public Manufacturing prompt through the catalogue and accept its default business checks on GO.
   {

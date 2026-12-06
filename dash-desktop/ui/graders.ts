@@ -96,9 +96,71 @@ function selectedJudgeNotice(chosen:Set<string>) {
   return 'Check the local judge before starting · '+esc(names)+' · '+link("Local runtimes","providers","link");
 }
 let lastRemovedGrader:{scope:string;id:string;metric?:string}|null=null;
+const gdpvalScoreName="GDPval · written-content points";
+function usesGdpvalScoring(mode:UiMode) {
+  return mode==="quick"?!!workflows.quick.approved?.gdpvalSource:gdpvalSnapshot(dataset());
+}
+function gdpvalScoringPlan(mode:UiMode,inspectionOnly=false) {
+  const w=workflows[mode],source=w.approved?.gdpvalSource;
+  const snapshot=mode==="quick"?source?.datasetId:dataset()?.id;
+  const picker=mode==="quick"?'<div data-gdpval-judge>'+(inspectionOnly?'':caseJudgePicker(w))+'</div>':
+    '<input type="hidden" name="datasetScorer" value="case-judge">'+caseJudgePicker(w);
+  const inspect=mode==="quick"?'<label class="choice"><input type="checkbox" data-qc-inspect '+(inspectionOnly?'checked':'')+'>Inspect answers without a quality verdict</label>':'';
+  return '<section class="wf-options-body" data-gdpval-scoring><h3>'+gdpvalScoreName+'</h3>'+
+    '<p>Opik G-Eval checks each approved criterion against the written response. Meeting a criterion earns its published points. A case passes at 80% of the selected points.</p>'+inspect+picker+
+    '<details class="wf-options" data-gdpval-criteria="'+esc(snapshot ?? "")+'"'+(source?' data-task="'+esc(source.taskId)+'"':'')+
+    '><summary>Approved criteria and source points</summary><div class="wf-options-body" data-rubric-content></div></details></section>';
+}
+async function readGdpvalScoringCriteria(panel:HTMLDetailsElement) {
+  const host=panel.querySelector<HTMLElement>("[data-rubric-content]"),datasetId=panel.dataset.gdpvalCriteria;
+  if(!host || host.hasChildNodes() || !datasetId)return;
+  if(!supportsGdpvalReview()){host.textContent=restartGdpvalReview;return;}
+  host.innerHTML='<p role="status">Reading the approved scoring criteria…</p>';
+  try{
+    const tasks=new Map<string,{datasetId:string;taskId:string;paired:boolean}>();
+    if(panel.dataset.task)tasks.set(panel.dataset.task,{datasetId,taskId:panel.dataset.task,paired:false});
+    else{
+      const snapshot=await api.dataset(datasetId);
+      if(snapshot.id!==datasetId || !snapshot.rows.length)throw Error("The saved GDPval snapshot could not be verified.");
+      for(const row of snapshot.rows){
+        const loc=row.source_locator;
+        if(!isRecord(loc) || typeof loc.taskId!=="string" || !(loc.kind==="gdpval-content-v1" || loc.kind==="dash-gdpval-variation-v1"))
+          throw Error("The case’s GDPval source could not be verified.");
+        const paired=loc.kind==="dash-gdpval-variation-v1",original=paired?loc.sourceDatasetId:datasetId;
+        if(typeof original!=="string")throw Error("The paired case has no saved source snapshot.");
+        tasks.set(original+"/"+loc.taskId,{datasetId:original,taskId:loc.taskId,paired});
+      }
+    }
+    const sections=await Promise.all([...tasks.values()].map(async({datasetId,taskId,paired})=>{
+      const preview=await api.previewGdpvalTask({datasetId,taskId});
+      if(previousGdpvalPreview(preview))return '<p>'+esc(restartGdpvalReview)+'</p>';
+      if(preview.id!==taskId || !validGdpvalRubric(preview))throw Error("The saved source criteria could not be verified.");
+      return '<section><h4>'+esc(preview.title)+'</h4>'+(paired?'<p>Published control and reviewed variation use these same criteria.</p>':'')+
+        gdpvalRubricContent(preview)+'</section>';
+    }));
+    if(host.isConnected)host.innerHTML=sections.join("");
+  }catch(error){
+    if(host.isConnected)host.innerHTML='<p role="alert">'+esc(errorText(error))+'</p><button type="button" class="quiet" data-retry-gdpval-criteria>Retry local rubric</button>';
+  }
+}
+document.addEventListener("toggle",event=>{
+  const panel=event.target;
+  if(panel instanceof HTMLDetailsElement && panel.open && panel.hasAttribute("data-gdpval-criteria"))void readGdpvalScoringCriteria(panel);
+},true);
+document.addEventListener("click",event=>{
+  const button=event.target instanceof Element?event.target.closest("[data-retry-gdpval-criteria]"):null;
+  const panel=button?.closest<HTMLDetailsElement>("[data-gdpval-criteria]");
+  if(panel){panel.querySelector("[data-rubric-content]")?.replaceChildren();void readGdpvalScoringCriteria(panel);}
+});
+function runGraderCatalogueLink(mode:UiMode) {
+  return '<a class="link" data-run-choose-graders href="#'+esc(runLibraryPath(mode))+'">Open grader catalogue</a>';
+}
 function runGraderHeader(mode:UiMode) {
-  const path=runLibraryPath(mode);
-  return '<div class="qc-section-title"><div class="setup-help-heading"><h2>Choose graders</h2>'+setupHelp(mode+"-graders","Explain grader selection","Automatic diagnostics can confirm that an answer arrived or parsed. Choose a business grader to check the answer against your success criteria, such as whether a measured part meets the active drawing.")+'</div><a class="link" data-run-choose-graders href="#'+esc(path)+'">Open grader catalogue</a></div>';
+  const source=usesGdpvalScoring(mode),snapshot=mode==="dataset"?dataset():undefined;
+  const help=source?"The source judge assesses the approved GDPval criteria. Automatic checks and any additional graders appear separately.":
+    "Automatic diagnostics can confirm that an answer arrived or parsed. Choose a business grader to check the answer against your success criteria, such as whether a measured part meets the active drawing.";
+  return '<div class="qc-section-title"><div class="setup-help-heading"><h2>Choose graders</h2>'+setupHelp(mode+"-graders","Explain grader selection",help)+'</div>'+
+    (source?'':runGraderCatalogueLink(mode))+'</div>'+(snapshot?'<p class="wf-hint">Dataset · '+esc(snapshot.name)+' · '+esc(snapshot.version)+'</p>':'');
 }
 function selectedRunGraders(mode:UiMode,scope:string,ids:Iterable<string>,mapped:ReadonlyMap<string,string>=new Map()) {
   const chosen=[...new Set(ids)],removed=lastRemovedGrader?.scope===scope?lastRemovedGrader.id:undefined;
@@ -109,8 +171,8 @@ function selectedRunGraders(mode:UiMode,scope:string,ids:Iterable<string>,mapped
     return '<li><span>'+esc(name)+(mapped.has(id)?'<small>'+esc(mapped.get(id))+'</small>':"")+'</span>'+
       '<a class="link" href="#'+esc(runLibraryPath(mode)+'?replace='+encodeURIComponent(id))+'" aria-label="'+esc("Review replacement for "+name)+'">Review replacement</a><button type="button" class="grader-selection-action" data-run-remove="'+esc(id)+'"'+extra+' aria-label="'+esc("Remove "+name+" from this run")+'"><span aria-hidden="true">×</span></button></li>';
   });
-  return '<section data-selected-graders><h3 class="qc-line-label">Selected graders</h3>'+
-    (items.length?'<ul class="qc-additional-versions">'+items.join("")+'</ul>':'<p class="wf-hint">No saved grader versions attached.</p>')+
+  return '<section data-selected-graders><h3 class="qc-line-label">'+(usesGdpvalScoring(mode)?"Selected supplemental graders":"Selected graders")+'</h3>'+
+    (items.length?'<ul class="qc-additional-versions">'+items.join("")+'</ul>':'<p class="wf-hint">'+(usesGdpvalScoring(mode)?"No supplemental grader selected.":"No saved grader versions attached.")+'</p>')+
     (removed?'<button type="button" data-run-restore="'+esc(removed)+'" class="link">Restore '+esc(state.graders.find(g=>g.id===removed)?.name || "grader")+'</button>':"")+'</section>';
 }
 function inlineGraderChoices(ctx:RunGraderContext) {
@@ -128,9 +190,11 @@ function inlineGraderChoices(ctx:RunGraderContext) {
       (note?'<small>'+esc(note)+'</small>':'')+'</div><button type="button" class="quiet" data-inline-grader="'+esc(g.id)+'" aria-pressed="'+picked+'" aria-label="'+
       esc((picked?"Remove ":"Add ")+g.name+" v"+g.version)+'" '+(issue && !picked?'disabled':'')+'>'+(picked?"Remove":issue?"Unavailable":"Add")+'</button></li>';
   }
-  return '<section class="inline-graders" data-inline-choices><h3>Recommended graders</h3>'+
-    (recommended.length?'<ul data-recommended-graders>'+recommended.map(g=>item(g,g.reason)).join("")+'</ul>':'<p class="wf-hint">No saved grader matched this task and its available evidence.</p>')+
-    (others.length?'<details data-other-graders><summary>Other graders ('+others.length+')</summary><ul>'+others.map(g=>item(g)).join("")+'</ul></details>':'')+'</section>';
+  const source=usesGdpvalScoring(ctx.mode);
+  return '<section class="inline-graders" data-inline-choices><h3>'+(source?'Optional supplemental graders':'Recommended graders')+'</h3>'+
+    (source?'<p class="wf-hint">Add a separate score for another question you want to assess.</p>':'')+
+    (recommended.length?'<ul data-recommended-graders>'+recommended.map(g=>item(g,g.reason)).join("")+'</ul>':'<p class="wf-hint">'+(source?'No supplemental grader is recommended for this task.':'No saved grader matched this task and its available evidence.')+'</p>')+
+    (others.length?'<details data-other-graders><summary>Other graders ('+others.length+')</summary><ul>'+others.map(g=>item(g)).join("")+'</ul></details>':'')+(source?runGraderCatalogueLink(ctx.mode):'')+'</section>';
 }
 function refreshInlineGraderChoices(mode:UiMode) {
   const panel=document.querySelector<HTMLElement>("[data-inline-choices]"),ctx=runGraderContext(mode);
@@ -140,21 +204,22 @@ function refreshInlineGraderChoices(mode:UiMode) {
   const details=document.querySelector<HTMLDetailsElement>("[data-other-graders]");if(details && expanded)details.open=true;
 }
 function requestedItemsLink(mode:UiMode) {
-  if(!state.completenessPreset)return "";
+  if(!state.completenessPreset || usesGdpvalScoring(mode))return "";
   return '<p class="wf-hint"><a class="link" data-run-requested-items href="#'+esc(runLibraryPath(mode)+"?setup=requested-items")+
     '">Requested items present · local decision grader</a></p>';
 }
 function runGraderPanel(mode:UiMode,scope:string,versions:string,controls:string,automatic?:UiGrader[]) {
-  const ctx=automatic && runGraderContext(mode);
-  const base=automatic?.length?automaticChecks(automatic):automatic?'<section class="gc-auto"><h3>Automatic checks</h3><p>No automatic checks for this run.</p></section>':"";
-  return '<section id="qc-grading" class="qc-grading" data-grading-mode="'+mode+'" tabindex="-1" aria-label="Grading plan">'+runGraderHeader(mode)+base+
+  const ctx=automatic && runGraderContext(mode),source=automatic && usesGdpvalScoring(mode);
+  const base=automatic?.length?automaticChecks(automatic):automatic?'<section class="gc-auto"><h3>Automatic checks</h3><p>'+(source?'No additional automatic checks enabled.':'No automatic checks for this run.')+'</p></section>':"";
+  const plan=source?gdpvalScoringPlan(mode,mode==="quick" && !!quickGradePlan()?.inspectionOnly):"";
+  return '<section id="qc-grading" class="qc-grading" data-grading-mode="'+mode+'" tabindex="-1" aria-label="Grading plan">'+runGraderHeader(mode)+plan+base+
     (automatic?'<div data-run-grader-design>'+gradeDesignerView(scope)+'</div>':"")+
     (ctx?inlineGraderChoices(ctx):"")+'<div class="qc-attached">'+versions+'</div>'+controls+(automatic?requestedItemsLink(mode):"")+'</section>';
 }
 function graderPicker(){
   const scope=activeDatasetGraderScope(),chosen=datasetGradeSelection(scope),issue=referenceScoringIssue();
   if(!datasetGradingChoices)return runGraderPanel("dataset",scope,selectedRunGraders("dataset",scope,chosen),datasetGradingFailure());
-  const controls='<p class="wf-hint">Each case has its own answer key in the selected dataset version. Both candidates are graded against the same key for that case.</p>'+datasetScorerControl()+'<div id="dataset-judge-note" role="status" class="wf-hint">'+selectedJudgeNotice(chosen)+'</div>'+
+  const controls=(usesGdpvalScoring("dataset")?"":'<p class="wf-hint">Each case has its own answer key in the selected dataset version. Both candidates are graded against the same key for that case.</p>'+datasetScorerControl())+'<div id="dataset-judge-note" role="status" class="wf-hint">'+selectedJudgeNotice(chosen)+'</div>'+
     '<div id="dataset-score-readiness">'+datasetScoreReadiness()+'</div>'+
     '<p id="dataset-scoring-issue" role="status" class="wf-hint" '+(issue?'':'hidden')+'>'+esc(issue)+'</p>';
   return runGraderPanel("dataset",scope,selectedRunGraders("dataset",scope,chosen),controls,datasetGradingChoices?.automatic || []);

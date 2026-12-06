@@ -19,12 +19,12 @@ function scoreCriteria(mode:UiMode):ScoreCriterion[]{
     if(m.kind==="rubric")rows.push({key:"@measure/"+index,label:m.metric,rule:m.criteria ?? m.metric});
   });
   if(payload?.outcomeRubric)rows.push({key:"@outcome",label:"Combined outcome rubric",rule:payload.outcomeRubric.criteria});
-  if(mode==="quick" && payload?.caseJudgeId)rows.push({key:"@case",label:"GDPval text rubric",rule:"The independent judge applies the selected source criteria to the written response."});
+  if(mode==="quick" && payload?.caseJudgeId)rows.push({key:"@case",label:gdpvalScoreName,rule:"The independent judge applies the selected source criteria to the written response."});
   if(mode==="dataset"){
     const d=dataset();
     if(d && pack()?.kind!=="reference")rows.unshift({key:"@scenario",label:"Scenario check",rule:"All checks in the pinned scenario policy. Set its weight to zero if separate criteria already measure the same outcome."});
     else if(d && datasetScoringMethod(d)==="exact-reference")rows.unshift({key:"@scenario",label:"Exact reference match",rule:"The saved case answer must match its verified reference."});
-    else if(d && datasetScoringMethod(d)==="case-judge")rows.push({key:"@case",label:"Case reference and rubric",rule:"Opik G-Eval applies each case’s rubric and SME evidence."});
+    else if(d && datasetScoringMethod(d)==="case-judge")rows.push({key:"@case",label:gdpvalSnapshot(d)?gdpvalScoreName:"Case reference and rubric",rule:gdpvalSnapshot(d)?"The independent judge applies each case’s published written-content criteria.":"Opik G-Eval applies each case’s rubric and SME evidence."});
   }
   return rows;
 }
@@ -85,7 +85,9 @@ function weightFields(criteria:ScoreCriterion[],rows:UiWeights){
 }
 function launchScorecard(mode:UiMode){
   const criteria=scoreCriteria(mode),d=draftCard(mode,criteria),hints=cardSuggestions.get(graderRunKey(cardScope(mode),mode));
-  return '<section class="panel sc-panel" data-card-mode="'+mode+'"><div class="setup-help-heading"><label><input type="checkbox" data-weight-toggle '+(d.enabled?'checked':'')+'> Weighted scenario rubric</label>'+setupHelp(mode+"-weight","Explain grader weights and pass thresholds","A grader worth 40 points contributes 30 points when it earns 75% credit. With an 80% pass threshold the check still falls short. A mandatory check must pass on every case.")+'</div>'+
+  const source=usesGdpvalScoring(mode);
+  return '<section class="panel sc-panel" data-card-mode="'+mode+'"><div class="setup-help-heading"><label><input type="checkbox" data-weight-toggle '+(d.enabled?'checked':'')+'> '+(source?'Weight scores across graders':'Weighted scenario rubric')+'</label>'+setupHelp(mode+"-weight","Explain grader weights and pass thresholds","A grader worth 40 points contributes 30 points when it earns 75% credit. With an 80% pass threshold the check still falls short. A mandatory check must pass on every case.")+'</div>'+
+    (source?'<p class="wf-hint">The GDPval grader uses the original published points. These optional weights combine its score with other grader scores.</p>':'')+
     (d.enabled?'<p>Allocate 100 points. A mandatory check must pass on every case.</p>'+weightFields(criteria,d.rows)+
       '<p role="status">'+esc(scorecardIssue(mode) || "100 points allocated")+'</p>'+
       '<button type="button" class="quiet" data-weight-reset>'+esc(hints?.size?"Apply suggested weights":"Split points equally")+'</button>'+

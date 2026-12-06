@@ -55,7 +55,7 @@ const taskPin=z.strictObject({
   originalRubricCount:z.number().int().min(1).max(300),rubricItemIds:z.array(z.uuid()).min(1).max(6)
 }).refine(pin=>pin.rubricItemIds.length<=pin.originalRubricCount && unique(pin.rubricItemIds));
 export type GdpvalTaskPin=Omit<z.infer<typeof taskPin>,"rubricItemIds"> & {rubricItemIds:readonly string[]};
-const collection=z.strictObject({id:collectionId,title:label,industry:z.enum(["Manufacturing","Financial Services"])});
+const collection=z.strictObject({id:collectionId,title:label,occupationLabel:label,industry:z.enum(["Manufacturing","Financial Services"])});
 export const gdpvalLaunchSchema=z.strictObject({
   ...published,parquetSha256:sha256,collections:z.array(collection).min(1),tasks:z.array(taskPin).min(1)
 }).refine(launch=>{

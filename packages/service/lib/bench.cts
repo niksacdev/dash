@@ -627,7 +627,7 @@ export class Bench {
       runs.push({...summary,...(lineage && {lineage}),status:this.visibleStatus(summary.id,summary.status)});
     }
     return {
-      gdpvalSourceReviewVersion:1 as const,
+      gdpvalSourceReviewVersion:1 as const,asWrittenPromptVersion:1 as const,
       occupationalExperts:this.workflow.occupationalProfiles.list(),
       visualEvidenceVersion:1 as const,automotivePanelTask,bundledPanelEvidence:exampleBindings(this.db),
       panelVocabulary:{zones:panelZones,defects:panelDefects},

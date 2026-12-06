@@ -9,7 +9,7 @@ An automotive buyer wants to revise an electronics sourcing workflow. Can two mo
 
 <a id="try-an-industry-language-model-workflow"></a>
 
-1. In **Quick compare → Define outcome**, choose **Revise an automotive electronics sourcing workflow**. Read the buyer’s request, then inspect **What the grader scores**. Expand the full rubric to see which of the 51 published criteria are in scope. **Return to my task** restores the custom draft you were editing.
+1. In **Quick compare → Define outcome**, choose **Manufacturing** under Industry and **Automotive Buyer** under Occupation. Select **Revise an automotive electronics sourcing workflow** and open the task. Read the buyer’s request and its **Business success criteria**. Expand the full rubric to see which of the 51 published criteria are in scope. **Return to my task** restores the custom draft you were editing.
 2. Choose **Approve source rubric and continue** to use the published case. Choose two models and review the grading plan and judge. Both models receive the same public request. The judge receives each saved answer and the selected weighted criteria.
 3. Under **Execute**, check the destinations and start the comparison. In the report, inspect the answer and the grader’s evidence for each awarded or missed point. [How GDPval text scoring works](graders.md#grade-a-gdpval-response)
 
@@ -17,9 +17,11 @@ An automotive buyer wants to revise an electronics sourcing workflow. Can two mo
 
 ## Write a custom objective
 
-Enter the decision a colleague needs and the records they can use. For example, a shift lead needs a disposition for a shaft measuring 10.04 mm. Active drawing B permits 9.97–10.03 mm inclusive, and the receiving rule sends an out-of-limit sample to Quality for a signed recheck.
+Start with a blank **Task objective**, or open an occupation sample and choose **Customize this task**. The copy includes the public task and editable written success criteria. Change the deliverable, add your own case data and edit or remove criteria to match your work. The copy starts its own version history and the published sample stays available for repeat comparisons.
 
-Generate and edit the candidate request, then choose **Generate success criteria**. The expert uses your original objective and public evidence. For this case, score the decision and the cited drawing separately. Once the criteria are complete, approve the case and choose the models. The custom rubric records your requirements. [Check the result against the drawing](graders.md#verify-an-inspection-handoff-against-the-active-drawing)
+Enter the decision a colleague needs and the records they can use. A model evaluation can include images or sampled video. Connected agent profiles currently accept text. For example, a shift lead needs a disposition for a shaft measuring 10.04 mm. Active drawing B permits 9.97–10.03 mm inclusive, and the receiving rule sends an out-of-limit sample to Quality for a signed recheck.
+
+Choose **Use my wording** to send your plain-text request as entered, or **Generate prompt** for a model-assisted rewrite. Review the candidate request, then choose **Generate success criteria**. The expert uses your original objective and public evidence. For this case, score the decision and the cited drawing separately. Once the criteria are complete, approve the case and choose the models. The custom rubric records your requirements. [Check the result against the drawing](graders.md#verify-an-inspection-handoff-against-the-active-drawing)
 
 ## Simulate Real World
 
@@ -73,7 +75,7 @@ The four stages keep the approved task, candidate lineup and scoring plan togeth
 
 ## Save and resume an evaluation
 
-Choose **Save draft** and reopen it from **Workbench → Drafts** to resume the prompt, dataset or model selection. Leaving an edited setup gives you a choice to save or discard. On resume, supply the private answer key again, re-enter custom Quick judge wording where requested and reconnect endpoints that require a session key. From a finished report, **Start next iteration** carries the approved setup into run history.
+Quick compare in the sidebar or on Overview starts a new case at **Define outcome**. To continue a setup later, choose **Save draft** and reopen it from **Workbench → Drafts** to resume the prompt, dataset or model selection. Leaving an edited setup gives you a choice to save or discard. On resume, supply the private answer key again, re-enter custom Quick judge wording where requested and reconnect endpoints that require a session key. From a finished report, **Start next iteration** carries the approved setup into run history.
 
 ## Read AI planning activity
 

@@ -118,7 +118,16 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     assert.match(overviewCopy,/graders score.*published rubric/);
     await click('a[href="#compare/gdpval"]');await wait(at(picker));
     assert.equal(reads.length,0,"Opening the local inventory requires no source download");
-    assert.deepEqual(await js("Array.from(document.querySelector('[data-gdpval-collection]').options,o=>o.text)"),["Manufacturing","Automotive","Financial Services"]);
+    assert.deepEqual(await js("Array.from(document.querySelector('[data-gdpval-industry]').options,o=>o.text)"),["Manufacturing","Financial Services"]);
+    assert.deepEqual(await js("Array.from(document.querySelector('[data-gdpval-collection]').options,o=>o.text)"),["Industrial Engineer","Automotive Buyer"]);
+    await choose("[data-gdpval-collection]","automotive");await awaitCriteria();
+    assert.equal(await js("document.querySelector('[data-gdpval-task]').options.length"),2);
+    await choose("[data-gdpval-industry]","Financial Services");await awaitCriteria();
+    assert.equal(await js("document.querySelector('[data-gdpval-collection]').selectedOptions[0].text"),"Financial and Investment Analyst");
+    assert.match(String(await js("document.querySelector('[data-gdpval-case]').textContent")),/Financial and Investment Analysts/);
+    await click(active+" [data-gdpval-view]");await awaitCriteria();
+    await click(active+" [data-gdpval-close]");
+    assert.equal(await js("document.activeElement.matches('[data-gdpval-view]')"),true,"Return restores focus to the visible preview trigger");
     const firstSample=String(await js("document.querySelector('[data-gdpval-sample]').dataset.gdpvalSample"));
     assert.equal(firstSample,industrialPin.taskId);
     await verifyPreviousRunner();
@@ -153,6 +162,7 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     await wait("!!document.querySelector('[data-gdpval-attribution]') && quickGradePlan()?.options");
     assert.match(String(await js("document.querySelector('[data-gdpval-attribution]').innerText")),/Industrial Engineers/);
     assert.equal(await currentStage(),"candidates");
+    assert.match(String(await js("document.querySelector('[data-gdpval-scoring]').textContent")),/GDPval/);
     const approved=await js("workflows.quick.approved.prompt");
     assert.ok(typeof approved==="string" && approved.startsWith(industrialTask.prompt) && !approved.includes(industrialCriterion));
     await click('[data-model="'+judge.id+'"]');
@@ -218,13 +228,15 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     });
     try {
       await click(active+" [data-gdpval-load]");await loading;
-      await click('.run-stages [data-stage-target="candidates"]');
-      await click('.run-stages [data-stage-target="input"]');
+      assert.equal(await js("document.querySelector('.run-stages [data-stage-target=candidates]').disabled"),true,
+        "A selected source cannot advance with the previous dataset before approval");
+      await click(active+" [data-gdpval-close]");
       allowLoad();
-      await wait("!document.querySelector('[data-gdpval-load]').disabled");
+      await wait(at("[data-gdpval-view]"));
       assert.equal(await js("document.querySelector('#ds').value"),initialDataset,"An import abandoned during navigation cannot replace the active setup");
       assert.equal(await js("document.querySelector('.run-stages [aria-current]').dataset.stageTarget"),"input");
     }finally{allowLoad();delayed.mock.restore();}
+    await click(sample("manufacturing"));await awaitCriteria();
     await click(active+" [data-gdpval-load]");
     await wait(at("#dataset-run-form [name=caseJudgeId]"));
     assert.equal(await js("document.querySelector('.run-stages [aria-current]').dataset.stageTarget"),"candidates");
@@ -345,18 +357,54 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
       const {requestId}=z.object({requestId:z.uuid()}).parse(request.arguments[0]);
       const stopped=assert.rejects(present(request.result),/canceled|aborted/i);
       const canceled=once(signal,"abort",{signal:AbortSignal.timeout(5000)});
-      await click('.run-stages [data-stage-target="candidates"]');await canceled;
-      await click('.run-stages [data-stage-target="input"]');
-      assert.match(String(await js("document.querySelector('[data-gdpval-status]').textContent")),/Canceling generation/);
-      assert.equal(await js("document.querySelector('[data-gdpval-load]').disabled"),false);
+      await click(active+" [data-gdpval-close]");await canceled;
       releaseReview();await stopped;
-      await wait("!document.querySelector('[data-gdpval-generate]').disabled");
-      assert.match(String(await js("document.querySelector('[data-gdpval-status]').textContent")),/Generation canceled/);
+      assert.equal(await js(at("[data-gdpval-generate]")),false);
       assert.equal(await js(at(".variation-proposal, [data-use-variations]")),false);
       assert.equal(await js("document.querySelector('#ds').value"),priorDataset);
       assert.equal(bench.db.prepare("SELECT id FROM gdpval_variations WHERE id=?").get(requestId),undefined,
         "A late reviewer reply cannot persist an abandoned proposal");
       assert.equal(inputs.length,priorInputs+pairs.length);
     }finally{releaseReview();holdReview=undefined;preparing.mock.restore();}
+    await js("void startFreshRun('quick')");
+    await wait("!!document.querySelector('dialog[open] button[value=leave],#wf-objective')");
+    if(await js(at('dialog[open] button[value=leave]')))await click('dialog[open] button[value=leave]');
+    await wait(at("#wf-objective"));
+    await wait(at(picker));await click(sample("manufacturing"));await awaitCriteria();
+    assert.equal(await js("document.querySelector('[data-gdpval-scored] h4').textContent"),"Business success criteria");
+    assert.ok(await js("document.querySelector('[data-variation-panel]').open"));
+    await click(active+" [data-gdpval-customize]");await wait("document.activeElement?.id==='wf-objective'");
+    assert.equal(await js("document.querySelector('#wf-objective').value"),industrialTask.prompt);
+    assert.equal(await js("document.querySelector('[data-business-field=criterion]').value"),industrialCriterion);
+    assert.equal(await js("workflows.quick.expertOccupation"),industrialTask.occupation);
+    assert.ok(await js("document.querySelector('[data-visual-editor=quick]').checkVisibility()"));
+    const sourceId=String(await js("workflows.quick.parentId"));
+    const edit=(selector:string,value:string)=>js("(()=>{const el=document.querySelector("+q(selector)+");el.value="+q(value)+";el.dispatchEvent(new Event('input',{bubbles:true}));})()");
+    const myTask="Review the parcel exception handoff. Dock 4 has one receiving operator today.";
+    const myCriterion="Identify who acknowledges the dock 4 handoff.";
+    await edit("#wf-objective",myTask);
+    await edit('[data-business-field="criterion"][data-business-index="0"]',myCriterion);
+    const requestPrompt=mock.method(bench,"generateQuickPrompt");
+    const oldList=mock.method(bench,"list",()=>{const old=list();Reflect.deleteProperty(old,"asWrittenPromptVersion");return old;});
+    try{
+      await js("api.list().then(latest=>{state=latest;})");
+      await click("#wf-as-written");
+      await wait("document.querySelector('.wf-error')?.textContent.includes('reopen it to use your exact wording')");
+      assert.equal(requestPrompt.mock.callCount(),0,"An older host must not receive the request as a model-assisted rewrite");
+      assert.equal(await js("document.querySelector('#wf-objective').value"),myTask);
+    }finally{oldList.mock.restore();requestPrompt.mock.restore();await js("api.list().then(latest=>{state=latest;})");}
+    assert.equal(await js("document.querySelector('#wf-design-form button[type=submit]').id"),"wf-design");
+    await click("#wf-as-written");await wait(at("#wf-prompt"));
+    assert.equal(await js("workflows.quick.reviewPrompt"),myTask);
+    assert.equal(await js("workflows.quick.draft.objective"),myTask);
+    assert.ok(!String(await js("workflows.quick.reviewPrompt")).includes(myCriterion));
+    await click("#wf-generate-criteria");await wait(at("#wf-approve"));
+    assert.equal(await js("document.querySelector('[data-business-field=criterion]').value"),myCriterion);
+    await click("#wf-approve");await wait("!!workflows.quick.approved");
+    const copy=bench.workflow.get(String(await js("workflows.quick.approved.id")));
+    assert.equal(copy.version,1);assert.equal(copy.parentId,sourceId);assert.notEqual(copy.familyId,bench.workflow.get(sourceId).familyId);
+    assert.equal(copy.gdpvalSource,undefined);assert.ok(copy.requirements.includes(myCriterion));
+    assert.equal(bench.workflow.get(sourceId).objective,industrialTask.prompt);
+    assert.equal(inputs.length,priorInputs+pairs.length,"Personalizing and approving a task sends no candidate requests");
   }finally{fetchTask.mock.restore();Object.assign(bench.adapters,previous);}
 }

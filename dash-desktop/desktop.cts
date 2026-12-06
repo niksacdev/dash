@@ -5,8 +5,9 @@ import {constants} from "node:fs";
 import {randomUUID} from "node:crypto";
 import {pathToFileURL} from "node:url";
 import {openWorkspace,workspaceOperations,type WorkspaceHost,type WorkspaceService} from "@dash/service";
-import {appMonitor,createDeviceSampler,judgeReadinessReasons,startOperationsLog} from "@dash/service/desktop";
+import {appMonitor,createDeviceSampler,startOperationsLog} from "@dash/service/desktop";
 import {desktopFailure} from "@dash/service/errors";
+import {decideJudgeReadiness,withLaunchDocument} from "./judge-readiness-host.cjs";
 
 const page=path.join(__dirname,"ui","index.html");
 const pageUrl=pathToFileURL(page).href;
@@ -61,13 +62,7 @@ function desktopHost(profileDirectory:string):WorkspaceHost {
       return image.toJPEG(90);
     },
     sampleDevice:createDeviceSampler({userData:profileDirectory,getAppMetrics:()=>app.getAppMetrics()}),
-    async decideJudgeReadiness(warnings){
-      const detail=warnings.map(w=>w.model+" · "+w.graders.join(", ")+"\n"+judgeReadinessReasons[w.issue]).join("\n\n");
-      const choice=await dialog.showMessageBox(owner(),{type:"warning",title:"Judge readiness",message:"Some graders cannot score this evaluation.",
-        detail:detail+"\n\nContinue to collect candidate responses and run the remaining checks. The affected scores will be missing.",
-        buttons:["Fix setup","Continue without these scores"],defaultId:0,cancelId:0,noLink:true});
-      return choice.response===1;
-    },
+    decideJudgeReadiness,
     async chooseDatasetFile(){
       const selection=await dialog.showOpenDialog(owner(),{title:"Import a versioned dataset",properties:["openFile"],filters:[{name:"JSON Lines",extensions:["jsonl"]}]});
       if(selection.canceled || !selection.filePaths.length)return null;
@@ -121,6 +116,7 @@ function initialize(createService:typeof openWorkspace=openWorkspace):WorkspaceS
       const frame=event.senderFrame;
       if(!win || win.isDestroyed() || !frame || event.sender!==win.webContents ||
           frame!==win.webContents.mainFrame || frame.url.split("#")[0]!==pageUrl)throw Error("Invalid sender.");
+      if(operation==="start")return withLaunchDocument(event.sender,frame,()=>service.dispatch(operation,args));
       return service.dispatch(operation,args);
     });
   }

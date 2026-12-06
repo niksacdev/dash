@@ -7,16 +7,19 @@
     {
       "id": "manufacturing",
       "title": "Manufacturing · Industrial Engineers",
+      "occupationLabel": "Industrial Engineer",
       "industry": "Manufacturing"
     },
     {
       "id": "automotive",
       "title": "Automotive · Buyers and Purchasing Agents",
+      "occupationLabel": "Automotive Buyer",
       "industry": "Manufacturing"
     },
     {
       "id": "financial-services",
       "title": "Financial Services · Financial and Investment Analysts",
+      "occupationLabel": "Financial and Investment Analyst",
       "industry": "Financial Services"
     }
   ],
