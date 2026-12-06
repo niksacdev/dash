@@ -171,6 +171,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0090 · Occupational experts](0090-occupational-experts.md) | Accepted | Confirmed independent occupational versions and the shared Developer trace inspector in the merged build on main. | [#106](https://github.com/niksacdev/dash/pull/106) |
 | 2026-12-05 | [0091 · Public bootstrap catalogue](0091-public-bootstrap.md) | Proposed | Distribute repository-authored platform defaults in a reproducible SQLite store with source-grounded occupational guidance. | [Operator scenarios](../reviews/outcome-workflow.md#install-and-inspect-shipped-agent-data) |
 | 2026-12-05 | [0091 · Public bootstrap catalogue](0091-public-bootstrap.md) | Accepted | Confirmed the repository-built SQLite catalogue and verified GDPval prefetch on main at `089b1993`. | [Merged PR #107](https://github.com/niksacdev/dash/pull/107) |
+| 2026-12-06 | [0092 · Agent comparison and HIL on Overview](0092-overview-agents-hil.md) | Proposed | Give agents a separate comparison example and label the planned hardware test. Extends 0019 and 0087. | [Implementation review](https://github.com/niksacdev/dash/pull/111) |
+| 2026-12-06 | [0092 · Agent comparison and HIL on Overview](0092-overview-agents-hil.md) | Accepted | The maintainer requested distinct model and agent comparisons and a planned-feature label beneath HIL. | [Implementation review](https://github.com/niksacdev/dash/pull/111) |
 
 ## Maintaining the history
 

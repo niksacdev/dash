@@ -10,10 +10,11 @@ const scenes=[
   {key:"domains",detail:/(?=[\s\S]*financial services)(?=[\s\S]*manufacturing)(?=[\s\S]*automotive)/i},
   {key:"objective",detail:/18–22 mm.*24 mm/i},
   {key:"compare",detail:/same inspection record.*HOLD.*RELEASE/i},
+  {key:"agents",detail:/Pi and Hermes.*same commissioning packet.*two releases.*compatible agent endpoint.*tool calls its host reported/i},
   {key:"graders",detail:/verified answer.*HOLD.*RELEASE/i},
   {key:"trace",detail:/tool lookup.*Opik.*Expert Log/i},
-  {key:"future",detail:/Hardware in the Loop is planned/i},
   {key:"hosting",detail:/local model.*private deployment.*API/i},
+  {key:"hil",detail:/Hardware in the Loop.*target speed in DASH.*physical controller.*simulated motor.*within tolerance/i},
   {key:"resources",detail:/operator guide/i},
 ];
 const tour="#overview-tour", opener="#tour-open", action=(name:string)=>tour+" [data-tour-action="+name+"]";
@@ -44,6 +45,13 @@ export async function checkOverviewTour(win:BrowserWindow,js:(source:string)=>Pr
     assert.equal(await js("document.querySelector('#overview-tour').dataset.visual"),scenes[n].key);
     assert.ok(await js("document.querySelector('#tour-title')?.textContent.trim().length>0"));
     assert.match(z.string().parse(await js("document.querySelector('#tour-detail').textContent")),scenes[n].detail);
+    const planned=scenes[n].key==="hil";
+    assert.equal(await js("document.querySelector('#tour-status').hidden"),!planned);
+    if(planned){
+      assert.equal(await js("document.querySelector('#tour-title').textContent"),"HIL");
+      assert.equal(await js("document.querySelector('#tour-title + #tour-status').innerText"),"Planned Feature");
+      assert.match(z.string().parse(await js("document.querySelector('#tour-announcement').textContent")),/HIL.*Planned Feature/);
+    }
   };
   const closed="!document.querySelector('#overview-tour:modal')";
   try{
@@ -108,9 +116,9 @@ export async function checkOverviewTour(win:BrowserWindow,js:(source:string)=>Pr
           }
           for(let tries=0;tries<10 && !await js("document.activeElement.matches('[data-tour-link=guide]')");tries++)await key("Tab",9);
           assert.ok(await js("document.activeElement.matches('[data-tour-link=guide]')"),"The guide link is keyboard reachable");
-          await key("ArrowLeft",37);await scene(6);
+          await key("ArrowLeft",37);await scene(scenes.length-2);
           assert.ok(await js("document.activeElement.matches('[data-tour-action=next]')"),"Moving away from a link preserves focus in the tour");
-          await key("ArrowRight",39);await scene(7);
+          await key("ArrowRight",39);await scene(scenes.length-1);
           if(theme==="light"){
             const url=win.webContents.getURL();
             for(const name of ["repository","guide"] as const){
@@ -125,8 +133,17 @@ export async function checkOverviewTour(win:BrowserWindow,js:(source:string)=>Pr
       }
       await wait(closed+" && document.activeElement.id==='tour-open'");
     }
-    assert.equal(titles.size,8,"Each manual scene has its own accessible heading");
+    assert.equal(titles.size,scenes.length,"Each manual scene has its own accessible heading");
     await click(opener);await scene(0);await click(action("close"));await wait(closed);
+    assert.match(z.string().parse(await js("document.querySelector('.overview-description').innerText")),/models and deployed agents/i);
+    for(const [route,name] of [["compare","Quick compare"],["eval-agent","Agent EvalBench"]]){
+      const tile='.tiles a[href="#'+route+'"]';
+      if(route==="eval-agent")assert.match(z.string().parse(await js("document.querySelector("+q(tile)+").innerText")),/Pi, Hermes.*compatible agent endpoints/);
+      await click(tile);
+      await wait("location.hash==="+q("#"+route)+" && document.querySelector('#screen h1')?.textContent==="+q(name));
+      await js("history.back()");
+      await wait("document.querySelector('.overview-work h1')?.textContent==='Overview' && "+closed);
+    }
   }finally{
     opened.mock.restore();
     await client.sendCommand("Emulation.setEmulatedMedia",{features:[]});

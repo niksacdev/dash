@@ -27,13 +27,16 @@ function paintTourScene(index: number) {
   overviewTour.dataset.visual = scene.visual;
   overviewTour.querySelector<HTMLElement>("#tour-title")!.textContent = scene.title;
   overviewTour.querySelector<HTMLElement>("#tour-detail")!.textContent = scene.detail;
+  const status = overviewTour.querySelector<HTMLElement>("#tour-status")!;
+  status.textContent = scene.status ?? "";
+  status.hidden = !scene.status;
   const art = overviewTour.querySelector<HTMLElement>(".tour-art")!;
   const next = overviewTour.querySelector<HTMLButtonElement>('[data-tour-action="next"]')!;
   if (art.contains(document.activeElement)) next.focus({preventScroll: true});
   art.innerHTML = scene.illustration;
   const position = (index + 1) + " of " + overviewTourScenes.length;
   overviewTour.querySelector<HTMLElement>(".tour-progress")!.textContent = position;
-  overviewTour.querySelector<HTMLElement>("#tour-announcement")!.textContent = overviewTour.open ? position + ". " + scene.title : "";
+  overviewTour.querySelector<HTMLElement>("#tour-announcement")!.textContent = overviewTour.open ? [position, scene.title, scene.status].filter(Boolean).join(". ") : "";
   overviewTour.querySelector<HTMLElement>("#tour-error")!.hidden = true;
   const back = overviewTour.querySelector<HTMLButtonElement>('[data-tour-action="back"]')!;
   if (index === 0 && document.activeElement === back) next.focus();

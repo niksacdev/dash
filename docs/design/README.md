@@ -34,6 +34,6 @@ The previous inline carousel paired each domain with its own locally bundled edi
 
 ## Overview tour
 
-A centered dialog presents one concept per slide. The [tour scenes](../../dash-desktop/ui/tour-scenes.ts) use labeled line illustrations and brief motion to explain a decision, the evidence used to grade it, and a follow-up test. The user advances each slide. Reduced-motion mode preserves the illustrated relationships. The final page carries project attribution and links. [Welcome tour decision](../adr/0087-overview-welcome-tour.md)
+A centered dialog presents one concept per slide. The [tour scenes](../../dash-desktop/ui/tour-scenes.ts) use labeled line illustrations and brief motion to explain a decision, the evidence used to grade it, and a follow-up test. Model and agent comparisons have separate slides. The agent example compares answers and reported tool calls. The HIL slide carries a visible Planned Feature label beneath its title and shows DASH supervising the controller and simulated motor. The user advances each slide. Reduced-motion mode preserves the illustrated relationships. The final page carries project attribution and links. [Welcome tour decision](../adr/0087-overview-welcome-tour.md)
 
 [The earlier carousel capture](overview-capabilities.png) documents the previous photographic layout.

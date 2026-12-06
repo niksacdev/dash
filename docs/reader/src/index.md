@@ -25,4 +25,6 @@ Keep the cases, reference answers and grader versions fixed. Change one thing, s
 
 ## Open the Overview tour
 
-The desktop **Overview tour** follows an inspection case from the business question to the graded answer. To try the evaluation yourself, start with the [recorded earnings walkthrough](first-run.md).
+On **Overview**, choose **Quick compare** to give two models the same inspection record. Choose **Agent EvalBench** to compare Pi and Hermes, or two releases from your own compatible agent endpoint. Give both the same commissioning packet and check whether each requested the missing checklist. The answer shows its recommendation. Reported tool calls show which records it consulted. [Try the agent comparison](agents.md#try-the-commissioning-example)
+
+Open **Overview tour** in the toolbar to see both comparisons. The **HIL** slide is marked **Planned Feature**. It shows how a future Hardware in the Loop test could set a target speed in DASH and compare it with the speed returned by a simulated motor under a physical controller.

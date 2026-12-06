@@ -39,7 +39,7 @@ else {
       app.setAboutPanelOptions({
         applicationName: "DASH",
         applicationVersion: app.getVersion(),
-        credits: "Domain Assessment & Scoring Harness\nTurn a business outcome into a scored model run.",
+        credits: "Domain Assessment & Scoring Harness\nEvaluate models and deployed agents against your business criteria.",
       });
     }
     return showWorkspace();

@@ -147,7 +147,7 @@
       </header>
       <main id="screen" tabindex="-1"></main>
     </div>
-    <dialog id="overview-tour" closedby="any" aria-labelledby="tour-title" aria-describedby="tour-detail">
+    <dialog id="overview-tour" closedby="any" aria-labelledby="tour-title" aria-describedby="tour-status tour-detail">
       <div class="tour-top">
         <span class="tour-brand">DASH <span> / </span> Overview tour</span>
         <button type="button" data-tour-action="close" aria-label="Close tour" title="Close tour">
@@ -157,6 +157,7 @@
       <div class="tour-body">
         <div class="tour-art"></div>
         <h2 id="tour-title" tabindex="-1" autofocus></h2>
+        <span id="tour-status" hidden></span>
         <p id="tour-detail"></p>
         <p id="tour-error" role="alert" hidden></p>
       </div>

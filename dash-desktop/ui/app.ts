@@ -255,10 +255,10 @@ function bindDeviceDetails() {
 }
 async function home() {
   const power = typeof api.power === "function" ? await api.power().catch(() => null) : null;
-  return '<div class="overview"><div class="overview-work"><h1>Overview</h1><p class="overview-description">Domain Assessment &amp; Scoring Harness · Turn a business outcome into a scored model run.</p><section aria-labelledby="start-evaluation">'+
+  return '<div class="overview"><div class="overview-work"><h1>Overview</h1><p class="overview-description">Domain Assessment &amp; Scoring Harness · Evaluate models and deployed agents against your business criteria.</p><section aria-labelledby="start-evaluation">'+
     '<h2 id="start-evaluation">Start an evaluation</h2><div class="tiles">'+
     tile("compare","compare","Quick compare","Compare model answers to one prompt")+
-    tile("eval-agent","candidate","Agent EvalBench","Test agent versions and inspect their tool traces")+
+    tile("eval-agent","candidate","Agent EvalBench","Compare Pi, Hermes or your own compatible agent endpoints on the same cases")+
     tile("new","runs","Dataset run","Evaluate candidates across a saved set of cases")+'</div></section>'+
     '<section class="overview-gdpval" aria-labelledby="overview-gdpval"><h2 id="overview-gdpval">GDPval work samples</h2>'+
     '<p>Run a synthetic evaluation using a task written by an industry expert. DASH uses OpenAI’s GDPval tasks for Manufacturing, Automotive and Financial Services. Its graders score the written response against selected criteria from the published rubric.</p>'+
