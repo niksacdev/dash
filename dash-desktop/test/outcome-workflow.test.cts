@@ -621,6 +621,7 @@ test("approval keeps criteria only for exactly retained metrics in the final ord
   const cleared=await work.design(request);
   const empty=work.approve({draftId:cleared.draftId,prompt:cleared.prompt,metrics:[]});
   assert.deepEqual(work.get(empty.id).requirements,[]);
+  assert.equal(work.approve({draftId:cleared.draftId,prompt:cleared.prompt,metrics:[]}).id,empty.id);
 });
 
 test("an invented year is omitted and an echoed objective with a generic tip stays unoptimized",async t=>{
@@ -1274,7 +1275,13 @@ test("v2 distinguishes attributed scenario recovery, custom evidence gaps, and c
   assert.deepEqual(result.successCriteria,[{metric:"Check the inspection referral",criterion:"",kind:"business",source:"operator"}]);
   assert.throws(()=>work.approve({draftId:result.draftId,prompt:result.prompt}),/pass condition/);
   const manual={metric:"Check the inspection referral",criterion:"The answer names the controlling drawing and signed review requirement.",kind:"business",source:"operator"};
-  assert.equal(work.approve({draftId:result.draftId,prompt:result.prompt,successCriteria:[manual]}).successCriteria?.[0].source,"operator");
+  const customApproval={draftId:result.draftId,prompt:result.prompt};
+  assert.throws(()=>work.approve({...customApproval,successCriteria:[],metrics:[]}),/one business measure/);
+  assert.throws(()=>work.approve({...customApproval,successCriteria:[manual,{...manual,metric:"ＣＨＥＣＫ  the inspection referral"}]}),/distinct name/);
+  assert.throws(()=>work.approve({...customApproval,successCriteria:[{...manual,criterion:"   "}]}));
+  const approved=work.approve({...customApproval,successCriteria:[manual]});
+  assert.equal(approved.successCriteria?.[0].source,"operator");
+  assert.equal(work.approve({...customApproval,successCriteria:[manual]}).id,approved.id);
   const original=work.preparedForSave(custom.draftId);
   const canceled=work.generateSuccessCriteria({draftId:custom.draftId,requestId:"cancel-score"},{onStage:event=>{
     if(event.status==="running")work.cancel("cancel-score");

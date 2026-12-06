@@ -229,6 +229,7 @@ function clearActiveRun(mode:UiMode) {
       writeGraderAttachment(scope,[]);
       installScorecardDraft("dataset",scope,null);
     }
+    datasetId="";
   }
 }
 async function startFreshRun(mode:UiMode, targetSetup:"new"|"dataset-instructions"="new",agentIds:string[]=[],scope:UiCandidateScope=agentIds.length?"agents":"models") {
@@ -244,6 +245,7 @@ async function startFreshRun(mode:UiMode, targetSetup:"new"|"dataset-instruction
     return;
   }
   const stillHere=currentVisit();
+  const nativeSnapshot=targetSetup==="dataset-instructions" ? dataset() : undefined;
   const parentRun=targetSetup==="dataset-instructions" ? workflows.dataset.lineageParentId : undefined;
   const sampling=parentRun?workflows.dataset.sampling:undefined;
   const active=origin && hasDepartureChanges(origin) ? origin : null;
@@ -262,6 +264,10 @@ async function startFreshRun(mode:UiMode, targetSetup:"new"|"dataset-instruction
     return;
   }
   clearActiveRun(mode);
+  if(nativeSnapshot){
+    packId=nativeSnapshot.pack;datasetId=nativeSnapshot.id;workflows.dataset.datasetId=nativeSnapshot.id;
+    rememberDatasetSetup();
+  }
   if(agentIds.length){
     selectAgentVersions(mode,agentIds);
     if(mode==="dataset")rememberDatasetSetup();

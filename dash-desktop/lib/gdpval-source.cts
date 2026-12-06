@@ -31,6 +31,7 @@ const rowEnvelope=z.object({rows:z.tuple([z.object({row_idx:z.number().int(),row
 export interface GdpvalTask {
   taskId:string;collectionId:GdpvalCollectionId;title:string;sector:string;occupation:string;prompt:string;
   referenceFiles:string[];deliverableFiles:string[];rubric:{id:string;criterion:string;weight:number}[];
+  publishedRubric?:{id:string;criterion:string;points:number}[];
   originalRubricCount:number;revision:string;sha256:string;sourceUrl:string;
 }
 const integrityMessage="This GDPval task does not match the published version pinned by DASH. Check for a DASH update before importing it.";
@@ -57,6 +58,7 @@ export function verifyGdpvalRow(pin:GdpvalTaskPin,input:unknown):GdpvalTask {
   });
   return {taskId:r.task_id,collectionId:pin.collectionId,title:pin.title,sector:r.sector,occupation:r.occupation,prompt:r.prompt,
     referenceFiles:r.reference_files,deliverableFiles:r.deliverable_files,rubric,originalRubricCount:items.data.length,
+    publishedRubric:items.data.map(item=>({id:item.rubric_item_id,criterion:item.criterion,points:item.score})),
     revision:gdpvalRevision,sha256:digest,sourceUrl:gdpvalSourceUrl};
 }
 

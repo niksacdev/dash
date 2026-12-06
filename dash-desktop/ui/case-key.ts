@@ -23,6 +23,7 @@ function keySelect(label:string,part:string,pairs:readonly (readonly [string,str
   return formField(label,'<select data-key-part="'+part+'">'+pairs.map(([v,title])=>opt(v,title,value)).join("")+'</select>');
 }
 function guidedKey(target:KeyTarget,graders:UiGrader[],raw:string,required:boolean){
+  if(graders.some(automotivePanelRule))return inventoryEditor(target,raw,required);
   const saved=keyRecord(raw),field=graders.map(referenceFieldFor).find((k):k is string=>!!k);
   const range=graders.some(g=>g.ruleKey==="inspection-active-range");
   const decision=graders.some(g=>g.ruleKey==="inspection-sample-decision");

@@ -18,6 +18,12 @@ Start with a claim you can verify. For a shaft measuring 10.04 mm against a 10.0
 
 A grader measures the claim you give it. A successful tool call can earn full action credit even if the agent misreads the result. A complete, valid response can contain the wrong figure.
 
+### Choose graders for this run
+
+Start with **Automatic checks** to see what will run for this case. For example, a completed response can pass a format check and still give the wrong disposition. Match each business measure to a check that can distinguish an acceptable answer from a plausible error.
+
+If a business measure needs a new rule, open **Design your grader** directly below the automatic checks. To reuse a saved grader, review up to three recommendations or expand **Other graders**, then choose **Add** beside the version you want. Check the selected versions before execution. A recommendation can only use the evidence available for the case. For example, a signed-revision check needs the index and inventory for the packet being scored.
+
 ## Configure an Opik G-Eval rubric
 
 <a id="understand-the-proposed-rubric"></a>
@@ -44,7 +50,9 @@ For the automotive sourcing task, limiting repricing to the affected modules whe
 <a id="what-counts-as-an-expected-answer"></a>
 The **grader** is the reusable rule. The **answer key** holds the verified facts for one case. For example, “check the signed revision against the index” applies to many packets. “RC-17 requires signed C and contains only signed B” belongs to one packet. Both candidates are assessed against the same key. It stays out of the request sent to each candidate.
 
-In Quick compare, write the verified answer in **Answer key for this case**, or choose **Draft sample answer** and correct it against the source. In Dataset run, supply the reference on each row. When the public task already contains the governing facts, a suitable G-Eval rubric can use **Task and candidate answer**. A grader requiring an independent reference needs that reference before the run.
+If a selected grader requires a private reference, use the missing-evidence action in setup to reach the affected case. In Quick compare, write the verified answer in **Answer key for this case**, or choose **Generate answer key** for a source-backed draft. Check the quoted passages, edit the draft and choose **Use reviewed answer**. The same action is available when grading saved Quick responses against an approved text case. A disabled action explains which evidence to supply. In Dataset run, supply the reference on each row. When the public task already contains the governing facts, a suitable G-Eval rubric can use **Task and candidate answer**. A grader requiring an independent reference needs that reference before the run.
+
+For an automotive panel inspection, review the source frames in camera-relative order. In **Verified panel inventory**, mark each zone as visible and clean, visibly defective, or obscured. Select the observed defects in each visibly defective zone. Choose **Confirm all zones visible and defect-free** only after checking the entire panel. An untouched inventory has no scoreable reference.
 
 ## Score independent facts
 
@@ -62,7 +70,7 @@ Use **Choose graders** from the run you are preparing. Inspect a saved grader’
 ### Create a grader with an agent
 
 <a id="reuse-or-revise-a-policy"></a>
-Use **Design graders** in a run or **Graders → Create a grader** in the library. Give the designer the task and its success criteria. Review any suggested rule against what the candidate will actually receive and what the judge can verify. Choose the evidence, method, judge and threshold before saving. Select the saved version for the run. A new revision lets you change the rule later and retain the meaning of earlier grades.
+Use **Design your grader** in a run or **Graders → Create a grader** in the library. Give the designer the task and its success criteria. Review any suggested rule against what the candidate will actually receive and what the judge can verify. Choose the evidence, method, judge and threshold before saving. Select the saved version for the run. A new revision lets you change the rule later and retain the meaning of earlier grades.
 
 For a new chat-based grader, DASH preselects a loaded Gemma from LM Studio or Ollama. Quick compare, Agent EvalBench and Dataset run check the judge against the selected candidates. If no independent Gemma is available, load an independent Gemma or choose another local judge in the grader settings. Quick and Dataset GDPval cases use the same default. Each saved grader version records the judge you approved.
 

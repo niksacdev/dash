@@ -241,6 +241,14 @@ main:has(.er-report,#grade-case) {max-width:none}
   .setup-help-heading button.setup-help-trigger {min-width:44px;min-height:44px}
 }
 
+[data-panel-inventory] {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.75rem}
+[data-panel-inventory] > :is(h4,p,button) {grid-column:1/-1;margin:0}
+[data-panel-inventory] > button {justify-self:start}
+[data-panel-zone] {min-width:0;margin:0;padding:.5rem .8rem .8rem;border:1px solid var(--border);border-radius:.5rem}
+[data-panel-zone] legend {font-weight:650;padding-inline:.3rem}
+[data-panel-zone] select {display:block;width:100%;margin-top:.25rem}
+[data-panel-defects] {min-width:0;border:0;padding:.65rem 0 0;margin:0}
+[data-panel-defects] legend {font-size:.85rem;padding:0}
 .sample-answer-heading {display:flex;align-items:center;justify-content:space-between;gap:.5rem 1rem;flex-wrap:wrap}
 .sample-answer-heading h3 {margin:0}
 .sample-answer-heading button,.sample-answer-actions button {min-height:44px}

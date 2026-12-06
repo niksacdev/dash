@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {randomUUID} from "node:crypto";
 import {Bench} from "../lib/bench.cjs";
-import {gdpvalCatalog,loadGdpvalExample,previewGdpvalTask} from "../lib/gdpval-example.cjs";
+import {gdpvalCatalog,loadGdpvalExample,previewGdpvalTask,savedGdpvalTask} from "../lib/gdpval-example.cjs";
 import {gdpvalRevision,gdpvalSourceUrl,gdpvalTaskPins,type GdpvalTask} from "../lib/gdpval-source.cjs";
 import {isGdpvalJudge,readGdpvalRubric} from "../lib/gdpval-grading.cjs";
 import type {LocalCandidate,ChatTurn,RuntimeAdapters} from "../lib/runtime-types.cjs";
@@ -33,6 +33,94 @@ const sourceCase=(taskId:string):GdpvalTask=>{
 };
 const quickRequest={mode:"quick" as const,collectionId:source.collectionId,taskId:source.taskId};
 const datasetRequest={mode:"dataset" as const,collectionId:source.collectionId};
+
+test("source selection is read-only and explicit approval pins the exact weighted rubric across an offline reopen",async t=>{
+  const bench=new Bench(":memory:",{discover:async()=>[],invoke:async()=>assert.fail("Review makes no model calls.")},withoutPower);
+  t.after(()=>bench.db.close());
+  const original=sourceCase(source.taskId);
+  const excluded={id:"9db930ab-6bf4-4231-98f1-083adec7b554",criterion:"Excluded artifact marker",points:-2};
+  const scored=original.rubric.map(item=>({id:item.id,points:item.weight,criterion:item.criterion}));
+  const read=async()=>({...original,originalRubricCount:3,publishedRubric:[excluded,...scored]});
+  const request={collectionId:source.collectionId,taskId:source.taskId};
+  const count=()=>bench.db.prepare("SELECT COUNT(*) AS n FROM outcome_prompts").get()?.n;
+  const storedCounts=()=>["outcome_prompts","datasets","dataset_catalog","gdpval_snapshots"].map(table=>
+    bench.db.prepare("SELECT count(*) AS n FROM "+table).get()?.n);
+  const before=storedCounts();
+  const preview=await previewGdpvalTask(bench,request,"unused",read);
+  assert.deepEqual(preview.rubricItems,scored);assert.deepEqual(preview.publishedRubric,[excluded,...scored]);
+  assert.equal(preview.prompt,original.prompt);assert.equal(count(),0);
+  await assert.rejects(loadGdpvalExample(bench,quickRequest,"unused",read,true),/approve its source rubric/);
+  await assert.rejects(loadGdpvalExample(bench,{...quickRequest,reviewDigest:"a".repeat(64)},"unused",read,true),/changed after preview/);
+  assert.deepEqual(storedCounts(),before,"A stale preview must leave the catalogue, bindings and approvals untouched.");
+  const accepted=await loadGdpvalExample(bench,{...quickRequest,reviewDigest:preview.reviewDigest},"unused",read,true);
+  assert.equal(count(),1);assert.ok(accepted.mode==="quick");assert.ok(!accepted.approved.prompt.includes("marker"));
+  assert.ok(!JSON.stringify(bench.dataset(accepted.datasetId).rows).includes(excluded.criterion));
+  const after=storedCounts();
+  await assert.rejects(loadGdpvalExample(bench,{...quickRequest,reviewDigest:"b".repeat(64)},"unused",read,true),/changed after preview/);
+  assert.deepEqual(storedCounts(),after);
+  const saved=await previewGdpvalTask(bench,{datasetId:accepted.datasetId,taskId:source.taskId},"unused",async(_id,_dir,options)=>{
+    assert.equal(options?.offline,true);throw Error("No full source in local cache.");
+  });
+  assert.deepEqual(saved.rubricItems,scored);assert.equal(saved.publishedRubric,undefined);
+  assert.equal(saved.totalRubricItems,3);assert.equal(saved.reviewDigest,preview.reviewDigest);
+  assert.equal(count(),1);
+});
+
+test("occupational slices pin every original task and its own weights while legacy approvals retain their single-case snapshot",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"dash-occupation-slice-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const db=join(dir,"profile.sqlite");let bench=new Bench(db);t.after(()=>bench.db.close());
+  const catalog=present(gdpvalCatalog().find(c=>c.id==="automotive"));
+  const [first,second]=catalog.tasks;assert.ok(first && second);
+  const reads:string[]=[];
+  const read=async(id:string)=>{reads.push(id);const task=sourceCase(id);return {...task,prompt:"Public request "+id,
+    rubric:task.rubric.map(item=>({...item,criterion:"Private "+id+" "+item.criterion,weight:id===second.id?2:item.weight}))};};
+  const older=await loadGdpvalExample(bench,{mode:"quick",collectionId:catalog.id,taskId:first.id},dir,read);
+  assert.ok(older.mode==="quick");assert.equal(bench.dataset(older.datasetId).rows.length,1);
+  const reviews=await Promise.all(catalog.tasks.map(async task=>{
+    const preview=await previewGdpvalTask(bench,{collectionId:catalog.id,taskId:task.id},dir,read);
+    return {taskId:task.id,reviewDigest:preview.reviewDigest};
+  }));
+  const selection={mode:"dataset",collectionId:catalog.id,scope:"occupation"};
+  await assert.rejects(loadGdpvalExample(bench,{...selection,reviewed:reviews.slice(0,1)},dir,read,true),/every task/);
+  const added=await loadGdpvalExample(bench,{...selection,reviewed:reviews},dir,read,true);
+  assert.notEqual(older.datasetId,added.datasetId);
+  const rows=bench.dataset(added.datasetId).rows;
+  assert.deepEqual(rows.map(r=>r.case_id),catalog.tasks.map(task=>task.id));
+  assert.deepEqual(rows[0],bench.dataset(older.datasetId).rows[0]);
+  assert.deepEqual(rows.map(r=>readGdpvalRubric(r.reference).items.map(item=>item.points)),[[3,7],[2,2]]);
+  for(const row of rows){assert.ok(!row.prompt?.includes("Private"));assert.equal(readGdpvalRubric(row.reference).taskId,row.case_id);}
+  bench.db.close();bench=new Bench(db);
+  const offline=async()=>assert.fail("Both snapshots must reopen from SQLite");
+  const reopened=await loadGdpvalExample(bench,{...selection,reviewed:reviews},dir,offline,true);
+  assert.equal(reopened.datasetId,added.datasetId);
+  const original=await loadGdpvalExample(bench,{mode:"quick",collectionId:catalog.id,taskId:first.id},dir,offline);
+  assert.ok(original.mode==="quick");assert.equal(original.approved.id,older.approved.id);
+  const recovered=await previewGdpvalTask(bench,{datasetId:original.datasetId,taskId:first.id},dir,offline);
+  assert.equal(recovered.reviewDigest,reviews[0]?.reviewDigest);
+});
+
+test("a restored occupation snapshot supplies both Quick and knowledge extraction with its original single-case rows offline",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"dash-slice-restore-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const db=join(dir,"profile.sqlite");let bench=new Bench(db);t.after(()=>bench.db.close());
+  const catalog=present(gdpvalCatalog().find(c=>c.id==="financial-services"));
+  const slice=await loadGdpvalExample(bench,{mode:"dataset",scope:"occupation",collectionId:catalog.id},dir,async id=>sourceCase(id));
+  const rows=bench.dataset(slice.datasetId).rows;
+  assert.equal(rows.length,2);
+  assert.equal(bench.db.prepare("SELECT count(*) AS n FROM gdpval_snapshots").get()?.n,1);
+  bench.db.close();bench=new Bench(db);
+  const offline=async()=>assert.fail("A saved occupation snapshot already supplies every requested source row.");
+  for(const [i,task] of catalog.tasks.entries()){
+    const request={collectionId:catalog.id,taskId:task.id};
+    const info=await previewGdpvalTask(bench,request,dir,async(_id,_cache,options)=>{
+      assert.equal(options?.offline,true);throw Error("No optional raw source in this profile.");
+    });
+    const selected=i===0?await loadGdpvalExample(bench,{mode:"quick",...request,reviewDigest:info.reviewDigest},dir,offline,true):
+      await loadGdpvalExample(bench,{mode:"dataset",...request},dir,offline);
+    assert.notEqual(selected.datasetId,slice.datasetId);
+    assert.deepEqual(bench.dataset(selected.datasetId).rows,[rows[i]]);
+    assert.equal(savedGdpvalTask(bench,selected.datasetId,task.id).taskId,task.id);
+  }
+});
 
 test("GDPval setup persists one verified snapshot and identical shared source for Quick and Dataset after restart",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"dash-gdpval-setup-"));
@@ -88,6 +176,17 @@ test("GDPval blocks foreign task IDs, missing source files, forged snapshots, an
   await assert.rejects(loadGdpvalExample(bench,quickRequest,"",async id=>({...sourceCase(id),referenceFiles:["must-read.pdf"]})),/must-read.pdf/);
   const sample=await loadGdpvalExample(bench,quickRequest,"",async id=>sourceCase(id));assert.ok(sample.mode==="quick");
   const quick={mode:"quick" as const,approvedPromptId:sample.approved.id,candidateIds};
+  const purchasing=present(gdpvalTaskPins.find(pin=>pin.collectionId==="automotive"));
+  const sourcing=await loadGdpvalExample(bench,{mode:"quick",taskId:purchasing.taskId,collectionId:purchasing.collectionId},"",async id=>sourceCase(id));
+  assert.ok(sourcing.mode==="quick");
+  const options=bench.quickGraderOptions(sourcing.approved.id);
+  const panel=options.catalogueOnly.find(g=>g.type==="catalog" && g.ruleKey.startsWith("automotive-"));
+  assert.ok(panel,"An automotive panel check remains discoverable for this manufacturing source");
+  assert.match(options.setupIssues[panel.id] ?? "",/published GDPval criteria/);
+  assert.ok(!options.recommended.some(g=>g.id===panel.id));
+  const datasetOptions=bench.datasetGraderOptions(sourcing.datasetId);
+  assert.ok(datasetOptions.setupIssues[panel.id]);
+  assert.ok(!datasetOptions.recommended.some(g=>g.id===panel.id));
   assert.throws(()=>bench.start(quick),/independent local judge/);
   assert.throws(()=>bench.start({...quick,caseJudgeId,expectedAnswer:"Replace rubric"}),/pinned published criteria/);
   assert.throws(()=>bench.start({...quick,caseJudgeId:candidateIds[0]}),/judge|candidate/i);

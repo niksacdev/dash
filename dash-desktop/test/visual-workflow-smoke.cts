@@ -117,6 +117,7 @@ export async function visualGateway() {
 }
 
 interface WindowChecks {
+  chooseSaved():Promise<void>;
   route:(name:string)=>Promise<void>;fill:(selector:string,value:string)=>Promise<void>;
   click:(selector:string)=>Promise<void>;wait:(check:()=>unknown,message:string)=>Promise<void>;
   js:(source:string)=>Promise<unknown>;text:(source:string)=>Promise<string>;
@@ -245,22 +246,13 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   assert.equal(await js("document.querySelector('input[data-visual-files]').checkVisibility()"),false,"The upload form stays out of the final model setup until requested");
   await click('[data-visual-setup] > summary');
   assert.equal(await js("document.querySelector('input[data-visual-files]').checkVisibility()"),true);
-  await click('.wf-steps [data-wf-step="0"]');await click('.wf-steps [data-wf-step="3"]');await waitFor(review);
+  await click('.run-stages [data-stage-target="input"]');await click('.run-stages [data-stage-target="candidates"]');await waitFor(review);
   await verifyRoster();await wait(()=>js("document.querySelector("+q(alpa)+")?.disabled===true"),"An unmatched two-camera sequence cannot select Alpamayo");
   const mapped='[data-qc-measure="0"] [data-qc-field=choice]';
   await waitFor(mapped+' option[value="saved:'+grader+'"]');await fill(mapped,"saved:"+grader);
-  // This lane question has no panel-inventory objective. Panel rules stay accessible by deliberate catalogue attachment.
-  const manual=panelRuleIds[0],attachment='[data-use-version="'+manual+'"]';
-  assert.equal(await exists(mapped+' option[value="saved:'+manual+'"]'),false);
-  await click('#qc-grading a[href^="#graders/quick/"]:not([href*="?"])');await waitFor(attachment+" [data-quick-attach]");
-  await click(attachment+" [data-quick-attach]");await click(attachment+" [data-quick-confirm]");
-  await waitFor('#setup [data-run-remove="'+manual+'"]');
-  assert.ok(await exists('[data-picker-submit=quick]:disabled'),"Manual panel grading needs its verified inventory");
-  await fill("#qc-expected-answer",'{"findings":[],"unassessable_zones":[]}');
-  await waitFor("[data-picker-submit=quick]:enabled");await click('[data-run-remove="'+manual+'"]');
-  await waitFor('[data-run-restore="'+manual+'"]');
-  assert.equal(await exists(mapped+' option[value="saved:'+manual+'"]'),false);
-
+  const manual=panelRuleIds[0];
+  assert.equal(await exists(mapped+' option[value="saved:'+manual+'"]'),false,"Panel-only measures are excluded for this traffic-lane question");
+  assert.equal(await exists("[data-panel-inventory]"),false);
   assert.equal(wire.received.length,0,"Preparation and changing lanes cannot run a candidate");
   await click("[data-picker-submit=quick]");const baseline=await ui.completedRun(1);
   assert.equal(baseline.approvedPrompt?.prompt,objective);
@@ -287,7 +279,7 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   const chooser=mock.method(dialog,"showOpenDialog",async()=>({canceled:false,filePaths:[path]}));
   let dataset:string;
   try{dataset=await text("window.dash.import('reference').then(d=>window.dash.commitImport(d.token,"+q({industry:"Manufacturing",family:"Receiving scenes",category:"Receiving",tags:[],source:"Synthetic",changeNote:"",parentId:null})+"))");}finally{chooser.mock.restore();}
-  await route("new");await fill("#pack","reference");await fill("#ds",dataset);
+  await route("new");await ui.chooseSaved();await fill("#pack","reference");await fill("#ds",dataset);
   const chooseCase="select[data-visual-case]";
   assert.equal(await js("document.querySelector('[data-visual-setup]').open"),false,"A dataset can opt in to attaching evidence per case");
   await click('[data-visual-setup] > summary');
@@ -382,7 +374,7 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
     else assert.equal(await exists(review),false,"Saved text-only case cannot display another case's frames");
   }
 
-  await click("#new-run-trigger");await click('[data-new-run="dataset"]');
+  await click("#new-run-trigger");await click('[data-new-run="dataset"]');await ui.chooseSaved();
   await fill("#pack","reference");await fill("#ds",dataset);await waitFor(card(textModel));
   assert.equal(await exists(review),false,"A new run starts with empty evidence bindings");
   assert.equal(await js("document.querySelector("+q(alpa)+")?.disabled"),true,"Scene Q&A is unavailable before attaching a scene");
@@ -447,7 +439,24 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   await ui.reload();await waitFor("#setup #qc-expected-answer");
   assert.equal(await js("document.querySelector('#qc-expected-answer').value"),"","Private Quick answer text stays out of renderer persistence");
   assert.equal(await js("workflows.quick.visualEvidence?.length"),1);
-  await showSample();await click(sampleQuick);await waitFor(quickForm+":enabled");
+  await waitFor("[data-panel-inventory]");
+  assert.ok(await exists("[data-draft-sample-answer]:disabled"));
+  assert.match(await text("document.querySelector('#qc-answer-key-reason').textContent"),/source images/);
+  const zone=(name:string)=>'[data-panel-zone="'+name+'"] ';
+  const key=()=>text("document.querySelector('#qc-expected-answer').value");
+  assert.equal(await key(),"","No reviewed zones means no private answer");
+  await fill(zone("left")+"[data-panel-state]","findings");
+  await fill(zone("right")+"[data-panel-state]","obscured");
+  assert.equal(await key(),"","Findings need an observed defect, even after all visibility statuses are chosen");
+  assert.ok(await exists('[data-picker-submit=quick]:disabled'));
+  await click(zone("left")+'[data-panel-defect="scratch"]');
+  assert.deepEqual(JSON.parse(await key()),{findings:[{zone:"left",defect:"scratch"}],unassessable_zones:["right"]});
+  await waitFor("[data-picker-submit=quick]:enabled");
+  await click("[data-confirm-clean]");
+  assert.deepEqual(JSON.parse(await key()),{findings:[],unassessable_zones:[]});
+  assert.equal(await js("document.querySelector('[data-panel-defect=scratch]').checked"),false);
+  await showSample();await click(sampleQuick);await waitFor(".navigation-decision[open]");
+  await click('.navigation-decision button[value="leave"]');await waitFor(quickForm+":enabled");
   await click(quickForm);
   const firstPanel=await ui.completedRun(5);
   await runReport(firstPanel.id);await preview(firstPanel.visualEvidence?.[0].frames[0].sha256);
@@ -465,7 +474,8 @@ export async function verifyVisualWorkflow(ui:WindowChecks,wire:Awaited<ReturnTy
   assert.equal(comparison[0].task,comparison[1].task);assert.deepEqual(comparison[0].digests,comparison[1].digests);
   assert.ok(comparison.every(r=>!r.task.includes(supplied) && r.task.includes(automotivePanelTask)));
 
-  await click("#new-run-trigger");await click('[data-new-run="dataset"]');await waitFor(sampleDataset);
+  await click("#new-run-trigger");await click('[data-new-run="dataset"]');await ui.chooseSaved();await waitFor(sampleDataset);
+  await click("[data-save-run-draft]");await wait(()=>js("document.querySelector('[data-saved-time]')?.textContent.includes('Saved draft')"),"Save the selected snapshot before testing an abandoned import");
   await showSample();
   const priorDataset=await js("document.querySelector('#ds').value");
   let releaseDataset=()=>{};

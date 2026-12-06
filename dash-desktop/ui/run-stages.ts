@@ -14,7 +14,7 @@ function currentRunStage(w:UiWorkflow):RunStage {
 }
 function runStageName(w:UiWorkflow,stage:RunStage) {
   if(stage==="candidates")return activeScopes[w.mode]==="agents"?"Choose agents":activeScopes[w.mode]==="legacy-mixed"?"Choose candidates":"Choose models";
-  return {input:"Choose input",graders:"Choose graders",execute:"Execute"}[stage];
+  return {input:"Define outcome",graders:"Choose graders",execute:"Execute"}[stage];
 }
 function runStageRail(w:UiWorkflow) {
   const current=currentRunStage(w),ready=runInputReady(w);
@@ -22,22 +22,55 @@ function runStageRail(w:UiWorkflow) {
     const locked=stage!=="input" && !ready;
     return '<li><button type="button" data-stage-target="'+stage+'"'+(stage===current?' aria-current="step"':'')+
       (locked?' disabled aria-describedby="run-stage-help"':'')+'><span aria-hidden="true">'+(i+1)+'</span>'+runStageName(w,stage)+'</button></li>';
-  }).join("")+'</ol></nav>'+(!ready?'<p id="run-stage-help" class="stage-help">Approve your input and success criteria to choose candidates.</p>':'');
+  }).join("")+'</ol></nav>'+(!ready?'<p id="run-stage-help" class="stage-help">'+(w.mode==="dataset" && !w.variant?"Choose a GDPval work sample or a saved dataset to continue.":"Approve the task and its scoring criteria to choose candidates.")+'</p>':'');
 }
 function stageSurface(w:UiWorkflow,stage:RunStage,body:string,kind="") {
   if(!body)return "";
   return '<div class="run-stage-surface '+kind+'" data-stage-surface="'+stage+'"'+(stage===currentRunStage(w)?'':' hidden')+'>'+body+'</div>';
 }
+type SetupProblem={message:string;stage?:RunStage;field?:string;action?:string};
+function setupProblem(message:string,stage?:RunStage,field?:string,action?:string):SetupProblem {
+  return {message,stage,field,action};
+}
+function graderProblem(message:string,field="#qc-grading",action="Review graders"):SetupProblem {
+  return setupProblem(message,"graders",field,action);
+}
+function runProblem(mode:UiMode):SetupProblem|null {
+  return mode==="quick"?quickSetupProblem():datasetSetupProblem();
+}
+function problemAction(problem:SetupProblem|null) {
+  return problem?.stage?'<button type="button" class="setup-recovery" data-fix-setup>'+esc(problem.action ?? "Review this step")+' →</button>':"";
+}
+function launchStatus(mode:UiMode,problem:SetupProblem|null,ready:string) {
+  const state=problem?(problem.stage?"blocked":"waiting"):"ready";
+  return '<div class="setup-outcome" data-problem-state="'+state+'"><div><strong id="qc-launch-state" role="status">'+esc(problem?.message ?? ready)+'</strong>'+
+    '<span data-problem-action>'+problemAction(problem)+'</span></div><small id="qc-setup-counts">'+esc(mode==="quick"?quickSetupCounts(quickGradeSummary().coverage):datasetCaseCount())+'</small></div>';
+}
+function refreshLaunchStatus(problem:SetupProblem|null,ready:string) {
+  const status=document.getElementById("qc-launch-state");
+  if(!status)return;
+  const box=status.closest<HTMLElement>("[data-problem-state]");
+  if(box)box.dataset.problemState=problem?(problem.stage?"blocked":"waiting"):"ready";
+  status.textContent=problem?.message ?? ready;
+  const action=box?.querySelector<HTMLElement>("[data-problem-action]");
+  const current=action?.querySelector("button");
+  if(action){
+    if(!problem?.stage)action.replaceChildren();
+    else if(current)current.textContent=(problem.action ?? "Review this step")+" →";
+    else action.innerHTML=problemAction(problem);
+  }
+}
 function stageActions(w:UiWorkflow,back?:RunStage,next?:RunStage) {
-  return '<div class="run-stage-actions">'+(back?'<button type="button" class="quiet" data-stage-target="'+back+'">← Back</button>':'')+
-    (next?'<button type="button" class="stage-next" data-stage-target="'+next+'">'+(next==="execute"?"Review and execute":runStageName(w,next))+' →</button>':'')+'</div>';
+  return '<div class="run-stage-actions">'+(back?'<button type="button" class="stage-back" data-stage-target="'+back+'">← Back to '+(back==="input"?"outcome":back==="graders"?"graders":runStageName(w,back).replace("Choose ",""))+'</button>':'')+
+    (next?'<button type="button" class="stage-next primary-action" data-stage-target="'+next+'">'+(next==="execute"?"Review and execute":runStageName(w,next))+' →</button>':'')+'</div>';
 }
 function executionGrading(w:UiWorkflow) {
   const rules=w.repeat?.pins?.graders.map(g=>g.name+" v"+g.version) ?? scoreCriteria(w.mode).map(row=>row.label);
   if(rules.length)return '<ul>'+rules.map(rule=>'<li>'+esc(rule)+'</li>').join("")+'</ul>';
   if(w.mode==="quick")return esc(quickGradeSummary().coverage || "Review grader selection");
   if(pack()?.kind!=="reference")return esc(pack()?.scorer || "Scenario scoring");
-  switch(datasetScoringMethod(dataset())){
+  const snapshot=dataset();if(!snapshot)return "Choose a dataset";
+  switch(datasetScoringMethod(snapshot)){
     case "case-judge":return "Case reference and rubric";
     case "exact-reference":return "Exact reference match";
     default:return "Selected graders";
@@ -49,7 +82,7 @@ function executionSummary(w:UiWorkflow) {
     const model=roster.find(c=>c.id===id);
     return '<li><strong>'+esc(candidateName(model,id))+'</strong>'+ (model?'<small>'+esc(model.flow?.endpoint || model.endpoint || model.provider)+'</small>':'')+'</li>';
   });
-  return '<dl class="execution-facts"><div><dt>Input</dt><dd>'+esc(w.approved?.title || w.approved?.objective || dataset()?.name || "Saved cases")+
+  return '<dl class="execution-facts"><div><dt>Input</dt><dd>'+esc(w.approved?approvedTaskTitle(w.approved):dataset()?.name || "Saved cases")+
     '<small>'+cases+(cases===1?' case':' cases')+'</small></dd></div><div><dt>'+runStageName(w,"candidates").replace("Choose ","Selected ")+'</dt><dd>'+
     (names.length?'<ul>'+names.join("")+'</ul>':'Select a candidate')+'</dd></div><div><dt>Grading</dt><dd>'+
     executionGrading(w)+'</dd></div></dl>';
@@ -90,8 +123,26 @@ async function showRunStage(w:UiWorkflow,stage:RunStage,focus=true) {
     active?.focus({preventScroll:true});active?.scrollIntoView({block:"nearest"});
   }
 }
+async function focusSetupProblem(mode:UiMode,problem:SetupProblem) {
+  if(!problem.stage)return;
+  await showRunStage(workflows[mode],problem.stage,false);
+  const stage=document.querySelector<HTMLElement>('[data-stage-surface="'+problem.stage+'"]:not([hidden])');
+  const field=problem.field?document.querySelector<HTMLElement>(problem.field):null;
+  const target=field?.closest('[data-stage-surface="'+problem.stage+'"]:not([hidden])')?field:stage?.querySelector<HTMLElement>("h2, h3, button");
+  if(!target)return;
+  for(let details=target.closest("details");details;details=details.parentElement?.closest("details") ?? null)details.open=true;
+  if(target.tabIndex<0)target.tabIndex=-1;
+  target.focus({preventScroll:true});
+  target.scrollIntoView({block:"center"});
+}
 document.addEventListener("click",event=>{
   if(!(event.target instanceof Element))return;
+  const fix=event.target.closest("[data-fix-setup],[data-fix-grader]"),active=workflowMode();
+  if(fix && active){
+    const issue=fix.hasAttribute("data-fix-grader") && active==="quick"?quickGradingProblem(quickGradePlan()):runProblem(active);
+    if(issue)void focusSetupProblem(active,issue).catch(error=>message(errorText(error)));
+    return;
+  }
   const button=event.target.closest<HTMLButtonElement>("button[data-stage-target]"),mode=button?.closest<HTMLElement>("[data-guided-run]")?.dataset.guidedRun;
   const stage=readRunStage(button?.dataset.stageTarget);
   if(stage && isRunMode(mode) && !button?.disabled)void showRunStage(workflows[mode],stage).catch(error=>message(errorText(error)));

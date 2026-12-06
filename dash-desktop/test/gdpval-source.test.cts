@@ -25,6 +25,8 @@ test("GDPval preserves the exact request, selected human criteria and original w
   const task=verifyGdpvalRow(pin,row);
   assert.equal(task.prompt,row.prompt);
   assert.deepEqual(task.rubric,[{id:publishedId,criterion:"Explain the exception handoff.",weight:3}]);
+  assert.deepEqual(task.publishedRubric,[{id:omittedId,criterion:"Package as an example .docx file.",points:1},
+    {id:publishedId,criterion:"Explain the exception handoff.",points:3}]);
   assert.equal(task.originalRubricCount,2);
   assert.deepEqual(task.deliverableFiles,["sample.docx"]);
   assert.equal(task.revision,gdpvalRevision);
@@ -35,9 +37,10 @@ test("GDPval preserves the exact request, selected human criteria and original w
 });
 
 test("GDPval collections retain published sector, occupation and separate automotive persona identity",()=>{
-  assert.equal(gdpvalTaskPins.length,3);
-  assert.deepEqual(gdpvalCollections.flatMap(x=>x.taskIds),gdpvalTaskPins.map(x=>x.taskId));
-  assert.equal(new Set(gdpvalTaskPins.map(x=>x.rowIndex)).size,3);
+  assert.equal(gdpvalTaskPins.length,5);
+  assert.deepEqual(gdpvalCollections.map(collection=>collection.taskIds.length),[1,2,2]);
+  assert.deepEqual(new Set(gdpvalCollections.flatMap(x=>x.taskIds)),new Set(gdpvalTaskPins.map(x=>x.taskId)));
+  assert.equal(new Set(gdpvalTaskPins.map(x=>x.rowIndex)).size,5);
   for(const pin of gdpvalTaskPins){
     assert.match(pin.sha256,/^[a-f0-9]{64}$/);
     assert.equal(new Set(pin.rubricItemIds).size,pin.rubricItemIds.length);

@@ -3,9 +3,10 @@ import {once} from "node:events";
 import {z} from "zod";
 import {mock} from "node:test";
 import {Bench} from "../lib/bench.cjs";
+import {industrialWindowTask,industrialCriterion} from "./gdpval-window-fixture.cjs";
 import source=require("../lib/gdpval-source.cjs");
 import examples=require("../lib/gdpval-example.cjs");
-import {inventory,reply,present} from "./runtime-fixtures.cjs";
+import {inventory,reply,present,useSavedDataset} from "./runtime-fixtures.cjs";
 import {opikJudgeRequest} from "./opik-judge-fixture.cjs";
 import type {LocalCandidate} from "../lib/runtime-types.cjs";
 
@@ -13,7 +14,7 @@ type Js=(code:string)=>Promise<unknown>;
 
 /** Real renderer, IPC, snapshots and scoring. CI uses synthetic task wording and local model transports. */
 export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:string)=>Promise<void>){
-  const q=JSON.stringify,reads:string[]=[],inputs:string[]=[];
+  const q=JSON.stringify,reads:{id:string;offline:boolean}[]=[],inputs:string[]=[];
   const prompt="Synthetic source request.\nPrepare the proposed content in a Word document. Explain the exception handoff.";
   const criterion="Synthetic expert criterion: name the escalation owner.";
   const pricingPrompt="Compare the option pricing methods. Document the convergence results.";
@@ -22,8 +23,9 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
   const reviewNote="The added sentence leaves the requested comparison or handoff intact.";
   const pricingCriterion="Synthetic expert criterion: report the convergence result.";
   const planningCalls:{occupation:string;review:boolean;publicRequest:string;wording?:string}[]=[];
-  const fetchTask=mock.method(source,"loadGdpvalTask",async(id:string):Promise<source.GdpvalTask>=>{
-    const pin=present(source.gdpvalTaskPins.find(t=>t.taskId===id));reads.push(id);
+  const fetchTask=mock.method(source,"loadGdpvalTask",async(id:string,_cache:string,options?:source.GdpvalLoadOptions):Promise<source.GdpvalTask>=>{
+    const pin=present(source.gdpvalTaskPins.find(t=>t.taskId===id));reads.push({id,offline:options?.offline===true});
+    if(pin.collectionId==="manufacturing")return industrialWindowTask(pin);
     const pricing=pin.collectionId==="financial-services";
     return {...pin,prompt:pricing?pricingPrompt:prompt,rubric:[{id:pin.rubricItemIds[0],weight:3,criterion:pricing?pricingCriterion:criterion}],deliverableFiles:["handoff.docx"],
       referenceFiles:[],revision:source.gdpvalRevision,sourceUrl:source.gdpvalSourceUrl};
@@ -63,8 +65,30 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
   const choose=(selector:string,value:string)=>js("(()=>{const el=document.querySelector("+q(selector)+");el.value="+q(value)+";el.dispatchEvent(new Event('change',{bubbles:true}));})()");
   const at=(selector:string)=>"!!document.querySelector("+q(selector)+")";
   const route=(screen:string)=>js("location.hash="+q(screen));
-  const active="details.gdpval-picker[open]";
+  const active="[data-gdpval-mode]";
   const picker=active+" [data-gdpval-collection]";
+  const sample=(collection:string)=>active+' [data-gdpval-sample="'+present(source.gdpvalTaskPins.find(pin=>pin.collectionId===collection)).taskId+'"]';
+  const currentStage=()=>js("document.querySelector('.run-stages [aria-current=step]').dataset.stageTarget");
+  const industrialPin=present(source.gdpvalTaskPins.find(pin=>pin.collectionId==="manufacturing"));
+  const industrialTask=industrialWindowTask(industrialPin);
+  const verifyPreviousRunner=async()=>{
+    // This is the response returned by the previous release's previewGdpvalTask IPC method.
+    const previous=mock.method(examples,"previewGdpvalTask",async()=>({
+      id:industrialPin.taskId,title:industrialPin.title,occupation:industrialPin.occupation,sector:industrialPin.sector,
+      scope:"Published written-content criteria.",referenceFiles:[],status:"ready" as const,prompt:industrialTask.prompt,
+      rubricItems:industrialTask.rubric.map(item=>({id:item.id,criterion:item.criterion,points:item.weight})),
+      totalRubricItems:industrialPin.originalRubricCount
+    }));
+    try{
+      await click(sample("manufacturing"));
+      await wait("document.querySelector('[data-gdpval-status]')?.textContent.includes('Quit and reopen DASH')");
+      assert.equal(await js("document.querySelector('[data-gdpval-load]').disabled"),true);
+      assert.equal(await js("document.querySelector('[data-gdpval-preview]').hidden"),true);
+      assert.doesNotMatch(String(await js("document.querySelector('[data-gdpval-preview-body]').textContent")),/Retry/);
+      await click(active+" [data-gdpval-close]");
+    }finally{previous.mock.restore();}
+  };
+  const awaitCriteria=()=>wait("!!document.querySelector('[data-gdpval-scored]') && !document.querySelector('[data-gdpval-load]').disabled");
   const finishRun=async()=>{
     await wait("location.hash.startsWith('#run/') && current?.status==='completed'");
     const id=await js("current.manifest.id");assert.equal(typeof id,"string");
@@ -81,27 +105,56 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     try{
       await click('a[href="#new/gdpval"]');
       await wait("document.querySelector('[data-gdpval-body]')?.textContent.includes('Reading the sample catalogue')");
+      await useSavedDataset(js,wait);
+      await wait("document.querySelector('.run-stages [data-stage-target=candidates]')?.disabled===false");
       await click('.run-stages [data-stage-target="candidates"]');
       await click('.run-stages [data-stage-target="input"]');
       giveCatalog();await wait(at(picker));
     }finally{giveCatalog();delayedCatalog.mock.restore();}
-    await route("home");await wait(at('a[href="#compare/gdpval"]'));
+    await route("home");await wait(at('dialog[open] button[value=leave]'));await click('dialog[open] button[value=leave]');
+    await wait(at('a[href="#compare/gdpval"]'));
     const overviewCopy=String(await js("document.querySelector('.overview-gdpval p')?.textContent"));
     assert.match(overviewCopy,/synthetic evaluation/);
     assert.match(overviewCopy,/graders score.*published rubric/);
     await click('a[href="#compare/gdpval"]');await wait(at(picker));
     assert.equal(reads.length,0,"Opening the local inventory requires no source download");
     assert.deepEqual(await js("Array.from(document.querySelector('[data-gdpval-collection]').options,o=>o.text)"),["Manufacturing","Automotive","Financial Services"]);
-    assert.equal(await js("!!document.querySelector('[data-wf-example=robotics-commissioning]')"),true);
-    await choose(picker,"automotive");
-    assert.ok(String(await js("document.querySelector('[data-gdpval-case]').textContent")).includes("Buyers and Purchasing Agents"));
-    await click(active+" [data-gdpval-preview]");await wait("document.querySelector('.gdpval-request')?.textContent==="+q(prompt));
-    assert.equal(reads.length,1);assert.equal(inputs.length,0);
+    const firstSample=String(await js("document.querySelector('[data-gdpval-sample]').dataset.gdpvalSample"));
+    assert.equal(firstSample,industrialPin.taskId);
+    await verifyPreviousRunner();
+    const temporary=mock.method(examples,"previewGdpvalTask",async()=>{throw Error("The verified source read was interrupted.");});
+    try{
+      await click(sample("manufacturing"));
+      await wait("document.querySelector('[data-gdpval-status]')?.textContent.includes('interrupted')");
+      assert.equal(await js("document.querySelector('[data-gdpval-preview]').checkVisibility()"),true);
+      assert.equal(await js("document.querySelector('[data-gdpval-preview]').disabled"),false);
+    }finally{temporary.mock.restore();}
+    const preview=examples.previewGdpvalTask;
+    const empty=mock.method(examples,"previewGdpvalTask",async(...args:Parameters<typeof preview>)=>{
+      const row=await preview(...args);
+      return {...row,rubricItems:[]};
+    });
+    const approval=mock.method(examples,"loadGdpvalExample");
+    try{
+      await click(sample("manufacturing"));
+      await wait("document.querySelector('[data-gdpval-preview]')?.disabled===false && document.querySelector('[data-gdpval-load]')?.disabled && document.querySelector('[data-gdpval-status]')?.textContent.length>0");
+      assert.match(String(await js("document.querySelector('[data-gdpval-status]').textContent")),/criteria|rubric/i);
+      assert.equal(empty.mock.callCount(),1);
+      assert.equal(approval.mock.callCount(),0);
+      assert.equal(await currentStage(),"input");
+    }finally{empty.mock.restore();approval.mock.restore();}
+    await click(active+" [data-gdpval-preview]");await awaitCriteria();
+    assert.equal(await js("document.querySelector('.gdpval-request').textContent"),industrialTask.prompt);
+    assert.match(String(await js("document.querySelector('[data-gdpval-scored]').textContent")),/exception handoff/);
+    assert.equal(await js("document.querySelector('[data-gdpval-scored]').textContent.includes('facility diagram')"),false);
+    assert.ok(String(await js("document.querySelector('[data-gdpval-full]').textContent")).includes("accompanying facility diagram"));
+    assert.equal(inputs.length,0);assert.equal(planningCalls.length,0);
     await click(active+" [data-gdpval-load]");await wait(at("[data-gdpval-judge] select"));
     await wait("!!document.querySelector('[data-gdpval-attribution]') && quickGradePlan()?.options");
-    assert.match(String(await js("document.querySelector('[data-gdpval-attribution]').innerText")),/Buyers and Purchasing Agents/);
+    assert.match(String(await js("document.querySelector('[data-gdpval-attribution]').innerText")),/Industrial Engineers/);
+    assert.equal(await currentStage(),"candidates");
     const approved=await js("workflows.quick.approved.prompt");
-    assert.ok(typeof approved==="string" && approved.startsWith(prompt) && !approved.includes(criterion));
+    assert.ok(typeof approved==="string" && approved.startsWith(industrialTask.prompt) && !approved.includes(industrialCriterion));
     await click('[data-model="'+judge.id+'"]');
     await wait("document.querySelector('[data-gdpval-judge] select').value===''");
     await click('[data-remove="'+judge.id+'"]');
@@ -120,9 +173,41 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     const quick=await finishRun();
     assert.ok(quick.manifest.graders.some(g=>g.id.startsWith("gdpval-content-v1/")));
     assert.ok(quick.assessments.some(a=>a.graderId.startsWith("gdpval-content-v1/") && a.value===1));
+    const savedRubric=".wf-run-plan [data-gdpval-approved]";
+    const reopenSavedRubric=async(version:1|null)=>{
+      await js("location.reload()");await wait(at(savedRubric));
+      await js("render(true)");await wait(at(savedRubric));
+      assert.equal(await js("state.gdpvalSourceReviewVersion ?? null"),version);
+      await js("document.querySelector('.wf-run-plan').closest('details').open=true");
+      await click(savedRubric+" > summary");
+    };
+    const list=bench.list.bind(bench);
+    const oldRunner=mock.method(bench,"list",()=>{const old=list();Reflect.deleteProperty(old,"gdpvalSourceReviewVersion");return old;});
+    const savedReads=mock.method(examples,"previewGdpvalTask");
+    try{
+      await reopenSavedRubric(null);
+      await wait("document.querySelector("+q(savedRubric+" [data-gdpval-saved-body]")+")?.textContent.includes('Quit and reopen DASH')");
+      assert.equal(await js(at(savedRubric+" [data-gdpval-retry-saved]")),false);
+      assert.equal(savedReads.mock.callCount(),0,"The previous runner rejects a datasetId lookup. Do not send it.");
+    }finally{oldRunner.mock.restore();savedReads.mock.restore();}
+    const interrupted=mock.method(examples,"previewGdpvalTask",async()=>{throw Error("The local source read was interrupted.");});
+    try{
+      await reopenSavedRubric(1);await wait(at(savedRubric+" [data-gdpval-retry-saved]"));
+      assert.match(String(await js("document.querySelector("+q(savedRubric+" [role=alert]")+").textContent")),/interrupted/);
+    }finally{interrupted.mock.restore();}
+    await click(savedRubric+" [data-gdpval-retry-saved]");await wait(at(savedRubric+" [data-gdpval-scored] li"));
+    assert.equal(await js("document.querySelector('.wf-run-plan h2').textContent"),"GDPval · "+industrialPin.title);
+    const rows=(selector:string)=>js("Array.from(document.querySelectorAll("+q(savedRubric+" "+selector+" li")+"),li=>li.firstElementChild.textContent)");
+    assert.deepEqual(await rows("[data-gdpval-scored]"),industrialTask.rubric.map(item=>item.criterion));
+    assert.deepEqual(await rows("[data-gdpval-full]"),industrialTask.publishedRubric?.map(item=>item.criterion));
     assert.equal(inputs.length,2);
     await route("home");await wait(at('a[href="#new/gdpval"]'));await click('a[href="#new/gdpval"]');await wait(at(picker));
-    await choose(picker,"automotive");
+    const persistedReads=reads.length;
+    await verifyPreviousRunner();
+    await useSavedDataset(js,wait);await wait(at(picker));
+    await click("[data-save-run-draft]");await wait("document.querySelector('[data-saved-time]')?.textContent.includes('Saved draft')");
+    await click(sample("manufacturing"));await awaitCriteria();
+    assert.equal(await currentStage(),"input");
     const initialDataset=await js("document.querySelector('#ds').value");
     let allowLoad=()=>{},started=()=>{};
     const release=new Promise<void>(resolve=>{allowLoad=resolve;});
@@ -154,11 +239,11 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     assert.equal(dataset.results.length,1);
     assert.deepEqual(inputs,[approved,approved,approved]);
     assert.ok(dataset.assessments.some(a=>a.graderId.startsWith("gdpval-content-v1/") && a.value===1));
-    assert.equal(reads.length,2,"Existing pinned snapshots can reopen while disconnected");
+    assert.ok(reads.slice(persistedReads).every(read=>read.offline),"A saved snapshot reads only its cached full rubric");
     const original=bench.dataset(present(dataset.manifest.datasetId));
     const ordinary=bench.import("reference",original.name,JSON.stringify({case_id:"ordinary",dataset_version:"ordinary-labels",
       split:"development",prompt:"Respond to the ordinary test case.",reference:"Ordinary response"}),original.metadata);
-    await route("new");await wait(at("#ds"));
+    await route("new");await useSavedDataset(js,wait);await wait(at("#ds"));
     await wait("Array.from(document.querySelector('#ds').options,o=>o.value).includes("+q(ordinary)+")");
     await choose("#ds",ordinary);
     await wait("document.querySelector('#ds')?.value==="+q(ordinary)+" && !!document.querySelector('select[name=datasetScorer]')");
@@ -168,7 +253,7 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
 
     // Exercise the review and operator approval in the window before looking at the candidate transport.
     const startVariation=async(collection:string)=>{
-      await choose(picker,collection);
+      await click(sample(collection));await awaitCriteria();
       const closedPanel=active+" [data-variation-panel]:not([open])>summary";
       if(await js(at(closedPanel)))await click(closedPanel);
       await choose(active+" [data-case-condition]","noise");
@@ -185,7 +270,7 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     await wait(at('a[href="#compare/gdpval"]'));await click('a[href="#compare/gdpval"]');await wait(at(picker));
     await generate("financial-services",pricingNoise);
     const priorQuickPrompt=await js("workflows.quick.approved?.id ?? null");
-    await choose(picker,"automotive");
+    await click(sample("automotive"));await awaitCriteria();
     await wait("document.querySelector('[data-gdpval-case]')?.textContent.includes('Buyers and Purchasing Agents')");
     assert.equal(await js("!!document.querySelector('.variation-proposal, [data-use-variations]')"),false,
       "Switching the Quick source removes the previous task’s proposal and approval action");
@@ -244,6 +329,7 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     }
 
     await route("home");await wait(at('a[href="#new/gdpval"]'));await click('a[href="#new/gdpval"]');await wait(at(picker));
+    await useSavedDataset(js,wait);await wait(at(picker));
     const priorDataset=await js("document.querySelector('#ds').value");
     let reviewStarted=(_signal:AbortSignal)=>{},releaseReview=()=>{};
     const startedReview=new Promise<AbortSignal>((resolve,reject)=>{

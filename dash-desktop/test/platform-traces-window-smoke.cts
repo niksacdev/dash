@@ -7,6 +7,7 @@ import type {BrowserWindow} from "electron";
 import {z} from "zod";
 import type {Bench} from "../lib/bench.cjs";
 import type {LocalCandidate} from "../lib/runtime-types.cjs";
+import knowledgeSearch = require("../lib/gdpval-knowledge-search.cjs");
 import {auditReply} from "./audit-fixture.cjs";
 import {passages,verifiedRows} from "./gdpval-search-fixture.cjs";
 import {inventory,present,reply} from "./runtime-fixtures.cjs";
@@ -21,6 +22,10 @@ export async function checkPlatformTraceWindow(bench:Bench,win:BrowserWindow,js:
   const expert="industrial-engineering-expert",requestId="window-platform-manufacturing";
   const original={...bench.adapters};
   const fetchMonitor=mock.method(globalThis,"fetch",verifiedRows(rowReads));
+  // Exercise a first download even when this installation has prefetched the public rows.
+  const readSource=knowledgeSearch.searchGdpvalKnowledge;
+  const sourceReader=mock.method(knowledgeSearch,"searchGdpvalKnowledge",
+    (query:Parameters<typeof readSource>[0])=>readSource(query,join(directory,requestId)));
   const privateReads=mock.method(bench.platformTraces,"readReasoning");
   const exchangeReads=mock.method(bench.platformTraces,"readExchange");
   bench.adapters.discover=async()=>[inventory([planner])];
@@ -125,6 +130,6 @@ export async function checkPlatformTraceWindow(bench:Bench,win:BrowserWindow,js:
     await js("location.reload()");await wait(visible(row));assert.equal(privateReads.mock.callCount(),1);
     assert.deepEqual(calls,["search","measures","audit"]);
   }finally{
-    privateReads.mock.restore();exchangeReads.mock.restore();fetchMonitor.mock.restore();Object.assign(bench.adapters,original);
+    privateReads.mock.restore();exchangeReads.mock.restore();sourceReader.mock.restore();fetchMonitor.mock.restore();Object.assign(bench.adapters,original);
   }
 }

@@ -7,9 +7,9 @@ A commissioning coordinator asks whether packet RC-17 can close today. The index
 
 ## Connect an agent
 
-For RC-17, start a single case in **Agent EvalBench**. Approve the commissioning question under **Choose input**, select one deployed release or two versions under **Choose agents**, and select checks for the decision and the lookup under **Choose graders**. **Execute** shows the case count and selected endpoints before you start. The saved report opens on the handoff from each release. Follow **Open agent journey** to inspect the register lookup.
+For the bundled RC-17 case, start a single case in **Agent EvalBench**. Review the commissioning question and success criteria under **Define outcome**, select one deployed release or two versions under **Choose agents**, and select checks for the decision and the lookup under **Choose graders**. **Execute** shows the case count and selected endpoints before you start. The saved report opens on the handoff from each release. Follow **Open agent journey** to inspect the register lookup.
 
-Agent EvalBench sends cases to agents deployed by their owners. The owner configures the model, instructions, tools and permissions. Connect the running Pi example with **Connect local Pi sample**. For another deployment, obtain its endpoint and session key from its owner and use **Discover and connect**. Use HTTPS for a remote deployment. Discovery reads the agent catalogue before you spend inference tokens. [Pi agent runtime](https://github.com/earendil-works/pi/tree/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/agent) · [Nous Research’s Hermes Agent](https://github.com/NousResearch/hermes-agent) · [Run the local examples](agent-fixtures.md)
+Agent EvalBench sends cases to agents deployed by their owners. The owner configures the model, instructions, tools and permissions. For a deployed agent, the endpoint also controls inference settings such as temperature. To test a sampling change, publish a version with the new setting in the agent host and compare its answers with the prior version on the same cases. Connect the running Pi example with **Connect local Pi sample**. For another deployment, obtain its endpoint and session key from its owner and use **Discover and connect**. Use HTTPS for a remote deployment. Discovery reads the agent catalogue before you spend inference tokens. [Pi agent runtime](https://github.com/earendil-works/pi/tree/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/agent) · [Nous Research’s Hermes Agent](https://github.com/NousResearch/hermes-agent) · [Run the local examples](agent-fixtures.md)
 
 ![Available Pi reviewer and its two published instruction versions](available-agents.png)
 
@@ -18,7 +18,7 @@ Select the release you want to test. The catalogue distinguishes an owner-publis
 
 ## Run the same task on one or two profiles
 
-Use a single task to investigate a failure, or select a dataset snapshot to compare releases across cases. DASH sends the same public input to each selected candidate in a separate case session. Keep reference answers and scoring guidance in the grading fields. For a release comparison, hold the model, available tools, cases and grader versions fixed where the owner allows it.
+Use a single task to investigate a failure. For a batch, choose an occupational GDPval collection or open **Use a saved dataset** for an existing snapshot. Compare the releases on the same cases. DASH sends the same public input to each selected candidate in a separate case session. Keep reference answers and scoring guidance in the grading fields. For a release comparison, hold the model, available tools, cases and grader versions fixed where the owner allows it.
 
 ## Try the commissioning example
 

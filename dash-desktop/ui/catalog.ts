@@ -3,6 +3,7 @@ let importDraft: UiImportDraft | null = null;
 let importPicking=false;
 let importPack = "";
 let catalogSearch = "";
+let inspectedDatasetId = "";
 let catalogIndustry = "All industries";
 function dsMeta(d: UiDataset): UiDatasetMetadata {
   return d.metadata || {family:d.name,category:"Uncategorized",tags:[],source:d.name,changeNote:"",parentId:null};
@@ -54,8 +55,9 @@ function filterCatalog() {
   if(detail)detail.hidden=!rows.some(row=>!row.hidden && row.hasAttribute("aria-current"));
 }
 async function catalogPage(id?: string) {
-  const chosen=state.datasets.find(d=>d.id===id) || dataset();
-  if(id && state.datasets.some(d=>d.id===id)) {packId=chosen.pack;datasetId=chosen.id;}
+  const chosen=state.datasets.find(d=>d.id===(id || inspectedDatasetId)) ?? dataset() ?? state.datasets.find(d=>d.pack===packId) ?? state.datasets[0];
+  if(!chosen)return heading("Workspace","Datasets")+btn("Upload JSONL","import");
+  inspectedDatasetId=chosen.id;
   const d=await api.dataset(chosen.id), meta=dsMeta(chosen);
   const peers=state.datasets;
   const versions=peers.filter(x=>x.pack===chosen.pack && sameFamily(x,meta.family,meta.industry || "Unclassified")).reverse();
@@ -96,7 +98,7 @@ document.addEventListener("change", async e => {
     else document.querySelector("#dataset-detail")?.setAttribute("hidden","");
   }
   if (e.target.id === "catalog-pack") {
-    const select=e.target,prior=importPack || dataset()?.pack || "",next=select.value;
+    const select=e.target,prior=importPack || state.datasets.find(d=>d.id===inspectedDatasetId)?.pack || "",next=select.value;
     if(!await allowPageReplacement("Discard and change scenario")){select.value=prior;return;}
     if(!select.isConnected)return;
     importPack=next;importDraft=null;void render(true);
@@ -127,7 +129,7 @@ document.addEventListener("submit", async e => {
     consumeSavedForm(form);
     if(importDraft===draft)importDraft=null;
     if(!stillHere())return;
-    packId=draft.pack;catalogSearch="";datasetId=id;
+    catalogSearch="";inspectedDatasetId=id;
     if(location.hash==="#datasets/"+id)await render();else location.hash="datasets/"+id;
     message("Dataset version saved.");
   } catch(error) {inlineError(form,error);} finally {unlock();}

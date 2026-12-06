@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import {inspectionDecisionObjective} from "../lib/domain-starters.cjs";
 
 interface NavigationHarness {
+  chooseSaved():Promise<void>;
   click(selector:string):Promise<void>;fill(selector:string,value:string):Promise<void>;
   wait(check:()=>unknown,message:string):Promise<void>;js(code:string):Promise<unknown>;
   exists(selector:string):Promise<unknown>;text(code:string):Promise<string>;reload():Promise<void>;holdReply(channel:string):{pending():boolean;release():void};
@@ -8,7 +10,7 @@ interface NavigationHarness {
 
 // Enter through the actual sidebar and browser navigation. Opening Drafts explicitly is the only
 // action here that should resume the saved stage after the operator chose Discard.
-export async function verifyDiscardedSetups({click,fill,wait,js,exists,text,reload,holdReply}:NavigationHarness,quickDraftId:string){
+export async function verifyDiscardedSetups({chooseSaved,click,fill,wait,js,exists,text,reload,holdReply}:NavigationHarness,quickDraftId:string){
   const nav=(route:string)=>'#work a[href="#'+route+'"]';
   const value=(selector:string)=>text("document.querySelector("+JSON.stringify(selector)+").value");
   await fill("[data-case-key=quick] [data-key-part=sample]","discard-this-synthetic-sample");
@@ -20,17 +22,17 @@ export async function verifyDiscardedSetups({click,fill,wait,js,exists,text,relo
   await click(nav("drafts"));await click('[data-open-run-draft="'+quickDraftId+'"]');
   await wait(()=>exists("#qc-inspection-key"),"Explicit Resume restores the saved approval and graders");
   assert.equal(await value("#qc-inspection-key"),"");
-  await click(nav("new"));const cap='#dataset-run-form [name=outputCap]';
+  await click(nav("new"));await chooseSaved();const cap='#dataset-run-form [name=outputCap]';
   await fill(cap,"125");await click("[data-save-run-draft]");
   await wait(()=>js("document.querySelector('[data-saved-time]')?.textContent.includes('Saved draft')"),"Dataset budget saved");
   await wait(()=>js("!document.querySelector('[data-save-run-draft]').disabled"),"Dataset save confirmed");
   await fill(cap,"321");await click(nav("home"));await click("dialog button[value=leave]");
   await wait(()=>exists(".overview-work"),"Discard leaves Dataset setup");
-  await js("history.back()");await wait(()=>exists(cap),"Browser Back returns to a fresh Dataset run");
+  await js("history.back()");await chooseSaved();await wait(()=>exists(cap),"Browser Back returns to a fresh Dataset run");
   assert.equal(await value(cap),"");
 
   // A delayed explicit Save owns its submitted snapshot even after a second edit is discarded.
-  await click("#new-run-trigger");await click('[data-new-run="quick"]');await fill("#wf-objective","Synthetic submitted draft.");
+  await click("#new-run-trigger");await click('[data-new-run="quick"]');await click('dialog button[value=leave]');await fill("#wf-objective","Synthetic submitted draft.");
   const save=holdReply("saveWorkbenchDraft");
   try{
     await js("window.pendingDraftForTest=mountedDrafts.get('quick')");
@@ -49,7 +51,7 @@ export async function verifyDiscardedSetups({click,fill,wait,js,exists,text,relo
 
   // Both run types may receive the old planner reply after the operator moved on to a new setup.
   for(const mode of ["quick","dataset"] as const){
-    if(mode==="dataset"){await click(nav("new"));await fill("#pack","earnings");await click("#wf-variant");}
+    if(mode==="dataset"){await click(nav("new"));await chooseSaved();await fill("#pack","earnings");await click("#wf-variant");}
     await fill("#wf-objective","Identify which reported financial facts need analyst verification.");
     const planner=holdReply(mode==="quick"?"generatePrompt":"designPrompt");
     try{
@@ -61,14 +63,14 @@ export async function verifyDiscardedSetups({click,fill,wait,js,exists,text,relo
       assert.equal(await value("#wf-objective"),"A different active task.");
       assert.equal(await exists("#wf-prompt"),false);
       await click(nav("home"));await click("dialog button[value=leave]");await wait(()=>exists(".overview-work"),"Later working copy has its own Discard");
-      await click(nav(mode==="quick"?"compare":"new"));
+      await click(nav(mode==="quick"?"compare":"new"));if(mode==="dataset")await chooseSaved();
       await wait(()=>exists(mode==="quick"?"#wf-objective":cap),"Normal entry opens a fresh "+mode+" run after late preparation");
       assert.equal(await value(mode==="quick"?"#wf-objective":cap),"");
     }finally{planner.release();}
   }
 
   // A named draft may be resumed while the former window still awaits its expert reply.
-  await click(nav("compare"));await click('[data-wf-example="manufacturing"]');await click("#wf-design");
+  await click(nav("compare"));await click("dialog button[value=leave]");await fill("#wf-objective",inspectionDecisionObjective);await click("#wf-design");
   await wait(()=>exists("#wf-prompt"),"Original request prepared before the criteria call");
   await click("[data-save-run-draft]");await wait(()=>js("document.querySelector('[data-saved-time]')?.textContent.includes('Saved draft')"),"Saved the request stage before dispatch");
   const saved=await text("mountedDrafts.get('quick').info.id");
@@ -86,7 +88,7 @@ export async function verifyDiscardedSetups({click,fill,wait,js,exists,text,relo
     assert.equal(await exists("#wf-business-checks"),false);
     assert.ok(!(await value("#wf-prompt")).startsWith("Please look at this."));
   }finally{criteria.release();}
-  await click(nav("new"));await wait(()=>exists(cap),"Return to case instructions");
+  await click(nav("new"));await chooseSaved();await wait(()=>exists(cap),"Return to case instructions");
   await click("#wf-variant");await fill("#wf-objective","Saved variant for receiving inspection.");
   await click("[data-save-run-draft]");await wait(()=>js("!document.querySelector('[data-save-run-draft]').disabled"),"Dataset variant saved");
   await fill("#wf-objective","Discard my variant edit.");await click("#dataset-native");await click("dialog button[value=leave]");
@@ -95,12 +97,12 @@ export async function verifyDiscardedSetups({click,fill,wait,js,exists,text,relo
   assert.equal(await exists("#wf-objective"),false);
 
   await click(nav("drafts"));await click('[data-open-run-draft="'+quickDraftId+'"]');
-  await click('.wf-steps [data-wf-step="1"]');await click("[data-save-run-draft]");
+  await click('.run-stages [data-stage-target="input"]');await click('[data-wf-step="1"]');await click("[data-save-run-draft]");
   await wait(()=>js("!document.querySelector('[data-save-run-draft]').disabled"),"Saved at the inspected Review prompt step");
-  await click('.wf-steps [data-wf-step="0"]');await click(nav("drafts"));
+  await click('[data-wf-step="0"]');await click(nav("drafts"));
   const resume='[data-open-run-draft="'+quickDraftId+'"]';
   await wait(()=>exists(resume),"Browsing existing steps alone does not require another Discard");
   assert.ok(await js("document.querySelector("+JSON.stringify(resume)+").closest('tr').textContent.includes('Prompt review')"));
-  await click(resume);await wait(()=>js("document.querySelector('.wf-steps [aria-current=step]')?.textContent.includes('Review prompt')"),"Resume opens the explicitly saved step");
-  await click('.wf-steps [data-wf-step="3"]');await wait(()=>exists("#qc-inspection-key"),"Approval and earlier grader selections are still available");
+  await click(resume);await wait(()=>js("!!document.querySelector('.wf-past-step pre')"),"Resume opens the explicitly saved step");
+  await click('.run-stages [data-stage-target="graders"]');await wait(()=>exists("#qc-inspection-key"),"Approval and earlier grader selections are still available");
 }

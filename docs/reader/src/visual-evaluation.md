@@ -20,6 +20,12 @@ Version 1 counts a defect type once per image half, including a mark visible in 
 
 Compare two inference methods. D1 Omni’s native local MLX service answers eight bounded questions. LFM3 Omni 2B returns an inventory through LM Studio visual chat. Inspect each original response alongside the common inventory scores. A probability on a D1 decision and an LFM-generated description report different things. If LM Studio cannot load the D1 architecture, use the native service. [Liquid AI’s D1 Omni MLX checkpoint](https://huggingface.co/LiquidAI/d1-Omni-2B-MLX-fp16) · [LFM3 Omni 2B model card](https://huggingface.co/LiquidAI/LFM3-Omni-2B) · [DASH visual setup](https://github.com/niksacdev/dash/tree/main/examples/d1-omni)
 
+### Supply the verified panel inventory
+
+For a custom panel case, inspect the source frames before running the candidates. In **Verified panel inventory**, mark each zone as **Visible, no defects**, **Visible defects** or **Obscured or unassessable**. For a visible defect, select the defects you can verify in that zone. Use **Confirm all zones visible and defect-free** only when the views support that conclusion for the whole panel.
+
+The inventory is the private reference used to count missed defects, unsupported findings and correct locations. Keeping an obscured area distinct from a clean area gives the grader a way to recognize an unsupported claim about that area. The candidates see the prompt and the attached views.
+
 ## Compare one view
 
 To test the workflow with a simpler ground truth, attach [the first road view](scene-review/view-1.png) and ask which lane contains the cone and whether the scene is clear. Keep the verified observations in the case answer key. Each candidate receives the same image. In the saved case, inspect the frame actually sent and compare each returned field with the reference.

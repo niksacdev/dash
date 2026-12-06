@@ -52,7 +52,7 @@ const published={
 };
 const taskPin=z.strictObject({
   taskId:z.uuid(),collectionId,title:label,sector:label,occupation:label,rowIndex:z.number().int().nonnegative(),sha256,
-  originalRubricCount:z.number().int().min(1).max(300),rubricItemIds:z.array(z.uuid()).min(1)
+  originalRubricCount:z.number().int().min(1).max(300),rubricItemIds:z.array(z.uuid()).min(1).max(6)
 }).refine(pin=>pin.rubricItemIds.length<=pin.originalRubricCount && unique(pin.rubricItemIds));
 export type GdpvalTaskPin=Omit<z.infer<typeof taskPin>,"rubricItemIds"> & {rubricItemIds:readonly string[]};
 const collection=z.strictObject({id:collectionId,title:label,industry:z.enum(["Manufacturing","Financial Services"])});

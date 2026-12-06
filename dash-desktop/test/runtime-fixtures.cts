@@ -22,3 +22,20 @@ export const withoutPower: typeof startPower = async () => async () => ({
   source: null, scope: "Whole device", interval_ms: 1000, samples: [],
   average_w: null, peak_w: null, sampled_seconds: 0, estimated_energy_j: null,
 });
+
+
+/** Select a saved snapshot when a test intentionally runs existing fixture data. */
+export async function useSavedDataset(
+  js:(expression:string)=>Promise<unknown>,wait:(expression:string)=>Promise<void>,
+) {
+  await wait("!!document.querySelector('[data-guided-run=dataset]') && !!document.querySelector('[data-use-saved-dataset],#ds,#wf-objective,#wf-prompt,[data-pending-dataset-graders]')");
+  if(!await js("!!document.querySelector('[data-use-saved-dataset]')"))return;
+  await js("document.querySelector('[data-use-saved-dataset]').click()");
+  await wait("document.querySelector('select[data-saved-snapshot]')?.checkVisibility()");
+  await js(`(()=>{
+    const field=document.querySelector('select[data-saved-snapshot]');
+    const fixture=state.datasets.find(dataset=>dataset.pack==="earnings");
+    if(!fixture || !Array.from(field.options).some(option=>option.value===fixture.id))throw Error("Saved earnings fixture unavailable");
+    field.value=fixture.id;field.dispatchEvent(new Event("change",{bubbles:true}));
+  })()`);
+}

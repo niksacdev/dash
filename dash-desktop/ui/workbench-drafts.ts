@@ -71,7 +71,10 @@ function installDraft(body:WorkbenchDraftBody,prepared:UiDraft|null){
   if(body.sampling)w.sampling={...body.sampling};
   if(body.visualEvidence)w.visualEvidence=visualBindings(body.visualEvidence);
   if(body.approvedId && !approved)throw Error("The saved prompt version is unavailable.");
-  if(snapshot){packId=snapshot.pack;datasetId=snapshot.id;readDatasetSetup=true;missingDatasetSetup=false;}
+  if(mode==="dataset"){
+    datasetId=snapshot?.id ?? "";if(snapshot)packId=snapshot.pack;
+    readDatasetSetup=true;missingDatasetSetup=false;
+  }
   Object.assign(w,{objective:body.objective,metrics:body.metrics,domain:body.domain,expertOccupation:body.expertOccupation,chosenMetrics:body.chosenMetrics,criteria:body.criteria,inputCap:body.inputCap,outputCap:body.outputCap,
     datasetId:body.datasetId,parentId:body.parentId,sourceRunId:body.sourceRunId,difficulties:body.difficulties,structuredOutput:body.structuredOutput,variant:body.variant,
     clarification:body.clarification,quickStep:body.quickStep,runStage:body.runStage,inlineMarks:body.inlineMarks,sourceOffset:body.sourceOffset,reviewBindings:body.reviewBindings,

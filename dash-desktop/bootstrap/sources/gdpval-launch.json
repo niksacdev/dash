@@ -6,17 +6,17 @@
   "collections": [
     {
       "id": "manufacturing",
-      "title": "Manufacturing · Industrial engineer",
+      "title": "Manufacturing · Industrial Engineers",
       "industry": "Manufacturing"
     },
     {
       "id": "automotive",
-      "title": "Automotive · Electronics purchasing manager",
+      "title": "Automotive · Buyers and Purchasing Agents",
       "industry": "Manufacturing"
     },
     {
       "id": "financial-services",
-      "title": "Financial services · Quantitative researcher",
+      "title": "Financial Services · Financial and Investment Analysts",
       "industry": "Financial Services"
     }
   ],
@@ -71,6 +71,41 @@
         "0a6c3882-dfd3-4922-870e-8f03369f41e8",
         "f13a57c7-8dd0-42ad-a49c-ec45ed73b9cf",
         "515fe212-b678-4403-b98e-3f49481e04d9"
+      ]
+    },
+    {
+      "taskId": "15ddd28d-8445-4baa-ac7f-f41372e1344e",
+      "collectionId": "automotive",
+      "title": "Negotiate continuity of Modlev tail lamp supply",
+      "sector": "Manufacturing",
+      "occupation": "Buyers and Purchasing Agents",
+      "rowIndex": 17,
+      "originalRubricCount": 46,
+      "sha256": "9039aab548fcddd3c62c51d4d878fceeb8e897f5f418ad160411fa3695e93056",
+      "rubricItemIds": [
+        "1a7b9502-138b-4779-ae32-b209a1aaec74",
+        "ad320aa6-3cd5-4b13-a2ff-673f9c87d41f",
+        "0bb7f1c1-7934-4ce3-b12f-b4da590a405c",
+        "711c1d30-b7f2-41e6-9588-47f91e77689f",
+        "4e2cf71c-dd6a-431b-ae8d-2e13c6602bec",
+        "2a35e2a4-1fde-4351-a57b-f86cc4fd1452"
+      ]
+    },
+    {
+      "taskId": "9e8607e7-a38a-491f-ace1-e5ea7dc477cb",
+      "collectionId": "financial-services",
+      "title": "Brief a client on Latin American fintech expansion",
+      "sector": "Finance and Insurance",
+      "occupation": "Financial and Investment Analysts",
+      "rowIndex": 62,
+      "originalRubricCount": 14,
+      "sha256": "11fdf64ec259be79d4810656d8965dc9a6141cfafa223c8c51b9bf5014cf95b4",
+      "rubricItemIds": [
+        "ff0dcaac-f15d-4fe2-b025-ad4b74db91bb",
+        "94a76995-454a-49c9-b294-74b8dbfaa48b",
+        "9ad64e01-9f7a-489a-969c-f19fada368d9",
+        "f3891340-bfe6-4b7c-9e9a-c9e5df5be42b",
+        "557abdc7-c3ca-4196-8298-a30b9db09eac"
       ]
     }
   ]

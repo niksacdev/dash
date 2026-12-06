@@ -22,17 +22,6 @@ type RunStep = 0|1|2;
 function reachedStep(w:UiWorkflow):RunStep {
   return w.approved ? 2 : w.draft ? 1 : 0;
 }
-function workflowSteps(w:UiWorkflow, displayed:number, reached:number, sequential=false) {
-  const labels=sequential?["Business outcome","Review prompt","Success criteria","Set up evaluation"]:["Business outcome","Review prompt","Set up evaluation"];
-  if(!reached)return "";
-  return '<nav aria-label="Input preparation"><ol class="wf-steps">'+labels.map((label,index)=>{
-    const current=index===displayed;
-    const marker='<span aria-hidden="true">'+(index<reached && !current?"✓":index+1)+'</span>';
-    const content=index<=reached && !current && !w.busy
-      ? '<button type="button" data-wf-step="'+index+'">'+marker+label+'</button>' : marker+label;
-    return '<li'+(current?' aria-current="step"':'')+'>'+content+'</li>';
-  }).join("")+'</ol></nav>';
-}
 function previousStep(w:UiWorkflow,step:0|1) {
   const prompt=w.approved ?? w.draft;
   if(!prompt)return "";
@@ -45,15 +34,18 @@ function previousStep(w:UiWorkflow,step:0|1) {
     ? promptActions(w.approved,{reviseLabel:"Revise business outcome",runId:w.repeat?.sourceId ?? w.sourceRunId,lineageParentId:w.repeat?.sourceId ?? w.lineageParentId ?? w.sourceRunId})
     : '<button type="button" data-wf-edit>Edit business outcome</button>';
   const next=outcome?1:2;
+  const back=outcome?'':'<button type="button" class="quiet" data-wf-step="0">← Task objective</button>';
   return '<section class="wf-panel wf-past-step"><div class="wf-section-head"><h2>'+(outcome?"Business outcome":"Review prompt")+'</h2>'+
     (w.approved?tag("Approved · v"+w.approved.version):tag("Prepared prompt"))+'</div>'+details+
-    '<div class="wf-actions">'+edit+'<button type="button" data-wf-step="'+next+'">'+
+    '<div class="wf-actions">'+back+edit+'<button type="button" data-wf-step="'+next+'">'+
     (next===1?"Review prompt":sequentialQuick(w)?"Review success criteria":"Set up evaluation")+' →</button></div></section>';
 }
 function workflowPage(mode:UiMode) {
   const w=workflows[mode];
+  const sourceRoute=trail()[1]==="gdpval";
+  const showSources=mode==="dataset" || (sourceRoute && (w.approved || (w.draft && w.quickStep!==0)));
   return '<section class="guided-run wf-page" data-guided-run="'+mode+'"><header class="guided-title"><h1>'+esc(entryName(mode,activeScopes[mode]))+'</h1>'+savedDraftControls(mode)+'</header>'+
-    runVersionContext(w)+runStageRail(w)+(trail()[1]==="gdpval"?stageSurface(w,"input",gdpvalPicker(w,true)):"")+workflowContents(mode)+'</section>';
+    runVersionContext(w)+runStageRail(w)+(showSources?stageSurface(w,"input",gdpvalPicker(w,mode==="dataset" || sourceRoute)):"")+workflowContents(mode)+'</section>';
 }
 function workflowContents(mode:UiMode) {
   const w = workflows[mode];
@@ -65,38 +57,23 @@ function workflowContents(mode:UiMode) {
     let body:string;
     if(step===3)body=workflowReady(w);
     else if(w.approved){
-      if(step===2)body='<section class="wf-panel"><h2>Approved success criteria</h2>'+metricList((w.approved.metricCriteria ?? []).map(row=>row.metric+' — '+row.criterion))+'<button type="button" data-wf-step="3">Set up evaluation →</button></section>';
+      if(step===2)body='<section class="wf-panel"><h2>Approved success criteria</h2>'+metricList((w.approved.metricCriteria ?? []).map(row=>row.metric+' — '+row.criterion))+'<button type="button" data-wf-step="3">Choose candidates →</button></section>';
       else body=previousStep(w,step===0?0:1);
     }else body=step===0?workflowCompose(w):quickStagedReview(w,step===2);
-    return '<section>'+stageSurface(w,"input",workflowSteps(w,step,reached,true),"input-steps")+
+    return '<section>'+
       (w.error?'<div role="alert" class="wf-error">'+esc(w.error)+'</div>':'')+body+'</section>';
   }
   const reached=reachedStep(w);
   const step=w.viewedStep!==undefined && w.viewedStep<reached ? w.viewedStep : reached;
-  return '<section>'+stageSurface(w,"input",workflowSteps(w,step,reached),"input-steps")+
+  return '<section>'+
     (w.error ? '<div role="alert" class="wf-error">' + esc(w.error) + '</div>' : '') +
     (mode === "dataset" && !w.parentId && !w.busy ? '<button class="quiet" type="button" id="dataset-native">← Use dataset instructions</button>' : '') +
     (step<reached && step!==2 ? previousStep(w,step) : w.approved ? workflowReady(w) : w.draft ? workflowReview(w) : workflowCompose(w)) + '</section>';
 }
-function objectiveExamples(mode:UiMode):UiObjectiveExample[] {
-  return state.packs.flatMap(pack=>{
-    if(mode==="quick" && pack.quickExamples)return pack.quickExamples;
-    const starter=pack.starter;
-    if(!starter || (mode==="dataset" && pack.id!==packId))return [];
-    return [{id:pack.id,title:mode==="quick"?starter.title:pack.title,objective:mode==="quick"?starter.quickObjective:starter.task}];
-  });
-}
-function outcomeExamples(w:UiWorkflow) {
-  if (w.parentId) return "";
-  const examples=objectiveExamples(w.mode);
-  if (!examples.length) return w.mode==="quick" && state.packs.some(p=>p.id==="earnings" || p.id==="manufacturing")
-    ? '<p class="wf-hint">Quit and reopen DASH to load the bundled industry examples.</p>' : "";
-  return '<div class="wf-examples"><small>'+ (w.mode==="quick" ? (activeScopes.quick==="models"?"Language model examples":"Sample tasks") : "Dataset objective") +'</small>'+examples.map(p=>'<button type="button" data-wf-example="'+esc(p.id)+'">'+esc(p.title)+'</button>').join("")+'</div>';
-}
 function automotiveExampleControl(w:UiWorkflow):string {
   if(typeof api.automotiveExample!=="function" || !state.automotivePanelTask || w.repeat || activeScopes[w.mode]!=="models")return "";
   const cases=w.mode==="quick"?"one door panel":"four door panels";
-  return '<details class="wf-options" data-automotive-example><summary>Automotive door panel inspection</summary><div class="wf-options-body">'+
+  return '<details class="wf-options" data-automotive-example><summary>Visual calibration fixture · Automotive door panel</summary><div class="wf-options-body">'+
     '<p>Compare D1 Omni and LFM3 Omni on '+cases+'. The example includes visual evidence, a private defect inventory and four saved graders.</p>'+
     '<label class="choice"><input type="checkbox" data-panel-context>Include the bundled shift handoff note in the candidate prompt</label>'+
     '<div><button type="button" class="quiet" data-load-panel="'+w.mode+'" '+(w.busy?'disabled':'')+'>Load door inspection example</button></div>'+
@@ -300,12 +277,12 @@ function workflowCompose(w:UiWorkflow, grader=false) {
   const generate='<button class="yellow" id="wf-design" type="submit"'+(sequential && !w.objective.trim()?' disabled':'')+'>'+(w.busy==="design" ? "Generating prompt…" : grader ? "Draft evaluation prompt →" : "Generate prompt →")+'</button>';
   const previousReply=sequential && w.clarification?.reply?.trim() ? '<details class="wf-options" id="wf-previous-reply"><summary>Unsubmitted note from this saved draft</summary><div class="wf-options-body"><p>Copy any part you want to include into the task objective. This note stays in your saved draft.</p><p class="wf-local-note">'+esc(w.clarification.reply)+'</p></div></details>' : '';
   const objectiveHint = w.mode === "dataset" ? "What decision should these cases help you make?" : "What should a successful response help you do?";
-  return '<form id="wf-design-form" class="wf-panel"><fieldset class="wf-fields"' + (busy ? ' disabled' : '') + '>' +
-    '<h2>Define the business outcome</h2>' +
+  return '<form id="wf-design-form" class="wf-panel"><h2>Define outcome</h2>'+
+    (grader || w.mode==="dataset"?'':gdpvalPicker(w))+'<fieldset class="wf-fields" data-custom-outcome' + (busy ? ' disabled' : '') + '>' +
     (!grader && quick && w.sourceRunId && w.parentId ? '<p>Editing a new prompt revision. <button type="button" class="quiet" data-wf-use="'+esc(w.parentId)+'" data-repeat-run="'+esc(w.sourceRunId)+'">Use the approved prompt and continue to setup →</button></p>':'') +
     (!grader && w.mode === "dataset" ? (w.parentId ? scenarioContract({...w,mode:"dataset"}) : pickers()) : '') +
     '<label class="field wf-primary"><span>Task objective</span><textarea id="wf-objective" required maxlength="12000" placeholder="' +
-    objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + previousReply + (grader?'':outcomeExamples(w)+gdpvalPicker(w)+automotiveExampleControl(w)+visualEditor(w)) +
+    objectiveHint + '">' + esc(w.objective) + '</textarea></label>' + previousReply + (grader?'':visualEditor(w)) +
     (quick && grader ? '<div class="wf-actions">'+generate+'</div>' : '') +
     (sequential ? '<section class="quick-modifiers"><h3>Real-world conditions <small>Optional</small></h3>'+challengePicker(w)+'</section>' : '')+
     (!sequential ? '<section class="wf-measures" id="wf-measures" aria-label="Success measures">'+measuresSection(w)+'</section>' : '')+
@@ -315,7 +292,7 @@ function workflowCompose(w:UiWorkflow, grader=false) {
     esc(w.inputCap) + '" placeholder="Runtime default"></label><label class="field"><span>Output token limit</span><input type="number" min="1" max="1000000" step="1" id="wf-output-cap" value="' +
     esc(w.outputCap) + '" placeholder="Runtime default"></label></div><p class="muted">A hard input limit requires exact token counting for the selected runtime. DASH stops before inference if it cannot verify every case against the limit.</p></div></details>' +
     '<div class="wf-actions"><span class="wf-hint">' + (w.sourceRunId?'Revising from run '+esc(w.sourceRunId.slice(0,8))+'. Changing domain starts fresh preparation.':w.parentId?'Revising a saved prompt version.':'The domain agents draft a prompt for your review.') +
-    '</span>'+(quick ? (sequential?generate:'') : '<button class="yellow" id="wf-design" type="submit">'+(w.busy === 'design' ? 'Drafting prompt…' : 'Draft evaluation prompt →')+'</button>')+'</div></fieldset></form>' +
+    '</span>'+(w.draft && sequential?'<button type="button" class="quiet" data-wf-step="1">Return to prepared prompt →</button>':'')+(quick ? (sequential?generate:'') : '<button class="yellow" id="wf-design" type="submit">'+(w.busy === 'design' ? 'Drafting prompt…' : 'Draft evaluation prompt →')+'</button>')+'</div></fieldset></form>' +
     planningActivity(w) +
     (!grader && w.mode === "dataset" ? fixtureControl(w) : '');
 }
@@ -508,7 +485,7 @@ function workflowReview(w:UiWorkflow, grader=false) {
     (w.mode==="quick" && !grader && d.metrics.some(metric=>!d.metricAudit?.some(row=>row.metric===metric)) ?
       '<p class="wf-hint">Operator-edited measures need a pass condition, supporting evidence and a matching grader. Confirm each check in evaluation setup.</p>' : '')+
     planningDetails(d,w.reviewPrompt.trim()!==d.prompt,!sameMeasureText(w.reviewMetrics,d.metrics)) + scenarioContract({...d,mode:w.mode,datasetId:w.datasetId}) +
-    '<div class="wf-actions"><button type="button" data-wf-edit>Edit outcome or domain</button><button class="yellow" type="submit" id="wf-approve">' +
+    '<div class="wf-actions">'+(grader?'<button type="button" data-wf-edit>Edit outcome or domain</button>':'<button type="button" class="quiet" data-wf-step="0">← Task objective</button>')+'<button class="yellow" type="submit" id="wf-approve">' +
     (w.busy ? 'Saving version…' : grader?'Approve prompt &amp; propose graders':activeScopes[w.mode]==='agents'?'Approve &amp; choose agents →':'Approve &amp; choose models →') + '</button></div></fieldset></form>';
 }
 function promptActions(p:UiApproved, {use=false,runId=null,lineageParentId=runId,reviseLabel="Revise"}:{use?:boolean;runId?:string|null;lineageParentId?:string|null;reviseLabel?:string} = {}) {
@@ -526,15 +503,15 @@ function workflowReady(w:UiWorkflow) {
     const fields=p.outputSchema && isRecord(p.outputSchema.properties) ? Object.keys(p.outputSchema.properties).length : 0;
     const responseFormat=fields ? '<span>JSON response · '+fields+(fields===1?' field':' fields')+'</span>' : '';
     return stageSurface(w,"input",'<section class="qc-brief" aria-label="Approved task"><div class="qc-brief-top"><span>Approved task · v'+esc(p.version)+'</span><span>'+esc(p.domain)+'</span>'+responseFormat+'</div>'+
-      '<h2>'+esc(p.title || p.objective)+'</h2>'+(p.title && p.title!==p.objective ? '<p class="qc-objective">'+esc(p.objective)+'</p>' : '')+
+      '<h2>'+esc(approvedTaskTitle(p))+'</h2>'+approvedTaskText(p)+
       (p.gdpvalSource?'<p class="wf-hint" data-gdpval-attribution>'+ (p.gdpvalVariationId?'DASH wording variation · Source: OpenAI GDPval':'OpenAI GDPval')+' · '+esc(p.gdpvalSource.occupation)+'<br>'+esc(p.gdpvalSource.scope)+'</p>':"")+
-      '<details class="qc-brief-details"><summary>Inspect approved task</summary><div>'+reviewedPromptContent(p)+metricList(p.metrics)+
+      '<button type="button" class="quiet" data-wf-step="1">Review approved prompt →</button>'+gdpvalApprovedRubric(p)+'<details class="qc-brief-details"><summary>Inspect approved task</summary><div>'+reviewedPromptContent(p)+metricList(p.metrics)+
       '<small>'+esc(capLabel(p))+'</small>'+planningDetails(p)+
       '<button class="wf-new" type="button" data-wf-reset>New outcome</button></div></details>'+promptActions(p,{reviseLabel:"Revise prompt",runId:w.repeat?.sourceId ?? w.sourceRunId,lineageParentId:w.repeat?.sourceId ?? w.lineageParentId ?? w.sourceRunId})+'</section>')+setupQuick();
   }
   return stageSurface(w,"input",'<section class="wf-panel wf-approved"><div class="wf-section-head"><div><small class="wf-eyebrow">Approved prompt · v' +
-    esc(p.version) + '</small><h2>' + esc(p.title || p.objective) + '</h2></div>' + tag(p.domain) + '</div>' +
-    '<details class="wf-options"><summary>Inspect approved prompt and success metrics</summary><div class="wf-options-body">' + reviewedPromptContent(p) + metricList(p.metrics) + '<small>' + esc(capLabel(p)) + '</small></div></details>' + planningDetails(p) + scenarioContract(p) +
+    esc(p.version) + '</small><h2>' + esc(approvedTaskTitle(p)) + '</h2></div>' + tag(p.domain) + '</div>' +
+    '<button type="button" class="quiet" data-wf-step="1">Review approved prompt →</button><details class="wf-options"><summary>Inspect approved prompt and success metrics</summary><div class="wf-options-body">' + reviewedPromptContent(p) + metricList(p.metrics) + '<small>' + esc(capLabel(p)) + '</small></div></details>' + planningDetails(p) + scenarioContract(p) +
     promptActions(p, {reviseLabel:"Revise outcome",runId:w.sourceRunId,lineageParentId:w.lineageParentId ?? w.sourceRunId}) + '<button class="wf-new" type="button" data-wf-reset>New outcome</button></section>') +
     '<form id="setup" class="qc-workbench">'+runSetupControls("dataset")+'</form>'+stageSurface(w,"candidates",endpointForm("dataset"));
 }
@@ -543,8 +520,8 @@ function promptCatalogPage() {
   return '<section class="wf-page">' + heading("Workspace", "Prompt catalog", "Reuse an approved prompt or revise it for your next evaluation.") +
     (prompts.length ? '<div class="wf-library">' + prompts.map(p =>
       '<article class="wf-panel"><div class="wf-section-head"><div><small class="wf-eyebrow">' + esc(modeName(p.mode)) + ' · v' + esc(p.version) +
-      '</small><h2>' + esc(p.title || p.objective) + '</h2></div>' + tag(p.domain) + '</div><p>' + esc(p.objective) +
-      '</p><details class="wf-options"><summary>View prompt and proposed metrics</summary><div class="wf-options-body">' + reviewedPromptContent(p) + metricList(p.metrics) + '<small>' + esc(capLabel(p)) + '</small></div></details>' + planningDetails(p) + promptActions(p,{use:true}) + '</article>').join("") + '</div>' :
+      '</small><h2>' + esc(approvedTaskTitle(p)) + '</h2></div>' + tag(p.domain) + '</div>'+approvedTaskText(p)+
+      '<details class="wf-options"><summary>View prompt and proposed metrics</summary><div class="wf-options-body">' + reviewedPromptContent(p) + metricList(p.metrics) + '<small>' + esc(capLabel(p)) + '</small></div></details>' + planningDetails(p) + promptActions(p,{use:true}) + '</article>').join("") + '</div>' :
       '<div class="wf-panel"><h2>No approved prompts yet</h2><p>Approve a prompt in Quick compare, Agent EvalBench or Dataset run to save its first version.</p>' +
       link("Start with an outcome →", "compare") + '</div>') + '</section>';
 }
@@ -717,11 +694,25 @@ async function openWorkflowPrompt(p:UiApproved, revise:boolean, sourceRunId:stri
   detachWorkbenchDraft(p.mode);
   if (visibleHash === "#"+modeRoute(p.mode)) render(true); else navigateAfterDecision(modeRoute(p.mode));
 }
+function approvedTaskTitle(p:UiApproved) {
+  const title=p.title?.trim();
+  if(title && title.length<=110)return title;
+  const objective=p.objective.trim();
+  return objective.length<=100 && !objective.includes("\n")?objective:p.domain+" evaluation";
+}
+function approvedTaskText(p:UiApproved) {
+  const text=p.objective.trim();
+  if(!text || text===approvedTaskTitle(p))return "";
+  const paragraphs=text.split(/\n\s*\n/).map(part=>'<p>'+esc(part)+'</p>').join("");
+  return text.length<=280?'<div class="approved-task-text">'+paragraphs+'</div>':
+    '<details class="approved-request"><summary>Read full task objective</summary><div class="approved-task-text">'+paragraphs+'</div></details>';
+}
 function workflowRunSummary(m:UiManifest, status:string) {
   const p=m.approvedPrompt;
   if (!p) return "";
   return '<section class="wf-panel wf-run-plan"><div class="wf-section-head"><div><small class="wf-eyebrow">Approved evaluation · v' +
-    esc(p.version) + '</small><h2>' + esc(p.objective) + '</h2></div>'+tag(p.domain)+'</div><h3>Proposed business metrics</h3>' + metricList(p.metrics) +
+    esc(p.version) + '</small><h2>' + esc(approvedTaskTitle(p)) + '</h2></div>'+tag(p.domain)+'</div>'+approvedTaskText(p)+
+    (p.gdpvalSource?'<p class="approved-rubric-note">'+esc(p.gdpvalSource.occupation)+' · GDPval written-content rubric</p>'+gdpvalApprovedRubric(p):'<h3>Approved success criteria</h3>'+metricList(p.metricCriteria?.length?p.metricCriteria.map(row=>row.metric+" — "+row.criterion):p.metrics)) +
     '<small>'+esc(capLabel(p))+'</small><details class="wf-options"><summary>Scoring and prompt versions</summary><div class="wf-options-body"><p>'+
     esc([m.pack?.scorer,...(m.graders || []).map(g=>g.name+" v"+g.version)].filter(Boolean).join(" · ") || "No grader was selected for this run.")+
     '</p><p>Prompt revision '+esc(p.version)+' · '+esc(m.promptHash || p.id)+'</p>'+planningDetails(p)+'</div></details>'+
@@ -1184,7 +1175,7 @@ document.addEventListener("click", async e=>{
     if(w.busy || step>reached || !await allowPageReplacement("Leave this step") || !stepButton.isConnected)return;
     w.viewedStep=step<reached && (step===0 || step===1) ? step : undefined;
     await render(true);
-    const current=document.querySelector<HTMLElement>(".wf-steps [aria-current]");
+    const current=document.querySelector<HTMLElement>(".wf-past-step h2, #wf-approval-form h2");
     if(current){current.tabIndex=-1;current.focus({preventScroll:true});}
     return;
   }
@@ -1206,26 +1197,6 @@ document.addEventListener("click", async e=>{
     if(panel && radio){panel.open=true;radio.focus();}
     return;
   }
-  const example=e.target.closest<HTMLButtonElement>("[data-wf-example]");
-  if (example) {
-    const mode=workflowMode();
-    const field=dashElement("#wf-objective",HTMLTextAreaElement);
-    if (!mode || !field || workflows[mode].busy) return;
-    const examples=objectiveExamples(mode),sample=examples.find(item=>item.id===example.dataset.wfExample);
-    if(!sample)return;
-    const replacement=sample.objective,current=field.value;
-    if (current===replacement) {field.focus();return;}
-    const isStarter=examples.some(item=>item.objective===current);
-    if (current.trim() && !isStarter) {
-      const stillHere=currentVisit();
-      if (!await confirmNavigationLoss("your current task objective","Replace objective") || !stillHere() ||
-          !field.isConnected || field.value!==current || workflows[mode].busy) return;
-    }
-    field.value=replacement;
-    field.dispatchEvent(new Event("input",{bubbles:true}));
-    field.focus();
-    return;
-  }
   if(e.target.closest("[data-repeat-customize]") && workflows.quick.repeat && workflows.quick.approved){
     await openWorkflowPrompt(workflows.quick.approved,false,workflows.quick.repeat.sourceId);
     return;
@@ -1243,12 +1214,18 @@ document.addEventListener("click", async e=>{
   if (!w || w.busy) return;
   const mode=w.mode;
   if (button.id==="wf-fixture") {
-    const stillHere=currentVisit();button.disabled=true;
+    const snapshot=w.datasetId,owns=launchOwnsSetup();
+    button.disabled=true;
     try {
-      const id=await api.start({mode:"dataset",datasetId:w.datasetId,candidateIds:[state.fixtureId],graderIds:[],animation:!matchMedia("(prefers-reduced-motion: reduce)").matches});
-      if (stillHere() && showCurrentWorkflow(w)) location.hash="run/"+id;
-    } catch(error) {w.error=errorText(error);if(stillHere())await render();}
-    finally { button.disabled=false; }
+      const dirty=mountedIsDirty("dataset");
+      if(!await confirmNavigationLoss(navigationLoss(),"Replay saved answers",dirty?"dataset":null) || !owns())return;
+      const draft=captureRunDraft("dataset");
+      const id=await api.start({mode:"dataset",datasetId:snapshot,candidateIds:[state.fixtureId],graderIds:[],animation:!matchMedia("(prefers-reduced-motion: reduce)").matches});
+      if(owns() && sameDraft(draft,captureRunDraft("dataset")))navigateAfterDecision("run/"+id);
+      else if(owns())message("Replay started. Open the result in Run history.");
+    } catch(error) {
+      if(owns())message(errorText(error));
+    } finally {button.disabled=false;}
     return;
   }
   const editedReview=button.hasAttribute("data-wf-edit") && w.draft && (w.reviewPrompt!==w.draft.prompt ||

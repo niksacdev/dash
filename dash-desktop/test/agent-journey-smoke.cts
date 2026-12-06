@@ -90,7 +90,7 @@ export async function launchFiveAgentJourneys(ui:WindowChecks):Promise<string>{
     await ui.click(form+" button[type=submit]");
     await ui.wait(()=>ui.exists("[data-agent-version]"),"Discover owner-published deployments");
     const version=await ui.text("state.agentEndpoints.find(a=>a.provider==='pi' && a.flow?.label==='v2').id");
-    await ui.click('[data-agent-version="'+version+'"]');await ui.click('[data-agent-launch="dataset"]');
+    await ui.click('[data-agent-version="'+version+'"]');await ui.click('[data-agent-launch="dataset"]');await ui.chooseSaved();
     await ui.fill("#pack","reference");await ui.fill("#ds",snapshot);
     await ui.fill("[name=datasetScorer]","exact-reference");
     await attachGrader(ui,grader);

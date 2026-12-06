@@ -95,7 +95,7 @@ export class WorkbenchDrafts {
     const reached=approved || (body.mode==="dataset" && !body.variant) ? 2 : prepared ? 1 : 0;
     const staged=prepared?.workflowVersion===2 || approved?.workflowVersion===2;
     const quickReached=approved?3:prepared?.criteriaStage==="review"?2:prepared?1:0;
-    const stages={input:"Choose input",candidates:requested==="agents"?"Choose agents":requested==="legacy-mixed"?"Choose candidates":"Choose models",graders:"Choose graders",execute:"Execute"};
+    const stages={input:"Define outcome",candidates:requested==="agents"?"Choose agents":requested==="legacy-mixed"?"Choose candidates":"Choose models",graders:"Choose graders",execute:"Execute"};
     const inspectingInput=body.runStage==="input" && (staged?body.quickStep!==undefined:body.viewedStep!==undefined);
     const stage=body.runStage && reached===2 && !inspectingInput?stages[body.runStage]:staged?["Task objective","Prompt review","Success criteria","Run setup"][Math.min(body.quickStep ?? quickReached,quickReached)]:
       ["Task objective","Prompt review","Run setup"][Math.min(body.viewedStep ?? reached,reached)];
