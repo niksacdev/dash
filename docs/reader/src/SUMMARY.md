@@ -4,6 +4,7 @@
 
 - [How DASH evaluates professional work](index.md)
 - [Walkthrough: an incorrect earnings figure](first-run.md)
+- [Architecture and request flow](architecture.md)
 
 # Models and datasets
 

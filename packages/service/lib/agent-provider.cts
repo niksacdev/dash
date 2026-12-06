@@ -1,3 +1,4 @@
+import {reportedRetryAfterMs,submissionLimit} from "./provider-errors.cjs";
 import {unsafeReasoningText} from "./reasoning-privacy.cjs";
 import {publicAgentMetadata} from "./agent-public-text.cjs";
 import {agentProviderNames,type AgentProvider,type AgentDiscovery,type AgentDeploymentLimits} from "./agent-providers.cjs";
@@ -13,14 +14,6 @@ const maxStatusBytes=4*1024*1024;
 const runObservationMs=10*60*1000;
 const transientStatusCodes=new Set([408,425,429,500,502,503,504]);
 
-function statusReadFailure(response:Response):AgentStatusReadFailure {
-  const value=response.headers.get("Retry-After")?.trim();
-  let milliseconds=0;
-  if (value) milliseconds=/^\d+$/.test(value) ? Number(value)*1000 : Date.parse(value)-Date.now();
-  // The enclosing observation deadline cancels a wait longer than the remaining run window.
-  const retryAfterMs=Number.isNaN(milliseconds) ? 0 : Math.min(runObservationMs,Math.max(0,milliseconds));
-  return new AgentStatusReadFailure(response.status,retryAfterMs);
-}
 const identifier=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 function containsCredential(text:string,key:string):boolean {
   return key.length>0 && text.includes(key);
@@ -50,12 +43,13 @@ function credential(value:string|undefined,endpoint:string,required=false):strin
 }
 
 async function request(url:string,key:string,signal:AbortSignal,init:RequestInit={},
-  onHttpFailure?:(response:Response)=>ProviderFailure):Promise<Response>{
+  onHttpFailure?:(response:Response)=>ProviderFailure|undefined):Promise<Response>{
   const response=await fetch(url,{...init,signal,redirect:"error",credentials:"omit",cache:"no-store",
     headers:{...(key && {Authorization:"Bearer "+key}),...init.headers}});
   if(!response.ok){
     await response.body?.cancel().catch(()=>{});
-    if(onHttpFailure)throw onHttpFailure(response);
+    const failure=onHttpFailure?.(response);
+    if(failure)throw failure;
     if([401,403].includes(response.status))throw new ProviderRejectedError("The agent gateway refused this profile key. Check the registered profile address and its key.");
     if(response.status===429)throw new ProviderRejectedError("The agent gateway is at its concurrent-run limit. Wait for a lane to finish before starting another evaluation.");
     throw new ProviderFailure("The agent gateway returned HTTP "+response.status+". Check the run in the connected gateway.");
@@ -200,6 +194,28 @@ class AgentObservation {
   cursor=-1;
   terminal?:Wire;
   statusSnapshot?:Wire;
+  private throttledStatusRead=false;
+  async readStatus(url:string,key:string,signal:AbortSignal):Promise<Wire>{
+    signal.throwIfAborted();
+    // Count actual status requests. Merely scheduling a retry can be followed by Stop or a terminal event.
+    const previous=this.receipt.rateLimit;
+    const retried=this.throttledStatusRead && !!previous;
+    this.throttledStatusRead=false;
+    if(retried)this.receipt.rateLimit={...previous,readRetries:previous.readRetries+1};
+    try{
+      const response=await request(url,key,signal,{},r=>new AgentStatusReadFailure(r.status,reportedRetryAfterMs(r.headers)));
+      return await jsonBody(response,maxStatusBytes);
+    }catch(error){
+      if(error instanceof AgentStatusReadFailure && error.status===429){
+        this.throttledStatusRead=true;
+        this.receipt.rateLimit={operation:"agent_status_read",status:429,count:(previous?.count ?? 0)+1,
+          readRetries:this.receipt.rateLimit?.readRetries ?? 0,...(error.retryAfterMs!==undefined && {retryAfterMs:error.retryAfterMs})};
+      }
+      throw error;
+    }finally{
+      if(retried || this.throttledStatusRead)this.checkpoint();
+    }
+  }
   firstAnswer?:{snapshot:Wire;at:number};
   confirmationFailure?:ReceiptFailure|AgentWithheldAnswer;
   private gap=false;
@@ -433,14 +449,16 @@ async function waitForTerminal(url:string,key:string,signal:AbortSignal,observat
       let row:Wire;
       try{
         const readSignal=AbortSignal.any([listenerSignal,AbortSignal.timeout(8000)]);
-        row=await jsonBody(await request(url,key,readSignal,{},statusReadFailure),maxStatusBytes);
+        row=await observation.readStatus(url,key,readSignal);
       }catch(error){
+        if(error instanceof ReceiptFailure)throw error;
         listenerSignal.throwIfAborted();
         failedReads++;
         const http=error instanceof AgentStatusReadFailure ? error : undefined;
         if(http && (!transientStatusCodes.has(http.status) || failedReads>=3))throw http;
         if(failedReads>=3)throw new ProviderFailure("DASH lost contact with the accepted agent run. Inspect its run ID before retrying.");
-        pollDelayMs=Math.max(220*2**(failedReads-1),http?.retryAfterMs ?? 0);
+        // Preserve the reported value in the receipt. The outer deadline bounds the wait.
+        pollDelayMs=Math.min(runObservationMs,Math.max(220*2**(failedReads-1),http?.retryAfterMs ?? 0));
         continue;
       }
       failedReads=0;pollDelayMs=220;
@@ -509,7 +527,7 @@ async function completeSnapshot(url:string,key:string,signal:AbortSignal,observa
       reportedTokenCount(usage.input_tokens)!==null && reportedTokenCount(usage.output_tokens)!==null)return event;
   try{
     const read=AbortSignal.any([signal,AbortSignal.timeout(2500)]);
-    const row=await jsonBody(await request(url,key,read),maxStatusBytes);
+    const row=await observation.readStatus(url,key,read);
     if(!observation.matches(row) || row.session_id!==observation.receipt.sessionKey)return event;
     const merged=mergeCompletion(event,row,key);
     observation.observeAnswer(merged);
@@ -608,7 +626,8 @@ export async function invokeAgent(candidate:AgentCandidate,input:string,options:
   try{
     const admission=await request(base+"/runs",key,signal,{method:"POST",
       headers:{"Content-Type":"application/json","Idempotency-Key":options.idempotencyKey},
-      body:JSON.stringify({input,session_id:options.sessionKey})});
+      body:JSON.stringify({input,session_id:options.sessionKey})},r=>r.status===429
+        ?submissionLimit(r,"agent_submission","The agent gateway rate limited the submission (HTTP 429). Check its capacity before starting another evaluation."):undefined);
     const admitted=await jsonBody(admission,32768);
     if(candidate.provider==="pi" && (admitted.provider!=="pi" || admitted.session_id!==options.sessionKey))
       throw new ProviderFailure("The Pi gateway did not confirm the selected provider and case session. Inspect the gateway before retrying.");

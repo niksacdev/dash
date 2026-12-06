@@ -317,6 +317,7 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   const {directory:temp,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-opik-test-");
   const file=path.join(temp,"jobs.sqlite");
   const saved=savedRun(),env={DASH_OPIK_API_URL:service.apiUrl,OPIK_WORKSPACE:"test",OPIK_PROJECT_NAME:"QA"};
+  for(const [i,row] of saved.results.entries())row.telemetry={...row.telemetry,first_token_ms:i?68:52,provider_first_token_ms:12.5,model_instance_id:"model-a",provider_ttft_scope:"single-prediction"};
   // Use the same file-backed journal and initialization that a reopened DASH workspace uses.
   let db=new Bench(file).db;
   closeAfterTest(()=>db.close());
@@ -360,10 +361,16 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
     assert.deepEqual(trace.input.messages,[{role:"user",content:"Inspect lot 8"}]);
     assert.ok(trace.start_time);assert.ok(trace.end_time);
     assert.equal(trace.metadata.actual_usage.latency_ms,100);
+    const measured=trace.metadata.candidate_id==="a";
+    assert.equal(trace.ttft,measured?12.5:undefined);
+    assert.equal(trace.metadata.actual_usage.model_ttft_ms,measured?12.5:undefined);
+    assert.equal(trace.metadata.actual_usage.dash_first_visible_output_ms,measured?52:68);
+    assert.equal(trace.metadata.actual_usage.first_token_ms,undefined);
+    assert.equal(trace.metadata.actual_usage.provider_first_token_ms,undefined);
     assert.doesNotMatch(JSON.stringify(trace.input),/Synthetic reference/);
   }
   assert.deepEqual([...scores.values()].map(s=>s.value).sort(),[0,1]);
-  for(const span of spans.values()){assert.equal(span.usage?.total_tokens,34);assert.equal(span.usage?.cache_read_input_tokens,18);assert.equal(span.type,"llm");}
+  for(const span of spans.values()){assert.equal(span.ttft,span.model==="model-a"?12.5:undefined);assert.equal(span.usage?.total_tokens,34);assert.equal(span.usage?.cache_read_input_tokens,18);assert.equal(span.type,"llm");}
   assert.ok([...traces.values()].every(t=>t.metadata.input_provenance.includes("Reconstructed")));
   const before=requests.length;
   assert.deepEqual(await svc.sync(saved.manifest.id),receipt);
@@ -723,6 +730,7 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   const dataset=production.importRows("reference","Agent trace QA",piRun.cases);
   piRun.manifest={...piRun.manifest,datasetId:dataset};
   const piResult=piRun.results[0],piReceipt=present(piResult.agent);
+  piResult.telemetry={...piResult.telemetry,provider_first_token_ms:12};
   piReceipt.remoteRunId="owner-private-run";piReceipt.servedRevision=deploymentDigest;
   piReceipt.actions[2].request={packet_id:"RC-938177"};
   piReceipt.actions[3].evidence={kind:"commissioning-packet",status:"found",packetId:"RC-938177",
@@ -731,12 +739,16 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   production.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(piRun.manifest.id,piRun.manifest.created,"completed",JSON.stringify(piRun.manifest));
   production.db.prepare("INSERT INTO results VALUES(?,?,?,?)").run(piRun.manifest.id,piResult.candidateId,piResult.caseId,JSON.stringify(piResult));
   assert.match(JSON.stringify(production.detail(piRun.manifest.id).results),/RC-938177/);
+  assert.equal(production.detail(piRun.manifest.id).results[0].telemetry?.provider_first_token_ms,null);
   const exported=production.exportRun(piRun.manifest.id);
   assert.doesNotMatch(JSON.stringify(exported),/RC-938177|inventoryComplete|local-only-evidence-plan|receivedToolResults|requestedTools/);
   const syncedPi=await new OpikExperiments(production,{env}).sync(piRun.manifest.id);
   const piLink=present([...links.values()].find(link=>link.experiment_id===syncedPi.experiments[0].id));
   const piSpans=[...spans.values()].filter(span=>span.trace_id===piLink.trace_id);
   const turnSpan=present(piSpans.find(span=>span.type==="llm"));
+  assert.equal(traces.get(piLink.trace_id)?.ttft,undefined);
+  assert.equal(traces.get(piLink.trace_id)?.metadata.actual_usage.model_ttft_ms,undefined);
+  assert.ok(piSpans.every(span=>span.ttft===undefined));
   const agentRoot=present(piSpans.find(span=>span.type==="general"));
   assert.equal(piSpans.length,4);
   const piTool=present(piSpans.find(span=>span.type==="tool"));

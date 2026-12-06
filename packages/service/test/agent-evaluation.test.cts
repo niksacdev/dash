@@ -9,6 +9,7 @@ import {join} from "node:path";
 import {randomUUID} from "node:crypto";
 import {WorkbenchDrafts} from "../lib/workbench-drafts.cjs";
 import {Bench} from "../lib/bench.cjs";
+import {setCaseConcurrency} from "../lib/case-concurrency.cjs";
 import {agentCaseInput} from "../lib/agent-case.cjs";
 import {decodeApprovedPrompt} from "../lib/outcome-contracts.cjs";
 import {AgentCredentialExposure} from "../lib/runtime-types.cjs";
@@ -60,7 +61,12 @@ test("paired agents receive the same public case, produce independent receipts a
   bench.db.close();bench=new Bench(file,adapters,withoutPower);
   const run=bench.detail(id);
   assert.equal(run.results.length,4);
+  assert.ok(present(run.manifest.harnessTiming?.externalByRoleMs?.candidate)>=0);
   assert.equal(run.report?.candidates.length,2);
+  assert.deepEqual(run.report?.inferenceDiagnostics,[
+    {candidateId:profiles[0].id,assignedCases:2,confirmedAnswers:2,agentTraces:{admittedCases:2,completeCases:2,toolClosures:{observed:2,successful:2}}},
+    {candidateId:profiles[1].id,assignedCases:2,confirmedAnswers:2,agentTraces:{admittedCases:2,completeCases:0}},
+  ]);
   assert.deepEqual(run.manifest.parameters,{});
   assert.equal(run.lineage?.version,1);
   for(const r of run.results){
@@ -205,6 +211,8 @@ test("an admitted agent with a broken observation is never submitted a second ti
   bench.db.prepare("UPDATE results SET record=json_set(record,'$.dispatchState','pending') WHERE run=?").run(id);
   bench.db.close();bench=new Bench(file,adapters,withoutPower);
   assert.equal(bench.detail(id).status,"interrupted");
+  assert.deepEqual(bench.detail(id).report?.inferenceDiagnostics,[{candidateId:profiles[0].id,assignedCases:1,
+    confirmedAnswers:0,agentTraces:{admittedCases:1,completeCases:0}}]);
   const restored=bench.detail(id).results[0];assert.equal(restored.agent?.remoteRunId,"existing-run-7");
   assert.equal(restored.dispatchState,"interrupted");assert.match(present(restored.error),/Check the saved host run/);
   assert.equal(calls,1);
@@ -233,6 +241,8 @@ test("a failed deployment keeps its completed lookup score independently from it
   const run=bench.detail(id);assert.equal(run.status,"failed");assert.equal(submissions,1);
   assert.equal(run.results[0].output,null);assert.equal(run.results[0].score,null);
   assert.equal(run.results[0].agent?.actions.at(-1)?.phase,"completed");
+  assert.deepEqual(run.report?.inferenceDiagnostics,[{candidateId:profiles[0].id,assignedCases:1,confirmedAnswers:0,
+    agentTraces:{admittedCases:1,completeCases:1,toolClosures:{observed:1,successful:1}}}]);
   assert.equal(run.assessments.find(row=>row.graderId===lookup)?.value,1);
   assert.equal(run.report?.metrics.find(metric=>metric.id===lookup)?.caseScores[0].values[0].score,1);
   assert.equal(run.assessments.find(row=>row.graderId===lookupAndClose)?.value,null);
@@ -288,6 +298,7 @@ test("a serving identity reported by either candidate disqualifies that judge ac
       return {...reply("HOLD",{},"completed"),agent};
     }};
   let bench=new Bench(file,adapters,withoutPower);closeAfterTest(()=>bench.db.close());await bench.refresh();
+  setCaseConcurrency(bench.db,{mode:"manual",limit:2});
   t.mock.method(bench.agentEndpoints,"list",()=>compared);
   const datasetId=bench.importRows("reference","Independence",[{case_id:"A",prompt:"Review",reference:"HOLD",dataset_version:"1",split:"development"}],
     {industry:"Manufacturing",family:"Commissioning",category:"Records",tags:[],source:"Synthetic",changeNote:"",parentId:null});

@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import {mkdtempSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
+import {setCaseConcurrency} from "../lib/case-concurrency.cjs";
 import {Bench} from "../lib/bench.cjs";
 import {startPower,type PowerSummary} from "../lib/power.cjs";
 import {type LocalCandidate,type InvokeOptions,type RuntimeAdapters} from "../lib/runtime-types.cjs";
 import {inventory,present,reply} from "./runtime-fixtures.cjs";
 
-const models=["one","two"].map((model):LocalCandidate=>({id:"ollama/"+model,model,provider:"ollama",kind:"model",loaded:true}));
+const models=["one","two"].map((model):LocalCandidate=>({id:"lmstudio/"+model,model,provider:"lmstudio",kind:"model",loaded:true,parallelCapacity:1}));
 const modelIds=models.map(m=>m.id);
 function gate() {
   let release=()=>{};
@@ -26,6 +27,7 @@ async function setup(t:TestContext,invoke:RuntimeAdapters["invoke"]) {
     return async()=>{window.closed=true;return summary;};
   };
   const bench=new Bench(":memory:",{discover:async()=>[inventory(models)],invoke},sampler);
+  setCaseConcurrency(bench.db,{mode:"manual",limit:2});
   t.after(()=>bench.db.close());
   await bench.refresh();
   const datasetId=bench.import("reference","Synthetic receipt",["a","b"].map(case_id=>JSON.stringify({
@@ -125,7 +127,7 @@ for(const termination of ["operator cancel","checkpoint failure"] as const) {
       options[1].onText?.("observed sibling fragment");
       if(termination==="operator cancel")bench.stop(id);
       else {
-        bench.db.exec("CREATE TRIGGER fail_live_write BEFORE UPDATE ON results WHEN NEW.candidate='ollama/one' BEGIN SELECT RAISE(ABORT,'synthetic checkpoint fault'); END");
+        bench.db.exec("CREATE TRIGGER fail_live_write BEFORE UPDATE ON results WHEN NEW.candidate='lmstudio/one' BEGIN SELECT RAISE(ABORT,'synthetic checkpoint fault'); END");
         options[0].onText?.("triggers storage failure");
       }
       await aborted.opened;

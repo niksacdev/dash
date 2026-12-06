@@ -40,7 +40,7 @@ function performanceCharts(s:UiPerformance & {readError?:string}) {
     if(!timings.some(t=>t.model===historyModel(c,s)))rows.push([esc(historyModel(c,s)),"Unmeasured","0","—","—",""]);
   }
   const latency='<section class="panel metric-chart"><h3>Response latency by start</h3>'+
-    (timings.length?'<p>Median and 95th percentile from request to completion. Lower is faster.</p>'+table(["Model","Start","Requests","Median","P95","0 to "+timingDuration(max)],rows):
+    (timings.length?'<p>DASH measures elapsed time from the adapter request to the response. The interval includes transport and endpoint waits.</p>'+table(["Candidate","Start","Requests","Median","P95","0 to "+timingDuration(max)],rows):
     '<p>No request timings were recorded.</p>')+'</section>';
   const usage=(value:number|null|undefined,count:number|undefined)=>value==null ? "Unreported" : measuredNumber(value)+(count===undefined ? "":' <small>(n = '+count+')</small>');
   return warning+latency+'<details class="panel usage-table"><summary>Resource usage</summary><p>Average per measured response. Token counts depend on the model tokenizer and help explain context use and cost. Energy and power describe the DASH host.</p>'+

@@ -33,7 +33,7 @@ bindWorkspaceNavigation();
 const volatileForms:Record<string,string>={
   "requested-items-setup":"unsaved local judge settings","grade-create":"manual grader edits","grade-sample":"the unsaved test input",
   "catalog-import":"dataset import metadata","endpoint-form":"unsaved endpoint settings","agent-endpoint-form":"unsaved agent connection",
-  "planner-fallback":"unsaved fallback settings"
+  "planner-fallback":"unsaved fallback settings","case-concurrency":"unsaved case concurrency setting"
 };
 type NavField=HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement;
 const navEdited="[data-nav-edited]";

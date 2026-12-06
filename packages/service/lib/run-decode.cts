@@ -8,7 +8,7 @@ import {policySchema} from "./scorecard.cjs";
 import {pinnedMeasure} from "./measure-graders.cjs";
 import {jsonText,isScenarioPack,structuredAnswerPolicy} from "./run-types.cjs";
 import type {RunManifest,RunResult,ScenarioPack} from "./run-types.cjs";
-import {bindPublicRationale,agentRunReceiptSchema,startEvidenceValues,cachedInputTokenCount,isCandidate,type Candidate} from "./runtime-types.cjs";
+import {modelPredictionTtft,bindPublicRationale,agentRunReceiptSchema,rateLimitSchema,startEvidenceValues,cachedInputTokenCount,isCandidate,type Candidate} from "./runtime-types.cjs";
 import {decodeGraderSpec} from "./graders.cjs";
 import {decodeApprovedPrompt} from "./outcome-workflow.cjs";
 
@@ -36,7 +36,23 @@ const candidate=z.preprocess(v=>{
 const devicePowerSummary=z.object({scope:z.literal("Whole device"),source:nullable,samples:num.int().nonnegative(),average_w:n,peak_w:n,sampled_seconds:num.nonnegative(),estimated_energy_j:n});
 import {samplingSchema} from "./candidate-sampling.cjs";
 
-const manifest=z.object({candidateScope:candidateScope.optional(),visualEvidence:z.unknown().transform(value=>pinnedVisualCases.parse(value)).optional(),executionMode:z.enum(["single-lane","parallel-lanes"]).optional(),sharedDevicePower:devicePowerSummary.optional(),format:num,id:str,created:str,title:str,mode:z.enum(["quick","dataset"]),fixture:z.boolean(),
+const caseLimit=z.number().int().min(1).max(4);
+const caseExecution=z.object({mode:z.enum(["auto","manual"]),workspaceLimit:caseLimit,limit:caseLimit,
+  targets:z.array(z.object({candidateId:str,limit:caseLimit,capacity:z.object({
+    source:z.enum(["lmstudio-instance","manual-setting","automatic-fallback"]),limit:num.int().positive(),
+  }).optional().catch(undefined)})).min(1).max(2)});
+const measuredMs=z.number().finite().nonnegative().optional().catch(undefined);
+const adapterMs=z.number().int().nonnegative().optional().catch(undefined);
+const externalRoles=z.object({candidate:adapterMs,judge:adapterMs,readiness:adapterMs,report:adapterMs,expertReview:adapterMs});
+const harnessTiming=z.object({executionMs:measuredMs,preflightMs:measuredMs,reportMs:measuredMs,expertReviewMs:measuredMs,
+  externalAdapterMs:adapterMs,outsideExternalAdapterMs:adapterMs,externalByRoleMs:externalRoles.optional().catch(undefined)})
+  .transform(({externalAdapterMs,outsideExternalAdapterMs,externalByRoleMs,...timing})=>{
+    if(externalAdapterMs===undefined || outsideExternalAdapterMs===undefined ||
+        externalAdapterMs+outsideExternalAdapterMs!==timing.executionMs)return timing;
+    const validRoles=externalByRoleMs && Object.values(externalByRoleMs).every(value=>value===undefined || value<=externalAdapterMs);
+    return {...timing,externalAdapterMs,outsideExternalAdapterMs,...(validRoles && {externalByRoleMs})};
+  });
+const manifest=z.object({harnessTiming:harnessTiming.optional().catch(undefined),caseExecution:caseExecution.optional(),candidateScope:candidateScope.optional(),visualEvidence:z.unknown().transform(value=>pinnedVisualCases.parse(value)).optional(),executionMode:z.enum(["single-lane","parallel-lanes","parallel-cases"]).optional(),sharedDevicePower:devicePowerSummary.optional(),format:num,id:str,created:str,title:str,mode:z.enum(["quick","dataset"]),fixture:z.boolean(),
   gdpvalVariationPairs:z.unknown().transform(raw=>pinnedVariationPairs.parse(raw)).optional(),
   candidates:z.array(candidate),caseIds:z.array(str),pack:z.custom<ScenarioPack>(isScenarioPack).nullable(),
   graders:z.array(z.unknown().transform(decodeGraderSpec)).default([]),approvedPrompt:z.unknown().transform(v=>v==null?v:decodeApprovedPrompt(v)).optional(),
@@ -56,9 +72,11 @@ const manifest=z.object({candidateScope:candidateScope.optional(),visualEvidence
 const power=z.object({source:nullable,scope:str,interval_ms:num.optional(),samples:z.union([num,z.array(z.object({ms:num,watts:n}))]),
   average_w:n,peak_w:n.optional(),sampled_seconds:num.optional().catch(undefined),estimated_energy_j:n.optional().catch(undefined)});
 const duration = num.nonnegative().finite().optional().catch(undefined);
+const tokenTiming = num.nonnegative().finite().nullable().optional().catch(null);
 const telemetry=z.object({
   start_evidence:z.enum(startEvidenceValues).optional().catch(undefined), guardrail_ms:duration, residency_check_ms:duration, template_check_ms:duration,
-  latency_ms:num.optional(),first_token_ms:n.optional(),input_tokens:n.optional(),output_tokens:n.optional(),provider_first_token_ms:n.optional(),
+  latency_ms:num.optional(),first_token_ms:tokenTiming,input_tokens:n.optional(),output_tokens:n.optional(),provider_first_token_ms:tokenTiming,
+  provider_ttft_scope:z.literal("single-prediction").optional().catch(undefined),
   reasoning_tokens:n.optional(),tokens_per_second:n.optional(),load_ms:n.optional(),model_instance_id:nullable.optional(),load_ns:n.optional(),
   prompt_ns:n.optional(),generation_ns:n.optional(),runtime_stop_reason:str.optional(),reasoning_control:str.optional(),reasoning_content_present:z.boolean().optional(),
   input_count_difference_within_budget:z.literal(true).optional().catch(undefined),
@@ -68,7 +86,10 @@ const telemetry=z.object({
   return {...rest,cached_input_tokens:cachedInputTokenCount(rest.input_tokens,cached_input_tokens)};
 });
 export type StoredPower=z.infer<typeof power>;
-const result=z.object({panelDecision:panelDecisionReceipt.optional(),agent:agentRunReceiptSchema.optional(),finalizedIndex:num.int().nonnegative().optional(),candidateId:str,caseId:str,output:nullable,error:nullable,gradingError:str.optional(),
+const result=z.object({
+  dashQueue:z.object({waitMs:num.int().nonnegative()}).optional().catch(undefined),
+  dashEvaluation:z.object({checkpointMs:num.nonnegative().optional(),checkpointWrites:num.int().positive().optional(),
+    gradingMs:num.nonnegative().optional(),judgeGradingMs:num.nonnegative().optional()}).optional().catch(undefined),rateLimit:rateLimitSchema.refine(r=>r.operation!=="agent_status_read").optional().catch(undefined),panelDecision:panelDecisionReceipt.optional(),agent:agentRunReceiptSchema.optional(),finalizedIndex:num.int().nonnegative().optional(),candidateId:str,caseId:str,output:nullable,error:nullable,gradingError:str.optional(),
   structuredOutputCheck:z.object({valid:z.boolean(),message:str}).optional(),
   trace:z.object({id:str,runId:str,candidateId:str,caseId:str,started:str,finished:str.optional(),
     steps:z.array(z.object({at:str,action:str,guardrail:guardrail.optional()}).passthrough())}).passthrough(),
@@ -81,9 +102,13 @@ export function decodeManifest(raw:unknown):RunManifest {
   const saved=manifest.parse(jsonText(raw));
   return {...saved,candidateScope:saved.candidateScope ?? scopeForKinds(saved.candidates.map(c=>c.kind))};
 }
-export function decodeResult(raw:unknown):RunResult {
+export function decodeResult(raw:unknown,candidates:readonly Candidate[]=[]):RunResult {
   const row=result.parse(jsonText(raw));
   if(row.agent)bindPublicRationale(row.agent,row.output);
+  if(row.telemetry?.provider_first_token_ms!=null){
+    const candidate=candidates.find(c=>c.id===row.candidateId);
+    row.telemetry.provider_first_token_ms=row.agent?null:modelPredictionTtft(candidate,row.telemetry);
+  }
   if(row.error===agentNoAnswer && lastLengthLimitedTurn(row))row.error=agentLengthStop;
   return row;
 }

@@ -19,6 +19,7 @@ import {alpamayoFrameIssue} from "./alpamayo-contract.cjs";
 import {loadAutomotiveExample} from "./automotive-example.cjs";
 import type {VisualDescriptor} from "./visual-evidence.cjs";
 import type {JudgeComparison} from "./judge-independence.cjs";
+import {caseConcurrencySettings,setCaseConcurrency} from "./case-concurrency.cjs";
 import {appMonitor} from "./application-monitor.cjs";
 import { WorkbenchDrafts } from "./workbench-drafts.cjs";
 import type { Bench } from "./bench.cjs";
@@ -75,7 +76,7 @@ export function createWorkspaceService(bench:Bench,options:WorkspaceOptions,rele
   const hardware={platform:process.platform,os:os.version(),arch:os.arch(),cpu:os.cpus()[0]?.model?.trim() ?? "",memoryGiB:Math.round(os.totalmem()/2**30)};
   const sampleDevice=ports.sampleDevice ?? createDeviceSampler({userData:options.profileDirectory,getAppMetrics:()=>[]});
   const cursorNumber=z.number().int().nonnegative().safe();
-  const laneCursors=z.array(z.strictObject({candidateId:modelId,caseId:idSchema,offset:cursorNumber,usageRevision:cursorNumber})).max(2);
+  const laneCursors=z.array(z.strictObject({candidateId:modelId,caseId:idSchema,offset:cursorNumber,usageRevision:cursorNumber})).max(4);
   let pendingImport:{token:string;name:string;pack:string;rows:DatasetCase[]}|null=null;
   let importGeneration=0;
   function cancelPlanning():void {
@@ -91,6 +92,8 @@ export function createWorkspaceService(bench:Bench,options:WorkspaceOptions,rele
 
   const handlers:Handlers={
     list:()=>({...bench.list(),automaticOpik:postRun.automatic.settings()}),
+    caseConcurrencySettings:()=>caseConcurrencySettings(bench.db),
+    setCaseConcurrency:raw=>setCaseConcurrency(bench.db,raw),
     applicationMonitoring:()=>{
       try {return appMonitor.snapshot();}
       catch {throw Error("The application monitoring summary is unavailable.");}

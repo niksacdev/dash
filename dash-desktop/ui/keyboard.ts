@@ -21,26 +21,33 @@ function plainNavigationKey(event:KeyboardEvent):boolean {
   }
   function fillActions() {
     entries.clear();
-    list.replaceChildren();
     const actions:[string,string,HTMLElement|undefined][]=[
       ["N","New run",available("#new-run-trigger")],
       ["S","Save draft",available("[data-save-run-draft]")],
       ["T","Evaluation stages",available(".run-stages [aria-current=step]")],
       ["C","",available('[data-stage-surface] :is(#wf-design,#wf-approve,#wf-generate-criteria,[data-gdpval-load],.stage-next,[data-picker-submit])')],
-      ["R","Candidate outputs",available(".er-response-heading h2")],
+      ["R","Candidate outputs",available("[data-report-outputs]")],
       ["E","Evaluation scores and evidence",available("[data-report-scores]")],
     ];
-    for(const [key,label,control] of actions){
-      if(!control)continue;
+    const choices=actions.flatMap(([key,label,control])=>{
+      if(!control)return [];
       entries.set(key,control);
+      return [{key,label:label || control.textContent?.trim() || "Continue"}];
+    });
+    const current=[...list.querySelectorAll<HTMLButtonElement>("button")];
+    if(current.length===choices.length && choices.every(({key,label},i)=>current[i].dataset.focusKey===key && current[i].textContent===key+label))return;
+    const focusKey=current.find(b=>b===document.activeElement)?.dataset.focusKey;
+    const buttons=choices.map(({key,label},index)=>{
       const button=document.createElement("button"),keycap=document.createElement("kbd");
       button.type="button";button.dataset.focusKey=key;
-      button.autofocus=list.childElementCount===0;
+      button.autofocus=index===0;
       button.setAttribute("aria-keyshortcuts",key);
       keycap.textContent=key;
-      button.append(keycap,label || control.textContent?.trim() || "Continue");
-      list.append(button);
-    }
+      button.append(keycap,label);
+      return button;
+    });
+    list.replaceChildren(...buttons);
+    if(focusKey)(buttons.find(b=>b.dataset.focusKey===focusKey) ?? buttons[0])?.focus({preventScroll:true});
   }
   function moveTo(key:string) {
     const target=entries.get(key);
@@ -50,10 +57,17 @@ function plainNavigationKey(event:KeyboardEvent):boolean {
     if(target.matches("h1,h2,h3"))target.tabIndex=-1;
     target.focus();
   }
+  // A running evaluation can become a saved report while this menu has focus.
+  const changes=new MutationObserver(fillActions);
   panel.addEventListener("beforetoggle",event=>{
     if(!(event instanceof ToggleEvent))return;
-    if(event.newState==="open")fillActions();
-    else entries.clear();
+    if(event.newState==="open"){
+      fillActions();
+      changes.observe(main,{childList:true,subtree:true,attributes:true,attributeFilter:["disabled","aria-disabled","hidden","inert","open","class"]});
+    }else{
+      changes.disconnect();
+      entries.clear();
+    }
   });
   panel.addEventListener("click",event=>{
     const key=event.target instanceof Element?event.target.closest<HTMLElement>("[data-focus-key]")?.dataset.focusKey:undefined;

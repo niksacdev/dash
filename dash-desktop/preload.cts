@@ -48,7 +48,7 @@ function isPlanningEvent(value:unknown):value is Omit<UiPlanningEvent,"energy"> 
     "requestId" in value && typeof value.requestId==="string" &&
     "queryId" in value && typeof value.queryId==="string" &&
     "provider" in value && ["openai","lmstudio","ollama"].some(p=>p===value.provider) &&
-    Object.entries(value).every(([key,v]) => !["startedAt","elapsedMs","discoveryMs","firstTokenMs","tokensPerSecond"].includes(key) ||
+    Object.entries(value).every(([key,v]) => !["startedAt","elapsedMs","discoveryMs","firstTokenMs","modelTtftMs","firstVisibleOutputMs","tokensPerSecond"].includes(key) ||
       (typeof v==="number" && Number.isFinite(v) && v>=0)) &&
     (!("progress" in value) || validPlanningProgress(value.progress)) &&
     (!("usage" in value) || isUsage(value.usage)) &&
@@ -126,6 +126,8 @@ const bridge:DashBridge = {
   connectAgent: request => invoke("connectAgent", request),
   refreshAgentVersions: endpoint => invoke("refreshAgentVersions", endpoint),
   saveEndpoint: (request) => invoke("saveEndpoint", request),
+  caseConcurrencySettings: () => invoke("caseConcurrencySettings"),
+  setCaseConcurrency: preference => invoke("setCaseConcurrency",preference),
   applicationMonitoring: () => invoke("applicationMonitoring"),
   openMonitoringFolder: () => invoke("openMonitoringFolder"),
   openRepository: () => invoke("openRepository"),

@@ -51,7 +51,17 @@ export interface UiReportStage {
   status: "skipped" | "running" | "verified" | "fallback";
   model?: string;
 }
+export interface UiInferenceDiagnostics {
+  candidateId:string;assignedCases:number;confirmedAnswers:number;
+  stopReasons?:{known:number;length:number};
+  outputBudget?:{measured:number;reached:number};
+  structuredOutput?:{checked:number;valid:number};
+  agentTraces?:{admittedCases:number;completeCases:number;toolClosures?:{observed:number;successful:number}};
+}
+export interface UiPairedVerdicts {metricId:string;paired:number;gained:number;lost:number;unchanged:number}
 export interface UiReport {
+  inferenceDiagnostics?:UiInferenceDiagnostics[];
+  pairedVerdicts?:UiPairedVerdicts[];
   variationScores?:{taskId:string;title:string;occupation:string;condition:UiVariationKind;candidateId:string;control:number|null;variation:number|null;delta:number|null}[];
   caseCount:number;
   scorecard?:UiScorecard;

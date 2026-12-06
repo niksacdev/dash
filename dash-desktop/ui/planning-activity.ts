@@ -65,7 +65,10 @@ function planningQueryRow(call:UiPlanningAttempt) {
     '<div><dt>Device energy (est.)</dt><dd>'+deviceEnergyReading(call.energy,call.provider,running)+'</dd></div>'+
     '<div><dt>API cost</dt><dd>'+esc(cost)+'</dd></div>'+
     (elapsed?'<div><dt>Elapsed</dt><dd>'+elapsed+'</dd></div>':'')+
-    (call.firstTokenMs!=null?'<div><dt>First token</dt><dd>'+esc(planningSeconds(call.firstTokenMs))+'</dd></div>':'')+
+    (call.modelTtftMs!=null?'<div><dt>Model TTFT</dt><dd>'+developerMetric(call.modelTtftMs," ms")+'</dd></div>':'')+
+    (call.firstVisibleOutputMs!=null?'<div><dt>DASH first visible output</dt><dd>'+developerMetric(call.firstVisibleOutputMs," ms")+'</dd></div>':'')+
+    (call.firstTokenMs!=null && call.modelTtftMs==null && call.firstVisibleOutputMs==null
+      ?'<div><dt>First-token timing (source unrecorded)</dt><dd>'+developerMetric(call.firstTokenMs," ms")+'</dd></div>':'')+
     (call.tokensPerSecond!=null?'<div><dt>Generation rate</dt><dd>'+esc(call.tokensPerSecond.toFixed(1))+' tok/s</dd></div>':'')+
     (call.discoveryMs!=null?'<div><dt>Runtime lookup</dt><dd>'+esc(planningSeconds(call.discoveryMs))+'</dd></div>':'')+'</dl>' +
     (call.reason ? '<small>'+esc(call.reason)+'</small>' : '')+'</div>';

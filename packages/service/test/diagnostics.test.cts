@@ -83,6 +83,29 @@ test("session inventory differentiates available models, loaded instances and un
   assert.equal(legacy.instances, null);
   assert.equal(legacy.models[0].loaded, null);
 });
+test("LM Studio parallel predictions belong only to the dispatched loaded instance",async t=>{
+  const instances=[
+    {id:"first",config:{parallel:2}},{id:"second",config:{parallel:6}},
+    {id:"malformed",config:{parallel:"4"}},{id:"fraction",config:{parallel:1.5}},
+    {id:"negative",config:{parallel:-1}},{id:"missing",config:{}},
+  ];
+  t.mock.method(globalThis,"fetch",async(input:Parameters<typeof fetch>[0])=>{
+    const url=new URL(input instanceof Request?input.url:String(input));
+    if(url.pathname==="/api/v1/models")return Response.json({models:[
+      {key:"demo",type:"llm",parallel:99,loaded_instances:instances},
+      {key:"unloaded",type:"llm",parallel:99,loaded_instances:[]},
+    ]});
+    if(url.pathname==="/v1/models")return Response.json({data:[...instances.map(i=>({id:i.id,parallel:99})),{id:"unloaded",parallel:99}]});
+    if(url.pathname==="/api/tags")return Response.json({models:[]});
+    return new Response(null,{status:404});
+  });
+  const server=(await discover()).find(item=>item.provider==="lmstudio");
+  assert.ok(server?.online);
+  const expected=[2,6,undefined,undefined,undefined,undefined];
+  assert.deepEqual(server.instances?.map(i=>i.parallelCapacity),expected);
+  assert.deepEqual(server.models.map(candidate=>candidate.parallelCapacity),[...expected,undefined]);
+});
+
 test("a local template rejection identifies the endpoint and a recovery without echoing private runtime text", async (t) => {
   t.mock.method(globalThis, "fetch", async () =>
     Response.json(

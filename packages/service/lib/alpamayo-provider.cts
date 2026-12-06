@@ -1,4 +1,5 @@
 import {alpamayoVqa} from "./alpamayo-contract.cjs";
+import {submissionLimit} from "./provider-errors.cjs";
 import {readProviderJson} from "./provider-response.cjs";
 import {isRecord,ProviderPreflightError,ProviderFailure,ProviderRejectedError,reportedTokenCount,
   type LocalCandidate,type RuntimeInventory,type InferenceResult,type InvokeOptions} from "./runtime-types.cjs";
@@ -45,7 +46,8 @@ export async function invokeAlpamayo(messages:unknown[],options:InvokeOptions):P
   }
   if(!response.ok){
     await response.body?.cancel().catch(()=>{});
-    if([400,404,413,415,422,429].includes(response.status))
+    if(response.status===429)throw submissionLimit(response,"model_submission","The local model endpoint rate limited this request (HTTP 429). Check its available capacity.");
+    if([400,404,413,415,422].includes(response.status))
       throw new ProviderRejectedError("Alpamayo rejected the scene request (HTTP "+response.status+"). Check the camera frames and bridge availability.");
     throw new ProviderFailure("The Alpamayo bridge returned HTTP "+response.status+". Inspect its activity before another run.");
   }

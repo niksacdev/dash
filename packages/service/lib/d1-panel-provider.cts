@@ -2,6 +2,7 @@ import {homedir} from "node:os";
 import {join} from "node:path";
 import {z} from "zod";
 import {d1Panel,nativePanelQuestions,decodePanelAnswers,panelTaskIssue} from "./automotive-visual-contract.cjs";
+import {submissionLimit} from "./provider-errors.cjs";
 import {readProviderJson} from "./provider-response.cjs";
 import {isRecord,ProviderFailure,ProviderPreflightError,ProviderRejectedError,reportedTokenCount,type ChatTurn,type InvokeOptions,type InferenceResult,type RuntimeInventory} from "./runtime-types.cjs";
 import {publicFrameLabel} from "./visual-cases.cjs";
@@ -42,7 +43,8 @@ export async function invokeD1Panel(turns:ChatTurn[],options:InvokeOptions):Prom
   catch{signal.throwIfAborted();throw new ProviderFailure("The D1 connection ended after dispatch. Inspect local service activity before retrying.");}
   if(!response.ok){
     await response.body?.cancel().catch(()=>{});
-    if([400,404,413,415,422,429].includes(response.status))throw new ProviderRejectedError("D1 rejected the panel request (HTTP "+response.status+"). Inspect the saved task and frames.");
+    if(response.status===429)throw submissionLimit(response,"model_submission","The local model endpoint rate limited this request (HTTP 429). Check its available capacity.");
+    if([400,404,413,415,422].includes(response.status))throw new ProviderRejectedError("D1 rejected the panel request (HTTP "+response.status+"). Inspect the saved task and frames.");
     throw new ProviderFailure("The D1 service returned HTTP "+response.status+". Inspect local service activity before retrying.");
   }
   const result=returned.safeParse(await readProviderJson(response,64*1024,signal));

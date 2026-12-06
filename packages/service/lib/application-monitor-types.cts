@@ -26,7 +26,9 @@ export interface MonitorEvent {
   durationMs:number;
 }
 
+export interface CaseQueueObservation {limit:number;samples:number;totalWaitMs:number;maxWaitMs:number}
 export interface MonitorSnapshot {
+  caseQueue?:CaseQueueObservation[];
   since:string;
   rows:MonitorRow[];
   localPersistence:"disabled"|"starting"|"active"|"unavailable";

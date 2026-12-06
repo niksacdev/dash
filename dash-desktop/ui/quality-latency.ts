@@ -70,7 +70,7 @@ function tradeoffPlot(points:{label:string;median:number;quality:number}[]) {
   }).join("");
   return '<figure class="tradeoff-figure"><figcaption>Quality (%) · higher is better</figcaption>'+
     '<svg viewBox="0 0 488 172" role="img" aria-label="Quality against median latency. Exact coordinates are in the model table.">'+ticks+marks+'</svg>'+
-    '<figcaption>Median response latency (s) · lower is faster</figcaption></figure>';
+    '<figcaption>DASH-observed response latency (s) · lower is faster</figcaption></figure>';
 }
 
 function qualityLatencyPanel(run:UiRunDetail,selection=0,requestedStart?:string) {
@@ -85,16 +85,16 @@ function qualityLatencyPanel(run:UiRunDetail,selection=0,requestedStart?:string)
   const controls=(measures.length>1?'<label>Quality measure <select data-plot-measure>'+measures.map((m,i)=>opt(String(i),m.label,String(index))).join("")+'</select></label>':
     '<strong>'+esc(measure.label)+'</strong>')+(states.length>1?'<label>Start state <select data-plot-start>'+states.map(s=>opt(s,startGroupLabels[s],start)).join("")+'</select></label>':
     start?' <span>'+esc(startGroupLabels[start])+'</span>':"");
-  let body='<p>No common cases have both a score and a request time for every model in the same start group.</p>';
+  let body='<p>No common cases have both a score and a request time for every candidate in the same start group.</p>';
   if(lanes?.length) {
     const points=lanes.map((lane,i)=>{
       const model=run.manifest.candidates[i],timings=lane.map(p=>p.ms).sort((a,b)=>a-b);
       const label=run.manifest.candidates.some(c=>model.id!==c.id && c.model===model.model)?model.id:model.model;
       return {label,provider:model.provider,median:timings[Math.ceil(timings.length/2)-1],quality:100*lane.reduce((s,p)=>s+p.score,0)/lane.length};
     });
-    body='<p>'+lanes[0].length+' of '+run.manifest.caseIds.length+' cases shared scores, timings and start group across all models. '+
+    body='<p>'+lanes[0].length+' of '+run.manifest.caseIds.length+' cases shared scores, timings and start group across all candidates. DASH times the request at its adapter.  '+
       (start==="unknown"?"The runtime did not verify whether these requests were warm or cold.":"")+'</p><div class="tradeoff-body">'+tradeoffPlot(points)+
-      table(["Model and runtime","Mean grade","Median latency"],points.map((p,i)=>['<span class="plot-key">'+(i%2===0?"○":"◆")+'</span> '+esc(p.label)+'<small class="plot-provider">'+esc(p.provider)+'</small>',scorePercent(p.quality/100),esc(timingDuration(p.median))]))+'</div>';
+      table(["Candidate and runtime","Mean grade","Median request time"],points.map((p,i)=>['<span class="plot-key">'+(i%2===0?"○":"◆")+'</span> '+esc(p.label)+'<small class="plot-provider">'+esc(p.provider)+'</small>',scorePercent(p.quality/100),esc(timingDuration(p.median))]))+'</div>';
   }
   return '<section class="panel tradeoff" data-tradeoff="'+esc(run.manifest.id)+'"><h2>Quality vs. latency</h2><div class="plot-controls">'+controls+'</div>'+body+'</section>';
 }

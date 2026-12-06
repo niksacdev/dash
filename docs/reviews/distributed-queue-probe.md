@@ -63,3 +63,20 @@ An independent local check sent five short decision tasks directly to a warm LFM
 | Two | 27.4 s and 28.6 s | 4 of 5 in each trial |
 
 The shaft disposition case itself took 12.7–13.4 seconds with one slot and 14.7–16.3 seconds with two. Shorter time for the dataset can coexist with a longer wait for an individual answer. At a 1,024-token limit every batch missed the purchase-order exact match and one serial response hit the length limit. At a 128-token limit all twenty attempts hit that limit before producing visible answers. Track queue wait, time to first visible answer, completion time, truncations and paired scores separately. A larger representative workload is necessary to establish an acceptable quality margin for each model and deployment. [Effect concurrency](https://effect.website/docs/v4/concurrency/basic-concurrency)
+
+
+### Packaged service inference check
+
+A separate five-case evaluation used the packaged local service, a fresh temporary profile, a warm LM Studio LFM3 1.7B instance, a 1,024-token output ceiling and the exact-reference scorer. The automatic workspace ceiling was two and the instance advertised four prediction slots. DASH observed two simultaneous cases, five final answers and five exact-reference passes. This checks recording and attribution on a small synthetic fixture. The earlier direct-endpoint trials used a different request path and answer contract.
+
+| Elapsed measurement | Observed |
+| --- | --- |
+| Total from execution start to terminal decision | 13.033 s |
+| Wall time with at least one external adapter active | 12.629 s |
+| Outside those adapter intervals | 0.404 s |
+| Shaft decision · queue admission | 14 ms |
+| Shaft decision · runtime-reported TTFT | 103.474 ms |
+| Shaft decision · first visible output at the client | 4,649 ms |
+| Shaft decision · client-observed request completion | 4,679 ms |
+
+A synthetic overlap test separately measured a 60 ms total with 35 ms inside external adapters and 25 ms outside, including two different roles active at the same time. Judge throttling used a loopback HTTP service, with offline readback of candidate and grader receipts. These tests control the relevant failure and timing boundaries. A single live batch cannot establish a general speed or quality improvement.

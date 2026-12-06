@@ -24,7 +24,7 @@ export function readTraceReviewRun(db:DatabaseSync,id:string):RunData {
     if(duplicate || typeof r.candidate!=="string" || typeof r.case_id!=="string" ||
        !candidates.has(r.candidate) || !cases.has(r.case_id))continue;
     try {
-      const item=decodeResult(r.record);
+      const item=decodeResult(r.record,manifest.candidates);
       if(!item.dispatchState && item.trace.runId===id && item.candidateId===r.candidate && item.trace.candidateId===r.candidate &&
          item.caseId===r.case_id && item.trace.caseId===r.case_id)byTrace.set(r.claimed,item);
     }catch{/* This source cannot support a trace review. Other persisted case rows remain independent. */}

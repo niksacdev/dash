@@ -203,7 +203,8 @@ function agentJourney(scope:string,result:UiResult|undefined,deployment:UiModel|
     '</p><small>Source · Final answer, <code>'+esc(rationale.field)+'</code> field</small></div>':"";
   const answerIndex=steps.length;
   steps.push({kind:"answer",title:result?.output && !result.dispatchState && !result.error?"Final answer":"Response status",summary:journeyAnswerLabel(result,decisionField),
-    source:provider,content:answer+rationaleText,failed:!!result?.error});
+    source:result?.output && !result.dispatchState || receipt?.status==="failed" || receipt?.status==="cancelled"?provider:"DASH observation",
+    content:answer+rationaleText+responseTimings(result,deployment),failed:receipt?.status==="failed" || receipt?.status==="cancelled"});
   steps.push({kind:"grading",title:"Grader results",summary:gradeSummary,source:"DASH evaluation",content:grading});
   const unplacedStart=steps.length;
   steps.push(...activity.unplaced);

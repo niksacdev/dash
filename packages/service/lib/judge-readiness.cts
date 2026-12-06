@@ -1,3 +1,4 @@
+import {observeDirectAdapter} from "./run-adapter-timing.cjs";
 import type {GraderSpec} from "./grader-types.cjs";
 import {checkLocalDecision} from "./decision-model.cjs";
 import {independentJudgeIssue,judgeRegistrationIssue} from "./judge-independence.cjs";
@@ -72,7 +73,7 @@ export async function checkRunJudges(graders:readonly GraderSpec[],adapters:Read
       }
     }else if(g.type==="decision"){
       model=g.decision.model;
-      try{await checkLocalDecision(g.decision,AbortSignal.any([signal,AbortSignal.timeout(5000)]));}
+      try{await observeDirectAdapter(()=>checkLocalDecision(g.decision,AbortSignal.any([signal,AbortSignal.timeout(5000)])));}
       catch{signal.throwIfAborted();issue="native";}
     }else continue;
     signal.throwIfAborted();

@@ -33,6 +33,7 @@ test("a scored case produces a durable reviewed observation, filters independent
   await present(bench.active).done;
   const get=()=>bench.expertLog.list({status:"pending"},id=>bench.detail(id));
   const row=present(get().entries[0]),original=bench.detail(run);
+  assert.ok(present(original.manifest.harnessTiming?.externalByRoleMs?.expertReview)>=0);
   assert.equal(get().total,1);assert.equal(row.run,run);assert.equal(row.score,0);assert.equal(row.threshold,1);
   assert.equal(row.trace,original.results.find(r=>r.candidateId==="lfm3-fake")?.trace.id);
   assert.equal(row.revision,"lfm3-fake-v2");assert.equal(row.graderVersion,original.report?.metrics[0].version);

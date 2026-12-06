@@ -55,6 +55,31 @@ Choose **Start next iteration** on the original report. To test a prompt revisio
 
 **Quality vs. latency** compares the selected grade with median response time on cases that have both measurements for both candidates. Check the case count and warm/cold grouping. A single fast, correct answer is a reason to test more cases.
 
+## Separate candidate and harness measurements
+
+Suppose an inspection case waits 2 seconds for admission, DASH observes a 900 ms response, the runtime reports a 120 ms model TTFT, and grading takes 4 seconds. Compare the disposition and its evidence to evaluate the candidate. Compare the 120 ms with other runtime-reported TTFT measurements to evaluate its startup performance. The 4 seconds belong to evaluation. These example intervals illustrate different clocks and can overlap.
+
+| Measurement | Source and interpretation |
+| --- | --- |
+| Candidate output and quality | The saved response, observed agent actions and the selected graders’ receipts. Missing evidence leaves the corresponding grade unscored. |
+| Model and agent performance | The runtime can report model TTFT, model load, prompt processing or generation. An agent host can report durations for individual turns and tools. DASH shows model TTFT when the saved measurement identifies a single prediction from the selected instance. Older records without that evidence show a dash. |
+| Grader execution | Each available receipt identifies the grader and revision, the score and threshold, and the elapsed evaluation time. Read the evidence in a model judge receipt or the rule result in a deterministic check. |
+| Request observed by DASH | Elapsed time on the client around the candidate request, including transport and endpoint waits. A streaming adapter can also time the arrival of first visible output. |
+| DASH evaluation harness | The total runs from execution start to the terminal decision. DASH measures wall time with any outbound adapter active and the time outside those calls. If two requests run together for 1 second, that second counts once. Per-role totals can overlap. The case separately records the wait after the dataset queue is ready, observed checkpoint writes and grading time. A judge-backed check is part of grading time. |
+| Trace publication | The run retains its local evidence when Opik is offline. The sync status shows delivery, and Developer records elapsed time for publication attempts. |
+
+In an agent case, open **Agent journey** and select a model turn or tool to inspect the provider’s observations. Open the response step for the request and harness timings. An HTTP 429 during submission and a 429 while polling an already accepted agent run have different consequences. Inspect the operation and the saved answer before starting another attempt. [Developer monitoring](opik.md#find-a-slow-or-failed-dash-operation)
+
+## Compare a base release with a fine-tuned release
+
+Connect each served release as a candidate. Use a held-out snapshot, the same prompt, attachments, grading rules and inference settings. Record what changed, including the runtime and model revision. Use **Inference reliability and paired results** to see how many assigned cases produced a final answer, how often a known stop was length-limited and how many checked outputs conformed to the requested schema. A held-out label describes the evaluation split. The model owner supplies evidence that those cases were excluded from training. [Fine-tuning evaluation guidance](https://developers.openai.com/api/docs/guides/fine-tuning-best-practices)
+
+For a thresholded criterion, inspect **Gained a pass** and **Lost a pass** for the second candidate against the first. If each candidate passed nine out of ten cases, a gain on one case and a loss on another can cancel in the average. Inspect both case answers with the same rubric. Repeat on underrepresented occupations or difficult input variants. A single attempt per case supports a paired comparison. Estimating repeatability requires repeated runs of the same release and inputs. [Agent evaluation methods](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)
+
+For tool-using agents, compare trace coverage and observed tool failures with the final decision. A tool can return successfully for the wrong part number. Score the choice and arguments against the expected action, and use a verified final state to grade the business outcome when available. For the grader itself, test known passes, near misses and missing evidence against prior SME labels. Compare the numeric score as well as its threshold verdict. [Evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices) · [Calibrate a judge in DASH](graders.md#calibrate-an-llm-judge)
+
+Report input length, output length, sampling settings and concurrency alongside performance. A streaming client observes arrival of chunks. Model TTFT in DASH requires a runtime-reported value, and its request clock provides a separate view of time to visible output. [Inference benchmarking metric definitions](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/perf_analyzer/genai-perf/README.html)
+
 ## Grade saved answers
 
 For an **Incomplete comparison**, find the missing check and its reason. Supply verified facts if the grader lacked a reference, or restore its judge. Choose **Grade saved answers** to apply the rule to the original outputs. A model judge may use tokens. The candidates do not need to generate again. The report retains the original and the later assessments. If a run used an older rule for reading JSON fields, grade each remaining case with the current rule to get a comparable verdict. Each case keeps its original score.

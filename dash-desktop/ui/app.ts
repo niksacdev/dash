@@ -274,7 +274,7 @@ function developerMetric(value:unknown, unit = "") {
 }
 const operationLabels:Record<UiMonitorSnapshot["rows"][number]["operation"],string>={
   "workspace.open":"Open workspace", "catalog.refresh":"Refresh runtime inventory", "prompt.prepare":"Prepare candidate prompt",
-  "run.admit":"Accept run", "run.execute":"Execute run", "model.infer":"Model inference", "agent.infer":"Agent inference",
+  "run.admit":"Accept run", "run.execute":"Execute run", "model.infer":"Observe model request", "agent.infer":"Observe agent request",
   "case.checkpoint":"Save case record", "grader.evaluate":"Evaluate grader", "expert.review":"Review evidence", "opik.sync":"Publish to Opik",
 };
 const exportLabels:Record<UiMonitorSnapshot["exportStatus"],string>={
@@ -291,6 +291,10 @@ async function readApplicationMonitoring():Promise<{html:string;ok:boolean}> {
       esc(operationLabels[row.operation]),developerMetric(row.active),developerMetric(row.completed),developerMetric(row.failed),developerMetric(row.canceled),
       row.lastMs===null?"—":esc(timingDuration(row.lastMs)),row.lastMs===null?"—":esc(timingDuration(row.maxMs)),
     ])) : "<p>No monitored operations have started in this session.</p>";
+    const queue=snapshot.caseQueue?.length?'<details><summary>DASH case admission</summary>'+
+      table(["Run ceiling","Cases admitted","Mean wait","Longest wait"],snapshot.caseQueue.filter(row=>row.samples>0).map(row=>[
+        esc(row.limit),esc(row.samples),esc(timingDuration(row.totalWaitMs/row.samples)),esc(timingDuration(row.maxWaitMs)),
+      ]))+'</details>':"";
     const outcomes={success:"Succeeded",failed:"Failed",canceled:"Canceled"};
     const recent=snapshot.recent.length ? '<details><summary>Recent operations</summary>'+
       table(["Most recent first","Outcome","Duration"],snapshot.recent.map(event=>[
@@ -300,12 +304,11 @@ async function readApplicationMonitoring():Promise<{html:string;ok:boolean}> {
       active:"The local operations log saves completed stages, outcomes and durations across restarts.",
       unavailable:"The local operations log is unavailable. Session counts are still available here.",disabled:"The local operations log is off for this session."};
     return {ok:true,html:"<p>Counts since "+esc(displayTime(snapshot.since))+". "+exportLabels[snapshot.exportStatus]+
-      (snapshot.dropped?" Dropped export records: "+developerMetric(snapshot.dropped)+".":"")+"</p>"+observed+recent+
+      (snapshot.dropped?" Dropped export records: "+developerMetric(snapshot.dropped)+".":"")+"</p>"+observed+queue+recent+
       "<p>"+logStatus[snapshot.localPersistence]+(snapshot.localPersistence==="active"?" DASH keeps <code>operations.log</code> and one backup, about 1 MiB each.":"")+
       (snapshot.localDropped?" Dropped local log entries: "+developerMetric(snapshot.localDropped)+".":"")+"</p>"};
   } catch(error) {
-    const incompatible=staleDesktopMethod(error) || (error instanceof Error && error.message.includes("unavailable in the running version of DASH"));
-    return {ok:false,html:incompatible?restart:"<p>Couldn’t read monitoring for this session. Refresh monitoring to try again.</p>"};
+    return {ok:false,html:incompatibleDesktopMethod(error)?restart:"<p>Couldn’t read monitoring for this session. Refresh monitoring to try again.</p>"};
   }
 }
 function applicationMonitoringPanel(content:string) {
@@ -314,6 +317,67 @@ function applicationMonitoringPanel(content:string) {
     '<div data-monitor-summary>'+content+'</div><span data-monitor-announcement class="visually-hidden" role="status"></span>'+
     btn("Open log folder","open-monitoring-folder")+'</section>';
 }
+function validCaseConcurrencySettings(value:unknown):value is Awaited<ReturnType<DashBridge["caseConcurrencySettings"]>> {
+  if(!isRecord(value))return false;
+  const limit=(v:unknown)=>typeof v==="number" && Number.isInteger(v) && v>=1 && v<=4;
+  return (value.mode==="manual" || (value.mode==="auto" && value.limit===value.automaticLimit)) &&
+    limit(value.limit) && limit(value.automaticLimit) && typeof value.rationale==="string";
+}
+function incompatibleDesktopMethod(error:unknown) {
+  return staleDesktopMethod(error) || (error instanceof Error && error.message.includes("unavailable in the running version of DASH"));
+}
+async function caseConcurrencyPanel() {
+  const title='<section class="panel" aria-labelledby="case-concurrency-title"><h2 id="case-concurrency-title">Case concurrency</h2>';
+  const restart="<p>Quit DASH completely and reopen it to load case concurrency settings.</p>";
+  if(typeof api.caseConcurrencySettings!=="function" || typeof api.setCaseConcurrency!=="function")return title+restart+"</section>";
+  try {
+    const settings=await api.caseConcurrencySettings();
+    if(!validCaseConcurrencySettings(settings))return title+restart+"</section>";
+    const selected=settings.mode==="auto"?"auto":String(settings.limit);
+    return title+'<form id="case-concurrency"><label class="field">Maximum concurrent cases'+
+      '<select id="case-concurrency-limit" aria-describedby="case-concurrency-help">'+
+      opt("auto","Automatic ("+settings.automaticLimit+")",selected)+'<optgroup label="Manual">'+
+      [1,2,3,4].map(n=>opt(String(n),n===1?"1 case":n+" cases",selected)).join("")+
+      '</optgroup></select></label><p id="case-concurrency-help"><span data-capacity-rationale>'+esc(settings.rationale)+'</span>'+
+      ' New dataset runs honor each runtime’s reported limit. Automatic uses one case per target when its limit is unknown. A manual setting can raise that limit.</p>'+
+      '<button type="submit" disabled>Save case limit</button> <span role="status">Current setting is saved.</span></form></section>';
+  } catch(error) {
+    return title+(incompatibleDesktopMethod(error)?restart:"<p>Couldn’t read the case limit. "+btn("Retry case limit","retry-read")+"</p>")+"</section>";
+  }
+}
+
+async function saveCaseConcurrency(form:HTMLFormElement) {
+  const select=requireElement("select",HTMLSelectElement,form), button=requireElement("button",HTMLButtonElement,form);
+  const status=requireElement('[role="status"]',HTMLElement,form);
+  if(form.hasAttribute("data-nav-saving") || !navFieldChanged(select))return;
+  const submitted=select.value;
+  form.dataset.navSaving="";
+  button.disabled=true;
+  status.textContent="Saving case limit…";
+  try {
+    const saved=await api.setCaseConcurrency(submitted==="auto"?{mode:"auto"}:{mode:"manual",limit:Number(submitted)});
+    if(!form.isConnected)return;
+    if(!validCaseConcurrencySettings(saved)){
+      status.textContent="Quit DASH completely and reopen it to confirm the saved case limit.";
+      return;
+    }
+    requireElement('option[value=auto]',HTMLOptionElement,select).textContent="Automatic ("+saved.automaticLimit+")";
+    requireElement('[data-capacity-rationale]',HTMLElement,form).textContent=saved.rationale;
+    const value=saved.mode==="auto"?"auto":String(saved.limit);
+    navSavedValues.set(select,value);
+    select.toggleAttribute("data-nav-edited",navFieldChanged(select));
+    select.toggleAttribute("data-nav-recent",navFieldChanged(select));
+    const label=saved.mode==="auto"?"Automatic":String(saved.limit);
+    status.textContent="Saved "+label+"."+ (navFieldChanged(select)?" Your later change is unsaved.":"");
+  } catch(error) {
+    if(form.isConnected)status.textContent=incompatibleDesktopMethod(error)
+      ?"Quit DASH completely and reopen it to save the case limit.":"Couldn’t save the case limit. Select Save case limit to try again.";
+  } finally {
+    delete form.dataset.navSaving;
+    button.disabled=!navFieldChanged(select);
+  }
+}
+
 function developerRuntimeInventory(server:UiServer|undefined) {
   const instances=server?.instances;
   return (
@@ -329,11 +393,12 @@ function developerRuntimeInventory(server:UiServer|undefined) {
     (Array.isArray(instances)
       ? instances.length
         ? table(
-            ["Loaded instance", "Model", "Context", "Quantization"],
+            ["Loaded instance", "Model", "Context", "Parallel predictions", "Quantization"],
             instances.map((i) => [
               esc(i.id),
               esc(i.model),
               developerMetric(i.context),
+              developerMetric(i.parallelCapacity),
               esc(i.quantization) || "—",
             ]),
           )
@@ -352,7 +417,7 @@ async function refreshDeveloperInventory(panel:HTMLElement) {
   } finally {panel.removeAttribute("aria-busy");}
 }
 async function developerPage(id?:string) {
-  const [platformTraces,monitoring]=await Promise.all([platformTraceCollection(),readApplicationMonitoring()]);
+  const [platformTraces,monitoring,concurrency]=await Promise.all([platformTraceCollection(),readApplicationMonitoring(),caseConcurrencyPanel()]);
   const server=state.servers.find(server=>server.provider==="lmstudio");
   const checkInventory=!server || Date.now()-Date.parse(server.checkedAt)>15_000;
   let out =
@@ -361,7 +426,7 @@ async function developerPage(id?:string) {
       "Developer",
       "Inspect local model sessions and the traces saved by DASH.",
     ) +
-    applicationMonitoringPanel(monitoring.html)+developerTraceSettings()+platformTraces+bar("LM Studio sessions",btn("Refresh sessions","refresh"))+
+    concurrency+applicationMonitoringPanel(monitoring.html)+developerTraceSettings()+platformTraces+bar("LM Studio sessions",btn("Refresh sessions","refresh"))+
     "<div"+(checkInventory?" data-check-inventory":"")+">"+developerRuntimeInventory(server)+"</div>";
   if (!state.runs.length)
     return (
@@ -391,12 +456,13 @@ async function developerPage(id?:string) {
     "</div>";
   const counts = run.candidates.map((c) => {
     const cases = run.traces.filter((r) => r.candidateId === c.id);
-    const latency = cases
-      .map((r) => r.telemetry?.latency_ms)
-      .filter(isNumber)
-      .sort((a, b) => a - b);
-    const n = latency.length,
-      median = n ? (latency[(n - 1) >> 1] + latency[n >> 1]) / 2 : null;
+    function medianTiming(key:"latency_ms"|"provider_first_token_ms"|"first_token_ms") {
+      const readings=cases.map(r=>r.telemetry?.[key]).filter((v):v is number=>typeof v==="number" && Number.isFinite(v) && v>=0).sort((a,b)=>a-b);
+      const n=readings.length;
+      if(!n)return "—";
+      const median=(readings[(n-1)>>1]+readings[n>>1])/2;
+      return developerMetric(median," ms")+" ("+n+"/"+cases.length+")";
+    }
     const count = (stage:string) => cases.filter((r) => r.stage === stage).length;
     return [
       esc(c.model),
@@ -404,7 +470,9 @@ async function developerPage(id?:string) {
       count("Runtime error"),
       count("Output format"),
       count("Grading"),
-      developerMetric(median, " ms"),
+      medianTiming("latency_ms"),
+      medianTiming("provider_first_token_ms"),
+      medianTiming("first_token_ms"),
     ];
   });
   out +=
@@ -416,6 +484,8 @@ async function developerPage(id?:string) {
         "Format failures",
         "Other grade failures",
         "Median latency",
+        "Median model TTFT",
+        "Median DASH first visible output",
       ],
       counts,
     ) + "</div>";
@@ -433,6 +503,8 @@ async function developerPage(id?:string) {
         "Stage",
         "Device power",
         "Latency",
+        "Model TTFT",
+        "DASH first visible output",
         "Input tokens",
         "Cached input tokens",
         "Output tokens",
@@ -444,6 +516,8 @@ async function developerPage(id?:string) {
         esc(r.stage),
         developerMetric(r.telemetry?.device_power?.average_w, " W"),
         developerMetric(r.telemetry?.latency_ms, " ms"),
+        developerMetric(r.telemetry?.provider_first_token_ms," ms"),
+        developerMetric(r.telemetry?.first_token_ms," ms"),
         developerMetric(r.telemetry?.input_tokens),
         cachedInputLabel(r.telemetry?.cached_input_tokens),
         developerMetric(r.telemetry?.output_tokens),
@@ -632,20 +706,27 @@ function usageLabels(row:UiResult|undefined,checked:number|undefined,running:boo
   const input=actual!=null?actual.toLocaleString():verified!=null?verified.toLocaleString()+" checked":waiting;
   const produced=output!=null?output.toLocaleString():usage?.approximateOutputTokens!=null?"≈"+usage.approximateOutputTokens.toLocaleString():waiting;
   const cached=cachedInputLabel(row?.telemetry?.cached_input_tokens ?? usage?.cachedInputTokens,running);
-  return {input,cached,produced,first:usage?.firstTokenMs!=null?" · First visible output "+planningSeconds(usage.firstTokenMs):""};
+  const visible=row?.telemetry?.first_token_ms ?? usage?.firstTokenMs;
+  const modelTtft=!row?.agent?row?.telemetry?.provider_first_token_ms:null;
+  const first=(modelTtft!=null?" · Model TTFT "+developerMetric(modelTtft," ms"):"")+
+    (visible!=null?" · First visible output (DASH) "+developerMetric(visible," ms"):"");
+  return {input,cached,produced,first};
 }
 function responseTokenUsage(row:UiResult|undefined,part:UiLanePartial|undefined,running:boolean,provider:string,sharedPower:boolean) {
   const {input,cached,produced,first}=usageLabels(row,part?.checkedInputTokens,running,running ? part?.usage : undefined);
   const energy=sharedPower ? "" : ' · Device energy (est.) <strong>'+deviceEnergyReading(row?.telemetry?.device_power,provider,running)+'</strong>';
-  return '<p class="muted response-token-usage"'+(running && part?' data-current-usage="'+esc(part.candidateId)+'"':'')+'>Input tokens <strong data-input-count>'+esc(input)+
+  return '<p class="muted response-token-usage"'+(running && part?' data-current-usage="'+esc(part.candidateId)+'" data-current-case="'+esc(part.caseId)+'"':'')+'>Input tokens <strong data-input-count>'+esc(input)+
     '</strong> · <span title="'+cacheUsageHint+'">Cached input tokens <strong data-cached-input>'+esc(cached)+'</strong></span> · Output tokens <strong data-output-count>'+esc(produced)+'</strong><span data-first-output>'+esc(first)+'</span>'+energy+'</p>';
 }
+function concurrentRun(m:UiManifest):boolean {
+  return m.executionMode==="parallel-lanes" || m.executionMode==="parallel-cases";
+}
 function sharedPowerMeasurement(m:UiManifest,live:boolean) {
-  if(m.executionMode!=="parallel-lanes")return "";
+  if(!concurrentRun(m))return "";
   const power=m.sharedDevicePower;
   return '<p class="muted" data-shared-device-power>Whole-device energy (est.) <strong>'+deviceEnergyReading(power,undefined,live)+'</strong>'+
     (power?.average_w!=null?' · Average power <strong>'+esc(developerMetric(power.average_w," W"))+'</strong>':'')+
-    ' · Covers both lanes and grading on the DASH device.</p>';
+    ' · Covers concurrent work and grading on the DASH device.</p>';
 }
 function activeRunPartials(run:UiRunDetail):UiLanePartial[] {
   if (run.liveLaneProgressVersion===1 && Array.isArray(run.candidatePartials))return run.candidatePartials;
@@ -673,7 +754,7 @@ function executionProgress(run:UiRunDetail) {
     const lane=manifest.candidates.find(c=>c.id===waiting.candidateId);
     activity=candidateName(lane,waiting.candidateId)+" · "+agentWaitingAction(waiting.agentProgress?.status,agentProviderName(lane?.provider));
   }
-  else if (active.length>1) activity=active.length+" candidate lanes active";
+  else if (active.length>1) activity=active.length+" cases in progress · "+active.filter(lane=>lane.grading).length+" being graded";
   else if (candidate && part?.grading) activity="Scoring "+candidateName(candidate)+" · "+part.grading.name+" v"+part.grading.version;
   else if (candidate) activity=saved.some(r=>r.candidateId===candidate.id && r.caseId===part?.caseId)
     ? "Recording the result for "+candidateName(candidate) : candidateName(candidate)+(manifest.mode==="dataset" && part?.caseId ? " · "+part.caseId : " · Candidate response");
@@ -718,7 +799,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
         '<details class="card spacer"><summary>Case record and measurements</summary>'+
         (row?datasetCaseDetails(row,m.pack,snapshot):"")+(r.error && r.output?box("Runtime error",r.error):"")+
         (r.gradingError?box("Grading error",r.gradingError):"")+
-        (r.score?box("Scenario score",r.score):"")+workflowCaseSummary(m,r)+responseTimings(r.telemetry)+
+        (r.score?box("Scenario score",r.score):"")+workflowCaseSummary(m,r)+responseTimings(r,deployment)+
         box("Trace",r.trace)+box("Collected telemetry",r.telemetry)+guardrailDetails(r.guardrail)+'</details>'+
         caseRerunControl(m);
     }
@@ -741,8 +822,8 @@ async function runPage(id:string, record:string|undefined, seq:number) {
       '</div><div class="panel"><h3>' + (r.dispatchState ? "Partial candidate output" : "Candidate output") + '</h3><pre>' +
       esc(r.output ?? (r.dispatchState ? "No response text was observed." : r.error)) +
       "</pre>" +
-      (!m.fixture && !m.approvedPrompt ? responseTokenUsage(r,undefined,false,m.candidates.find(c=>c.id===r.candidateId)?.provider ?? "",m.executionMode==="parallel-lanes") : "") +
-      (!m.fixture ? responseTimings(r.telemetry) : "") +
+      (!m.fixture && !m.approvedPrompt ? responseTokenUsage(r,undefined,false,m.candidates.find(c=>c.id===r.candidateId)?.provider ?? "",concurrentRun(m)) : "") +
+      (!m.fixture ? responseTimings(r,deployment) : "") +
       (!m.fixture && deployment?.provider==="lmstudio" ? providerReasoningDisclosure(id,expertTraceId(r),1,"LM Studio",r.telemetry?.reasoning_content_present===true || (r.telemetry?.reasoning_tokens ?? 0)>0) : "") +
       (r.telemetry?.input_count_difference_within_budget && r.inputBudget && r.telemetry.input_tokens!=null
         ? '<p class="note">LM Studio counted '+esc(r.inputBudget.tokens)+' input tokens before dispatch and reported '+esc(r.telemetry.input_tokens)+
@@ -776,7 +857,9 @@ async function runPage(id:string, record:string|undefined, seq:number) {
     out+='<p class="muted">This runner reports token usage when a response finishes. Quit and reopen DASH for live provider counts.</p>';
   if (m.error) out += '<div class="wf-error spacer" role="alert">' + esc(m.error) + "</div>";
   const partials=activeRunPartials(run);
-  const sharedPower=m.executionMode==="parallel-lanes";
+  const sharedPower=concurrentRun(m);
+  out+=runConcurrencySummary(m);
+  if (live && m.caseExecution)out+=responseComparison(run);
   if (live) out+=sharedPowerMeasurement(m,true);
   if (live && !m.fixture && m.mode==="dataset") for(const part of partials) {
     if(part.grading)continue;
@@ -787,8 +870,8 @@ async function runPage(id:string, record:string|undefined, seq:number) {
   }
   if (m.guardrailFailure) out += guardrailDetails(m.guardrailFailure);
   if (!live) {
-    out += responseComparison(run) + evaluationVerdict(run) +
-      '<details class="report-disclosure"><summary>Performance and usage</summary>'+sharedPowerMeasurement(m,false)+performanceCharts(await runPerformance(id,run))+'</details>'+
+    out += responseComparison(run) + evaluationVerdict(run) + inferenceDiagnostics(run.report) +
+      '<details class="report-disclosure"><summary>Performance and usage</summary>'+harnessRunMeasurements(m)+sharedPowerMeasurement(m,false)+performanceCharts(await runPerformance(id,run))+'</details>'+
       '<details class="report-disclosure"><summary data-report-scores>Evaluation scores and evidence</summary>'+scenarioResults(run)+evaluationReport(run)+structuredOutputSummary(run)+'</details>'+
       runTraceStatus(run)+'<details class="report-disclosure"><summary>Run configuration and telemetry</summary>';
   }
@@ -872,7 +955,8 @@ async function runPage(id:string, record:string|undefined, seq:number) {
           "Case",
           "Latency",
           "Device power",
-          "First token",
+          "Model TTFT",
+          "DASH first visible output",
           "Input tokens",
           "Cached input tokens",
           "Output tokens",
@@ -885,7 +969,8 @@ async function runPage(id:string, record:string|undefined, seq:number) {
             esc(r.caseId),
             t.latency_ms != null ? esc(t.latency_ms) + " ms" : "—",
             developerMetric(t.device_power?.average_w, " W"),
-            t.first_token_ms != null ? t.first_token_ms + " ms" : "—",
+            developerMetric(r.agent?null:t.provider_first_token_ms," ms"),
+            developerMetric(t.first_token_ms," ms"),
             t.input_tokens ?? "—",
             cachedInputLabel(t.cached_input_tokens),
             t.output_tokens ?? "—",
@@ -893,7 +978,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
           ];
         }),
       ) +
-      "<small>Energy covers sampled intervals on the device running DASH, including other activity. Remote server energy is unavailable.</small></div>";
+      "<small>Model TTFT is the runtime’s time to its first generated token. DASH measures when the first visible answer fragment arrives. Energy covers sampled intervals on the device running DASH, including other activity. Remote server energy is unavailable.</small></div>";
   if(!live)out+="</details>";
   return (
     out +
@@ -911,7 +996,7 @@ function updateLaneStream(part:UiLanePartial,cursor:UiLaneCursor,update:UiLaneUp
     outputObserved ||= (update.usage.firstTokenMs!=null && previous?.firstTokenMs==null) ||
       (update.usage.outputTokens ?? 0)>(previous?.outputTokens ?? 0) ||
       (update.usage.approximateOutputTokens ?? 0)>(previous?.approximateOutputTokens ?? 0);
-    const slot=document.querySelector<HTMLElement>('[data-current-usage="'+id+'"]');
+    const slot=document.querySelector<HTMLElement>('[data-current-usage="'+id+'"][data-current-case="'+CSS.escape(part.caseId)+'"]');
     if(slot) {
       const labels=usageLabels(undefined,part.checkedInputTokens,true,update.usage);
       requireElement("[data-input-count]",HTMLElement,slot).textContent=labels.input;
@@ -1112,6 +1197,9 @@ async function render(discardEdits=false) {
     const editing = active?.closest(".wf-page") && active.id && active.matches("input,textarea") ? active.id : null;
     const selection = editing && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && active.selectionStart!==null ? [active.selectionStart,active.selectionEnd] as const : null;
     const focus = active instanceof HTMLElement ? active.dataset.act : undefined;
+    const reportFocus = route==="run" && !replacing
+      ? ["[data-report-outputs]","[data-report-scores]"].find(selector=>active?.matches(selector))
+      : undefined;
     const open = Array.from(
       document.querySelectorAll("details[open]:not([data-own-open]) > summary"),
       (el) => el.textContent,
@@ -1165,6 +1253,7 @@ async function render(discardEdits=false) {
         evidence.scrollIntoView({block:"center"});
       }
     }
+    if (reportFocus) screen.querySelector<HTMLElement>(reportFocus)?.focus({preventScroll:true});
     if (focus)
       document
         .querySelector<HTMLElement>('[data-act="' + CSS.escape(focus) + '"]')
@@ -1186,6 +1275,14 @@ async function render(discardEdits=false) {
 document.addEventListener("change", (e) => {
   const t = e.target;
   if (!textInput(t)) return;
+  if(t.id==="case-concurrency-limit" && t.form) {
+    if(!t.form.hasAttribute("data-nav-saving")){
+      const changed=navFieldChanged(t);
+      requireElement("button",HTMLButtonElement,t.form).disabled=!changed;
+      requireElement('[role="status"]',HTMLElement,t.form).textContent=changed?"Unsaved change.":"Current setting is saved.";
+    }
+    return;
+  }
   if (t.id === "developer-run") {
     location.hash = "developer/" + encodeURIComponent(t.value);
     return;
@@ -1249,7 +1346,9 @@ async function finishRunLaunch(w:UiWorkflow,run:string,ownsSetup:()=>boolean) {
   baseline="";navigateAfterDecision("run/"+run);
 }
 document.addEventListener("submit", async (e) => {
-  if (!(e.target instanceof HTMLFormElement) || e.target.id !== "setup") return;
+  if (!(e.target instanceof HTMLFormElement))return;
+  if(e.target.id==="case-concurrency"){e.preventDefault();await saveCaseConcurrency(e.target);return;}
+  if(e.target.id!=="setup")return;
   e.preventDefault();
   const runMode = workflowMode();
   if (!runMode) return;

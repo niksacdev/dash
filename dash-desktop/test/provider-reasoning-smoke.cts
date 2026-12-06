@@ -1,10 +1,82 @@
 import assert from "node:assert/strict";
 import {mock} from "node:test";
+import {z} from "zod";
 import {Bench} from "../../packages/service/dist/lib/bench.cjs";
 import type {AgentCandidate,AgentRunReceipt,LocalCandidate} from "../../packages/service/dist/lib/runtime-types.cjs";
 import {inventory,present,reply,withoutPower} from "../../packages/service/dist/test/runtime-fixtures.cjs";
 
 type Render=(source:string)=>Promise<unknown>;
+
+
+async function timingGroups(js:Render,selector:string) {
+  const raw=await js(`Array.from(document.querySelector(${JSON.stringify(selector)}).querySelectorAll("h5"),heading=>[
+    heading.textContent,Object.fromEntries(Array.from(heading.nextElementSibling.querySelectorAll("dt"),term=>[
+      term.textContent,term.nextElementSibling.textContent]))])`);
+  return Object.fromEntries(z.array(z.tuple([z.string(),z.record(z.string(),z.string())])).parse(raw));
+}
+
+function expectDuration(value:string,ms:number) {
+  const scale=ms<1000?1:1000;
+  const expected=(ms/scale).toLocaleString(undefined,{maximumFractionDigits:scale===1?1:2})+(scale===1?" ms":" s");
+  assert.equal(value,expected);
+}
+
+async function checkLiveCaseQueue(bench:Bench,js:Render,wait:(check:string)=>Promise<void>) {
+  const model:LocalCandidate={kind:"model",provider:"lmstudio",id:"lmstudio/queue-probe",model:"Queue probe",loaded:true,parallelCapacity:1};
+  const adapters={...bench.adapters};
+  const rows=["first","second"].map(case_id=>JSON.stringify({case_id,dataset_version:"1",split:"development",prompt:case_id,reference:"HOLD"}));
+  const submitted:string[]=[];
+  let releaseCheck=()=>{},releaseAnswer=()=>{},firstSubmitted=()=>{};
+  const firstCall=new Promise<void>(resolve=>{firstSubmitted=resolve;});
+  const checking=new Promise<void>(resolve=>{releaseCheck=resolve;});
+  const answering=new Promise<void>(resolve=>{releaseAnswer=resolve;});
+  let runDone:Promise<void>|undefined;
+  try {
+    bench.adapters.discover=async()=>[inventory([model])];
+    bench.adapters.checkInputBudget=async()=>{await checking;return {tokens:3,contextTokens:16384,source:"fixture tokenizer"};};
+    bench.adapters.invoke=async(_candidate,messages)=>{
+      const prompt=present(messages.at(-1)).content;
+      submitted.push(prompt);
+      if(prompt==="first"){firstSubmitted();await answering;}
+      return reply("HOLD",{latency_ms:180,first_token_ms:40,input_tokens:3},"stop");
+    };
+    await bench.refresh();
+    const datasetId=bench.import("reference","Queued receiving decisions",rows.join("\n"));
+    const id=bench.start({mode:"dataset",datasetId,datasetScorer:"exact-reference",candidateIds:[model.id]});
+    runDone=present(bench.active?.done);
+    await js("location.hash="+JSON.stringify("run/"+id));
+    const selected='[data-response-case="second"]';
+    const stage=(text:string)=>"document.querySelector("+JSON.stringify(selected)+")?.innerText.includes("+JSON.stringify(text)+")";
+    await wait("!!document.querySelector('[aria-label=\"Live case status\"] [data-case-step=\"1\"]')");
+    await js("document.querySelector('[data-case-step=\"1\"]').click()");
+    await wait(stage("Preparing evaluation"));
+    assert.deepEqual(submitted,[]);
+    releaseCheck();
+    await wait(stage("Waiting for DASH case admission"));
+    await Promise.race([firstCall,runDone.then(()=>{throw Error("Run ended before the first candidate request.");})]);
+    assert.deepEqual(submitted,["first"]);
+    releaseAnswer();
+    await runDone;
+    await wait("document.querySelector("+JSON.stringify(selected)+")?.getAttribute('aria-label')==='Responses and grader results'");
+    const timing=selected+" .response-timing";
+    await js("document.querySelector("+JSON.stringify(timing+" summary")+").click()");
+    const groups=await timingGroups(js,timing);
+    assert.equal(groups["Request observed by DASH"]["Request to first visible output"],"40 ms");
+    assert.equal(groups["Model runtime · provider reported"]?.["Model TTFT"],undefined,"An observed fragment cannot supply an unreported model TTFT");
+    assert.match(String(await js("document.querySelector("+JSON.stringify(timing)+").innerText")),/Model TTFT unreported/);
+    const second=present(bench.detail(id).results.find(row=>row.caseId==="second"));
+    const waited=present(second.dashQueue?.waitMs);
+    assert.ok(waited>0);
+    expectDuration(groups["DASH evaluation harness"]["Wait for DASH case admission"],waited);
+    expectDuration(groups["Grader execution"]["Evaluate and record grades"],present(second.dashEvaluation?.gradingMs));
+    assert.deepEqual(submitted,["first","second"]);
+    assert.equal(second.score?.pass,true);
+  } finally {
+    releaseCheck();releaseAnswer();await runDone;
+    Object.assign(bench.adapters,adapters);
+    await bench.refresh();
+  }
+}
 
 /** Offline real-window review with synthetic provider responses and the real per-trace store/IPC. */
 export async function checkProviderReasoning(file:string,appBench:Bench,js:Render,wait:(check:string)=>Promise<void>) {
@@ -19,7 +91,7 @@ export async function checkProviderReasoning(file:string,appBench:Bench,js:Rende
   const seed=new Bench(file,{discover:async()=>[inventory([direct])],
     invoke:async(_lane,_messages,options)=>{
       calls++;options.onProviderReasoning?.(1,directText);
-      return reply("HOLD",{reasoning_content_present:true},"stop");
+      return reply("HOLD",{reasoning_content_present:true,latency_ms:650,first_token_ms:200,model_instance_id:direct.model,provider_ttft_scope:"single-prediction",provider_first_token_ms:37,load_ms:9},"stop");
     },
     invokeAgent:async(_lane,_task,options)=>{
       calls++;
@@ -29,7 +101,7 @@ export async function checkProviderReasoning(file:string,appBench:Bench,js:Rende
         turns:[{turn:1,thinking:{observed:true},stopReason:"toolUse",requestedTools:[call]},{turn:2,thinking:{tokens:4},receivedToolResults:[{...call,error:false}]}]};
       options.onConfirmedAnswer?.("HOLD",receipt);
       options.onProviderReasoning?.(1,passage,true);
-      return {...reply("HOLD",{},"completed"),agent:receipt};
+      return {...reply("HOLD",{latency_ms:720,first_token_ms:null},"completed"),agent:receipt};
     }},withoutPower);
   const catalog=mock.method(seed.agentEndpoints,"list",()=>[pi]);
   const runs:{id:string;trace:string}[]=[];
@@ -65,6 +137,15 @@ export async function checkProviderReasoning(file:string,appBench:Bench,js:Rende
   try{
     await openReport(agent.id,"Open agent journey");
     await wait("!!document.querySelector('.agent-trace [data-journey-kind=tool]')");
+    const agentTiming=visible+" .response-timing";
+    await click(agentTiming+" summary");
+    const agentGroups=await timingGroups(js,agentTiming);
+    assert.deepEqual(agentGroups["Request observed by DASH"],{"Request to confirmed agent answer":"720 ms"});
+    assert.equal(agentGroups["Model runtime · provider reported"],undefined);
+    assert.deepEqual(agentGroups["Agent execution · host reported"],{"Reported model turns":"2","Reported tool completions":"1","Reported failed tool calls":"0","Tool trace coverage":"complete"});
+    const agentResult=appBench.detail(agent.id).results[0];
+    expectDuration(agentGroups["DASH evaluation harness"]["Wait for DASH case admission"],present(agentResult.dashQueue?.waitMs));
+    expectDuration(agentGroups["Grader execution"]["Evaluate and record grades"],present(agentResult.dashEvaluation?.gradingMs));
     await click(".agent-trace [data-journey-kind=tool]");
     const issuer="Array.from(document.querySelectorAll("+q(visible+" button")+")).find(b=>b.textContent==='Issuing model turn 1')";
     await wait("!!("+issuer+")");await js(issuer+".click()");
@@ -87,6 +168,13 @@ export async function checkProviderReasoning(file:string,appBench:Bench,js:Rende
     await openReport(model.id,"Open response and trace");
     const selector=".provider-reasoning";
     await wait("document.querySelector('.provider-reasoning')?.dataset.reasoningTrace==="+q(model.trace));
+    await click(".response-timing summary");
+    const modelGroups=await timingGroups(js,".response-timing");
+    assert.deepEqual(modelGroups["Model runtime · provider reported"],{"Model TTFT":"37 ms","Model load":"9 ms"});
+    assert.deepEqual(modelGroups["Request observed by DASH"],{"Request to completion":"650 ms","Request to first visible output":"200 ms","First visible output to completion":"450 ms"});
+    const modelResult=appBench.detail(model.id).results[0];
+    expectDuration(modelGroups["DASH evaluation harness"]["Wait for DASH case admission"],present(modelResult.dashQueue?.waitMs));
+    expectDuration(modelGroups["Grader execution"]["Evaluate and record grades"],present(modelResult.dashEvaluation?.gradingMs));
     assert.equal(monitor.mock.callCount(),2);
     monitor.mock.mockImplementationOnce(()=>{throw Error("SYNTHETIC_PRIVATE_ERROR");});
     await click(selector+" summary");await wait("!!document.querySelector('.provider-reasoning button')");
@@ -109,4 +197,5 @@ export async function checkProviderReasoning(file:string,appBench:Bench,js:Rende
     assert.equal(await js("document.body.textContent.includes('Synthetic LM Studio passage')"),false);
     assert.equal(calls,2,"Local reads and retries must issue zero inference calls");
   }finally{monitor.mock.restore();}
+  await checkLiveCaseQueue(appBench,js,wait);
 }

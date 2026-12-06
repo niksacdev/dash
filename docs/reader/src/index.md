@@ -10,6 +10,8 @@ A GDPval assignment asks a purchasing manager to revise the sourcing process for
 
 DASH scores six criteria observable in the written response, worth **11 points** altogether. A response that meets the other five and misses this one would earn **9/11**. An engineer can run two candidate models on the same published assignment and inspect the passages behind their scores. A purchasing lead can then check which proposal tells the buyer what to reprice. The original assignment has 51 criteria and also calls for a Word document. The DASH score covers the selected written requirements. [Try this work sample](datasets.md#try-a-published-gdpval-task)
 
+Follow the requests and responses for one case across the workspace, model or agent host, judge and local store. [Architecture and request flow](architecture.md)
+
 ## Choose a workflow
 
 | Question | Evaluation and evidence |

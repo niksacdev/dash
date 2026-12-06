@@ -3,7 +3,7 @@ import type {startPower,PowerSummary} from "./power.cjs";
 import {createHash,randomUUID} from "node:crypto";
 import {hostedPlanningUsage,localPlanningUsage} from "./planning-usage.cjs";
 import {isRecord} from "../agents/registry.cjs";
-import {cachedInputTokenCount,ProviderFailure,ProviderPreflightError,ProviderRejectedError} from "./runtime-types.cjs";
+import {cachedInputTokenCount,finite,modelPredictionTtft,ProviderFailure,ProviderPreflightError,ProviderRejectedError} from "./runtime-types.cjs";
 import type {RuntimeAdapters, RuntimeInventory, LocalCandidate, ChatTurn, OutputSchema, PlanningProgress} from "./runtime-types.cjs";
 import {readProviderJson} from "./provider-response.cjs";
 import type {FallbackConfig} from "./planner-settings.cjs";
@@ -14,7 +14,7 @@ export type PlannerAdapters = Pick<RuntimeAdapters,"discover"|"invoke">;
 interface PinnedReviewer {id:string;model?:LocalCandidate}
 export interface PlannerOptions {platformTraces?:PlatformTraces;scopeReviewer?:()=>string|undefined;powerSampler?:typeof startPower;fetch?:typeof fetch;openaiFallback?:()=>FallbackConfig|null|Promise<FallbackConfig|null>}
 export interface PlannerIdentity { provider:string; model:string; revision:string|null }
-export interface PlanningAttempt extends PlannerIdentity {energy?:Pick<PowerSummary,"scope"|"source"|"sampled_seconds"|"estimated_energy_j">;stage:string;requestId:string;queryId:string;attempt:number;status:"succeeded"|"failed"|"running"|"canceled";usage?:PlanningUsage;startedAt?:number;elapsedMs?:number;discoveryMs?:number;firstTokenMs?:number;tokensPerSecond?:number;progress?:PlanningProgress;fallbackReason?:string;reason?:string}
+export interface PlanningAttempt extends PlannerIdentity {energy?:Pick<PowerSummary,"scope"|"source"|"sampled_seconds"|"estimated_energy_j">;stage:string;requestId:string;queryId:string;attempt:number;status:"succeeded"|"failed"|"running"|"canceled";usage?:PlanningUsage;startedAt?:number;elapsedMs?:number;discoveryMs?:number;firstTokenMs?:number;modelTtftMs?:number;firstVisibleOutputMs?:number;tokensPerSecond?:number;progress?:PlanningProgress;fallbackReason?:string;reason?:string}
 type Progress = (event:PlanningAttempt)=>void;
 interface PlannerOutput {output:unknown;finishReason:unknown;revision?:string|null;usage:PlanningUsage;error?:string}
 type Validator<T> = (value:Record<string,unknown>)=>T;
@@ -171,7 +171,7 @@ export class PlanningRoute {
       for (let attempt = 1; attempt <= 2; attempt++) {
         this.signal.throwIfAborted();
         const start=performance.now();
-        const timing:Pick<PlanningAttempt,"firstTokenMs"|"tokensPerSecond">={};
+        const timing:Pick<PlanningAttempt,"modelTtftMs"|"firstVisibleOutputMs"|"tokensPerSecond">={};
         let lastProgress=-Infinity, lastPhase:PlanningProgress["phase"]|undefined, settled=false;
         const current = {stage,startedAt:Date.now(),...(this.attempts.length===0 && {discoveryMs:this.discoveryMs}),requestId:this.requestId,queryId:randomUUID(),...identity(provider,model,revision),attempt,...(fallbackReason && {fallbackReason})};
         traces?.begin({requestId:this.requestId,id:current.queryId,operationId,startedAt:current.startedAt,stage,provider,model,revision,actor,
@@ -219,9 +219,10 @@ export class PlanningRoute {
                   ...(observedInput!==null && {usage:localPlanningUsage(observedInput,null,observedCache)})});
               },
             });
-            const first=result.telemetry.provider_first_token_ms ?? result.telemetry.first_token_ms;
+            const modelTtft=modelPredictionTtft(candidate,result.telemetry), visible=finite(result.telemetry.first_token_ms);
             const rate=result.telemetry.tokens_per_second;
-            if (typeof first==="number" && Number.isFinite(first) && first>=0) timing.firstTokenMs=Math.round(first);
+            if(modelTtft!==null)timing.modelTtftMs=modelTtft;
+            if(visible!==null)timing.firstVisibleOutputMs=visible;
             if (typeof rate==="number" && Number.isFinite(rate) && rate>0) timing.tokensPerSecond=rate;
             response = {...result, usage:localPlanningUsage(result.telemetry.input_tokens ?? observedInput, result.telemetry.output_tokens,
               result.telemetry.cached_input_tokens)};

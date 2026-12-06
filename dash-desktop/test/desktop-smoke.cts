@@ -59,6 +59,109 @@ const countedSampler:typeof actualSampler = options => {
 mock.method(deviceStats,"createDeviceSampler",countedSampler);
 const delay = (ms:number) => new Promise(resolve => setTimeout(resolve, ms));
 
+async function checkSavedModelTiming(bench:Bench,js:RendererEval,wait:(check:string)=>Promise<void>) {
+  const id="timing-sources-fixture",candidate={id:"local-timing",model:"Timing fixture",kind:"model",provider:"lmstudio"};
+  const caseIds=["both","observed","invalid","old-other-instance","old-unknown-round","unmatched"],created="2026-02-01T00:00:00Z";
+  const manifest={id,format:2,created,title:"Timing sources fixture",mode:"dataset",fixture:false,candidates:[candidate],caseIds,pack:null,
+    graders:[],prompt:null,datasetId:null,datasetVersion:null,split:null,policyHash:null,promptHash:"fixture",caseSetHash:"fixture",
+    parameters:{},animation:false,device:{platform:"darwin",arch:"arm64",release:"fixture"}};
+  const timings=[
+    {first_token_ms:70,provider_first_token_ms:20.5,provider_ttft_scope:"single-prediction",model_instance_id:candidate.model},
+    {first_token_ms:90},{first_token_ms:-10,provider_first_token_ms:"bad"},
+    {provider_first_token_ms:8,model_instance_id:"previous-instance"},{provider_first_token_ms:9,model_instance_id:candidate.model},
+    {provider_first_token_ms:10,model_instance_id:"different-model",provider_ttft_scope:"single-prediction"},
+  ];
+  bench.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(id,created,"completed",JSON.stringify(manifest));
+  try {
+    for(const [i,caseId] of caseIds.entries()){
+      const trace={id:id+caseId,runId:id,candidateId:candidate.id,caseId,started:created,steps:[]};
+      const row={caseId,candidateId:candidate.id,output:"{}",error:null,score:{pass:true,reasons:[]},trace,telemetry:{latency_ms:150,...timings[i]}};
+      bench.db.prepare("INSERT INTO results VALUES(?,?,?,?)").run(id,candidate.id,caseId,JSON.stringify(row));
+    }
+    for(const gradingCount of [0,1,2]){
+      const candidatePartials=caseIds.slice(0,2).map((caseId,i)=>({caseId,candidateId:candidate.id,
+        ...(i<gradingCount && {grading:{name:"Published content",version:1}})}));
+      const live={status:"running",manifest,results:[],assessments:[],liveLaneProgressVersion:1,candidatePartials};
+      const status=await js("new DOMParser().parseFromString(executionProgress("+JSON.stringify(live)+"),'text/html').querySelector('[role=status]').textContent");
+      assert.equal(status,"2 cases in progress · "+gradingCount+" being graded");
+    }
+    await js("location.hash='developer/"+id+"'");
+    const cell=(heading:string,row:string)=>"(()=>{for(const t of document.querySelectorAll('table')){const col=[...t.querySelectorAll('th')].findIndex(h=>h.textContent==="+JSON.stringify(heading)+");if(col<0)continue;const r=[...t.querySelectorAll('tbody tr')].find(r=>r.cells[0].textContent==="+JSON.stringify(row)+");if(r)return r.cells[col].textContent;}})()";
+    await wait(cell("Model TTFT","both")+"==='20.5 ms'");
+    assert.equal(await js(cell("DASH first visible output","both")),"70 ms");
+    for(const unverified of ["observed","old-other-instance","old-unknown-round","unmatched"])assert.equal(await js(cell("Model TTFT",unverified)),"—");
+    assert.equal(await js(cell("DASH first visible output","invalid")),"—");
+    assert.equal(await js(cell("Median model TTFT",candidate.model)),"20.5 ms (1/6)");
+    assert.equal(await js(cell("Median DASH first visible output",candidate.model)),"80 ms (2/6)");
+    const card=async(timing:Record<string,number>)=>String(await js("new DOMParser().parseFromString(planningQueryRow("+JSON.stringify({stage:"Review",model:"test",status:"succeeded",...timing})+"),'text/html').body.textContent"));
+    assert.match(await card({modelTtftMs:3.75,firstVisibleOutputMs:9}),/Model TTFT3.75 msDASH first visible output9 ms/);
+    const historical=await card({firstTokenMs:15});
+    assert.match(historical,/source unrecorded.*15 ms/);assert.doesNotMatch(historical,/Model TTFT|DASH first visible output/);
+  } finally {
+    bench.db.prepare("DELETE FROM results WHERE run=?").run(id);
+    bench.db.prepare("DELETE FROM runs WHERE id=?").run(id);
+  }
+}
+
+async function checkCaseConcurrency(service:ReturnType<typeof createWorkspaceService>,window:BrowserWindow,js:RendererEval,wait:(check:string)=>Promise<void>) {
+  const form="document.querySelector('#case-concurrency')";
+  const select=form+"?.querySelector('select')",button=form+"?.querySelector('button')",status=form+"?.querySelector('[role=status]')";
+  const choose=async(value:string)=>{await js("(()=>{const s="+select+";s.value="+JSON.stringify(value)+";s.dispatchEvent(new Event('change',{bubbles:true}));})()");};
+  const limit=()=>service.invoke("caseConcurrencySettings");
+  await wait(select+"?.value==='auto'");
+  assert.equal(await js(select+".labels[0].textContent.includes('Maximum concurrent cases')"),true);
+  assert.equal(await js(select+".options.length"),5);
+  assert.match(String(await js("document.querySelector('#case-concurrency-help').textContent")),/GiB|Hardware capacity is unavailable/);
+  const dispatch=service.dispatch.bind(service);
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  let failNext=false;
+  const delayed=mock.method(service,"dispatch",async(name:unknown,args:unknown)=>{
+    if(name==="setCaseConcurrency"){
+      if(failNext){failNext=false;throw Error("Simulated setting write failure");}
+      await gate;
+    }
+    return dispatch(name,args);
+  });
+  try {
+    await choose("2");
+    await js(button+".click()");
+    await wait(status+"?.textContent==='Saving case limit…'");
+    await choose("3");
+    release();
+    await wait(status+"?.textContent.includes('later change is unsaved')");
+    assert.equal(await js(select+".value"),"3");
+    assert.equal((await limit()).limit,2);
+    failNext=true;
+    await js(button+".click()");
+    await wait(status+"?.textContent.includes('Couldn’t save')");
+    assert.equal(await js(select+".value"),"3");
+    assert.equal((await limit()).limit,2);
+    await js(button+".click()");
+    await wait(status+"?.textContent==='Saved 3.'");
+    assert.equal((await limit()).limit,3);
+  } finally {release();delayed.mock.restore();}
+  window.webContents.reload();
+  await wait(select+"?.value==='3' && "+button+"?.disabled");
+  await choose("auto");
+  await js(button+".click()");
+  await wait(status+"?.textContent==='Saved Automatic.'");
+  assert.equal((await limit()).mode,"auto");
+  let readsAvailable=false;
+  const unavailable=mock.method(service,"dispatch",async(name:unknown,args:unknown)=>{
+    if(name==="caseConcurrencySettings" && !readsAvailable)throw Error("Simulated temporary read failure");
+    return dispatch(name,args);
+  });
+  try {
+    window.webContents.reload();
+    const retry="document.querySelector('[aria-labelledby=case-concurrency-title] [data-act=retry-read]')";
+    await wait(retry+"?.textContent==='Retry case limit'");
+    readsAvailable=true;
+    await js(retry+".click()");
+    await wait(select+"?.value==='auto'");
+  } finally {unavailable.mock.restore();}
+}
+
 async function checkMonitoring(window:BrowserWindow,js:RendererEval,wait:(check:string)=>Promise<void>) {
   const panel="document.querySelector('#application-monitoring')";
   const refresh=panel+".querySelector('[data-act=refresh-monitoring]')";
@@ -694,7 +797,8 @@ app
     const heldInventory=fullSmoke?mock.method(bench,"refresh",async()=>{await inventoryGate;return refresh();}):null;
     // A new profile can start on Developer. Its first successful Overview visit still owns the welcome tour.
     process.argv.push("--developer");
-    const window = await (await import("../dist/desktop.cjs")).openWorkspaceWindow(options=>createWorkspaceService(bench,options,()=>{}));
+    let workspace!:ReturnType<typeof createWorkspaceService>;
+    const window = await (await import("../dist/desktop.cjs")).openWorkspaceWindow(options=>workspace=createWorkspaceService(bench,options,()=>{}));
     process.argv.pop();
     // The smoke navigates and reloads before the first compositor frame can
     // fire ready-to-show on Xvfb. Map the loaded test window before those actions.
@@ -715,6 +819,17 @@ app
           (await js("document.body.innerText.slice(-1200)")),
       );
     };
+    if(process.argv.includes("--model-timing")){
+      await checkSavedModelTiming(bench,js,wait);
+      console.log("Developer and planner timing sources confirmed on offline reopen.");app.exit(0);return;
+    }
+    if(process.argv.includes("--case-concurrency")){
+      await checkCaseConcurrency(workspace,window,js,wait);
+      ipcMain.removeHandler("dash:caseConcurrencySettings");
+      window.webContents.reload();
+      await wait("document.querySelector('[aria-labelledby=case-concurrency-title]')?.innerText.includes('Quit DASH completely') && !!document.querySelector('#application-monitoring')");
+      console.log("Developer case limit round trip passed.");app.exit(0);return;
+    }
     if(process.argv.includes("--shared-launch")){
       await wait("document.querySelector('#application-monitoring')?.innerText.includes('Open workspace')");
       await checkLaunchChannels(window,bench);
@@ -739,6 +854,8 @@ app
       if(heldInventory)await wait("document.querySelector('[data-check-inventory]')?.getAttribute('aria-busy')==='true'");
       await checkMonitoring(window,js,wait);
     } finally {releaseInventory();heldInventory?.mock.restore();}
+    await checkCaseConcurrency(workspace,window,js,wait);
+    await checkSavedModelTiming(bench,js,wait);
     assert.equal(await js("localStorage.getItem('dash.overviewTour.seen')"),null);
     assert.equal(await js("!!document.querySelector('#overview-tour:modal,#tour-open:not([hidden])')"),false);
     await js("location.hash='home'");
@@ -788,12 +905,20 @@ app
     assert.equal(await js("document.querySelector('#ds').value"),sourceId);
     assert.equal(bench.db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,0,"Stay keeps the setup without running the fixture");
     await clickVisibleLabel("button","Replay saved answers");
-    await confirmReplay("Discard changes");
-    await wait("location.hash.startsWith('#run/') && !!document.querySelector('.er-responses')");
+    let finishReplay!:()=>void;
+    const replayGate=new Promise<void>(resolve=>{finishReplay=resolve;});
+    const execute=bench.execute.bind(bench);
+    const heldReplay=mock.method(bench,"execute",async(...args:Parameters<typeof execute>)=>{
+      await replayGate;return execute(...args);
+    });
+    try{
+      await confirmReplay("Discard changes");
+      await wait("location.hash.startsWith('#run/') && document.querySelector('.er-response-heading h2')?.textContent==='Case status'");
+      await checkKeyboardWindow(window,js,wait,{finishReplay});
+    }finally{finishReplay();heldReplay.mock.restore();}
     const [fixtureRun]=z.array(z.object({id:z.string()})).length(1).parse(bench.db.prepare("SELECT id FROM runs").all());
     assert.equal(await js("location.hash"),"#run/"+fixtureRun.id,"Discard opens the one requested fixture replay");
     assert.equal(bench.detail(fixtureRun.id).manifest.datasetId,sourceId);
-    await checkKeyboardWindow(window,js,wait,"report");
     await checkActionSpacing(window,js,".workspace-toolbar","toolbar");
     async function checkEarningsEvidence() {
       await clickVisibleLabel("summary","Run configuration and telemetry");
@@ -873,12 +998,14 @@ app
     await checkDatasetSourceEntry(bench,js,wait);
     await checkKnowledgeWindow(bench,js,wait);
     await checkLaunchChannels(window,bench);
-    // The last shipped main process had no monitoring IPC. Keep the rest of Developer readable.
+    // Older main processes lack newer Developer operations. Other evidence remains readable.
     ipcMain.removeHandler("dash:applicationMonitoring");
+    ipcMain.removeHandler("dash:caseConcurrencySettings");
     await js("location.hash='developer'");
     await wait("document.querySelector('dialog[open] button[value=leave], #application-monitoring')");
     await js("document.querySelector('dialog[open] button[value=leave]')?.click()");
     await wait("document.querySelector('#application-monitoring')?.innerText.includes('Quit DASH completely') && !!document.querySelector('#developer-run')");
+    assert.equal(await js("document.querySelector('[aria-labelledby=case-concurrency-title]')?.innerText.includes('Quit DASH completely')"),true);
     console.log("Light/dark Overview previews: "+temporary);
     console.log(
       "Desktop smoke passed: home, new dataset run, failed EPS case, rerun and history. Screenshot: " +

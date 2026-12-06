@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import {createServer,type IncomingMessage,type ServerResponse} from "node:http";
 import {once} from "node:events";
 import {DatabaseSync} from "node:sqlite";
+import {join} from "node:path";
+import {Bench} from "../lib/bench.cjs";
+import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
+import {present,withoutPower} from "./runtime-fixtures.cjs";
 import {Graders} from "../lib/graders.cjs";
 import {test,type TestContext} from "node:test";
 import {invokeAgent} from "../lib/agent-provider.cjs";
@@ -73,19 +77,74 @@ for (const provider of ["hermes","pi"] as const) test(provider+" honors Retry-Af
       res.writeHead(provider==="hermes"?429:503,{"Retry-After":header}).end();
     }else res.end(JSON.stringify({provider,session_id:"unique-case-lane",run_id:"run_fixture",status:"completed",...completed}));
   });
-  const {options}=runOptions();
+  const {options,receipts}=runOptions();
   const run=await invokeAgent(candidate,"Review packet P7.",options);
   assert.equal(run.output,completed.output);
   assert.deepEqual(requests.filter(r=>r.startsWith("POST")),["POST /p/reviewer/v1/runs"]);
   assert.equal(reads.length,2);assert.ok(reads[1]>=retryAt);
+  if(provider==="hermes"){
+    const rateLimit={operation:"agent_status_read",status:429,count:1,readRetries:1,retryAfterMs:1000};
+    assert.deepEqual(run.agent.rateLimit,rateLimit);
+    assert.deepEqual(receipts.at(-1)?.rateLimit,rateLimit);
+  }else assert.equal(run.agent.rateLimit,undefined);
 });
 
 test("a rate-limited admission is rejected once and has no status to poll",async t=>{
   const {candidate,requests}=await statusGateway(t,"hermes",()=>assert.fail("Unexpected status poll"),true);
   const {options,receipts}=runOptions();
-  await assert.rejects(invokeAgent(candidate,"Review packet P7.",options),ProviderRejectedError);
+  await assert.rejects(invokeAgent(candidate,"Review packet P7.",options),(error:unknown)=>{
+    assert.ok(error instanceof ProviderRejectedError);
+    assert.deepEqual(error.rateLimit,{operation:"agent_submission",status:429,count:1,readRetries:0,retryAfterMs:1000});
+    return true;
+  });
   assert.deepEqual(requests.filter(req=>req.includes("/runs")),["POST /p/reviewer/v1/runs"]);
   assert.equal(receipts.length,0);
+});
+
+for(const outcome of ["rejected submission","accepted and recovered"] as const) test("saved agent case distinguishes "+outcome+" after a real gateway 429",async t=>{
+  const {directory,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-gateway-limit-");
+  const file=join(directory,"run.sqlite");
+  let reads=0;
+  const rejected=outcome==="rejected submission";
+  const {candidate,requests}=await statusGateway(t,"hermes",(_req,res)=>{
+    if(++reads===1)res.writeHead(429,{"Retry-After":"invalid-private-marker"}).end("private-gateway-message");
+    else res.end(JSON.stringify({run_id:"run_fixture",status:"completed",...completed}));
+  },rejected);
+  const adapters={discover:async()=>[],invoke:async()=>assert.fail("Unexpected model"),invokeAgent};
+  let bench=new Bench(file,adapters,withoutPower);
+  closeAfterTest(()=>bench.db.close());
+  t.mock.method(bench.agentEndpoints,"list",()=>[candidate]);
+  bench.agentEndpoints.keys.set(candidate.id,key);
+  const datasetId=bench.importRows("reference","Packet assessment",[{case_id:"P7",prompt:"Check packet P7.",reference:completed.output,dataset_version:"1",split:"development"}]);
+  const id=bench.start({mode:"dataset",datasetId,candidateIds:[candidate.id],datasetScorer:"exact-reference"});
+  await present(bench.active).done;
+  bench.db.close();bench=new Bench(file,adapters,withoutPower);
+  const [row]=bench.detail(id).results;
+  assert.equal(requests.filter(r=>r.startsWith("POST")).length,1);
+  assert.equal(reads,rejected?0:2);
+  if(rejected){
+    assert.deepEqual(row.rateLimit,{operation:"agent_submission",status:429,count:1,readRetries:0,retryAfterMs:1000});
+    assert.equal(row.agent?.remoteRunId,undefined);assert.equal(row.output,null);
+  }else{
+    assert.deepEqual(row.agent?.rateLimit,{operation:"agent_status_read",status:429,count:1,readRetries:1});
+    assert.equal(row.agent?.remoteRunId,"run_fixture");assert.equal(row.agent.status,"completed");
+    assert.equal(row.output,completed.output);assert.equal(row.score?.pass,true);assert.equal(row.error,null);
+  }
+  assert.doesNotMatch(JSON.stringify(row),/private-gateway-message|invalid-private-marker/);
+});
+
+test("a terminal answer retains an optional rate-limited status read after admission",async t=>{
+  const {candidate,requests}=await serve(t,(req,res)=>{
+    if(req.method==="POST")return void res.end(JSON.stringify({run_id:"run_fixture"}));
+    if(req.url?.endsWith("/events"))return void res.writeHead(200,{"Content-Type":"text/event-stream"})
+      .end(toolEvent(0,"run.completed",{output:"Saved answer."}));
+    res.writeHead(429,{"Retry-After":"8"}).end("private status");
+  });
+  const {options}=runOptions();
+  const saved=await invokeAgent(candidate,"Review packet P7.",options);
+  assert.equal(saved.output,"Saved answer.");
+  assert.deepEqual(saved.agent.rateLimit,{operation:"agent_status_read",status:429,count:1,readRetries:0,retryAfterMs:8000});
+  assert.equal(requests.filter(req=>req.startsWith("POST")).length,1);
 });
 
 for (const status of [401,403,429]) test("accepted run status HTTP "+status+" preserves the run ID and the observation failure",async t=>{
@@ -95,6 +154,7 @@ for (const status of [401,403,429]) test("accepted run status HTTP "+status+" pr
   await assert.rejects(executeAgentCase(candidate,[{role:"user",content:"Review packet P7."}],result,invokeAgent,key,
     AbortSignal.timeout(7000),()=>{}),AgentStatusReadFailure);
   assert.equal(result.agent?.remoteRunId,"run_fixture");assert.equal(result.dispatchState,"interrupted");
+  assert.deepEqual(result.agent?.rateLimit,status===429?{operation:"agent_status_read",status:429,count:3,readRetries:2,retryAfterMs:0}:undefined);
   assert.equal(result.output,null);assert.match(result.error ?? "",new RegExp("HTTP "+status));
   assert.deepEqual(requests.filter(req=>req.startsWith("POST")),["POST /p/reviewer/v1/runs"]);
   assert.equal(requests.filter(req=>req==="GET /p/reviewer/v1/runs/run_fixture").length,status===429?3:1);
@@ -111,9 +171,10 @@ for (const cause of ["operator cancellation","observation deadline"] as const) t
     res.writeHead(429,{"Retry-After":"3600"}).end();
     setTimeout(()=>controller.abort(),50);
   });
-  const {options}=runOptions();
+  const {options,receipts}=runOptions();
   const signal=cause==="operator cancellation"?AbortSignal.any([controller.signal,timeout(5000)]):timeout(5000);
   await assert.rejects(invokeAgent(candidate,"Review packet P7.",{...options,signal}),/requested an interruption/);
+  assert.deepEqual(receipts.at(-1)?.rateLimit,{operation:"agent_status_read",status:429,count:1,readRetries:0,retryAfterMs:3600000});
   assert.equal(signal.aborted,cause==="operator cancellation");
   assert.deepEqual(requests.filter(req=>req.includes("/runs")),[
     "POST /p/reviewer/v1/runs","GET /p/reviewer/v1/runs/run_fixture","POST /p/reviewer/v1/runs/run_fixture/stop"]);

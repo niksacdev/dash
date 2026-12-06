@@ -4,7 +4,7 @@ import {lmClient} from "./lmstudio-client.cjs";
 import { createHash } from "node:crypto";
 import type { LLM, LLMNamespace, LLMRespondOpts } from "@lmstudio/sdk";
 import {reportsTemplateFailure, templateAdvice} from "./provider-errors.cjs";
-import { ConfirmedInputMismatch, ProviderFailure, ProviderPreflightError, isRecord, cachedInputTokenCount, reportedTokenCount, type Candidate, type ChatTurn, type InferenceResult, type InvokeOptions,
+import { ConfirmedInputMismatch, ProviderFailure, ProviderPreflightError, isRecord, runtimeSecondsToMs, cachedInputTokenCount, reportedTokenCount, type Candidate, type ChatTurn, type InferenceResult, type InvokeOptions,
   type OutputSchema, type TokenCheck, type TokenReceipt } from "./runtime-types.cjs";
 
 type ModelHandle = Pick<LLM, "identifier" | "applyPromptTemplate" | "countTokens" | "getContextLength" | "respond">;
@@ -229,6 +229,7 @@ export function createTokenBudget(listLoaded: () => Promise<ModelHandle[]>) {
     if (cacheReads !== null && confirmedReads === null) {
       onCandidateUsage?.({cachedInputTokens:null, ...(inputTokens !== null && {inputTokens})});
     }
+    const singlePrediction=result.modelInfo?.identifier===candidate.model && result.roundIndex===0;
     const response: InferenceResult = {
       output: result.nonReasoningContent,
       reportedFinishReason: stats.stopReason,
@@ -237,7 +238,8 @@ export function createTokenBudget(listLoaded: () => Promise<ModelHandle[]>) {
         latency_ms: Math.round(performance.now() - start),
         ...(templateCheckMs !== undefined && {start_evidence:"loaded-instance" as const, template_check_ms:templateCheckMs}),
         first_token_ms: firstTokenMs,
-        provider_first_token_ms: stats.timeToFirstTokenSec !== undefined && Number.isFinite(stats.timeToFirstTokenSec) ? stats.timeToFirstTokenSec * 1000 : null,
+        ...(singlePrediction && {provider_ttft_scope:"single-prediction" as const}),
+        provider_first_token_ms: singlePrediction ? runtimeSecondsToMs(stats.timeToFirstTokenSec) : null,
         input_tokens: inputTokens,
         cached_input_tokens: confirmedReads,
         output_tokens: stats.predictedTokensCount ?? null,
@@ -248,7 +250,7 @@ export function createTokenBudget(listLoaded: () => Promise<ModelHandle[]>) {
         model_instance_id: model.identifier,
       },
     };
-    if(onProviderReasoning && result.modelInfo?.identifier===candidate.model && result.roundIndex===0){
+    if(onProviderReasoning && singlePrediction){
       const reasoning=lmStudioReasoning(onProviderReasoning);
       reasoning?.append(result.reasoningContent);
       reasoning?.publish();

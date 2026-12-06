@@ -128,25 +128,104 @@ function timingDuration(ms:number):string {
   return ms<1000 ? ms.toLocaleString(undefined,{maximumFractionDigits:1})+" ms" :
     (ms/1000).toLocaleString(undefined,{maximumFractionDigits:2})+" s";
 }
-function responseTimings(t:UiTelemetry|undefined|null) {
-  const total=t?.latency_ms, first=t?.first_token_ms;
-  const title=startGroupLabels[startGroup(t?.start_evidence)];
-  const entries=(rows:[string,unknown][])=>rows.flatMap(([label,ms])=>validTiming(ms)
+function timingRows(rows:ReadonlyArray<readonly [string,unknown]>) {
+  return rows.flatMap(([label,ms])=>validTiming(ms)
     ? ['<div><dt>'+esc(label)+'</dt><dd>'+esc(timingDuration(ms))+'</dd></div>'] : []).join("");
-  const prep=entries([["Capacity check",t?.guardrail_ms],["Residency lookup",t?.residency_check_ms],["Template recheck",t?.template_check_ms]]);
-  const visible=validTiming(first) && (!validTiming(total) || first<=total) ? first : undefined;
+}
+function timingSection(label:string,rows:string) {
+  return rows?'<h5>'+esc(label)+'</h5><dl>'+rows+'</dl>':"";
+}
+function rateLimitNote(result:UiResult|undefined,provider:string) {
+  const limit=result?.rateLimit ?? result?.agent?.rateLimit;
+  if(!limit)return "";
+  const operation=limit.operation==="agent_status_read"?"reading agent status":limit.operation==="agent_submission"?"submitting the agent case":"submitting the model request";
+  const details=[provider+" returned HTTP 429 while "+operation+"."];
+  if(limit.operation==="agent_status_read")details.push(limit.count+" rate-limit response"+(limit.count===1?"":"s")+" · "+limit.readRetries+" subsequent status read"+(limit.readRetries===1?"":"s")+".");
+  if(validTiming(limit.retryAfterMs))details.push("Endpoint requested a wait of "+timingDuration(limit.retryAfterMs)+".");
+  return '<p class="note">'+esc(details.join(" "))+'</p>';
+}
+function responseTimings(result:UiResult|undefined, model?:UiModel) {
+  const t=result?.telemetry, total=t?.latency_ms, first=t?.first_token_ms, agent=isAgentLane(model) || !!result?.agent;
+  const provider=agent?agentProviderName(result?.agent?.provider ?? model?.provider):model?.provider==="lmstudio"?"LM Studio":model?.provider==="ollama"?"Ollama":model?.provider || "Model endpoint";
   const ns=(n:unknown)=>validTiming(n)?n/1e6:undefined;
-  const provider=entries([["Model load",validTiming(t?.load_ms)?t.load_ms:ns(t?.load_ns)],["Prompt processing",ns(t?.prompt_ns)],
-    ["Generation",ns(t?.generation_ns)],["Runtime first token",t?.provider_first_token_ms]]);
-  const sections=(label:string, values:string)=>values?'<h5>'+label+'</h5><dl>'+values+'</dl>':'';
+  const visible=validTiming(first) && (!validTiming(total) || first<=total) ? first : undefined;
+  const runtime=agent?"":timingRows([["Model TTFT",t?.provider_first_token_ms],["Model load",validTiming(t?.load_ms)?t.load_ms:ns(t?.load_ns)],
+    ["Prompt processing",ns(t?.prompt_ns)],["Generation",ns(t?.generation_ns)]]);
+  const agentReceipt=result?.agent;
+  const observedToolEnds=agentReceipt?.actions.filter(action=>action.phase==="completed" || action.phase==="failed");
+  const subjectFacts=agent?traceFact("Reported model turns",agentReceipt?.turns?.length)+
+    traceFact("Reported tool completions",agentReceipt?.traceCoverage!=="unavailable"?observedToolEnds?.length:undefined)+
+    traceFact("Reported failed tool calls",agentReceipt?.traceCoverage!=="unavailable"?observedToolEnds?.filter(action=>action.phase==="failed").length:undefined)+
+    traceFact("Tool trace coverage",agentReceipt?.traceCoverage):
+    traceFact("Input tokens",t?.input_tokens ?? undefined)+traceFact("Output tokens",t?.output_tokens ?? undefined)+
+    traceFact("Generation rate",validTiming(t?.tokens_per_second)?t.tokens_per_second.toLocaleString(undefined,{maximumFractionDigits:2})+" tokens/s":undefined);
+  const harness=timingRows([["Wait for DASH case admission",result?.dashQueue?.waitMs],["Capacity check",t?.guardrail_ms],
+    ["Residency lookup",t?.residency_check_ms],["Template recheck",t?.template_check_ms],["Earlier case checkpoint writes",result?.dashEvaluation?.checkpointMs]]);
+  const grading=timingRows([["Evaluate and record grades",result?.dashEvaluation?.gradingMs],["Of grading time, judge-backed checks",result?.dashEvaluation?.judgeGradingMs]]);
+  const observed=timingRows([[agent?"Request to confirmed agent answer":"Request to completion",total],
+    ["Request to first visible output",visible],["First visible output to completion",validTiming(total) && validTiming(visible)?total-visible:undefined]]);
+  const title=agent?"Agent case timing":startGroupLabels[startGroup(t?.start_evidence)];
   return '<details class="response-timing"><summary><span>'+esc(title)+'</span><strong>'+
-    (validTiming(total)?esc(timingDuration(total))+' request':'Request time unavailable')+'</strong></summary>'+
-    sections("Before dispatch",prep)+sections("DASH request clock",entries([["Until first visible output",visible],
-      ["First visible output to completion",validTiming(total) && validTiming(visible)?total-visible:undefined],["Request to completion",total]]))+
-    (!validTiming(visible)?'<p>First visible output was not measured.</p>':'')+
-    sections("Runtime measurements · may overlap the request clock",provider)+
-    (t?.start_evidence==="inventory-unloaded"?'<p>The local runtime showed the model on disk immediately before dispatch. Load duration is shown when reported.</p>':'')+
+    (validTiming(total)?esc(timingDuration(total))+' observed by DASH':'Case measurements')+'</strong></summary>'+
+    timingSection(agent?"Agent execution · host reported":"Model runtime · provider reported",runtime+subjectFacts)+
+    (!agent && !validTiming(t?.provider_first_token_ms) && model?.provider!=="d1-omni"?'<p>Model TTFT unreported.</p>':'')+
+    timingSection("Grader execution",grading)+timingSection("Request observed by DASH",observed)+timingSection("DASH evaluation harness",harness)+rateLimitNote(result,provider)+
+    (agent && !observed && !harness?'<p>No case durations were recorded.</p>':'')+
+    (t?.start_evidence==="inventory-unloaded"?'<p>The runtime showed the model on disk before dispatch.</p>':'')+
     '</details>';
+}
+function runConcurrencySummary(m:UiManifest) {
+  const plan=m.caseExecution;
+  if(!plan)return "";
+  const names={"lmstudio-instance":"LM Studio prediction slots","manual-setting":"Manual workspace setting","automatic-fallback":"Automatic limit for unreported capacity"};
+  const targets=plan.targets.map(target=>{
+    const c=m.candidates.find(candidate=>candidate.id===target.candidateId);
+    const capacity=target.capacity;
+    return [esc(candidateName(c,target.candidateId)),esc(target.limit),capacity?esc(names[capacity.source]+" · "+capacity.limit):"Source unrecorded"];
+  });
+  return '<details class="report-disclosure"><summary>DASH case concurrency · '+esc(plan.limit)+' maximum in flight</summary>'+
+    '<p>'+esc(plan.mode==="auto"?"Automatic":"Manual")+' workspace ceiling · '+esc(plan.workspaceLimit)+'</p>'+
+    table(["Candidate","Effective ceiling","Capacity source"],targets)+'</details>';
+}
+function inferenceDiagnostics(report:UiReport|null) {
+  const diagnostics=report?.inferenceDiagnostics;
+  if(!report || !diagnostics?.length)return "";
+  const rows:string[][]=[];
+  for(const candidate of diagnostics){
+    const name=report.candidates.find(c=>c.id===candidate.candidateId)?.label ?? candidate.candidateId;
+    const ratio=(label:string,count:number,total:number)=>rows.push([esc(name),label,esc(count)+" / "+esc(total)]);
+    ratio("Final answers / assigned cases",candidate.confirmedAnswers,candidate.assignedCases);
+    const stop=candidate.stopReasons,budget=candidate.outputBudget,structured=candidate.structuredOutput,agent=candidate.agentTraces;
+    if(stop)ratio("Length stops / known stops",stop.length,stop.known);
+    if(budget)ratio("Reached output reserve / measured budgets",budget.reached,budget.measured);
+    if(structured)ratio("Valid outputs / schema checks",structured.valid,structured.checked);
+    if(agent){
+      ratio("Complete tool traces / admitted agent cases",agent.completeCases,agent.admittedCases);
+      if(agent.toolClosures)ratio("Successful tool calls / observed terminal tool events",agent.toolClosures.successful,agent.toolClosures.observed);
+    }
+  }
+  const pairs=report.pairedVerdicts;
+  const second=report.candidates[1],first=report.candidates[0];
+  const transitions=pairs?.length && first && second?'<h4>Paired verdict changes</h4><p>'+esc(second.label)+' compared with '+esc(first.label)+'. Only cases scored by the same check on both candidates are paired.</p>'+
+    table(["Grading criterion","Paired cases","Gained a pass","Lost a pass","Same verdict"],pairs.map(pair=>[
+      esc(report.metrics.find(m=>m.id===pair.metricId)?.label ?? pair.metricId),esc(pair.paired),esc(pair.gained),esc(pair.lost),esc(pair.unchanged),
+    ])):"";
+  return '<details class="report-disclosure"><summary>Inference reliability and paired results</summary>'+
+    table(["Candidate","Measurement","Count / eligible observations"],rows)+transitions+'</details>';
+}
+
+function harnessRunMeasurements(m:UiManifest) {
+  const t=m.harnessTiming;
+  if(!t)return "";
+  const rows=timingRows([["Total run execution",t.executionMs],["With an external adapter active",t.externalAdapterMs],["Outside measured external adapters",t.outsideExternalAdapterMs],["Run preflight",t.preflightMs],
+    ["Report preparation",t.reportMs],["Expert review stage",t.expertReviewMs]]);
+  if(!rows)return "";
+  const roles=t.externalByRoleMs;
+  const byRole=roles?timingRows([["Candidate",roles.candidate],["Grader",roles.judge],["Readiness checks",roles.readiness],
+    ["Report generation",roles.report],["Expert review",roles.expertReview]]):"";
+  return '<section class="response-timing"><h3>DASH evaluation harness</h3><dl>'+rows+'</dl>'+
+    (byRole?'<details><summary>External adapter time by role</summary><dl>'+byRole+'</dl></details>':'')+
+    '<p>External time counts each elapsed interval once, even when requests overlap. The remainder covers execution outside those adapters. Background publication has its own status.</p></section>';
 }
 
 function caseLaneIdentity(run:UiRunDetail,c:UiReportCandidate,candidates:UiReportCandidate[],caseId:string,result:UiResult|undefined) {
@@ -161,7 +240,8 @@ function caseLaneIdentity(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
   const missing=grades.filter(g=>g?.pass==null).length;
   let resultLabel="No business score";
   if (result?.dispatchState) resultLabel="Final response unconfirmed";
-  else if (result?.error) resultLabel="Candidate error";
+  else if (result?.error) resultLabel=result.rateLimit || result.agent?.rateLimit ? "Endpoint request issue" :
+    !result.dispatchedMessages && !result.agent ? "Case error · inspect trace" : "Response error · inspect trace";
   else if (!result) resultLabel="No saved response";
   else if (typeof score==="number" && Number.isFinite(score)) resultLabel=scorePercent(score)+" weighted score"+(gateFailed?" · mandatory check failed":"");
   else if (grades.length) resultLabel=grades.filter(g=>g?.pass===true).length+" / "+grades.length+" checks passed"+(missing?" · "+missing+" unscored":"");
@@ -210,6 +290,10 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
     const required=pin ? [needsGraderReference(pin)?"held-out reference":"",pin.requiredEvidence?.includes("trajectory") || pin.type==="trajectory"?"observed agent steps":""].filter(Boolean) : [];
     const reference=run.manifest.mode==="quick" && run.hasQuickExpectedAnswer!==undefined ?
       (run.hasQuickExpectedAnswer?" · A held-out answer was saved for this run.":" · No held-out answer was saved for this run.") : "";
+    const assessment=run.assessments?.find(a=>a.graderId===metric.id && a.candidate===c.id && a.caseId===caseId && a.source!=="saved-output");
+    const judgeLimit=assessment?.rateLimit;
+    const judgeLimitDetail=judgeLimit?'<p class="note">Grader endpoint returned HTTP 429 while submitting its judgment.'+
+      (validTiming(judgeLimit.retryAfterMs)?' Reported retry delay · '+esc(timingDuration(judgeLimit.retryAfterMs))+'.':'')+'</p>':'';
     const score=grade?.score;
     const credit=score==null ? missingGradeLabel(grade?.reason) : gradeCreditLabel(score,
       metric.method==="opik-judge" || metric.method==="llm-judge" || !!grade?.completeness);
@@ -217,7 +301,7 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
     return '<li class="er-result">'+(agent?'<small class="agent-check-kind">'+esc(checkKind)+'</small>':'')+'<div class="er-result-title"><h5>'+esc(metric.label+(pin?" v"+pin.version:""))+'</h5>'+
       '<div class="er-grade-number"><span>'+esc(judged?"Judge score":metric.method==="opik-metric"?"Metric score":"Rule score")+'</span><strong>'+esc(credit)+'</strong></div></div>'+
       '<div class="er-grade-meta">'+(verdict?'<strong data-verdict="'+(grade?.pass?"passed":"below")+'">'+verdict+'</strong>':'')+
-      '<span>Pass threshold · '+esc(scorePercent(metric.threshold))+'</span></div>'+
+      '<span>Pass threshold · '+esc(scorePercent(metric.threshold))+'</span>'+(validTiming(assessment?.elapsedMs)?'<span>Grader elapsed · '+esc(timingDuration(assessment.elapsedMs))+'</span>':'')+'</div>'+judgeLimitDetail+
       (measures.length?'<div class="er-grade-copy"><h6>Expected</h6>'+measures.map(row=>'<p>'+esc(row.criterion || row.metric)+'</p>').join('')+'</div>':'')+
       (grade?.reason?'<div class="er-grade-copy er-grade-evidence"><h6>'+esc(judged?"Recorded judge reason":"Recorded rule result")+'</h6><p>'+esc(gradingExplanation(grade.reason))+'</p></div>':'')+
       (agent?agentCheckedField(pin):"")+requestedItemEvidence(grade?.completeness)+
@@ -235,7 +319,7 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
     const receipt=r.grades.find(g=>g.candidate===c.id);
     return '<li class="er-result"><div class="er-result-title"><h5>'+esc(r.graderName+" v"+r.version)+'</h5><strong>'+esc(scorePercent(receipt?.value))+'</strong></div>'+
       (receipt?.pass!=null?' · '+(receipt.pass?"Passed":"Below threshold"):'')+
-      '<small>'+esc(r.source+' · '+r.status)+'</small>'+
+      '<small>'+esc(r.source+' · '+r.status)+(validTiming(receipt?.elapsedMs)?' · Grader elapsed '+esc(timingDuration(receipt.elapsedMs)):'')+'</small>'+
       (receipt?.reason?'<p>'+esc(gradingExplanation(receipt.reason))+'</p>':'')+requestedItemEvidence(receipt?.completeness)+'</li>';
   }).join("");
   const traced=expertTraceId(result);
@@ -249,7 +333,7 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
     (!partial && !result?.error ? candidateDecision(run.manifest.approvedPrompt?.schemaReview?.decisionField,result?.output) : "")+
     (result?.output?agent?savedAgentAnswer(result.output,outputLabel):'<pre class="'+(/^[{\[]/.test(result.output.trim())?'response-code':'response-prose')+'" tabindex="0" aria-label="'+outputLabel+'">'+esc(result.output)+'</pre>':'<p>No final answer was saved.</p>')+
     (result?.error?'<p>'+esc(result.error)+'</p>':'')+
-    (!agent && !run.manifest.fixture ? responseTimings(result?.telemetry) : "")+(!agent?links:"")+
+    (!agent && !run.manifest.fixture ? responseTimings(result,deployment) : "")+(!agent?links:"")+
     '</section>';
   const grading=
     (agent?agentFormatCheck(run.manifest.approvedPrompt,result):'')+
@@ -273,12 +357,30 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
   }
   return '<article class="er-response-card">'+header+answer+'<details class="report-disclosure"><summary>Grader scores and evidence</summary>'+grading+'</details></article>';
 }
+function caseQueueState(run:UiRunDetail,candidate:UiModel,caseId:string):string {
+  const active=activeRunPartials(run).find(row=>row.candidateId===candidate.id && row.caseId===caseId);
+  const saved=run.results.find(row=>row.candidateId===candidate.id && row.caseId===caseId);
+  if(active?.grading)return "DASH grading";
+  if(saved?.dispatchState==="pending")return "DASH observing the request";
+  if(saved)return saved.error?"Case issue · inspect saved result":"Case result saved";
+  if(active)return "Admitted by DASH";
+  return run.caseQueueReady?"Waiting for DASH case admission":"Preparing evaluation";
+}
 function responseComparison(run:UiRunDetail) {
   const report=run.report,ids=run.manifest.caseIds;
   const candidates=report?.candidates ?? run.manifest.candidates.map(c=>({id:c.id,label:c.model}));
   if(!ids.length || !candidates.length)return "";
   const index=responseCase?.runId===run.manifest.id && responseCase.index<ids.length ? responseCase.index : 0;
   const caseId=ids[index];
+  const picker=ids.length>1?'<form data-response-pager><button type="button" aria-label="Previous case" data-case-step="-1" '+(index===0?'disabled':'')+'>←</button>'+
+    '<label>Case <input type="number" name="caseNumber" aria-label="Case number" min="1" max="'+ids.length+'" value="'+(index+1)+'" required> of '+ids.length+'</label>'+
+    '<button type="submit">Go to case</button><button type="button" aria-label="Next case" data-case-step="1" '+(index===ids.length-1?'disabled':'')+'>→</button></form>':'';
+  if(run.manifest.caseExecution && (run.status==="running" || run.status==="queued")){
+    return '<section class="panel er-responses" data-response-case="'+esc(caseId)+'" data-case-index="'+index+'" aria-label="Live case status">'+
+      '<div class="er-response-heading"><h2>Case status</h2><span>'+esc(caseId)+'</span>'+picker+'</div>'+
+      table(["Candidate","Stage"],run.manifest.candidates.map(candidate=>[esc(candidateName(candidate)),esc(caseQueueState(run,candidate,caseId))]))+'</section>';
+  }
+
   const reviews=run.savedReviews?.filter(r=>r.caseId===caseId) ?? [];
   const lanes=candidates.map(candidate=>{
     const result=run.results.find(row=>row.candidateId===candidate.id && row.caseId===caseId);
@@ -290,11 +392,8 @@ function responseComparison(run:UiRunDetail) {
     return '<div><dt>'+esc(name)+'</dt><dd>'+esc(resultLabel)+
       (!run.manifest.fixture && validTiming(elapsed)?' · '+esc(timingDuration(elapsed))+' request':'')+'</dd></div>';
   }).join("")+'</dl>':"";
-  const picker=ids.length>1?'<form data-response-pager><button type="button" aria-label="Previous case" data-case-step="-1" '+(index===0?'disabled':'')+'>←</button>'+
-    '<label>Case <input type="number" name="caseNumber" aria-label="Case number" min="1" max="'+ids.length+'" value="'+(index+1)+'" required> of '+ids.length+'</label>'+
-    '<button type="submit">Go to case</button><button type="button" aria-label="Next case" data-case-step="1" '+(index===ids.length-1?'disabled':'')+'>→</button></form>':'';
   const conclusion=report ? reviews.filter(r=>r.finding).map(r=>'<p><strong>'+esc(r.graderName+" v"+r.version)+'</strong> · '+esc(reviewFinding(r,report))+'</p>').join("") : "";
-  return '<section class="panel er-responses" data-response-case="'+esc(caseId)+'" data-case-index="'+index+'" aria-label="Responses and grader results"><div class="er-response-heading"><h2>Candidate outputs</h2><span class="er-case-id">Case · '+esc(caseId)+'</span>'+picker+'</div>'+
+  return '<section class="panel er-responses" data-response-case="'+esc(caseId)+'" data-case-index="'+index+'" aria-label="Responses and grader results"><div class="er-response-heading"><h2 data-report-outputs tabindex="-1">Candidate outputs</h2><span class="er-case-id">Case · '+esc(caseId)+'</span>'+picker+'</div>'+
     comparison+visualReport(run.manifest,caseId)+'<div class="er-response-grid">'+cards+'</div>'+conclusion+
     (isReportChallenge(run)?'<button type="button" data-open-challenge>Challenge verdict</button>':'')+'</section>';
 }

@@ -63,9 +63,11 @@
     "test": "npm run build:test && npm run test:unit:compiled",
     "evaluate": "node dist/scripts/evaluate.mjs",
     "prepack": "npm run build",
+    "verify:gdpval": "npm run build:test && node --test dist/test/gdpval-workspace.integration.cjs",
     "verify:package": "node --experimental-strip-types test/installed-package.mts"
   },
   "dependencies": {
+    "@effect/sql-sqlite-node": "4.1.7",
     "@lmstudio/sdk": "2.1.0",
     "effect": "4.1.7",
     "electron-log": "5.4.4",

@@ -111,6 +111,7 @@ export async function executeAgentCase(
     if(checkpointFailure)throw checkpointFailure;
     // Optional status reads cannot revoke a persistently confirmed public answer.
     if(confirmed)return;
+    if(error instanceof ProviderRejectedError && error.rateLimit)result.rateLimit=error.rateLimit;
     if(error instanceof AgentWithheldAnswer){
       // The host confirmed completion, but its final answer must never be
       // persisted or sent for grading. Use a static, operator-safe explanation.
