@@ -162,46 +162,51 @@ export class Bench {
   active:Job|null=null;
   constructor(file:string, readonly adapters:RuntimeAdapters=providers, readonly powerSampler:typeof startPower=startPower) {
     this.db = new DatabaseSync(file);
-    this.db.exec(
-      "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, created TEXT, status TEXT, manifest TEXT); CREATE TABLE IF NOT EXISTS results(run TEXT,candidate TEXT,case_id TEXT,record TEXT,PRIMARY KEY(run,candidate,case_id)); CREATE TABLE IF NOT EXISTS datasets(id TEXT PRIMARY KEY,pack TEXT,name TEXT,rows TEXT);",
-    );
-    this.db.exec(`BEGIN IMMEDIATE;
-      UPDATE results SET record=json_set(record,'$.dispatchState','interrupted',
-          '$.error',CASE WHEN json_type(record,'$.agent')='object' THEN 'Agent dispatch was recorded without a final answer. Check the saved host run before starting another attempt.'
-          ELSE 'Dispatch was checkpointed without a final response. The final candidate response is unknown.' END)
-        WHERE run IN (SELECT id FROM runs WHERE status IN ('running','queued','failed'))
-          AND CASE WHEN json_valid(record) THEN json_extract(record,'$.dispatchState')='pending' END;
-      UPDATE runs SET status='interrupted' WHERE status IN ('running','queued');
-      COMMIT;`);
-    this.db.exec("CREATE TABLE IF NOT EXISTS quick_expected_answers(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, answer TEXT NOT NULL)");
-    // A separate row format keeps historical free-form answers literal, even when they look like a structured key.
-    this.db.exec("CREATE TABLE IF NOT EXISTS quick_case_answer_keys(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, facts TEXT, inspection TEXT, CHECK(facts IS NOT NULL OR inspection IS NOT NULL))");
-    this.platformTraces=new PlatformTraces(this.db);
-    this.providerReasoning=new ProviderReasoningStore(this.db);
-    this.visualEvidence=new VisualEvidenceStore(this.db);
-    setupExampleBindings(this.db);
-    setupGdpvalSources(this.db);
-    this.reports = new RunReports(this.db);
-    this.expertLog = new ExpertLog(this.db);
-    this.scoreReviews=new SavedScoreReviews(this.db);
-    this.packs = loadPacks();
-    for (const { pack, rows } of this.packs) if(pack.kind !== "reference")
-      this.saveDataset(pack.id, pack.dataset, rows);
-    this.packs.push({pack:referencePack, rows:[], replay:{}});
-    this.graders = new Graders(this.db,this.platformTraces);
-    this.db.exec("CREATE TABLE IF NOT EXISTS general_grader_defaults(metric TEXT PRIMARY KEY, grader_id TEXT NOT NULL REFERENCES graders(id))");
-    this.endpoints = new Endpoints(this.db);
-    this.agentEndpoints = new AgentEndpoints(this.db,adapters.agentProviderAdapters);
-    this.catalog = new Catalog(this.db, this.packs);
-    this.plannerSettings = new PlannerSettings(this.db,this.endpoints);
-    this.workflow = new OutcomeWorkflow(this.db, adapters, {platformTraces:this.platformTraces,powerSampler:this.powerSampler,openaiFallback:()=>this.plannerSettings.fallback(),scopeReviewer:()=>this.plannerSettings.scopeReviewer()},undefined,
-      file===":memory:" ? undefined : options=>searchGdpvalKnowledge(options,join(dirname(file),"gdpval-source"),{bootstrapDirectory:gdpvalBootstrapDirectory}));
-    this.designing = false;
-    this.servers = [];
-    this.active = null;
-    this.series=new RunSeries(this.db,id=>this.detail(id));
-    // A receipt capture may have been interrupted after the terminal run was safely recorded.
-    try {this.series.recoverRepeats(undefined,1);} catch {console.error("Some repeat-series receipts remain pending. Open Run series to retry.");}
+    try {
+      this.db.exec(
+        "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, created TEXT, status TEXT, manifest TEXT); CREATE TABLE IF NOT EXISTS results(run TEXT,candidate TEXT,case_id TEXT,record TEXT,PRIMARY KEY(run,candidate,case_id)); CREATE TABLE IF NOT EXISTS datasets(id TEXT PRIMARY KEY,pack TEXT,name TEXT,rows TEXT);",
+      );
+      this.db.exec(`BEGIN IMMEDIATE;
+        UPDATE results SET record=json_set(record,'$.dispatchState','interrupted',
+            '$.error',CASE WHEN json_type(record,'$.agent')='object' THEN 'Agent dispatch was recorded without a final answer. Check the saved host run before starting another attempt.'
+            ELSE 'Dispatch was checkpointed without a final response. The final candidate response is unknown.' END)
+          WHERE run IN (SELECT id FROM runs WHERE status IN ('running','queued','failed'))
+            AND CASE WHEN json_valid(record) THEN json_extract(record,'$.dispatchState')='pending' END;
+        UPDATE runs SET status='interrupted' WHERE status IN ('running','queued');
+        COMMIT;`);
+      this.db.exec("CREATE TABLE IF NOT EXISTS quick_expected_answers(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, answer TEXT NOT NULL)");
+      // A separate row format keeps historical free-form answers literal, even when they look like a structured key.
+      this.db.exec("CREATE TABLE IF NOT EXISTS quick_case_answer_keys(run TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, facts TEXT, inspection TEXT, CHECK(facts IS NOT NULL OR inspection IS NOT NULL))");
+      this.platformTraces=new PlatformTraces(this.db);
+      this.providerReasoning=new ProviderReasoningStore(this.db);
+      this.visualEvidence=new VisualEvidenceStore(this.db);
+      setupExampleBindings(this.db);
+      setupGdpvalSources(this.db);
+      this.reports = new RunReports(this.db);
+      this.expertLog = new ExpertLog(this.db);
+      this.scoreReviews=new SavedScoreReviews(this.db);
+      this.packs = loadPacks();
+      for (const { pack, rows } of this.packs) if(pack.kind !== "reference")
+        this.saveDataset(pack.id, pack.dataset, rows);
+      this.packs.push({pack:referencePack, rows:[], replay:{}});
+      this.graders = new Graders(this.db,this.platformTraces);
+      this.db.exec("CREATE TABLE IF NOT EXISTS general_grader_defaults(metric TEXT PRIMARY KEY, grader_id TEXT NOT NULL REFERENCES graders(id))");
+      this.endpoints = new Endpoints(this.db);
+      this.agentEndpoints = new AgentEndpoints(this.db,adapters.agentProviderAdapters);
+      this.catalog = new Catalog(this.db, this.packs);
+      this.plannerSettings = new PlannerSettings(this.db,this.endpoints);
+      this.workflow = new OutcomeWorkflow(this.db, adapters, {platformTraces:this.platformTraces,powerSampler:this.powerSampler,openaiFallback:()=>this.plannerSettings.fallback(),scopeReviewer:()=>this.plannerSettings.scopeReviewer()},undefined,
+        file===":memory:" ? undefined : options=>searchGdpvalKnowledge(options,join(dirname(file),"gdpval-source"),{bootstrapDirectory:gdpvalBootstrapDirectory}));
+      this.designing = false;
+      this.servers = [];
+      this.active = null;
+      this.series=new RunSeries(this.db,id=>this.detail(id));
+      // A receipt capture may have been interrupted after the terminal run was safely recorded.
+      try {this.series.recoverRepeats(undefined,1);} catch {console.error("Some repeat-series receipts remain pending. Open Run series to retry.");}
+    } catch(error) {
+      this.db.close();
+      throw error;
+    }
   }
   saveDataset(pack:string, name:string, rows:DatasetCase[]) {
     const id = pack + "-" + hash(rows);

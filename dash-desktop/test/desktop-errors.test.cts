@@ -13,7 +13,8 @@ test("startup and file operations explain recovery without exposing the local pa
   assert.match(desktopFailure("import",osError("ENOENT")),/Choose the JSONL file again/);
   assert.match(desktopFailure("export",osError("EACCES")),/selected folder/);
   assert.match(desktopFailure("export",osError("ENOSPC")),/insufficient space/);
-  for(const code of ["EIO","EPERM","ENOENT","ENOSPC","UNRECOGNIZED"])
+  assert.match(desktopFailure("startup",osError("DASH_UNSAFE_WORKSPACE")),/unlinked database files/);
+  for(const code of ["EIO","EPERM","ENOENT","ENOSPC","UNRECOGNIZED","DASH_UNSAFE_WORKSPACE"])
     assert.doesNotMatch(desktopFailure("startup",osError(code)),/private-workspace-path/);
 });
 

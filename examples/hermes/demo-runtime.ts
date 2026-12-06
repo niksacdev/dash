@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 const requiredFiles = [
-  "dist/desktop.cjs", "dist/ui/index.html", "dist/lib/bench.cjs",
+  "dist/desktop.cjs", "dist/ui/index.html", "dist/lib/workspace-service.cjs",
   "dist/lib/agent-endpoints.cjs", "dist/lib/hermes-provider.cjs", "node_modules/electron/path.txt",
 ];
 const macLaunchers = process.platform === "darwin"
