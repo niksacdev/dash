@@ -88,7 +88,7 @@ button,
   --button-hover: #ffdf55;
   --button-active: #e8b700;
   --button-ink: #252116;
-  --button-border: light-dark(#947300, #806300);
+  --button-border: light-dark(transparent, #806300);
   --button-disabled: light-dark(#f2e8bf, #3d392c);
   --button-disabled-ink: light-dark(#5d553c, #c7c1b0);
   --button-disabled-border: light-dark(#a79868, #6f6751);
