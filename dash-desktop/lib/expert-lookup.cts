@@ -52,7 +52,7 @@ export async function consultDomainExpert<T>(request:ExpertRequest<T>):Promise<{
   const properties={...schema.properties,gdpvalSearch:querySchema};
   // While requesting evidence the expert has no findings yet.
   const optionalFindings={type:"array",items:{type:"string",maxLength:180},maxItems:3};
-  const toolSchema={...schema,properties:{...properties,metrics:optionalFindings,requirements:optionalFindings},required:[...schema.required,"gdpvalSearch"]};
+  const toolSchema={...schema,properties:{...properties,...("metrics" in schema.properties && {metrics:optionalFindings}),...("requirements" in schema.properties && {requirements:optionalFindings})},required:[...schema.required,"gdpvalSearch"]};
   const initial=await route.ask<{query:string}|{findings:T}>(stage,instructions+"\n"+request.toolInstructions,payload,toolSchema,550,
     result=>typeof result.gdpvalSearch==="string" && result.gdpvalSearch.trim()
       ? {query:queryText.parse(result.gdpvalSearch)}:{findings:validate(result)},undefined,output);

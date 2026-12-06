@@ -69,6 +69,7 @@ async function showRunStage(w:UiWorkflow,stage:RunStage,focus=true) {
       if(status)status.textContent="";
     }
     for(const picker of app.querySelectorAll<HTMLDetailsElement>("[data-gdpval-mode]")){
+      cancelVariation(picker);
       if(picker.querySelector("[data-gdpval-case]") && gdpvalReads.delete(picker))gdpvalStatus(picker,"");
     }
   }

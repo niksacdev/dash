@@ -40,6 +40,18 @@ function metricComparisons(metric: UiReportMetric, candidates: UiReportCandidate
       (coverage ? '<small>'+esc(coverage)+'</small>' : '')+'</div>';
   }).join("")+'</div>'+(equal?'<small class="er-equal">Equal scores on this measure</small>':'');
 }
+function variationComparison(report:UiReport) {
+  if(!report.variationScores?.length)return "";
+  const rows=report.variationScores.map(row=>{
+    const candidate=report.candidates.find(c=>c.id===row.candidateId);
+    const change=row.delta===null ? "Unavailable" : (row.delta*100).toLocaleString(undefined,{maximumFractionDigits:2,signDisplay:"exceptZero"})+" pp";
+    return [esc(row.title)+"<br><small>"+esc(row.occupation)+"</small>",esc(conditionNames[row.condition]),
+      esc(candidate?reportCandidateLabel(candidate,report.candidates):row.candidateId),scorePercent(row.control),scorePercent(row.variation),esc(change)];
+  });
+  return '<section class="er-outcomes" aria-labelledby="variation-comparison"><h3 id="variation-comparison">Control and variation scores</h3>'+
+    '<p>Both cases use the same published written-content criteria. Change is the variation score minus the control score in percentage points.</p>'+
+    table(["Source task","Condition","Candidate","Control","Variation","Change"],rows)+'</section>';
+}
 function outcomeBenchmarks(report: UiReport) {
   const rows=report.observedOutcomes || [];
   if (!rows.length) return "";
@@ -491,7 +503,7 @@ function evaluationReport(run: UiRunDetail) {
   const remaining=r.metrics.map((metric,index)=>({metric,index})).filter(({metric})=>!mapped.has(metric.id));
   return '<section class="er-report" aria-label="Grader scores" data-verdict="'+esc(r.verdict)+'">'+
     (r.cacheIssue ? '<p class="note">'+esc(r.cacheIssue)+'</p>' : "")+
-    scorecardReport(run,r)+reportRecovery(run)+quickMeasureScores(run,r)+
+    variationComparison(r)+scorecardReport(run,r)+reportRecovery(run)+quickMeasureScores(run,r)+
     reportMetricGroups(remaining,r,run.manifest.id)+
     outcomeBenchmarks(r)+reportAssistance(r)+
     '<details class="er-policy"><summary>How DASH reached the verdict</summary><p>'+esc(r.decisionRule)+'</p>'+

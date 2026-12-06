@@ -1,7 +1,13 @@
+type UiVariationKind="ambiguity"|"noise"|"false-premise"|"anchoring";
+interface UiGdpvalVariation {
+  id:string;taskId:string;title:string;occupation:string;kind:UiVariationKind;original:string;request:string;start:number;end:number;
+  observation:string;author:string;authorVersion:number;authorModel:string;reviewer:string;reviewModel:string;
+}
+interface UiDataset {derivedGdpval?:boolean}
 interface UiGdpvalSource {
   datasetId:string;taskId:string;revision:string;scope:string;sourceUrl:string;occupation:string;
 }
-interface UiApproved {gdpvalSource?:UiGdpvalSource}
+interface UiApproved {gdpvalSource?:UiGdpvalSource;gdpvalVariationId?:string}
 interface UiGdpvalTask {
   id:string;title:string;occupation:string;sector:string;prompt?:string;scope:string;referenceFiles:string[];
   status:"ready"|"blocked";reason?:string;rubricItems?:{id:string;criterion:string;points:number}[];totalRubricItems?:number;
@@ -13,6 +19,8 @@ type UiGdpvalExample =
   | {mode:"quick";datasetId:string;approved:UiApproved;graderIds:string[]}
   | {mode:"dataset";datasetId:string;graderIds:string[]};
 interface DashBridge {
+  prepareGdpvalVariation(request:{collectionId:string;taskId:string;kind:UiVariationKind;requestId:string}):Promise<UiGdpvalVariation>;
+  useGdpvalVariations(request:{mode:UiMode;ids:string[]}):Promise<UiGdpvalExample>;
   gdpvalCatalog():Promise<UiGdpvalCollection[]>;
   previewGdpvalTask(request:{collectionId:string;taskId:string}):Promise<UiGdpvalTask>;
   loadGdpvalExample(request:{mode:"quick";collectionId:string;taskId:string}|{mode:"dataset";collectionId:string}):Promise<UiGdpvalExample>;

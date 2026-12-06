@@ -87,17 +87,99 @@ async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=
 }
 
 
+test("an occupation's pinned writer authors the actual ambiguity for an unfamiliar inferred Quick case",async t=>{
+  const {bench,models}=await setup(t);
+  const buyer=bench.workflow.occupationalProfiles.get("manufacturing-purchasing-expert");
+  const instructions=buyer.instructions+" Examine each supplier's terms in the purchasing handoff.";
+  const revision=bench.workflow.occupationalProfiles.save({id:buyer.id,expectedVersion:buyer.version,
+    modelId:models[1].id,instructions,allowGdpvalSearch:false},models);
+  const subject="supplier quotation packet",record="Record: The bid log lists two quotations.";
+  const objective="We are working on the "+subject+".\n\n"+record;
+  let question="How would you read the supplier quotation packet?";
+  const calls:string[]=[],reviewed:string[]=[];
+  t.mock.method(bench.adapters,"invoke",async(...[model,messages,options]:Parameters<RuntimeAdapters["invoke"]>)=>{
+    assert.ok(options.planning);
+    assert.doesNotMatch(JSON.stringify(messages),/HELD_OUT_SENTINEL/);
+    const fields=requestProperties.parse(options.structured).properties;
+    const input:unknown=JSON.parse(messages[1].content);
+    if(fields.workContext)return reply(JSON.stringify(fixtureScene(input,{subject,workContext:subject})));
+    if(fields.deliverableScope){
+      assert.equal(model.id,models[0].id);
+      const candidate=z.object({publicRequest:z.string(),wording:z.string()}).parse(input);
+      assert.ok(candidate.publicRequest.includes(record));assert.equal(candidate.wording,question);
+      reviewed.push(candidate.wording);
+      if(question.includes("bids are final"))return reply(JSON.stringify({actionQuote:"the bids are final",deliverableScope:"unsupported case claim"}));
+      if(question.includes("send over"))return reply(JSON.stringify({actionQuote:"send over the latest supplier quotation packet",deliverableScope:"different requested work"}));
+      if(question.includes("latest view"))return reply(JSON.stringify({actionQuote:"latest view",deliverableScope:"uncertain"}));
+      return reply(JSON.stringify({actionQuote:question,deliverableScope:"same open assessment"}));
+    }
+    assert.ok(fields.colleagueQuestion);assert.equal(model.id,models[1].id);
+    assert.ok(messages[0].content.includes(instructions));
+    assert.equal(z.object({workItem:z.string()}).parse(input).workItem,subject);
+    assert.doesNotMatch(messages[1].content,/lists two quotations/);
+    assert.ok(!JSON.stringify(messages).includes(question));
+    calls.push(question);
+    return reply(JSON.stringify({colleagueQuestion:question}));
+  });
+  const request={requestId:randomUUID(),mode:"quick",workflowVersion:2,expertOccupation:buyer.occupation,
+    objective,expectedAnswer:"HELD_OUT_SENTINEL",difficulties:["ambiguity"]};
+  const result=await bench.generateQuickPrompt(request);
+  assert.ok("draftId" in result);assert.equal(result.simulation?.scene?.inferred,true);
+  assert.deepEqual(calls,[question]);assert.ok(result.prompt.startsWith(question+"\n\n"));assert.ok(result.prompt.endsWith(record));
+  assert.equal(result.simulation.questionSource,"generated");assert.deepEqual(result.simulation.difficulties,["ambiguity"]);
+  assert.deepEqual(result.simulation.spans,[{kind:"ambiguity",start:0,end:question.length}]);
+  const traced=bench.platformTraces.detail(request.requestId)?.steps.find(step=>step.stage.endsWith("request wording"));
+  assert.equal(traced?.actor?.id,buyer.id);assert.equal(traced?.actor?.version,String(revision.version));
+  assert.equal(traced?.model,models[1].model);
+  const review=bench.platformTraces.detail(request.requestId)?.steps.find(step=>step.stage.endsWith("inferred ambiguity review"));
+  assert.equal(review?.actor?.id,"case-variation-reviewer");assert.equal(review.model,models[0].model);
+  const restoredId=randomUUID();
+  const restored=bench.workflow.restorePrepared({...result,draftId:restoredId},restoredId,"quick","");
+  assert.deepEqual(restored.simulation?.spans,result.simulation.spans);
+  assert.equal(restored.occupationalExpert?.hash,revision.hash);
+  question="Tengo delante el «supplier quotation packet», ¿qué te llama la atención?";
+  const alternate=await bench.generateQuickPrompt({...request,requestId:randomUUID()});
+  assert.ok("draftId" in alternate);assert.ok(alternate.prompt.startsWith(question+"\n\n"));
+  assert.equal(alternate.simulation?.questionSource,"generated");
+  assert.deepEqual(reviewed,calls);
+  question="Would you approve the supplier quotation packet now that the bids are final?";
+  const declined=await bench.generateQuickPrompt({...request,requestId:randomUUID()});
+  assert.ok("draftId" in declined);assert.ok(!declined.prompt.includes(question));
+  assert.equal(declined.simulation?.questionSource,"composed");
+  assert.deepEqual(declined.simulation.difficulties,[]);assert.deepEqual(declined.simulation.spans,[]);
+  assert.deepEqual(declined.omittedDifficulties?.map(row=>row.kind),["ambiguity"]);
+  assert.deepEqual(calls.slice(2),[question,question]);
+  assert.deepEqual(reviewed,calls);
+  // The previous live LFM3 verdict marked all three flags true while its own
+  // observation described a new document delivery and storage-location task.
+  for(const changed of [
+    "Can you send over the latest supplier quotation packet for review, or let me know where it’s currently stored?",
+    "For the supplier quotation packet, what about the latest view?",
+  ]){
+    question=changed;
+    const excluded=await bench.generateQuickPrompt({...request,requestId:randomUUID()});
+    assert.ok("draftId" in excluded);assert.equal(excluded.simulation?.questionSource,"composed");
+    assert.ok(!excluded.prompt.includes(changed));assert.deepEqual(excluded.simulation.spans,[]);
+    assert.deepEqual(reviewed.slice(-2),[changed,changed]);
+  }
+  question="What about PO-739 on the supplier quotation packet?";
+  const invented=await bench.generateQuickPrompt({...request,requestId:randomUUID()});
+  assert.ok("draftId" in invented);assert.deepEqual(invented.simulation?.difficulties,[]);
+  assert.ok(!invented.prompt.includes("PO-739"));assert.ok(!reviewed.includes(question));
+});
+
 test("Quick drafts a usable open question, retains grounded challenges and makes no scoring calls",async t=>{
   const {bench}=await setup(t);
   const sent:string[]=[];
   let noise="I still have the previous robot inspection worksheet open in my other tab.";
-  let question="Can the robot wrist return to service?";
+  let question="Where does that leave us with the robot?";
   const invoke=t.mock.method(bench.adapters,"invoke",async(...[_candidate,messages,options]:Parameters<RuntimeAdapters["invoke"]>)=>{
     assert.ok(options.planning);
     sent.push(messages[1].content);
     const fields=requestProperties.parse(options.structured).properties;
     if(fields.workContext)return reply(JSON.stringify(fixtureScene(JSON.parse(messages[1].content))));
     if(fields.colleagueQuestion)return reply(JSON.stringify({colleagueQuestion:question}));
+    if(fields.deliverableScope)return reply(JSON.stringify({deliverableScope:"same open assessment",actionQuote:question}));
     if(fields.aside)return reply(JSON.stringify({aside:noise}));
     if(fields.scope)return reply(JSON.stringify(acceptedNoiseReview(JSON.parse(messages[1].content))));
     if(fields.recollection)return reply(JSON.stringify({memoryId:"F1",recollection:"I thought the record contains a signed recheck."}));
@@ -110,11 +192,13 @@ test("Quick drafts a usable open question, retains grounded challenges and makes
   assert.match(sparse.prompt,/robot.*\?/i);assert.notEqual(sparse.prompt,sparse.objective);
   assert.equal(sparse.objective,request.objective);
   assert.deepEqual(sparse.simulation?.difficulties,["ambiguity","noise"]);
-  assert.equal(sparse.simulation?.questionSource,"composed");
+  assert.equal(sparse.simulation?.questionSource,"generated");
+  assert.ok(sparse.prompt.startsWith(question));
   assert.deepEqual(sparse.omittedDifficulties?.map(row=>row.kind),["false-premise"]);
   assert.deepEqual(sparse.successCriteria,[]);assert.equal(sparse.criteriaStage,"pending");
   assert.ok(sent.every(s=>!s.includes("HELD_OUT_SENTINEL")));
   const publicTask="Decide whether the robot wrist can return to service.";
+  question="Can the robot wrist return to service?";
   const followup=await bench.generateQuickPrompt({...request,objective:publicTask,difficulties:["false-premise"],useAvailable:true});
   assert.ok("draftId" in followup);assert.equal(followup.simulation?.questionSource,"generated");
   assert.equal(followup.prompt,question);assert.deepEqual(followup.omittedDifficulties?.map(x=>x.kind),["false-premise"]);

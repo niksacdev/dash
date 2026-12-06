@@ -442,6 +442,14 @@ aside {overflow-y:auto}
 .gdpval-citation p {margin:.35rem 0}
 .gdpval-request {white-space:pre-wrap;overflow-wrap:anywhere;max-height:21rem;overflow:auto;font:inherit}
 
+.gdpval-variations {margin-block:1rem}
+.gdpval-variations > summary {color:var(--accent-strong);font-weight:650}
+.variation-proposal {margin-block:1rem;padding:1rem;border:1px solid var(--border);border-radius:.65rem}
+.variation-proposal h4 {margin-block:0 .35rem}
+.variation-proposal > details {margin-block:.75rem}
+.variation-request,.variation-proposal details p {white-space:pre-wrap;overflow-wrap:anywhere}
+.variation-request mark {background:var(--selected);color:var(--ink);text-decoration:underline;text-decoration-color:var(--accent-strong);text-underline-offset:.18em}
+
 .overview-gdpval {margin-block:1rem;padding:1rem 1.15rem;border:1px solid var(--border);border-radius:.6rem;background:var(--panel)}
 .overview-gdpval h2,.overview-gdpval p {margin:0 0 .4rem}
 

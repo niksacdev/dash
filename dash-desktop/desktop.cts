@@ -1,6 +1,6 @@
 import {gdpvalBootstrapDirectory,loadGdpvalTask,gdpvalRevision,gdpvalSourceUrl,gdpvalRowUrl,gdpvalTaskPins} from "./lib/gdpval-source.cjs";
 import {gdpvalKnowledgePins} from "./lib/gdpval-knowledge-catalog.cjs";
-import {gdpvalCatalog,previewGdpvalTask,loadGdpvalExample} from "./lib/gdpval-example.cjs";
+import {gdpvalCatalog,previewGdpvalTask,loadGdpvalExample,useGdpvalVariations} from "./lib/gdpval-example.cjs";
 import {ExpertRetests} from "./lib/expert-retests.cjs";
 import {connectLocalPiSample} from "./lib/local-agent-sample.cjs";
 import {candidateScope} from "./lib/candidate-scope.cjs";
@@ -137,7 +137,7 @@ function initialize(prepared?:Bench):void {
     return image.toJPEG(90);
   };
   const gdpvalCache=path.join(app.getPath("userData"),"gdpval-source");
-  const readGdpval=(id:string,directory:string)=>loadGdpvalTask(id,directory,{bootstrapDirectory:gdpvalBootstrapDirectory});
+  const readGdpval:typeof loadGdpvalTask=(id,directory,options)=>loadGdpvalTask(id,directory,{...options,bootstrapDirectory:gdpvalBootstrapDirectory});
   bind("occupationalProfileHistory",id=>bench.workflow.occupationalProfiles.history(id));
   bind("saveOccupationalProfile",request=>bench.saveOccupationalProfile(request));
   bind("expertKnowledge",domain=>bench.workflow.knowledge.list(domain));
@@ -145,6 +145,8 @@ function initialize(prepared?:Bench):void {
   bind("reviewExpertKnowledge",request=>bench.reviewExpertKnowledge(request));
   bind("gdpvalCatalog",()=>gdpvalCatalog());
   bind("previewGdpvalTask",request=>previewGdpvalTask(bench,request,gdpvalCache,readGdpval));
+  bind("prepareGdpvalVariation",request=>bench.prepareGdpvalVariation(request,gdpvalCache,readGdpval));
+  bind("useGdpvalVariations",request=>useGdpvalVariations(bench,request));
   bind("loadGdpvalExample",request=>loadGdpvalExample(bench,request,gdpvalCache,readGdpval));
   bind("automotiveExample",(mode,noise)=>loadAutomotiveExample(bench,z.enum(["quick","dataset"]).parse(mode),z.boolean().optional().parse(noise) ?? false,normalizeVisual),1);
   bind("saveVisualEvidence",async raw=>visualReview(await bench.visualEvidence.save(raw,normalizeVisual)));

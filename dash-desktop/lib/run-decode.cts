@@ -1,3 +1,4 @@
+import {pinnedVariationPairs} from "./gdpval-variation-pairs.cjs";
 import {agentNoAnswer,agentLengthStop,lastLengthLimitedTurn} from "./agent-length-stop.cjs";
 import {candidateScope,scopeForKinds} from "./candidate-scope.cjs";
 import {z} from "opik";
@@ -26,7 +27,7 @@ export const decodeRunSummary=(row:unknown):RunSummary=>{
   const lanes=z.object({firstKind:z.string().nullish(),secondKind:z.string().nullish()}).parse(row);
   return {...summary,candidateScope:summary.candidateScope ?? scopeForKinds([lanes.firstKind,lanes.secondKind].filter((k):k is string=>!!k))};
 };
-const datasetSummary=z.object({publishedGdpval:z.union([z.literal(0),z.literal(1)]).transform(bound=>bound===1).optional(),id:str,pack:str,name:str,count:num,casesWithoutReference:num,casesWithRubric:num,version:str,split:z.enum(["development","holdout"]),origin:z.enum(["bundled","legacy","import"]),metadata:z.unknown().transform(v=>savedMetadata.parse(jsonText(v)))});
+const datasetSummary=z.object({derivedGdpval:z.union([z.literal(0),z.literal(1)]).transform(value=>value===1).optional(),publishedGdpval:z.union([z.literal(0),z.literal(1)]).transform(bound=>bound===1).optional(),id:str,pack:str,name:str,count:num,casesWithoutReference:num,casesWithRubric:num,version:str,split:z.enum(["development","holdout"]),origin:z.enum(["bundled","legacy","import"]),metadata:z.unknown().transform(v=>savedMetadata.parse(jsonText(v)))});
 export type DatasetSummary=z.infer<typeof datasetSummary>;
 export const decodeDatasetSummary=(row:unknown):DatasetSummary=>datasetSummary.parse(row);
 const candidate=z.preprocess(v=>{
@@ -37,6 +38,7 @@ const devicePowerSummary=z.object({scope:z.literal("Whole device"),source:nullab
 import {samplingSchema} from "./candidate-sampling.cjs";
 
 const manifest=z.object({candidateScope:candidateScope.optional(),visualEvidence:z.unknown().transform(value=>pinnedVisualCases.parse(value)).optional(),executionMode:z.enum(["single-lane","parallel-lanes"]).optional(),sharedDevicePower:devicePowerSummary.optional(),format:num,id:str,created:str,title:str,mode:z.enum(["quick","dataset"]),fixture:z.boolean(),
+  gdpvalVariationPairs:z.unknown().transform(raw=>pinnedVariationPairs.parse(raw)).optional(),
   candidates:z.array(candidate),caseIds:z.array(str),pack:z.custom<ScenarioPack>(isScenarioPack).nullable(),
   graders:z.array(z.unknown().transform(decodeGraderSpec)).default([]),approvedPrompt:z.unknown().transform(v=>v==null?v:decodeApprovedPrompt(v)).optional(),
   skippedJudges:z.array(z.object({graderId:str,issue:z.enum(["unavailable","unloaded","unverified","native"])})).optional(),

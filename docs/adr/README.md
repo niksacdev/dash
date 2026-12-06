@@ -177,6 +177,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-06 | [0093 · Default chat judge](0093-default-chat-judge.md) | Accepted | The maintainer requested Gemma as the default in place of Omni LFM. | [Grader workflow](../reader/src/graders.md) |
 | 2026-12-06 | [0094 · Guided evaluation stages](0094-guided-evaluation-stages.md) | Proposed | Reuse one four-stage evaluation flow across model, agent and dataset cases. | [Operator guide](../reader/src/models.md#finish-an-approved-quick-evaluation) |
 | 2026-12-06 | [0094 · Guided evaluation stages](0094-guided-evaluation-stages.md) | Accepted | Nik requested reversible stages, distinct panels in both themes and output-first reports. | [Desktop workflow](../../dash-desktop/ui/run-stages.ts) |
+| 2026-12-06 | [0095 · Occupation-authored case variations](0095-occupation-authored-case-variations.md) | Proposed | Ground each authored condition in its own public task and compare the reviewed change against the source. Extends 0089 and 0090. | [Operator guide](../reader/src/datasets.md#test-wording-on-one-task-at-a-time) |
+| 2026-12-06 | [0095 · Occupation-authored case variations](0095-occupation-authored-case-variations.md) | Accepted | The maintainer requested that the occupational agents generate each case’s ambiguity and other conditions. | [Paired evaluation workflow](../reader/src/datasets.md#test-wording-on-one-task-at-a-time) |
 
 ## Maintaining the history
 

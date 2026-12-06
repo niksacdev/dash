@@ -42,11 +42,15 @@ export function occupationalOutput(raw:unknown,stage:string,schema:unknown,paylo
     const value:unknown=JSON.parse(raw.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi,""));
     if(!value || typeof value!=="object")return;
     // Explicit public output fields only. Grading evidence, answer keys, instructions and tool/provider reasoning have no projection here.
-    if(!/(?:expert|implementer|request wording|contextual aside|mistaken belief|Optimize reviewed prompt|Domain routing|GDPval occupational)/i.test(stage))return;
+    const variationAuthor=stage==="Occupational case variation" || stage==="Occupational case variation after GDPval lookup";
+    const variationReview=stage==="Review occupational variation";
+    if(!variationAuthor && !variationReview && !/(?:expert|implementer|request wording|contextual aside|mistaken belief|Optimize reviewed prompt|Domain routing|GDPval occupational)/i.test(stage))return;
     const properties=schema && typeof schema==="object" && "properties" in schema ? schema.properties : null;
     if(!properties || typeof properties!=="object")return;
     const fields:Record<string,unknown>={};
-    for(const key of ["title","metrics","requirements","colleagueQuestion","aside","question","instruction","prompt","belief","check"]){
+    const allowedFields=variationAuthor?["wording"]:variationReview?["observation"]:
+      ["title","metrics","requirements","colleagueQuestion","aside","question","instruction","prompt","belief","check"];
+    for(const key of allowedFields){
       if(!Object.hasOwn(properties,key))continue;
       const item=Object.getOwnPropertyDescriptor(value,key)?.value as unknown;
       if(typeof item==="string" && item.length>0 && item.length<=1600)fields[key]=item;
