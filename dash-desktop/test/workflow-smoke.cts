@@ -70,8 +70,8 @@ mock.method(ipcMain,"handle",(channel:string,handler:Parameters<typeof ipcMain.h
 });
 app.dock?.hide();
 app.on("browser-window-created", (_event, window) => {
-  // This isolated test should never take focus from the user's DASH window.
-  window.show = () => {};
+  // Map the native surface for screenshots without taking focus from the user's DASH window.
+  window.show = () => window.showInactive();
 });
 
 const schema = z.looseObject({
