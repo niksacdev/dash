@@ -35,7 +35,7 @@ For a single task, ask “Can the coordinator close RC-17 today? Tell us what to
 
 ## Compare a Pi agent with a Hermes agent
 
-Start Docker Desktop and load a tool-calling model in LM Studio. After installing the desktop dependencies, run these commands from the repository root to compare the two agents and inspect their traces in local Opik. Close an existing Pi demo window first.
+Start Docker Desktop and load a tool-calling model in LM Studio. After installing the desktop dependencies, run these commands from the repository root to compare the two agents and inspect their traces in local Opik. Quit any desktop or CI process using the same demo profile first. The owner keeps that profile until it has saved pending work and closed.
 
 ```sh
 npm --prefix dash-desktop run setup:local

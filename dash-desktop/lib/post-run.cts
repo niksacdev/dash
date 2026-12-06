@@ -6,7 +6,7 @@ import {reviewTraceCase} from "./trace-reviewers.cjs";
 import {readTraceReviewRun} from "./trace-review-input.cjs";
 import {TraceReviewWorker} from "./trace-review-worker.cjs";
 
-export function startPostRunServices(bench:Bench,opik:OpikExperiments){
+export function startPostRunServices(bench:Bench,opik:OpikExperiments,backgroundProcessing=true){
   const automatic=new AutomaticOpik(bench.db,opik);
   const reviewers=new TraceReviewWorker(bench.db,bench.expertLog,{
     readRun:id=>readTraceReviewRun(bench.db,id),
@@ -24,8 +24,8 @@ export function startPostRunServices(bench:Bench,opik:OpikExperiments){
     reviewers.kick();
     native.wake();
   };
-  bench.postRun={admit:id=>reviewers.admit(id),wake};
-  automatic.start();wake();
+  bench.postRun={admit:id=>reviewers.admit(id),wake:()=>{if(backgroundProcessing)wake();}};
+  if(backgroundProcessing){automatic.start();wake();}
   return {automatic,reviewers,native,
     analyze(id:string){
       const run=readTraceReviewRun(bench.db,id);

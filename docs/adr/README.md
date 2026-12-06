@@ -184,6 +184,7 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-06 | [0097 · Local storage and external recovery](0097-local-storage-and-external-recovery.md) | Proposed | Retain transactional local evidence, maintain derived inventory counts and recover remote work according to its confirmed state. | [Production audit](../reviews/production-debt-audit.md) |
 | 2026-12-06 | [0098 · Scoped keyboard actions](0098-scoped-keyboard-actions.md) | Proposed | Discover available evaluation actions and move focus without dispatching a run or overriding shortcuts in another context. Extends 0069 and 0094. | [Keyboard audit](../reviews/keyboard-accessibility.md) |
 | 2026-12-06 | [0099 · Application monitoring](0099-application-monitoring.md) | Proposed | Add local operational diagnostics and a portable, opt-in OpenTelemetry destination. Extends 0097. | [Operator guide](../reader/src/opik.md#find-a-slow-or-failed-dash-operation) |
+| 2026-12-06 | [0100 · Shared workspace service](0100-workspace-service.md) | Proposed | Share one application contract across desktop and CI and define durable admission for waiting evaluations. | [Migration plan](../reviews/workspace-service.md) |
 
 ## Maintaining the history
 

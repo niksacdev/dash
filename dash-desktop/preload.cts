@@ -162,7 +162,7 @@ const bridge:DashBridge = {
   performance: (id) => invoke("performance", id),
   start: (request) => invoke("start", request),
   stop: (id) => invoke("stop", id),
-  import: (pack) => invoke("import", pack),
+  import: (pack,source) => source===undefined ? invoke("import",pack) : invoke("import",pack,source),
   commitImport: (token, metadata) => invoke("commitImport", token, metadata),
   export: (id) => invoke("export", id),
 };

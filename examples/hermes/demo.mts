@@ -8,8 +8,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { localAgentSamples as samples, readSampleProfileKey, sampleAddress as address, type LocalAgentSample } from "../../dash-desktop/lib/sample-owner-key.mts";
 import { findDemoRuntime } from "./demo-runtime.ts";
-import type { Bench as DashBench } from "../../dash-desktop/lib/bench.cjs";
-import type { openWindow as openDashWindow, openWorkspaceWindow } from "../../dash-desktop/desktop.cjs";
+import type { desktopWorkspace } from "../../dash-desktop/desktop.cjs";
+import type { openWindow as openDashWindow } from "../../dash-desktop/desktop.cjs";
 import type { BrowserWindow } from "electron";
 
 const self = fileURLToPath(import.meta.url);
@@ -48,84 +48,83 @@ async function desktop(root: string, directory: string) {
   app.on("window-all-closed", () => app.quit());
   await app.whenReady();
 
-  const { Bench }: { Bench: typeof DashBench } = require(join(root, "dist/lib/bench.cjs"));
-  const ui: { openWindow: typeof openDashWindow; openWorkspaceWindow?: typeof openWorkspaceWindow } = require(join(root, "dist/desktop.cjs"));
-  if (versions && !ui.openWorkspaceWindow) throw Error("Build the current DASH desktop to open Agent EvalBench.");
-  const bench = new Bench(join(directory, "dash.sqlite"));
-  let runId: string | undefined, incident: string | undefined;
+  const ui:{desktopWorkspace:typeof desktopWorkspace;openWindow:typeof openDashWindow}=require(join(root,"dist/desktop.cjs"));
+  if(typeof ui.desktopWorkspace!=="function")throw Error("Build the current DASH desktop to open the demo in its owned workspace.");
+  const workspace=ui.desktopWorkspace();
   try {
-    const name = "commissioning-packets.jsonl";
-    const cases = await readFile(resolve(example, "../../docs/reader/src", name), "utf8");
-    const datasetId = bench.import("reference", name, cases, {
-      industry: "Manufacturing", family: "Robot cell commissioning packets", category: "Commissioning records",
-      tags: ["synthetic"], source: "Synthetic packet register", parentId: null, changeNote: "",
+    const name="commissioning-packets.jsonl";
+    const cases=await readFile(resolve(example,"../../docs/reader/src",name),"utf8");
+    const preview=await workspace.invoke("import","reference",{name,text:cases});
+    if(!preview)throw Error("The commissioning dataset import was canceled.");
+    const datasetId=await workspace.invoke("commitImport",preview.token,{
+      industry:"Manufacturing",family:"Robot cell commissioning packets",category:"Commissioning records",
+      tags:["synthetic"],source:"Synthetic packet register",parentId:null,changeNote:"",
     });
-    const common = { intent: "create", industry: "Manufacturing", category: "Commissioning records", threshold: 1 };
-    const graderIds = [
-      bench.graders.save({ ...common, name: "Correct commissioning disposition", type: "field",
-        criteria: JSON.stringify({ outputField: "disposition", referenceField: "disposition" }) }, []),
-      bench.graders.save({ ...common, name: "Commissioning register consulted", type: "trajectory", criteria: "lookup_packet" }, []),
+    const common={intent:"create",industry:"Manufacturing",category:"Commissioning records",threshold:1} as const;
+    const graderIds=[
+      await workspace.invoke("saveGrader",{...common,name:"Correct commissioning disposition",type:"field",
+        criteria:JSON.stringify({outputField:"disposition",referenceField:"disposition"})}),
+      await workspace.invoke("saveGrader",{...common,name:"Commissioning register consulted",type:"trajectory",criteria:"lookup_packet"}),
     ];
-    const last = versions ? undefined : bench.list().runs.find(row => {
-      if (row.datasetId !== datasetId) return false;
-      const manifest = bench.detail(row.id).manifest;
-      const [agent] = manifest.candidates;
-      const pinned = manifest.graders.filter(grader => !grader.library?.automatic);
-      return manifest.candidates.length === 1 && agent?.kind === "agent" && agent.endpoint === endpoint &&
-        agent.revision === revision && manifest.datasetScorer === "selected-graders" && pinned.length === graderIds.length &&
-        graderIds.every(id => pinned.some(grader => grader.id === id));
-    });
-    runId = last?.id;
-    if (!versions && ui.openWorkspaceWindow) window = await ui.openWorkspaceWindow(bench);
-    try {
-      if (versions) {
-        for (const owner of selectedSamples) {
-          const key=await readSampleProfileKey(owner);
-          const baseUrl=address(owner);
-          await bench.agentEndpoints.connect({ baseUrl, key, provider:owner.provider });
-          const available = bench.agentEndpoints.list().filter(agent => agent.provider===owner.provider &&
-            agent.flow?.id==="commissioning" && agent.flow.endpoint===baseUrl && agent.flow.available && agent.toolEvents && !agent.needsKey);
-          if (!["v1","v2"].every(label => available.some(agent => agent.flow?.label===label && agent.model==="packet-review-"+label))) {
+    let runId:string|undefined,incident:string|undefined;
+    if(!versions){
+      for(const row of (await workspace.invoke("list")).runs){
+        if(row.datasetId!==datasetId)continue;
+        const {manifest}=await workspace.invoke("detail",row.id);
+        const [agent]=manifest.candidates;
+        const pinned=manifest.graders.filter(grader=>!grader.library?.automatic);
+        if(manifest.candidates.length===1 && agent?.kind==="agent" && agent.endpoint===endpoint &&
+            agent.revision===revision && manifest.datasetScorer==="selected-graders" && pinned.length===graderIds.length &&
+            graderIds.every(id=>pinned.some(grader=>grader.id===id))){runId=row.id;break;}
+      }
+      window=await ui.openWindow();
+    }
+    try{
+      if(versions){
+        for(const owner of selectedSamples){
+          const key=await readSampleProfileKey(owner),baseUrl=address(owner);
+          await workspace.invoke("connectAgent",{baseUrl,key,provider:owner.provider});
+          const endpoints=(await workspace.invoke("list")).agentEndpoints ?? [];
+          const available=endpoints.filter(agent=>agent.provider===owner.provider && agent.flow?.id==="commissioning" &&
+            agent.flow.endpoint===baseUrl && agent.flow.available && agent.toolEvents && !agent.needsKey);
+          if(!["v1","v2"].every(label=>available.some(agent=>agent.flow?.label===label && agent.model==="packet-review-"+label)))
             throw Error("Check the published commissioning versions at "+baseUrl+". The example needs v1 and v2 with tool events.");
-          }
         }
-      } else {
+      }else{
         const key=await readSampleProfileKey(sample);
-        const id = await bench.agentEndpoints.connect({ baseUrl: endpoint, key, revision });
-        if (!bench.agentEndpoints.list().some(agent => agent.id === id && agent.model === revision && agent.toolEvents && !agent.needsKey)) {
+        const id=await workspace.invoke("connectAgent",{baseUrl:endpoint,key,revision});
+        const endpoints=(await workspace.invoke("list")).agentEndpoints ?? [];
+        if(!endpoints.some(agent=>agent.id===id && agent.model===revision && agent.toolEvents && !agent.needsKey))
           throw Error("The endpoint must identify the packet-review-v2 agent with recorded tool events.");
-        }
-        if (!last || process.argv.includes("--next")) {
-          runId = await bench.startReviewed({ mode: "dataset", datasetId, datasetScorer: "selected-graders", candidateIds: [id], graderIds,
-            launchRequestId: last ? randomUUID() : launchRequestId, ...(last && { lineageParentId: last.id }) }, async () => false);
-          console.log("Started commissioning run " + runId);
-          // Earlier DASH desktop builds construct their own workspace. Finish and close this writer before opening its report.
-          if (!ui.openWorkspaceWindow) await bench.active?.done;
+        if(!runId || process.argv.includes("--next")){
+          runId=await workspace.invoke("start",{mode:"dataset",datasetId,datasetScorer:"selected-graders",candidateIds:[id],graderIds,animation:false,
+            launchRequestId:runId ? randomUUID() : launchRequestId,...(runId && {lineageParentId:runId})});
+          console.log("Started commissioning run "+runId);
         }
       }
-    } catch (error) {
-      incident = error instanceof Error ? error.message : "Check the commissioning agent's Docker status.";
+    }catch(error){
+      incident=error instanceof Error ? error.message : "Check the commissioning agent's Docker status.";
     }
-    if (versions && ui.openWorkspaceWindow) window = await ui.openWorkspaceWindow(bench);
-  } finally {
-    if (!window) bench.db.close();
-  }
-  window ??= await ui.openWindow();
-  window.on("page-title-updated", event => event.preventDefault());
-  window.setTitle(versions ? "DASH · Agent EvalBench" : "DASH · Commissioning agent demo");
-  if (versions || runId) {
-    if (runId && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(runId)) throw Error("The saved commissioning run ID is invalid.");
-    if (window.webContents.getURL().split("#")[0] !== pathToFileURL(join(root, "dist/ui/index.html")).href) {
-      throw Error("DASH could not verify its local report page.");
+    window ??= await ui.openWindow();
+    window.on("page-title-updated", event => event.preventDefault());
+    window.setTitle(versions ? "DASH · Agent EvalBench" : "DASH · Commissioning agent demo");
+    if (versions || runId) {
+      if (runId && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(runId)) throw Error("The saved commissioning run ID is invalid.");
+      if (window.webContents.getURL().split("#")[0] !== pathToFileURL(join(root, "dist/ui/index.html")).href) {
+        throw Error("DASH could not verify its local report page.");
+      }
+      // Use DASH’s in-document report route. A second file navigation is blocked by the desktop window.
+      await window.webContents.executeJavaScript("location.hash=" + JSON.stringify(versions ? "eval-agent" : "run/" + runId));
+      console.log(versions ? "Agent EvalBench · " + directory : "Commissioning run " + runId + " · " + directory);
     }
-    // Use DASH’s in-document report route. A second file navigation is blocked by the desktop window.
-    await window.webContents.executeJavaScript("location.hash=" + JSON.stringify(versions ? "eval-agent" : "run/" + runId));
-    console.log(versions ? "Agent EvalBench · " + directory : "Commissioning run " + runId + " · " + directory);
-  }
-  if (incident) {
-    console.error(incident);
-    await dialog.showMessageBox(window, { type: "warning", message: versions ? "The demo could not connect to both commissioning revisions" : "The commissioning agent could not connect or start a new run",
-      detail: incident + " Close the demo window and rerun the command after fixing the connection." + (versions ? "" : " An existing report remains available."), buttons: ["OK"] });
+    if (incident) {
+      console.error(incident);
+      await dialog.showMessageBox(window, { type: "warning", message: versions ? "The demo could not connect to both commissioning revisions" : "The commissioning agent could not connect or start a new run",
+        detail: incident + " Close the demo window and rerun the command after fixing the connection." + (versions ? "" : " An existing report remains available."), buttons: ["OK"] });
+    }
+  } catch(error){
+    await workspace.close();
+    throw error;
   }
 }
 

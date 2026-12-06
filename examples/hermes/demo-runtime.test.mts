@@ -11,7 +11,7 @@ test("a pre-agent checkout falls back to a compatible installed desktop", async 
   t.after(() => rm(temp, { recursive: true, force: true }));
   const source = join(temp, "checkout"), installed = join(temp, "installed"), marker = join(temp, "dash-project.txt");
   const common = ["dist/desktop.cjs", "dist/ui/index.html", "dist/lib/bench.cjs", "node_modules/electron/path.txt"];
-  const adapters = ["dist/lib/agent-endpoints.cjs", "dist/lib/hermes-provider.cjs"];
+  const adapters = ["dist/lib/agent-endpoints.cjs", "dist/lib/hermes-provider.cjs", "dist/lib/workspace-service.cjs"];
   async function addFiles(root: string, files: string[]) {
     for (const file of files) {
       await mkdir(dirname(join(root, file)), { recursive: true });
