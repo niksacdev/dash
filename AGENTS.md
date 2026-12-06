@@ -78,6 +78,8 @@ DASH is a local-first domain assessment workbench. Keep the domain, scenario, ap
 
 ## Continuous learning
 
+- Write the public guide for evaluation engineers, domain practitioners and their leaders. Lead with the method, evidence and a worked decision. Link the README to the published guide, group chapters by task and name a UI control when it helps someone complete that task.
+
 - When an operator-visible workflow, metric, UI label or setup step changes, update its [operator guide chapter](docs/reader/src/SUMMARY.md) in the same PR. Verify the example and run `node --experimental-strip-types docs/reader/build.mts` before committing. Its input allowlist and generated-link checks are part of publication. Explain in the PR when a change leaves operator guidance unaffected.
 - Every merge to `main` republishes the reader. Verify the **Operator guide** deployment for the merged commit and open the affected live chapter and link or download. Recover failed publication using the [publishing guide](docs/reader/README.md).
 
