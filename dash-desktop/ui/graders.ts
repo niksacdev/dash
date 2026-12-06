@@ -123,7 +123,7 @@ function requestedItemsLink(mode:UiMode) {
     '">Requested items present · local decision grader</a></p>';
 }
 function runGraderPanel(mode:UiMode,scope:string,versions:string,controls:string,automatic?:UiGrader[]) {
-  return '<section id="qc-grading" class="qc-grading" tabindex="-1" aria-label="Grading plan">'+runGraderHeader(mode)+
+  return '<section id="qc-grading" class="qc-grading" data-grading-mode="'+mode+'" tabindex="-1" aria-label="Grading plan">'+runGraderHeader(mode)+
     '<div class="qc-attached">'+versions+'</div>'+(automatic?runGraderDesign(scope,automatic):"")+requestedItemsLink(mode)+controls+'</section>';
 }
 function graderPicker(){
@@ -220,7 +220,7 @@ function scoreRows(rows:UiAssessment[]){
 let gradeFilter="",graderDraft:UiGrader|null=null,graderTemplate:UiOpikLibraryTemplate|null=null;
 let graderEditIntent:"create"|"derive"|"revise"="create";
 function judgeOptions(id?:string|null){
-  return opt("","Choose a connected local judge",id)+gradeDesignerLocalJudges().map(m=>opt(m.id,m.model+" · "+m.provider+(m.loaded?" · loaded":""),id)).join("");
+  return opt("","Load Gemma or choose another local judge",id)+localChatJudges().map(m=>opt(m.id,m.model+" · "+m.provider+(m.loaded?" · loaded":""),id)).join("");
 }
 function nativeJudgeFields(d:UiNativeJudgeDraft,manual:boolean){
   const attr=(name:string)=>manual?' id="'+name+'"':"";
@@ -337,7 +337,7 @@ function gradeCreate(){
     '<small id="gc-rule-note" '+(["catalog","opik-metric"].includes(g.type)?'':'hidden')+'>This rule has versioned logic. Choose another method to edit the criterion.</small>'+
     decisionFields(g)+'<div id="grade-decision-view" '+(g.type==="decision"?'':'hidden')+'>'+formField("Evidence shown to the decision model",'<select name="decision-view">'+decisionViewOptions(g.decisionView ?? g.evidenceView ?? "case",!!g.requiredEvidence?.length)+'</select>')+'</div>'+
     '<small id="grade-no-judge" '+(["exact","contains","field","trajectory","catalog"].includes(g.type)?"":"hidden")+'>This rule runs directly. No judge model is needed.</small><div class="cols">' +formField(g.type==="decision"?"Pass when P(yes) is at or above":"Pass threshold (0–1)",'<input name="threshold" type="number" min="0" max="1" step="any" required value="'+esc(g.threshold)+'">')+
-    '<div id="judge-choice" '+(["judge","opik","opik-metric"].includes(g.type)?"":"hidden")+'>'+formField("Judge model · local scoring runtime",'<select name="judgeId">'+judgeOptions(g.judge?.id)+'</select>')+'</div></div>'+
+    '<div id="judge-choice" '+(["judge","opik","opik-metric"].includes(g.type)?"":"hidden")+'>'+formField("Judge model · local scoring runtime",'<select name="judgeId">'+judgeOptions(g.judge?.id ?? defaultChatJudge(localChatJudges())?.id)+'</select>')+'</div></div>'+
     '<div id="grade-evidence-view" '+(g.type==="opik"?'':'hidden')+'>'+formField("Evidence shown to the judge",'<select name="evidenceView">'+
       decisionViewOptions(g.evidenceView ?? g.decisionView ?? (graderDraft?"case":"task-answer"),!!g.requiredEvidence?.length)+'</select>')+judgeEvidenceHelp+
       (g.scoreScale==="binary"?"":checkpointField('name="checkpoints"',(g.checkpoints ?? []).join("\n"),"Equal-credit checkpoints (optional)"))+'</div>'+

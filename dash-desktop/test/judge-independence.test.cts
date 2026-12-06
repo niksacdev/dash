@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {checkRunJudges} from "../lib/judge-readiness.cjs";
 import {Bench} from "../lib/bench.cjs";
 import {scoringOptions} from "../lib/score-readiness.cjs";
-import {judgeRegistrationIssue,judgeConflictMap,independentJudgeIssue} from "../lib/judge-independence.cjs";
+import {isDefaultChatJudge,judgeRegistrationIssue,judgeConflictMap,independentJudgeIssue} from "../lib/judge-independence.cjs";
 import {decodeGraderSpec,type GraderSpec} from "../lib/graders.cjs";
 import type {LocalCandidate,CompatibleCandidate} from "../lib/runtime-types.cjs";
 import {inventory,reply,withoutPower,present} from "./runtime-fixtures.cjs";
@@ -14,6 +14,16 @@ const liquid=local("operator-slot-1","liquidai/LFM3-1.7B-GGUF"), second=local("Q
 const common={id:"qa-grade",name:"Answer quality",category:"Quality",industry:"General",version:1,threshold:1,criteria:"Grade the supplied answer."};
 const chat=(judge:LocalCandidate,method:"judge"|"opik"|"opik-metric"="judge"):GraderSpec=>decodeGraderSpec({...common,type:method,judge,...(method==="opik-metric" && {metricKey:"answer-relevance"})});
 const policy=(model:string,fallbackModel?:string):GraderSpec=>decodeGraderSpec({...common,type:"decision",judge:null,decision:{provider:"local",endpoint:"http://127.0.0.1:8181",protocol:model.startsWith("/")?"mlx-vlm":"systemone",model,failAt:.2,fallbackModel}});
+
+test("a fresh chat rubric defaults to a loaded local Gemma registration",()=>{
+  const gemma=local("grading-instance","google/gemma-4-26b-a4b-qat");
+  const omni=local("gemma3:4b","liquidai/lfm3-omni-2b");
+  assert.equal(isDefaultChatJudge({...gemma,loaded:true}),true);
+  assert.equal(isDefaultChatJudge({...omni,loaded:true}),false);
+  assert.equal(isDefaultChatJudge({...gemma,loaded:false}),false);
+  assert.equal(isDefaultChatJudge({...gemma,provider:"d1-omni",loaded:true}),false);
+  assert.equal(isDefaultChatJudge({...gemma,model:"gemma3:4b",provider:"ollama",loaded:true}),true);
+});
 
 test("judge independence matches checkpoint aliases, distributions and local inventory without equating unrelated models",()=>{
   const oldPin=local("operator-slot-1");delete oldPin.nativeKey;

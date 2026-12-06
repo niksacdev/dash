@@ -173,6 +173,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-05 | [0091 · Public bootstrap catalogue](0091-public-bootstrap.md) | Accepted | Confirmed the repository-built SQLite catalogue and verified GDPval prefetch on main at `089b1993`. | [Merged PR #107](https://github.com/niksacdev/dash/pull/107) |
 | 2026-12-06 | [0092 · Agent comparison and HIL on Overview](0092-overview-agents-hil.md) | Proposed | Give agents a separate comparison example and label the planned hardware test. Extends 0019 and 0087. | [Implementation review](https://github.com/niksacdev/dash/pull/111) |
 | 2026-12-06 | [0092 · Agent comparison and HIL on Overview](0092-overview-agents-hil.md) | Accepted | The maintainer requested distinct model and agent comparisons and a planned-feature label beneath HIL. | [Implementation review](https://github.com/niksacdev/dash/pull/111) |
+| 2026-12-06 | [0093 · Default chat judge](0093-default-chat-judge.md) | Proposed | Prefer a ready Gemma when choosing an independent local chat judge. Extends 0056 and 0089. | [Grader workflow](../reader/src/graders.md) |
+| 2026-12-06 | [0093 · Default chat judge](0093-default-chat-judge.md) | Accepted | The maintainer requested Gemma as the default in place of Omni LFM. | [Grader workflow](../reader/src/graders.md) |
 
 ## Maintaining the history
 

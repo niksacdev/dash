@@ -65,10 +65,10 @@ function measureReferenceIssue(row:UiQuickMeasure,g:UiGrader) {
 }
 function quickDefaults(options:UiQuickOptions,row:UiQuickMeasure,designed:boolean){
   const usable=options.judges.filter(j=>!judgeOverlap("quick",options.modelCandidateConflicts,j.id));
-  const judge=usable.find(j=>j.id===row.generated?.judgeId) ?? usable.find(j=>j.loaded) ?? usable[0];
+  const judge=defaultChatJudge(usable);
   const saved=options.available.find(g=>g.id===row.defaultGraderId);
   const proposed=!designed && saved && !measureReferenceIssue(row,saved) && !options.setupIssues?.[saved.id] && !savedJudgeIssue("quick",options,saved)?saved:null;
-  return {choice:proposed?"saved:"+proposed.id:!designed && row.generated && judge?"rubric":"skip",judgeId:judge?.id ?? ""};
+  return {choice:proposed?"saved:"+proposed.id:!designed && row.generated?"rubric":"skip",judgeId:judge?.id ?? ""};
 }
 function refreshQuickDefaults(plan:UiQuickPlan){
   if(!plan.options)return;
@@ -395,7 +395,7 @@ function quickGradeIssue(plan?:UiQuickPlan) {
   if(plan.inspectionOnly)return "";
   if(workflows.quick.approved?.gdpvalSource){
     const judge=datasetCaseJudge(workflows.quick);
-    return judge && models().some(m=>m.loaded && m.id===judge)?judgeOverlap("quick",plan.options.modelCandidateConflicts,judge):
+    return judge && localChatJudges().some(m=>m.loaded && m.id===judge)?judgeOverlap("quick",plan.options.modelCandidateConflicts,judge):
       "Choose an independent local judge for the GDPval text rubric or inspect the answers without a quality verdict.";
   }
   return quickCoverageIssue(plan);
@@ -462,7 +462,7 @@ function quickMeasureRow(row:UiQuickMeasure,index:number,plan:UiQuickPlan,option
       '<details class="qc-rubric-options"><summary>Edit rubric and judge</summary>'+
       (row.generated.taskIntroduction!==undefined?judgeIntroductionControl('data-qc-field="taskIntroduction"',editor.taskIntroduction):'')+
       formField("Evaluation criteria and scoring anchors",'<textarea data-qc-field="criteria" maxlength="6000">'+esc(editor.criteria)+'</textarea>')+
-      '<div class="qc-judge-fields">'+formField("Judge model",'<select data-qc-field="judgeId">'+opt("","Choose a local judge",editor.judgeId)+options.judges.map(j=>gradingOption(j.id,j.model+" · "+j.provider,editor.judgeId,judgeOverlap("quick",options.modelCandidateConflicts,j.id))).join("")+'</select>')+
+      '<div class="qc-judge-fields">'+formField("Judge model",'<select data-qc-field="judgeId">'+opt("","Load Gemma or choose another local judge",editor.judgeId)+options.judges.map(j=>gradingOption(j.id,j.model+" · "+j.provider,editor.judgeId,judgeOverlap("quick",options.modelCandidateConflicts,j.id))).join("")+'</select>')+
       (legacy?"":formField("Scoring scale",'<select data-qc-field="scale">'+opt("anchored","Rubric anchors · partial credit",editor.binary?"binary":editor.checkpointText===undefined?"anchored":"checkpoints")+opt("checkpoints","Equal-credit checkpoints",editor.checkpointText===undefined?"":"checkpoints")+opt("binary","Pass or fail only",editor.binary?"binary":"")+'</select>'))+
       formField("Pass threshold (0–1)",'<input data-qc-field="threshold" type="number" min="0" max="1" step="any" value="'+esc(editor.threshold)+'">')+
       (legacy?"":formField("Evidence",'<select data-qc-field="evidence" '+(row.referenceRequired?'disabled':'')+'>'+

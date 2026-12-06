@@ -50,6 +50,7 @@ export interface LocalCandidate extends CandidateIdentity {
   /** Explicit native image-input capability. Older or compatible-only catalogs may omit it. */
   vision?:boolean;
   nativeKey?:string;
+  ollamaFamily?:string;
   loadIssue?:string;
   nativePublisher?:string;
   provider: LocalProvider|"alpamayo"|"d1-omni";
@@ -201,6 +202,7 @@ export interface RuntimeInstance {
   quantization: string | null;
 }
 interface ServerStatus {
+  defaultChatJudgeIds?:string[];
   provider: LocalProvider|"alpamayo"|"d1-omni";
   title: string;
   address: string;

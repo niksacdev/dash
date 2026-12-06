@@ -1,5 +1,5 @@
 import {defaultDecisionEndpoint} from "./decision-model.cjs";
-import type {Candidate,ModelCandidate} from "./runtime-types.cjs";
+import type {Candidate,LocalCandidate,ModelCandidate} from "./runtime-types.cjs";
 import type {GraderSpec,RecordedAssessment} from "./grader-types.cjs";
 
 type ReportedRuntime={provider:string;model:string};
@@ -36,6 +36,15 @@ function checkpoint(name:string):string|null {
   if(family && /\d/.test(leaf) && (!publisher || publishers[family]?.includes(publisher) || ["mlx-community","lmstudio-community","bartowski"].includes(publisher)))
     return "checkpoint:"+leaf;
   return parts.length===2 ? "published:"+name.toLowerCase() : null;
+}
+
+/** Recommend only loaded local Gemma chat models. LM Studio instance names can alias a different checkpoint. */
+export function isDefaultChatJudge(model:LocalCandidate):boolean {
+  if(!model.loaded || (model.provider!=="lmstudio" && model.provider!=="ollama"))return false;
+  if(model.provider==="ollama" && model.ollamaFamily)return /^gemma(?:[1-9]\d*(?:n|moe)?)?$/.test(model.ollamaFamily);
+  const key=model.provider==="lmstudio" ? model.nativeKey : undefined;
+  const registered=key && !key.includes("/") && model.nativePublisher ? model.nativePublisher+"/"+key : key || model.model;
+  return /^checkpoint:gemma(?:\d|:)/.test(checkpoint(registered) ?? "") || /^(?:google\/)?gemma(?::latest)?$/i.test(registered);
 }
 
 function keys(identity:ModelIdentity):Set<string>{

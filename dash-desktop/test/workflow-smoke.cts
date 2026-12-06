@@ -104,7 +104,7 @@ const gradedDetail = z.object({
     assistance:z.object({analyzer:stageStatus,reporter:stageStatus})}),
 });
 const models = { ollama: "lfm3-qa-7b", lmstudio: "qa-ledger-2b" };
-const independentJudge="qa-independent-judge";
+const independentJudge="gemma3:4b";
 let hideJudgeInFreshInventory=false,hideLmCandidate=false;
 const quickGoal = "Help inspection staff decide which nonconforming parts need a second inspection.";
 const metric = "Inspection evidence citation rate";
@@ -2272,6 +2272,16 @@ async function smoke() {
   await inspectReachedSteps("dataset","setup");
   const variantId=records().at(-1)?.id;
   assert.ok(variantId);
+  const gemmaId="ollama/"+independentJudge;
+  const variantDesigner='[data-gd-scope="prompt:'+variantId+'"] ';
+  await click('#dataset-models [data-model="'+gemmaId+'"]');
+  await reveal(variantDesigner+'[data-gd-action=design]');
+  await click(variantDesigner+'[data-gd-action=design]');
+  const variantJudge=variantDesigner+'[data-gd-field=judgeId]';
+  await wait(()=>exists(variantJudge),"Design a chat grader from the approved Dataset prompt");
+  assert.equal(await value(variantJudge),"","Gemma in this dataset's roster cannot judge its own prompt variant");
+  await click(variantDesigner+'[data-gd-action=discard]');
+  await click('#dataset-models [data-remove="'+gemmaId+'"]');
   const variantRoute=await openDatasetGraderCatalogue(scenario);
   assert.ok(variantRoute.endsWith("/"+encodeURIComponent(variantId)),"The catalogue URL identifies the approved variant");
   const variantReloaded=once(win.webContents,"did-finish-load");
@@ -2572,8 +2582,10 @@ async function smoke() {
     assert.equal(await text("document.querySelector("+q(proposal+" [data-gd-field=name]")+").value"),"Inspection disposition reasoning");
     assert.equal(await text("document.querySelector("+q(proposal+" [data-gd-field=threshold]")+").value"),"0.9");
     const judgeSelector=proposal+" [data-gd-field=judgeId]";
-    const differentJudge=await text("Array.from(document.querySelector("+q(judgeSelector)+").options).find(o=>o.value && o.value!==document.querySelector("+q(judgeSelector)+").value)?.value");
-    assert.ok(differentJudge);await fill(judgeSelector,differentJudge);
+    assert.equal(await text("document.querySelector("+q(judgeSelector)+").value"),"ollama/"+independentJudge);
+    // Choose an alternate outside the dataset's candidate lanes before testing the saved version there.
+    const differentJudge="ollama/qa-short-context";
+    await fill(judgeSelector,differentJudge);
     const name="Reviewed workspace inspection checks";
     const introductionField=proposal+" [data-gd-field=taskIntroduction]";
     assert.ok((await text("document.querySelector("+q(introductionField)+").value")).trim());

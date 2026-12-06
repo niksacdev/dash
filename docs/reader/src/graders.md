@@ -64,6 +64,8 @@ Use **Choose graders** from the run you are preparing. Inspect a saved grader’
 <a id="reuse-or-revise-a-policy"></a>
 Use **Design graders** in a run or **Graders → Create a grader** in the library. Give the designer the task and its success criteria. Review any suggested rule against what the candidate will actually receive and what the judge can verify. Choose the evidence, method, judge and threshold before saving. Select the saved version for the run. A new revision lets you change the rule later and retain the meaning of earlier grades.
 
+For a new chat-based grader, DASH preselects a loaded Gemma from LM Studio or Ollama. Quick compare, Agent EvalBench and Dataset run check the judge against the selected candidates. If no independent Gemma is available, load an independent Gemma or choose another local judge in the grader settings. Quick and Dataset GDPval cases use the same default. Each saved grader version records the judge you approved.
+
 ## Calibrate an LLM judge
 
 <a id="calibrate-an-ai-rubric"></a>

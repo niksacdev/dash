@@ -21,6 +21,8 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
   });
   const runtimes:LocalCandidate[]=["candidate-a","candidate-b","reviewer"].map(model=>({id:"ollama/gdpval-"+model,model:"gdpval-"+model,kind:"model",provider:"ollama",loaded:true}));
   const [first,second,judge]=runtimes;
+  first.model="lfm3-omni-2b";
+  judge.model="gemma3:4b";
   const previous={...bench.adapters};
   bench.adapters.discover=async()=>[inventory(runtimes)];
   bench.adapters.probeChatJudge=async()=>{};
@@ -60,12 +62,16 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     assert.match(String(await js("document.querySelector('[data-gdpval-attribution]').innerText")),/Buyers and Purchasing Agents/);
     const approved=await js("workflows.quick.approved.prompt");
     assert.ok(typeof approved==="string" && approved.startsWith(prompt) && !approved.includes(criterion));
+    await click('[data-model="'+judge.id+'"]');
+    await wait("document.querySelector('[data-gdpval-judge] select').value===''");
+    await click('[data-remove="'+judge.id+'"]');
     await click('[data-model="'+first.id+'"]');await click('[data-model="'+second.id+'"]');
-    assert.ok(await js("document.querySelector('[data-picker-submit=quick]').disabled"));
+    assert.equal(await js("document.querySelector('[data-gdpval-judge] select').value"),judge.id);
+    await wait("!document.querySelector('[data-picker-submit=quick]').disabled");
     await click("[data-qc-inspect]");await wait("!document.querySelector('[data-picker-submit=quick]').disabled");
     assert.equal(await js("document.querySelector('[data-picker-submit=quick]').textContent.includes('answer inspection')"),true);
     await click("[data-qc-inspect]");await wait(at("[data-gdpval-judge] select"));
-    await choose("[data-gdpval-judge] select",judge.id);
+    assert.equal(await js("document.querySelector('[data-gdpval-judge] select').value"),judge.id);
     await wait("!document.querySelector('[data-picker-submit=quick]').disabled");
     await js("location.reload()");await wait("document.querySelector('[data-gdpval-judge] select')?.value==="+q(judge.id));
     await wait("!document.querySelector('[data-picker-submit=quick]').disabled");
@@ -79,7 +85,7 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     await choose(picker,"automotive");await click(active+" [data-gdpval-load]");
     await wait(at("#dataset-run-form [name=caseJudgeId]"));
     assert.ok(String(await js("document.querySelector('#ds').selectedOptions[0].textContent")).includes("GDPval"));
-    await choose("#dataset-run-form [name=caseJudgeId]",judge.id);
+    assert.equal(await js("document.querySelector('#dataset-run-form [name=caseJudgeId]').value"),judge.id);
     await click('[data-model="'+first.id+'"]');
     await wait("!document.querySelector('[data-picker-submit=dataset]').disabled");
     await click("[data-picker-submit=dataset]");
