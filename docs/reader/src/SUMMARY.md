@@ -1,19 +1,24 @@
 # Summary
 
-[Choose a workflow](index.md)
+# Evaluation method
 
-# Run an evaluation
+- [How DASH evaluates professional work](index.md)
+- [Walkthrough: an incorrect earnings figure](first-run.md)
 
-- [Start with a recorded case](first-run.md)
-- [Choose and connect models](models.md)
-- [Compare visual evidence](visual-evaluation.md)
-- [Agent EvalBench](agents.md)
-  - [Test a commissioning agent in Docker](agent-fixtures.md)
-- [Run a dataset](dataset-runs.md)
-- [Import and version cases](datasets.md)
+# Models and datasets
 
-# Grade and understand results
+- [Compare two models on one task](models.md)
+- [Test a decision across many cases](dataset-runs.md)
+- [Choose datasets and GDPval tasks](datasets.md)
+- [Inspect automotive defects](visual-evaluation.md)
 
-- [Choose a grader for a run](graders.md)
-- [Run history, series, scores and timings](results.md)
-- [Sync runs and review traces](opik.md)
+# Agent evaluation
+
+- [Evaluate an answer and its tool use](agents.md)
+- [Test a commissioning agent in Docker](agent-fixtures.md)
+
+# Grading and improvement
+
+- [Design and calibrate graders](graders.md)
+- [Interpret results and test a change](results.md)
+- [Publish evidence in Opik](opik.md)

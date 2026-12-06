@@ -1,6 +1,6 @@
 [book]
 title = "DASH Operator Guide"
-description = "Choose models, run domain evaluations, and interpret the evidence in DASH."
+description = "Evaluate professional work with GDPval tasks, Opik G-Eval rubrics and verified domain evidence."
 language = "en"
 src = "src"
 
@@ -12,6 +12,7 @@ create-missing = false
 site-url = "/dash/"
 additional-css = ["reader.css"]
 no-section-label = true
+sidebar-header-nav = true
 default-theme = "light"
 preferred-dark-theme = "navy"
 git-repository-url = "https://github.com/niksacdev/dash"

@@ -1,32 +1,28 @@
-# Choose a workflow
+# Evaluate models and agents on professional tasks
 
-<div class="circuit" aria-hidden="true"></div>
+DASH compares the work that two models or agent versions produce from the same request. For its published work samples, **GDPval supplies the assignment and the expert-written scoring criteria. Opik G-Eval uses an independent language model to judge the answer against each selected criterion.** DASH records the answer, points and judge’s explanation so a domain reviewer can check the assessment. [GDPval](https://openai.com/index/gdpval/) · [Opik G-Eval](https://www.comet.com/docs/opik/evaluation/metrics/g_eval)
 
-DASH helps you test whether a model makes the right business decision. A Financial Services team can check whether an earnings extractor reports GAAP EPS. A Manufacturing team can check whether an inspector releases a part against the correct drawing revision.
+**Evaluation method** · [Automotive sourcing](#what-an-automotive-sourcing-score-tells-you) · [Choose a workflow](#choose-a-workflow) · [Compare with a baseline](#compare-a-change-with-the-baseline)
 
-The header shows the app version and, in Git builds, the short commit ID beside **Light** and **Dark**. Include both when reporting a problem.
+## What an automotive sourcing score tells you
 
-On **Overview**, select **Quick compare**, **Agent EvalBench** or **Dataset run**. Open **Drafts** to resume preparation, or select a recent run for its results. On a narrow screen, **Menu** opens the named navigation links. Press Escape to close it.
+A GDPval assignment asks a purchasing manager to revise the sourcing process for automotive electronics. One criterion asks what happens to the supplier quote if the design changes after the supplier has been nominated. An answer earns **2 points** for explaining that only the affected pricing modules need revision. “Update the quote” leaves the buyer guessing whether to repeat the entire quotation process.
+
+DASH scores six criteria observable in the written response, worth **11 points** altogether. A response that meets the other five and misses this one would earn **9/11**. An engineer can run two candidate models on the same published assignment and inspect the passages behind their scores. A purchasing lead can then check which proposal tells the buyer what to reprice. The original assignment has 51 criteria and also calls for a Word document. The DASH score covers the selected written requirements. [Try this work sample](datasets.md#try-a-published-gdpval-task)
+
+## Choose a workflow
+
+| Question | Evaluation and evidence |
+| --- | --- |
+| Would a model put the right earnings figure in an analyst’s report? | Replay an answer that quotes adjusted diluted EPS of $0.85 when the release reports GAAP diluted EPS of $0.74. The earnings grader checks the figure against the requested basis. [Inspect the recorded case](first-run.md#find-an-incorrect-earnings-figure) |
+| Does a model release an out-of-tolerance part? | Give two models the same drawing and inspection record in [Quick compare](models.md#try-one-objective-in-quick-compare). Use the known limits to check the decision, then [repeat on a dataset](dataset-runs.md) that includes a part exactly on the limit. |
+| Did an agent consult the register before recommending closure? | Use [Agent EvalBench](agents.md). Inspect which record the tool returned, which revision the agent cited, and how each was graded. |
+| Does a visual model miss defects or raise false alarms? | Compare its findings with a [verified door-panel inspection](visual-evaluation.md#inspect-automotive-door-panels). Score missed defects, unsupported calls and obscured areas separately. |
+
+## Compare a change with the baseline
+
+Keep the cases, reference answers and grader versions fixed. Change one thing, such as the candidate model, its prompt or the agent release. Inspect which cases improved, which regressed and how long each answer took. If two incompatible decisions both earn full credit, test the grader on those saved answers before drawing a conclusion about either model. [Design a grading rule](graders.md) · [Compare runs and challenge a score](results.md)
 
 ## Open the Overview tour
 
-On your first visit to Overview, DASH opens a short welcome tour. Follow the illustrated inspection case from the business decision through scoring and trace review. **Next** and **Back** change slides. **Close tour**, **Escape**, or **Done** returns you to Overview. To replay it, choose **Overview tour** at the top right of Overview. DASH remembers the first visit in this local profile.
-
-The diagrams work offline. If reduced motion is enabled, the same relationships appear as still diagrams. The hardware-in-the-loop example is marked as planned. The last slide credits Nik Sachdeva, identifies Apache License 2.0, and opens either the [DASH repository](https://github.com/niksacdev/dash) or the [getting-started walkthrough](first-run.md) in your browser.
-
-The GitHub mark in the top-right toolbar opens the [DASH repository](https://github.com/niksacdev/dash) in your default browser. Your place in the workbench is preserved.
-
-**New to DASH?** [Start with a recorded earnings case](first-run.md). See why a recorded answer fails the scenario grader before choosing a live model.
-
-| What do you want to learn? | Where to start |
-| --- | --- |
-| How would two models answer one business objective? | [Quick compare and the starting line](models.md#try-one-objective-in-quick-compare) |
-| Does a model handle an entire scenario consistently? | [Run the same dataset on one or two candidates](dataset-runs.md) |
-| How do I create a version of an occupational expert and teach it a practice from a real task? | [Build an occupational expert from GDPval](models.md#build-an-occupational-expert-from-gdpval) |
-| Where can I start with expert-authored professional tasks and graders? | [GDPval manufacturing, automotive and financial work samples](datasets.md#try-a-published-gdpval-task) |
-| Can I test my own labeled cases? | [Download an example and import a versioned dataset](datasets.md) |
-| Which grader measures success for my task? | [Choose a grader and a judge](graders.md) |
-| Why did a model fail, and how long did it take? | [Read the case evidence and timing charts](results.md) |
-| Can I inspect the experiment in self-hosted Opik? | [Manage automatic or manual sync](opik.md) |
-
-The steps in this guide take place in the DASH desktop app. The reader works on a phone or desktop. For domain specifications, design decisions and original artifacts, visit the [project documentation index](https://github.com/niksacdev/dash/blob/main/docs/START_HERE.md).
+The desktop **Overview tour** follows an inspection case from the business question to the graded answer. To try the evaluation yourself, start with the [recorded earnings walkthrough](first-run.md).

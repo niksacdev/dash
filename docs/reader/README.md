@@ -1,6 +1,6 @@
 # Maintain the operator guide
 
-The [published reader](https://niksacdev.github.io/dash/) helps a first-time DASH operator choose an evaluation workflow. Edit the task chapters in [src](src/) and keep the [chapter list](src/SUMMARY.md) in reading order. The downloadable two-case dataset is also the source for the inline example. Engineering records and archived designs live in the [repository documentation index](../START_HERE.md).
+The [published reader](https://niksacdev.github.io/dash/) is the canonical user guide linked from the repository README. Group chapters by evaluation task in the summary. Use descriptive section headings so mdBook can build each chapter’s section navigation. Edit the task chapters in [src](src/) and keep the [chapter list](src/SUMMARY.md) in reading order. The downloadable two-case dataset is also the source for the inline example. Engineering records and archived designs live in the [repository documentation index](../START_HERE.md).
 
 ## Preview a change
 
