@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="overview.css" />
     <link rel="stylesheet" href="tour.css" />
     <link rel="stylesheet" href="expert-log.css" />
+    <script defer src="keyboard.js"></script>
     <script defer src="quick-picker.js"></script>
     <script defer src="tour-scenes.js"></script>
     <script defer src="capabilities.js"></script>
@@ -105,6 +106,8 @@
         </symbol>
       </defs>
     </svg>
+    <button type="button" id="skip-workspace">Skip to workspace content</button>
+    <button type="button" class="skip-actions" popovertarget="keyboard-actions">Jump to a workspace action</button>
     <aside id="workspace-sidebar">
       <a href="#home" class="brand" aria-label="DASH home"
         ><img src="assets/dash-mark.svg" alt="">DASH</a
@@ -122,7 +125,18 @@
         <button id="nav-toggle" type="button" popovertarget="workspace-sidebar" aria-label="Open navigation" aria-controls="workspace-sidebar" aria-expanded="false">Menu</button>
         <span class="breadcrumb">DASH <i>/</i> <strong id="crumb">Workbench</strong></span>
         <div class="header-actions">
-          <small class="app-version"><span class="visually-hidden">DASH version </span><span>v{{DASH_VERSION}}</span><span>{{DASH_REVISION}}</span></small>
+          <div class="version-tools">
+            <button id="keyboard-open" type="button" popovertarget="keyboard-actions" aria-label="Keyboard shortcuts" title="Keyboard shortcuts">
+              <svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M5 9h2m2 0h2m2 0h2m2 0h2M5 12h2m2 0h2m2 0h2m2 0h2M7 15h10"/></svg>
+              <span>Shortcuts</span>
+            </button>
+            <small class="app-version"><span class="visually-hidden">DASH version </span><span>v{{DASH_VERSION}}</span><span>{{DASH_REVISION}}</span></small>
+          </div>
+          <div id="keyboard-actions" popover="auto" role="group" aria-labelledby="keyboard-title" aria-describedby="keyboard-help">
+            <strong id="keyboard-title">Keyboard shortcuts</strong>
+            <p id="keyboard-help">Press a listed letter to focus its control. Press Enter to use it. Escape closes this list.</p>
+            <div data-keyboard-list></div>
+          </div>
           <fieldset id="appearance">
             <legend class="visually-hidden">Appearance</legend>
             <label title="Light mode">
@@ -159,7 +173,7 @@
       </div>
       <div class="tour-body">
         <div class="tour-art"></div>
-        <h2 id="tour-title" tabindex="-1" autofocus></h2>
+        <h1 id="tour-title" tabindex="-1" autofocus></h1>
         <span id="tour-status" hidden></span>
         <p id="tour-detail"></p>
         <p id="tour-error" role="alert" hidden></p>

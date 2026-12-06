@@ -32,6 +32,21 @@ npm ci
 npm start
 ```
 
+### Use the keyboard in a run
+
+The first two Tab stops let you **Skip to workspace content** or **Jump to a workspace action**. You can also open **Keyboard shortcuts** beside the version number. In that list, press a listed letter to focus its control. Press Enter to activate the control, or Escape to return to the button that opened the list.
+
+| While the shortcuts list is open | Focus this control |
+| --- | --- |
+| N | New run |
+| S | Save draft |
+| T | The current evaluation stage |
+| C | The available primary action, named in the list |
+| R | Candidate outputs in a saved report |
+| E | Evaluation scores and evidence in a saved report |
+
+**Quick compare**, **Agent EvalBench** and **Dataset run** use the same stage controls. With a stage button focused, Left and Right move focus through available stages. Home and End reach the first and last available stage. Press Enter or Space to switch. Within **New run** and the shortcuts list, use Up and Down to move between choices. The letters above apply only inside the shortcuts list, so you can type them normally in a task or answer field.
+
 ### Open DASH from Finder on macOS
 
 After `npm ci`, double-click **Open DASH.command** in `dash-desktop/`. This creates a launcher in `~/Applications/DASH.app`. Keep the checkout on your Mac. If you move it, run the launcher setup again.

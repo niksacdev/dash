@@ -1,3 +1,4 @@
+import {checkKeyboardWindow} from "./keyboard-window.cjs";
 import {checkPlatformTraceWindow} from "./platform-traces-window-smoke.cjs";
 import {checkKnowledgeWindow} from "./expert-knowledge-window-smoke.cjs";
 import {checkProviderReasoning} from "./provider-reasoning-smoke.cjs";
@@ -427,7 +428,7 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
   const manifest: unknown = JSON.parse(readFileSync(path.join(__dirname, "../../package.json"), "utf8"));
   const {version} = z.object({version:z.string()}).parse(manifest);
   async function checkControlColors() {
-    const versionLabel = await js(`document.querySelector("#appearance")?.previousElementSibling?.textContent.trim()`);
+    const versionLabel = await js(`document.querySelector(".version-tools .app-version")?.textContent.trim()`);
     const prefix = "DASH version v" + version;
     assert.ok(typeof versionLabel === "string" && versionLabel.startsWith(prefix));
     const build = versionLabel.slice(prefix.length);
@@ -526,7 +527,7 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
       await wait("innerWidth === "+width);
       const bounds=await js(`(() => {
         const rect=selector=>document.querySelector(selector).getBoundingClientRect();
-        const viewport=document.documentElement.clientWidth,menu=rect('#nav-toggle'),actions=['#appearance','#repository-link','#new-run-trigger','.app-version'].map(rect);
+        const viewport=document.documentElement.clientWidth,menu=rect('#nav-toggle'),actions=['#appearance','#repository-link','#new-run-trigger','#keyboard-open','.app-version'].map(rect);
         const order=(a,b)=>Boolean(document.querySelector(a).compareDocumentPosition(document.querySelector(b)) & Node.DOCUMENT_POSITION_FOLLOWING);
         return {overflow:document.documentElement.scrollWidth-viewport,namedNav:menu.width>0 && menu.left>=0,
           controlsFit:actions.every(r=>r.width>0 && r.left>=0 && r.right<=viewport),
@@ -638,6 +639,7 @@ app
     assert.equal(await js("!!document.querySelector('#overview-tour:modal,#tour-open:not([hidden])')"),false);
     await js("location.hash='home'");
     await checkOverviewTour(window,js,wait);
+    await checkKeyboardWindow(window,js,wait,"entry");
     await wait("document.querySelector('.overview-work h1')?.textContent==='Overview'");
     await wait("document.querySelector('#overview-total-runs')?.textContent === '0'");
     await checkIpc(window);
@@ -662,6 +664,7 @@ app
     })()`);
     await wait("document.querySelector('#wf-fixture')");
     await checkActionSpacing(window,js,".wf-actions:has(#wf-variant)","form");
+    await checkKeyboardWindow(window,js,wait,"dataset");
     const sourceId=z.string().min(1).parse(await js("document.querySelector('#ds').value"));
     await clickVisibleLabel("summary","Test the scenario grader with saved answers");
     assert.equal(bench.db.prepare("SELECT COUNT(*) AS n FROM runs").get()?.n,0);
@@ -681,6 +684,7 @@ app
     const [fixtureRun]=z.array(z.object({id:z.string()})).length(1).parse(bench.db.prepare("SELECT id FROM runs").all());
     assert.equal(await js("location.hash"),"#run/"+fixtureRun.id,"Discard opens the one requested fixture replay");
     assert.equal(bench.detail(fixtureRun.id).manifest.datasetId,sourceId);
+    await checkKeyboardWindow(window,js,wait,"report");
     await checkActionSpacing(window,js,".workspace-toolbar","toolbar");
     async function checkEarningsEvidence() {
       await clickVisibleLabel("summary","Run configuration and telemetry");
@@ -726,6 +730,7 @@ app
     await checkActionSpacing(window,js,".inspected-run .workspace-toolbar","toolbar");
     await js("location.hash='graders'");
     await wait("document.getElementById('grader-authoring')");
+    await checkKeyboardWindow(window,js,wait,"catalog");
     await js("document.querySelector('#grader-authoring>summary').click();document.querySelector('[name=grader-authoring-mode][value=manual]').click()");
     await checkActionSpacing(window,js,"#grade-create .gc-actions","form");
     await js("location.hash='developer'");

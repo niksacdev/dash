@@ -102,6 +102,7 @@ export async function checkPlatformTraceWindow(bench:Bench,win:BrowserWindow,js:
       await click(toolReader+">summary");
       await wait("document.querySelector("+q(toolReader+" [role=status]")+")?.textContent.includes('Reading')");
       await js("document.querySelector("+q(row+' [role=tab][aria-selected=true]')+").focus()");
+      assert.equal(await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',altKey:true,ctrlKey:true,cancelable:true,bubbles:true}))"),true,"Developer leaves modified assistive navigation unclaimed");
       win.webContents.sendInputEvent({type:"keyDown",keyCode:"Down"});win.webContents.sendInputEvent({type:"keyUp",keyCode:"Down"});
       await wait("document.activeElement?.dataset.journeyKind==='model' && !document.querySelector('[data-trace-exchange] pre')");
       release();await js("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
