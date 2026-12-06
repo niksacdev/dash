@@ -30,10 +30,28 @@ For a live dataset, the Effect scheduler admits candidate–case pairs within th
 
 ## Where inference runs
 
+<figure class="case-sequence hosting-flow" aria-labelledby="hosting-title">
+<figcaption id="hosting-title"><strong>Two paths from dispatch to answer</strong></figcaption>
+<input type="checkbox" id="animate-hosts" class="sequence-toggle"><label for="animate-hosts">Animate inference paths</label>
 <div class="hosting-routes">
-<div><h3>Direct model</h3><p><strong>Workspace</strong><br>Model adapter</p><p><strong>Model server</strong><br>LM Studio or Ollama</p><p><strong>Inference engine</strong><br>For example, llama.cpp with GGUF weights inside LM Studio</p><small>Returns the answer, stop reason and available runtime measurements.</small></div>
-<div><h3>External agent</h3><p><strong>Workspace</strong><br>Agent provider adapter</p><p><strong>Agent harness</strong><br>Owner-deployed Pi or Hermes endpoint</p><p><strong>Model and tools</strong><br>Tool calls and a model API, such as LM Studio or a tool-capable llama-server behind Pi.</p><small>Returns the answer and the model turns, tool events and usage the host reports.</small></div>
+<div><h3>Direct model</h3>
+<ol>
+<li><strong>DASH → LM Studio</strong><span>Send the public case to the selected model instance.</span></li>
+<li><strong>LM Studio → llama.cpp</strong><span>Run the prediction with the loaded GGUF model.</span></li>
+<li><strong>llama.cpp → LM Studio</strong><span>Return generated output and available runtime stats.</span></li>
+<li><strong>LM Studio → DASH</strong><span>Return the candidate answer for checkpointing.</span></li>
+</ol></div>
+<div><h3>External agent</h3>
+<ol>
+<li><strong>DASH → Pi or Hermes</strong><span>Start an isolated case on the owner’s agent release.</span></li>
+<li><strong>Agent → model server</strong><span>Send the task and available tools. Pi can call LM Studio or a standalone llama-server.</span></li>
+<li><strong>Model → agent</strong><span>Request a tool with arguments, such as a packet ID.</span></li>
+<li><strong>Agent ⇄ owner’s tool</strong><span>Call the register and receive its result.</span></li>
+<li><strong>Agent ⇄ model server</strong><span>Supply the tool result and receive a final answer.</span></li>
+<li><strong>Agent → DASH</strong><span>Return the answer and available trace evidence.</span></li>
+</ol></div>
 </div>
+</figure>
 
 **LM Studio and llama.cpp occupy different layers.** DASH discovers a model instance through LM Studio and sends inference to that server. LM Studio can execute GGUF weights with llama.cpp or, on Apple Silicon, use an MLX runtime. DASH attributes model TTFT to an instance only when the saved provider evidence identifies it. [LM Studio runtimes](https://lmstudio.ai/docs/app) · [Interpret timing measurements](results.md#separate-candidate-and-harness-measurements)
 

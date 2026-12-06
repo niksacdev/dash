@@ -60,9 +60,23 @@
 .hosting-routes { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,15em),1fr)); gap: 1em; }
 .hosting-routes > div { padding: 1em; border: 1px solid var(--edge); border-radius: .75em; background: var(--panel); }
 .hosting-routes h3 { margin: 0; }
-.content .hosting-routes p { position: relative; padding: .35em 0 .35em 1.05em; border-left: 2px solid var(--links); margin: .65em 0; line-height: 1.4; }
-.hosting-routes p + p::before { content: "↓"; position: absolute; top: -.85em; left: -.36em; color: var(--links); font-size: .85em; }
-.hosting-routes small { display: block; padding-top: .4em; border-top: 1px solid var(--edge); }
+.hosting-routes ol { margin: .65em 0 0; padding-left: 1.35em; }
+.content .hosting-routes li { padding: .4em .3em; line-height: 1.4; }
+.hosting-routes li + li { border-top: 1px solid var(--edge); }
+.hosting-routes li span { display: block; font-size: .86em; }
+@media (prefers-reduced-motion: no-preference) {
+  .sequence-toggle:checked ~ .hosting-routes li { animation: host-message 9s linear infinite; }
+  .hosting-routes li:nth-child(2) { --delay: 1.5s; }
+  .hosting-routes li:nth-child(3) { --delay: 3s; }
+  .hosting-routes li:nth-child(4) { --delay: 4.5s; }
+  .hosting-routes li:nth-child(5) { --delay: 6s; }
+  .hosting-routes li:nth-child(6) { --delay: 7.5s; }
+  .sequence-toggle:checked ~ .hosting-routes li { animation-delay: var(--delay, 0s); }
+  @keyframes host-message {
+    0%, 16% { background: color-mix(in srgb, var(--links) 15%, var(--bg)); box-shadow: inset 3px 0 var(--links); }
+    17%,100% { background: transparent; box-shadow: none; }
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .sequence-toggle:checked ~ .sequence-messages li {
     animation: case-message 12s linear infinite; animation-delay: calc(var(--i) * 1s);
