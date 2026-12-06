@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {once} from "node:events";
 import type {BrowserWindow} from "electron";
 import {z} from "zod";
 
@@ -30,7 +31,13 @@ export async function checkKeyboardWindow(win:BrowserWindow,read:Read,wait:Wait,
     await client.sendCommand("Emulation.setFocusEmulationEnabled",{enabled:true});
     await wait("document.hasFocus()");
     if(surface==="entry"){
-      await focus(".brand");await key("Tab",9,8);await focused(".skip-actions");
+      // Start where an operator enters a fresh document. The sidebar brand is
+      // hidden at narrow widths, and the previous tour has its own focus state.
+      const loaded=once(win.webContents,"did-finish-load",{signal:AbortSignal.timeout(10000)});
+      win.webContents.reload();await loaded;
+      await wait("document.querySelector('.overview-work h1') && document.activeElement===document.body");
+      await key("Tab",9);await focused("#skip-workspace");
+      await key("Tab",9);await focused(".skip-actions");
       await key("Enter",13);await focused("#keyboard-actions button");await key("Escape",27);await focused(".skip-actions");
       await key("Tab",9,8);await focused("#skip-workspace");
       await key("Enter",13);await focused("#screen");assert.equal(await read("location.hash"),"#home");
