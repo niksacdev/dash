@@ -605,6 +605,9 @@ app
     process.argv.push("--developer");
     const window = await (await import("../desktop.cjs")).openWorkspaceWindow(bench);
     process.argv.pop();
+    // The smoke navigates and reloads before the first compositor frame can
+    // fire ready-to-show on Xvfb. Map the loaded test window before those actions.
+    window.showInactive();
     const js:RendererEval = async source => {
       try { return await window.webContents.executeJavaScript(source); }
       catch (error) { throw new Error("Renderer assertion failed: " + source, {cause:error}); }
