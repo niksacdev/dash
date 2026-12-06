@@ -2952,6 +2952,12 @@ async function smoke() {
     await fill("[name=decision-endpoint]",decisionOrigin);
     await click("#grade-discover");
     await wait(()=>js("document.querySelector('[name=decision-model]').value==="+q(checkpoint)),"MLX preloaded checkpoint from health");
+    await fill("[name=decision-model]","relative/checkpoint");
+    await click("#grade-create button.yellow");
+    await wait(()=>js("document.querySelector('#grade-create [data-action-error]')?.textContent.includes('absolute local checkpoint')"),"A relative checkpoint has an actionable save error");
+    assert.equal(versionId(3),undefined);
+    assert.equal(mlxGrades,0);
+    await fill("[name=decision-model]",checkpoint);
     await click("#grade-create button.yellow");
     await wait(()=>versionId(3),"Pinned MLX grader version");
     const mlxId=z.string().parse(versionId(3));

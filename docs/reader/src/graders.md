@@ -94,6 +94,8 @@ A local decision model can judge a bounded question such as “Does the handoff 
 
 For a reusable yes/no check, set the pass and fail cutoffs and test an answer between them. The judge can leave that answer unscored. Verify the native decision endpoint before selecting it for both candidates. [Decision grader setup](https://github.com/niksacdev/dash/blob/main/docs/guides/workbench.md#use-a-decision-model-as-a-grader)
 
+For MLX-VLM, use **Find decision models** to read the preloaded checkpoint from the local server. Save the absolute path reported by the server with the grader revision.
+
 ## When a judge cannot score
 
 <a id="choose-the-scoring-model"></a>

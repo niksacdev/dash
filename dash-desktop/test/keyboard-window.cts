@@ -25,6 +25,10 @@ export async function checkKeyboardWindow(win:BrowserWindow,read:Read,wait:Wait,
   };
   client.attach();
   try{
+    // The smoke window is shown without activation. Give keyboard traversal
+    // the same page focus an operator has, scoped to this debugger session.
+    await client.sendCommand("Emulation.setFocusEmulationEnabled",{enabled:true});
+    await wait("document.hasFocus()");
     if(surface==="entry"){
       await focus(".brand");await key("Tab",9,8);await focused(".skip-actions");
       await key("Enter",13);await focused("#keyboard-actions button");await key("Escape",27);await focused(".skip-actions");

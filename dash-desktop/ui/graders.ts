@@ -1111,8 +1111,6 @@ document.addEventListener("submit",async e=>{
         const local=field("decision-provider")==="local",failAt=Number(field("decision-fail"));
         if(!(failAt>=0 && failAt<definition.threshold && definition.threshold<=1)) throw Error("Choose a fail cutoff below the pass cutoff, both between 0 and 1.");
         const protocol=field("decision-protocol")==="mlx-vlm"?"mlx-vlm":"systemone",fallbackModel=field("decision-fallback").trim();
-        if(local && protocol==="mlx-vlm" && [field("decision-model").trim(),fallbackModel].some(id=>id && !id.startsWith("/")))
-          throw Error("For MLX-VLM, enter the absolute checkpoint directory served by the local runtime.");
         definition.decision=local ? {provider:"local",endpoint:field("decision-endpoint").trim(),model:field("decision-model").trim(),failAt,protocol,...(fallbackModel && {fallbackModel})} :
           {provider:"openrouter",model:field("decision-hosted-model"),failAt};
         delete definition.judgeId;
