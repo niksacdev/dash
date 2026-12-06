@@ -1,3 +1,4 @@
+import {publicFile} from "../../dash-desktop/scripts/public-file.mts";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -91,8 +92,10 @@ mkdirSync(parent, { recursive: true });
 const output = mkdtempSync(join(parent, "reader-build-"));
 try {
   execFileSync(mdbook, ["build", book, "--dest-dir", output], { stdio: "inherit" });
-  copyFileSync(join(root, "dash-desktop/ui/assets/scarlet-circuit.jpg"), join(output, "circuit.jpg"));
-  for (const name of ["LICENSE", "NOTICE"]) copyFileSync(join(root, name), join(output, name + ".txt"));
+  copyFileSync(publicFile(root, "dash-desktop/ui/assets/scarlet-circuit.jpg"), join(output, "circuit.jpg"));
+  copyFileSync(publicFile(root, "dash-desktop/ui/assets/dash-mark.svg"), join(output, "favicon.svg"));
+  copyFileSync(publicFile(root, "dash-desktop/ui/assets/dash-icon.png"), join(output, "favicon.png"));
+  for (const name of ["LICENSE", "NOTICE"]) copyFileSync(publicFile(root, name), join(output, name + ".txt"));
   // Generate from repository sources into this empty build. A workspace database is never a publication input.
   mkdirSync(join(output, "downloads"));
   execFileSync(process.execPath, [join(root, "packages/service/dist/scripts/bootstrap.mjs"), "--output", join(output, publicCatalog)], {

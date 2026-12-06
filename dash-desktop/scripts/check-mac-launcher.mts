@@ -68,8 +68,9 @@ try {
             for (let n = 0; n < 50 && !document.querySelector('#overview-tour:modal'); n++)
               await new Promise(resolve => setTimeout(resolve, 100));
             const image = document.querySelector('.brand img');
-            await image.decode();
-            return { tourOpen: Boolean(document.querySelector('#overview-tour:modal')), iconWidth: image.naturalWidth, hasTagline: visibleCopy().includes(tagline),
+            const overviewMark = document.querySelector('.overview-title img');
+            await Promise.all([image.decode(), overviewMark.decode()]);
+            return { tourOpen: Boolean(document.querySelector('#overview-tour:modal')), iconWidth: image.naturalWidth, sharedMark: overviewMark.currentSrc === image.currentSrc, hasTagline: visibleCopy().includes(tagline),
               hasProductName: visibleCopy().includes('Domain Assessment & Scoring Harness') };
           })()\`);
           const result = { name: app.getName(), title: win.getTitle(), ...brand };
@@ -104,7 +105,7 @@ try {
   assert.ok(observed, "Finder launcher did not open the DASH window");
   assert.deepEqual(JSON.parse(observed), {
     name: "DASH", title: "DASH — Domain Assessment & Scoring Harness",
-    tourOpen:true, iconWidth: 1024, hasTagline: true, hasProductName: true,
+    tourOpen:true, iconWidth: 1024, sharedMark: true, hasTagline: true, hasProductName: true,
   });
   assert.ok((await stat(join(profile, "dash.sqlite"))).isFile());
   console.log("Verified Finder launch, first-use tour, DASH title, logo, tagline and isolated workspace.");

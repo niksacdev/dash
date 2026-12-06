@@ -83,6 +83,8 @@ body:has(.overview) #screen {
 .timing-strip strong { font-weight: 650; color: var(--ink); }
 .overview-work { padding: 24px var(--inset) 28px; }
 .overview-work h1 { margin:0 0 4px; font-size:var(--page-title); }
+.overview-title { display:flex; align-items:center; gap:.65rem; }
+.overview-title img { flex:none; width:clamp(32px, 3.5vw, 42px); height:auto; }
 .overview-description {margin:0 0 20px;color:var(--muted);line-height:1.45}
 .overview-work section h2 {margin:0 0 10px;font-size:var(--section-title)}
 .tiles {
