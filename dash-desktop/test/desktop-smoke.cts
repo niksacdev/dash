@@ -10,7 +10,7 @@ import {checkOverviewTour} from "./overview-tour-smoke.cjs";
 import {checkRerunSharing} from "./rerun-sharing-smoke.cjs";
 import * as providers from "../lib/providers.cjs";
 import {checkExpertLog} from "./expert-log-smoke.cjs";
-import {app, BrowserWindow, ipcMain, shell} from "electron";
+import {app, BrowserWindow, ipcMain, nativeImage, shell} from "electron";
 import {once} from "node:events";
 import {existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync} from "node:fs";
 import * as os from "node:os";
@@ -144,7 +144,9 @@ async function checkIpc(window:BrowserWindow) {
 async function captureScreenshot(client:Electron.Debugger, name:string) {
   const frame=await client.sendCommand("Page.captureScreenshot",{format:"png"});
   const {data}=z.object({data:z.string().min(1)}).parse(frame);
-  writeFileSync(path.join(temporary,name),Buffer.from(data,"base64"));
+  const png=Buffer.from(data,"base64");
+  assert.ok(!nativeImage.createFromBuffer(png).isEmpty(),name+" should contain a decodable screenshot.");
+  writeFileSync(path.join(temporary,name),png);
 }
 
 async function checkActionSpacing(window:BrowserWindow,js:RendererEval,selector:string,kind:"toolbar"|"trace"|"form") {
@@ -647,7 +649,7 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
     await wait("document.querySelector('#new-run-choices').matches(':popover-open')");
     const menuBounds=rectShape.parse(await js("document.querySelector('#new-run-choices').getBoundingClientRect().toJSON()"));
     assert.ok(menuBounds.left>=0 && menuBounds.right<=390,"The run menu fits at phone width");
-    await key("Tab",9);await wait("document.activeElement.dataset.newRun==='quick'");
+    await wait("document.activeElement.dataset.newRun==='quick'");
     await key("Tab",9);await wait("document.activeElement.hasAttribute('data-new-agent-bench')");
     await key("Tab",9);await wait("document.activeElement.dataset.newRun==='dataset'");
     await key("Escape",27);await wait("!document.querySelector('#new-run-choices').matches(':popover-open')");
@@ -744,11 +746,14 @@ app
     await wait("document.querySelector('.overview-work h1')?.textContent==='Overview'");
     await wait("document.querySelector('#overview-total-runs')?.textContent === '0'");
     await checkIpc(window);
-    await js("document.fonts.ready.then(()=>true)");
     assert.ok(window.isVisible(),"The workspace needs a mapped window for native screen capture.");
-    const capture = await window.webContents.capturePage();
-    assert.ok(!capture.isEmpty(),"Overview should produce a native screenshot.");
-    writeFileSync(path.join(temporary, "home.png"), capture.toPNG());
+    await wait("document.visibilityState==='visible' && document.fonts.status==='loaded'");
+    await js("requestAnimationFrame(()=>requestAnimationFrame(()=>document.querySelector('.overview-work')?.setAttribute('data-smoke-painted','true')));true");
+    await wait("document.querySelector('.overview-work')?.getAttribute('data-smoke-painted')==='true'");
+    const client=window.webContents.debugger;
+    client.attach();
+    try {await captureScreenshot(client,"home.png");}
+    finally {client.detach();}
     async function clickVisibleLabel(selector:string,label:string) {
       const control="Array.from(document.querySelectorAll("+JSON.stringify(selector)+")).find(el=>el.checkVisibility() && el.textContent.trim()==="+JSON.stringify(label)+")";
       await wait("!!"+control);
