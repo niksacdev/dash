@@ -36,6 +36,7 @@ function showGdpvalTask(panel:HTMLDetailsElement) {
   gdpvalReads.delete(panel);
   const quick=panel.dataset.gdpvalMode==="quick",ready=collection.tasks.filter(item=>item.status==="ready");
   const blocked=collection.tasks.filter(item=>item.status==="blocked");
+  const fidelity=quick?"This baseline uses the published request verbatim. Prompt simulation is available for custom Quick inputs.":"Each case keeps its own published request. This run applies no ambiguity, noise or false-premise changes.";
   const blockedText=blocked.length?" Excluded from this snapshot: "+blocked.map(item=>item.title).join(", ")+".":"";
   const disabled=quick?task.status==="blocked":!ready.length;
   view.innerHTML='<div class="gdpval-provenance"><strong>'+esc(task.occupation)+'</strong><small>GDPval sector · '+esc(task.sector)+'</small></div>'+
@@ -46,7 +47,7 @@ function showGdpvalTask(panel:HTMLDetailsElement) {
     '<details class="gdpval-citation"><summary>Source citation</summary><p>OpenAI GDPval · '+esc(task.id)+'</p><p>Revision · '+esc(collection.revision)+'</p><p>'+esc(collection.sourceUrl)+'</p></details>'+
     '<p class="wf-hint">Previewing or loading retrieves the published task on first use and keeps a local copy.</p>'+
     '<div class="row"><button type="button" class="quiet" data-gdpval-preview>Preview original request</button>'+
-    '<button type="button" data-gdpval-load'+(disabled?' disabled':'')+'>'+esc(quick?"Use this Quick sample":"Use this dataset")+'</button></div>'+
+    '<button type="button" data-gdpval-load'+(disabled?' disabled':'')+'>'+esc(quick?"Use this Quick sample":"Use this dataset")+'</button></div><p class="wf-hint">'+esc(fidelity)+'</p>'+
     '<p role="status" data-gdpval-status></p><div data-gdpval-preview-body></div>';
 }
 
@@ -102,7 +103,7 @@ async function loadGdpvalSelection(panel:HTMLDetailsElement,button:HTMLButtonEle
   let prior=workflows[mode],savedDraft=captureRunDraft(mode),privateVersion=mountedDrafts.get(mode)?.privateVersion;
   const owns=launchOwnsSetup();
   const ticket=Symbol();gdpvalReads.set(panel,ticket);
-  const owned=()=>panel.isConnected && panel.open && button.isConnected && owns() && workflows[mode]===prior && gdpvalReads.get(panel)===ticket;
+  const owned=()=>currentRunStage(prior)==="input" && panel.isConnected && panel.open && button.isConnected && owns() && workflows[mode]===prior && gdpvalReads.get(panel)===ticket;
   const unchanged=()=>sameDraft(savedDraft,captureRunDraft(mode)) && privateVersion===mountedDrafts.get(mode)?.privateVersion;
   button.disabled=true;
   try{
@@ -129,7 +130,7 @@ async function loadGdpvalSelection(panel:HTMLDetailsElement,button:HTMLButtonEle
       writeGraderAttachment(scope,sample.graderIds,false,sample.graderIds.map((id,index)=>({id,index})));
       quickGradingPlans.delete(sample.approved.id);resumedQuickId=null;rememberQuickLineup();
     }else{
-      packId=dataset.pack;datasetId=dataset.id;workflows.dataset=plannerState("dataset");workflows.dataset.datasetId=dataset.id;
+      packId=dataset.pack;datasetId=dataset.id;workflows.dataset=plannerState("dataset");workflows.dataset.datasetId=dataset.id;workflows.dataset.runStage="candidates";
       readDatasetSetup=true;missingDatasetSetup=false;
       datasetScorerChoices.set(dataset.id,"case-judge");
       const scope=activeDatasetGraderScope();
@@ -138,8 +139,7 @@ async function loadGdpvalSelection(panel:HTMLDetailsElement,button:HTMLButtonEle
     }
     clearBudgetPreviews();installScorecardDraft(mode,cardScope(mode),null);
     await render(true);
-    const target=document.querySelector<HTMLElement>('[data-picker-mode="'+mode+'"] .picker-heading h2');
-    if(target){target.tabIndex=-1;target.focus({preventScroll:true});target.scrollIntoView({block:"nearest"});}
+    focusCandidateHeading(mode);
   }catch(error){if(owned())gdpvalStatus(panel,errorText(error));}
   finally{if(button.isConnected)button.disabled=false;}
 }

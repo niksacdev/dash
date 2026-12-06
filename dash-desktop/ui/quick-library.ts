@@ -2,7 +2,7 @@
 
 // Keep only references and non-text controls in this Electron profile. Prompt and rubric text have separate owners.
 interface QuickRubricControls {checkpoints?:CheckpointSetting;customIntroduction?:boolean;binary?:boolean;judgeEdited?:boolean;index:number;judge:string;cutoff:number|null;evidence:"task-answer"|"reference";customText:boolean}
-interface QuickLineup {caseJudgeId?:string;visualEvidence?:UiVisualRef[];sampling?:UiSamplingForm;inspectionOnly?:boolean;promptId:string;lanes:(string|null)[];rubrics:QuickRubricControls[]}
+interface QuickLineup {runStage?:RunStage;caseJudgeId?:string;visualEvidence?:UiVisualRef[];sampling?:UiSamplingForm;inspectionOnly?:boolean;promptId:string;lanes:(string|null)[];rubrics:QuickRubricControls[]}
 let resumedQuickId:string|null=null;
 let quickChooserFilter="";
 let quickReturnFocus:"design"|"grading"|null=null;
@@ -31,7 +31,7 @@ function readQuickSession() {
             entry.lanes.every(id=>id===null || typeof id==="string" && id.length<=500) &&
             (!entry.lanes[0] || entry.lanes[0]!==entry.lanes[1])) {
           const rubrics=Array.isArray(entry.rubrics) ? entry.rubrics.slice(0,8).filter(validRubricControls).map(({index,judge,judgeEdited,cutoff,evidence,customText,customIntroduction,binary,checkpoints})=>({index,judge,judgeEdited,cutoff,evidence,customText,customIntroduction,binary,checkpoints})) : [];
-          quickSession.lineups.push({promptId:entry.promptId,...(typeof entry.caseJudgeId==="string" && entry.caseJudgeId.length<=500 && {caseJudgeId:entry.caseJudgeId}),visualEvidence:visualBindings(entry.visualEvidence),sampling:savedSamplingForm(entry.sampling),lanes:[entry.lanes[0],entry.lanes[1]],rubrics,inspectionOnly:entry.inspectionOnly===true});
+          quickSession.lineups.push({promptId:entry.promptId,runStage:readRunStage(entry.runStage),...(typeof entry.caseJudgeId==="string" && entry.caseJudgeId.length<=500 && {caseJudgeId:entry.caseJudgeId}),visualEvidence:visualBindings(entry.visualEvidence),sampling:savedSamplingForm(entry.sampling),lanes:[entry.lanes[0],entry.lanes[1]],rubrics,inspectionOnly:entry.inspectionOnly===true});
         }
       }
       if (typeof stored.active==="string" && quickSession.lineups.some(l=>l.promptId===stored.active)) quickSession.active=stored.active;
@@ -57,7 +57,7 @@ function rememberQuickLineup(lanesChanged=false) {
   quickSession.active=id;
   quickSession.lineups=quickSession.lineups.filter(item=>item.promptId!==id).slice(-11);
   const lanes=pendingQuickLineup===id && previous ? previous.lanes : [...modelSelections.quick.lanes];
-  quickSession.lineups.push({promptId:id,...(workflows.quick.approved?.gdpvalSource && {caseJudgeId:workflows.quick.caseJudgeId}),...visualLaunchFields(workflows.quick),sampling:workflows.quick.sampling,lanes,rubrics,inspectionOnly:plan?.inspectionOnly ?? previous?.inspectionOnly ?? false});
+  quickSession.lineups.push({promptId:id,runStage:workflows.quick.runStage,...(workflows.quick.approved?.gdpvalSource && {caseJudgeId:workflows.quick.caseJudgeId}),...visualLaunchFields(workflows.quick),sampling:workflows.quick.sampling,lanes,rubrics,inspectionOnly:plan?.inspectionOnly ?? previous?.inspectionOnly ?? false});
   persistQuickSession();
 }
 function restoredRubric(id:string,index:number) {
@@ -92,11 +92,13 @@ function restoreActiveQuick() {
   const prompt=state.prompts.find(p=>p.id===quickSession.active && p.mode==="quick");
   if (prompt) {
     const visual=visualBindings(quickSession.lineups.find(item=>item.promptId===prompt.id)?.visualEvidence);
-    useWorkflowPrompt(prompt,false,null);workflows.quick.visualEvidence=visual;resumedQuickId=prompt.id;rememberQuickLineup();
+    const stage=quickSession.lineups.find(item=>item.promptId===prompt.id)?.runStage;
+    useWorkflowPrompt(prompt,false,null);workflows.quick.runStage=stage;workflows.quick.visualEvidence=visual;resumedQuickId=prompt.id;rememberQuickLineup();
   }
   else leaveQuickSetup();
 }
 interface DatasetSetupDraft {
+  runStage?:RunStage;
   visualEvidence?:UiVisualRef[];
   sampling?:UiSamplingForm;
   snapshot:string;variant:string|null;lineageParentId?:string;launchRequestId?:string;lanes:(string|null)[];scorer:string|null;judge:string;inputCap:string;outputCap:string;
@@ -113,7 +115,7 @@ function rememberDatasetSetup() {
   const d=dataset(),w=workflows.dataset;
   if(!d || missingDatasetSetup || (w.variant && !w.approved))return;
   currentDatasetScope=activeDatasetGraderScope();
-  const record:DatasetSetupDraft={snapshot:d.id,...visualLaunchFields(w),sampling:w.sampling,variant:w.approved?.id ?? null,lineageParentId:w.lineageParentId,launchRequestId:w.launchRequestId,lanes:[...modelSelections.dataset.lanes],
+  const record:DatasetSetupDraft={snapshot:d.id,runStage:w.runStage,...visualLaunchFields(w),sampling:w.sampling,variant:w.approved?.id ?? null,lineageParentId:w.lineageParentId,launchRequestId:w.launchRequestId,lanes:[...modelSelections.dataset.lanes],
     scorer:datasetScorerChoices.get(d.id) ?? null,judge:w.caseJudgeId || "",inputCap:w.inputCap,outputCap:w.outputCap};
   try {localStorage.setItem(scopedStorage(datasetSetupKey,"dataset"),JSON.stringify(record));} catch { /* The active form remains usable. */ }
 }
@@ -132,6 +134,7 @@ function recoverDatasetSetup() {
     if (!d || (value.variant && !prompt)) {missingDatasetSetup=true;return;}
     if(prompt)useWorkflowPrompt(prompt,false,null);
     packId=d.pack;datasetId=d.id;workflows.dataset.datasetId=d.id;
+    workflows.dataset.runStage=readRunStage(value.runStage);
     workflows.dataset.sampling=savedSamplingForm(value.sampling);
     workflows.dataset.visualEvidence=visualBindings(value.visualEvidence);
     for(const key of ["lineageParentId","launchRequestId"] as const){
@@ -239,6 +242,8 @@ function focusReturnedQuickControl() {
   if (!quickReturnFocus) return;
   const focus=quickReturnFocus;
   quickReturnFocus=null;
+  const mode=workflowMode();
+  if(mode)void showRunStage(workflows[mode],"graders",false);
   if (focus==="design") {
     const panel=document.querySelector<HTMLDetailsElement>(".qc-workbench details[data-gd-scope]");
     if (panel) {panel.open=true;panel.querySelector("summary")?.focus();panel.scrollIntoView({block:"center"});}

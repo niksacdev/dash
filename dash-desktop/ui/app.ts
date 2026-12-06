@@ -735,8 +735,10 @@ async function runPage(id:string, record:string|undefined, seq:number) {
   }
   if (m.guardrailFailure) out += guardrailDetails(m.guardrailFailure);
   if (!live) {
-    out += evaluationVerdict(run) + scenarioResults(run) + responseComparison(run) + bar("Performance") + sharedPowerMeasurement(m,false) +
-      performanceCharts(await runPerformance(id, run)) + evaluationReport(run) + structuredOutputSummary(run) + runTraceStatus(run);
+    out += responseComparison(run) + evaluationVerdict(run) +
+      '<details class="report-disclosure"><summary>Performance and usage</summary>'+sharedPowerMeasurement(m,false)+performanceCharts(await runPerformance(id,run))+'</details>'+
+      '<details class="report-disclosure"><summary>Evaluation scores and evidence</summary>'+scenarioResults(run)+evaluationReport(run)+structuredOutputSummary(run)+'</details>'+
+      runTraceStatus(run)+'<details class="report-disclosure"><summary>Run configuration and telemetry</summary>';
   }
   out += workflowRunSummary(m, run.status);
   if(!m.fixture && m.parameters){
@@ -840,6 +842,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
         }),
       ) +
       "<small>Energy covers sampled intervals on the device running DASH, including other activity. Remote server energy is unavailable.</small></div>";
+  if(!live)out+="</details>";
   return (
     out +
     '<details class="card spacer"><summary>Run manifest</summary><pre>' +
@@ -950,6 +953,8 @@ async function render(discardEdits=false) {
     recoverDatasetSetup();
     if(pendingQuickLineup && state.servers.length && workflows.quick.approved?.id===pendingQuickLineup) recoverQuickLineup(workflows.quick.approved);
     if (route==="compare" || runAgentCatalogMode(place)==="quick") restoreActiveQuick();
+    const sourceMode=id==="gdpval" && (route==="compare" || route==="new")?(route==="compare"?"quick":"dataset"):null;
+    if(sourceMode && replacing && renderedLocation==="#home")workflows[sourceMode].runStage="input";
     $("#machine").textContent = state.device;
     const navRoute = route === "run" ? "history" : place.startsWith("#eval-agent/")?"eval-agent":route;
     const items = nav.map(
@@ -1051,8 +1056,6 @@ async function render(discardEdits=false) {
         html = await home();
     }
     if (seq !== token) return;
-    const sourceMode=id==="gdpval" && (route==="compare" || route==="new")?(route==="compare"?"quick":"dataset"):null;
-    if(sourceMode)html=gdpvalPicker(workflows[sourceMode],true)+html;
     const active = document.activeElement;
     const editing = active?.closest(".wf-page") && active.id && active.matches("input,textarea") ? active.id : null;
     const selection = editing && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && active.selectionStart!==null ? [active.selectionStart,active.selectionEnd] as const : null;
@@ -1072,7 +1075,7 @@ async function render(discardEdits=false) {
     paintWorkspace(screen,html,renderedLocation===place && !discardEdits);
     if(sourceMode && replacing){
       const choices=screen.querySelector<HTMLDetailsElement>("[data-gdpval-mode]");
-      if(choices){choices.open=true;choices.querySelector("summary")?.focus({preventScroll:true});}
+      if(choices && currentRunStage(workflows[sourceMode])==="input"){choices.open=true;choices.querySelector("summary")?.focus({preventScroll:true});}
     }
     const tracePanel=screen.querySelector<HTMLElement>("[data-trace-processing]");
     if(tracePanel?.dataset.traceProcessing)void paintTraceStatus(tracePanel,tracePanel.dataset.traceProcessing);
@@ -1103,7 +1106,7 @@ async function render(discardEdits=false) {
     if (replacing && measure!==undefined) {
       const evidence=screen.querySelector<HTMLDetailsElement>('.er-evidence[data-metric-index="'+measure+'"]');
       if (evidence) {
-        evidence.open=true;
+        for(let details:HTMLDetailsElement|null=evidence;details;details=details.parentElement?.closest("details") ?? null)details.open=true;
         evidence.querySelector("summary")?.focus({preventScroll:true});
         evidence.scrollIntoView({block:"center"});
       }
@@ -1195,7 +1198,7 @@ document.addEventListener("submit", async (e) => {
   const runMode = workflowMode();
   if (!runMode) return;
   const w = workflows[runMode],ownsSetup=launchOwnsSetup();
-  if (!w?.approved || w.busy || state.active) return;
+  if (!w?.approved || w.busy || state.active || currentRunStage(w)!=="execute") return;
   const form = e.target, approved = w.approved;
   const candidateIds = selectedModels(runMode);
   if (runMode === "quick" ? !canStartQuick() : !canStartDataset()) return;

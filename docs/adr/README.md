@@ -175,6 +175,8 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-06 | [0092 · Agent comparison and HIL on Overview](0092-overview-agents-hil.md) | Accepted | The maintainer requested distinct model and agent comparisons and a planned-feature label beneath HIL. | [Implementation review](https://github.com/niksacdev/dash/pull/111) |
 | 2026-12-06 | [0093 · Default chat judge](0093-default-chat-judge.md) | Proposed | Prefer a ready Gemma when choosing an independent local chat judge. Extends 0056 and 0089. | [Grader workflow](../reader/src/graders.md) |
 | 2026-12-06 | [0093 · Default chat judge](0093-default-chat-judge.md) | Accepted | The maintainer requested Gemma as the default in place of Omni LFM. | [Grader workflow](../reader/src/graders.md) |
+| 2026-12-06 | [0094 · Guided evaluation stages](0094-guided-evaluation-stages.md) | Proposed | Reuse one four-stage evaluation flow across model, agent and dataset cases. | [Operator guide](../reader/src/models.md#finish-an-approved-quick-evaluation) |
+| 2026-12-06 | [0094 · Guided evaluation stages](0094-guided-evaluation-stages.md) | Accepted | Nik requested reversible stages, distinct panels in both themes and output-first reports. | [Desktop workflow](../../dash-desktop/ui/run-stages.ts) |
 
 ## Maintaining the history
 

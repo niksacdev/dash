@@ -3,6 +3,7 @@ import {z} from "zod";
 import {mock} from "node:test";
 import {Bench} from "../lib/bench.cjs";
 import source=require("../lib/gdpval-source.cjs");
+import examples=require("../lib/gdpval-example.cjs");
 import {inventory,reply,present} from "./runtime-fixtures.cjs";
 import {opikJudgeRequest} from "./opik-judge-fixture.cjs";
 import type {LocalCandidate} from "../lib/runtime-types.cjs";
@@ -31,7 +32,11 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     const request=present(opikJudgeRequest(messages));
     return request.stage==="geval-steps"?reply("Check the submitted response against the criterion."):reply(JSON.stringify({score:10,reason:"The answer names the shift lead."}));
   };
-  const click=(selector:string)=>js("document.querySelector("+q(selector)+").click()");
+  const click=async(selector:string)=>{
+    const stage=await js("document.querySelector("+q(selector)+")?.closest('[data-stage-surface][hidden]')?.dataset.stageSurface");
+    if(typeof stage==="string")await js("document.querySelector("+q('.run-stages [data-stage-target="'+stage+'"]')+").click()");
+    return js("document.querySelector("+q(selector)+").click()");
+  };
   const choose=(selector:string,value:string)=>js("(()=>{const el=document.querySelector("+q(selector)+");el.value="+q(value)+";el.dispatchEvent(new Event('change',{bubbles:true}));})()");
   const at=(selector:string)=>"!!document.querySelector("+q(selector)+")";
   const route=(screen:string)=>js("location.hash="+q(screen));
@@ -45,6 +50,18 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
   try{
     await bench.refresh();
     await js("localStorage.setItem('dash.overviewTour.seen','1')");
+    await route("home");await wait(at('a[href="#compare/gdpval"]'));
+    const catalog=examples.gdpvalCatalog;
+    let giveCatalog=()=>{};
+    const catalogGate=new Promise<void>(resolve=>{giveCatalog=resolve;});
+    const delayedCatalog=mock.method(examples,"gdpvalCatalog",async()=>{await catalogGate;return catalog();});
+    try{
+      await click('a[href="#new/gdpval"]');
+      await wait("document.querySelector('[data-gdpval-body]')?.textContent.includes('Reading the sample catalogue')");
+      await click('.run-stages [data-stage-target="candidates"]');
+      await click('.run-stages [data-stage-target="input"]');
+      giveCatalog();await wait(at(picker));
+    }finally{giveCatalog();delayedCatalog.mock.restore();}
     await route("home");await wait(at('a[href="#compare/gdpval"]'));
     const overviewCopy=String(await js("document.querySelector('.overview-gdpval p')?.textContent"));
     assert.match(overviewCopy,/synthetic evaluation/);
@@ -82,8 +99,28 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     assert.ok(quick.assessments.some(a=>a.graderId.startsWith("gdpval-content-v1/") && a.value===1));
     assert.equal(inputs.length,2);
     await route("home");await wait(at('a[href="#new/gdpval"]'));await click('a[href="#new/gdpval"]');await wait(at(picker));
-    await choose(picker,"automotive");await click(active+" [data-gdpval-load]");
+    await choose(picker,"automotive");
+    const initialDataset=await js("document.querySelector('#ds').value");
+    let allowLoad=()=>{},started=()=>{};
+    const release=new Promise<void>(resolve=>{allowLoad=resolve;});
+    const loading=new Promise<void>(resolve=>{started=resolve;});
+    const load=examples.loadGdpvalExample;
+    const delayed=mock.method(examples,"loadGdpvalExample",async(...args:Parameters<typeof load>)=>{
+      started();await release;return load(...args);
+    });
+    try {
+      await click(active+" [data-gdpval-load]");await loading;
+      await click('.run-stages [data-stage-target="candidates"]');
+      await click('.run-stages [data-stage-target="input"]');
+      allowLoad();
+      await wait("!document.querySelector('[data-gdpval-load]').disabled");
+      assert.equal(await js("document.querySelector('#ds').value"),initialDataset,"An import abandoned during navigation cannot replace the active setup");
+      assert.equal(await js("document.querySelector('.run-stages [aria-current]').dataset.stageTarget"),"input");
+    }finally{allowLoad();delayed.mock.restore();}
+    await click(active+" [data-gdpval-load]");
     await wait(at("#dataset-run-form [name=caseJudgeId]"));
+    assert.equal(await js("document.querySelector('.run-stages [aria-current]').dataset.stageTarget"),"candidates");
+    assert.ok(await js("document.activeElement.closest('[data-stage-surface=candidates]')?.checkVisibility()"));
     assert.ok(String(await js("document.querySelector('#ds').selectedOptions[0].textContent")).includes("GDPval"));
     assert.equal(await js("document.querySelector('#dataset-run-form [name=caseJudgeId]').value"),judge.id);
     await click('[data-model="'+first.id+'"]');

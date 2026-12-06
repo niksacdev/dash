@@ -148,10 +148,10 @@ function datasetScorerControl() {
 }
 function datasetRunPage(w:UiWorkflow) {
   const d=dataset(), scenario=pack(), reference=scenario?.kind==="reference";
-  if (!d || !scenario) return '<section class="wf-page"><h1>'+entryName("dataset",activeScopes.dataset)+'</h1>'+link("Import a dataset →","datasets")+'</section>';
+  if (!d || !scenario) return '<section class="wf-panel">'+link("Import a dataset →","datasets")+'</section>';
   const error=w.error?'<p class="wf-error" role="alert">'+esc(w.error)+'</p>':'';
-  return '<section class="wf-page"><div class="wf-title"><h1>'+entryName("dataset",activeScopes.dataset)+'</h1></div>'+error+
-    '<form id="dataset-run-form" class="qc-workbench"><div class="dataset-case-setup"><h2>Evaluate saved cases</h2>'+pickers()+
+  return '<section>'+error+
+    '<form id="dataset-run-form" class="qc-workbench">'+stageSurface(w,"input",'<div class="dataset-case-setup"><h2>Evaluate saved cases</h2>'+pickers()+
     '<div class="wf-section-head"><p>'+esc(d.metadata.family)+' · '+esc(d.metadata.industry)+' · '+esc(d.count)+' cases</p>'+
     link("Inspect prompts and references →","datasets/"+encodeURIComponent(d.id),"link")+'</div>'+
     '<p>'+esc(reference ? "Each candidate receives the prompt or conversation saved with each case." : "Each candidate receives the scenario instructions and the input saved with each case.")+
@@ -161,9 +161,9 @@ function datasetRunPage(w:UiWorkflow) {
     '<label class="field"><span>Max input tokens</span><input name="inputCap" type="number" min="1" max="1000000" value="'+esc(w.inputCap)+'" placeholder="Automatic"></label>'+
     '<label class="field"><span>Max output tokens</span><input name="outputCap" type="number" min="1" max="1000000" value="'+esc(w.outputCap)+'" placeholder="Automatic"></label></div></details>'+
     (!rosterModels().some(m=>!m.needsKey)?'<p class="wf-hint">Connect a candidate in '+link("Local runtimes","providers","link")+' or use Connect a model endpoint below to start this run.</p>':"")+
-    '</div>'+runSetupControls("dataset")+'</form>'+endpointForm("dataset")+
+    '</div>')+runSetupControls("dataset")+'</form>'+stageSurface(w,"candidates",endpointForm("dataset"))+stageSurface(w,"input",
     (reference ? '' : '<div class="wf-actions"><button id="wf-variant" type="button">Test a prompt variant</button><small>Draft an alternate instruction for the same saved cases.</small></div>')+
-    fixtureControl(w)+'</section>';
+    fixtureControl(w))+'</section>';
 }
 
 function plannerAttempts(p:UiPrompt) {
@@ -266,7 +266,7 @@ document.addEventListener("submit",async e=>{
   if (!["planner-fallback","dataset-run-form"].includes(f.id)) return;
   e.preventDefault();
   const btn=dashElement("button[type=submit]",HTMLButtonElement,f) || f.querySelector("button");
-  if (!btn || btn.disabled || f.hasAttribute("data-nav-saved") || (f.id==="dataset-run-form" && !canStartDataset())) return;
+  if (!btn || btn.disabled || f.hasAttribute("data-nav-saved") || (f.id==="dataset-run-form" && (currentRunStage(workflows.dataset)!=="execute" || !canStartDataset()))) return;
   const stillHere=currentVisit(), workflow=workflows.dataset;
   btn.disabled=true;
   f.querySelector(":scope > [data-action-error]")?.remove();

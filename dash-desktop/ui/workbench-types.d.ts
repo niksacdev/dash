@@ -46,7 +46,8 @@ type UiSimulationPerspective="previous-job"|"handoff"|"familiarity"|"competing-w
 interface UiPlanningClarification {kind:"needs-detail";missing:"decision"|"public-record"|"work-context";question:string;appliedAnswers?:number}
 interface UiPlanningAnswer {missing:UiPlanningClarification["missing"];answer:string}
 interface UiPendingQuestion extends UiPlanningClarification {reply?:string;answers?:UiPlanningAnswer[]}
-interface UiQuickEditState {clarification?:UiPendingQuestion;quickStep?:0|1|2;inlineMarks?:UiInlineMark[];sourceOffset?:number;reviewBindings?:string}
+type RunStage = "input"|"candidates"|"graders"|"execute";
+interface UiQuickEditState {runStage?:RunStage;clarification?:UiPendingQuestion;quickStep?:0|1|2;inlineMarks?:UiInlineMark[];sourceOffset?:number;reviewBindings?:string}
 interface UiSimulationMeasure {metric:string;criterion:string;kind:"business"|UiDifficulty;source:"operator"|"expert"|"scenario"|"guidance"}
 interface UiSimulationResult {clarification?:UiPlanningClarification;draft:UiDraft|null;reason:string;measures:UiSimulationMeasure[]}
 interface UiTaskInput {task:string;inputs:Record<string,string>}

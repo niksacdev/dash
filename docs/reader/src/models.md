@@ -56,9 +56,9 @@ Review **Business decision** and **Why these response fields?** before approving
 
 ## Finish an approved Quick evaluation
 
-Attach a saved grader under **Choose graders**, assign it to the measure, then **Attach and return** to the same setup. **Design graders** can propose a rubric for a new measure. Inspect which checks cover each model before running. **Inspect answers without a quality verdict** is useful for exploratory reading when you have yet to agree on a rule.
+The four stages keep the approved task, candidate lineup and scoring plan together. **Choose input** holds the prompt and success criteria. **Choose models** shows the two runtimes and their inference settings. Under **Choose graders**, attach a saved grader, assign it to the measure, then **Attach and return** to the same setup. **Design graders** can propose a rubric for a new measure. Inspect which checks cover each model before running. Open **Execute** to review the cases, destinations and grading plan, then start the run. Moving between stages preserves the selections. **Inspect answers without a quality verdict** is useful for exploratory reading when you have yet to agree on a rule.
 
-![A Quick compare setup for two models on the same inspection task, with graders assigned to the business measures](quick-evaluation-setup.png)
+![Choose models for a manufacturing comparison with the four evaluation stages in view](quick-evaluation-setup.png)
 
 ## Save and resume an evaluation
 

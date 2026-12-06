@@ -24,7 +24,8 @@ function reachedStep(w:UiWorkflow):RunStep {
 }
 function workflowSteps(w:UiWorkflow, displayed:number, reached:number, sequential=false) {
   const labels=sequential?["Business outcome","Review prompt","Success criteria","Set up evaluation"]:["Business outcome","Review prompt","Set up evaluation"];
-  return '<nav aria-label="Evaluation steps"><ol class="wf-steps">'+labels.map((label,index)=>{
+  if(!reached)return "";
+  return '<nav aria-label="Input preparation"><ol class="wf-steps">'+labels.map((label,index)=>{
     const current=index===displayed;
     const marker='<span aria-hidden="true">'+(index<reached && !current?"✓":index+1)+'</span>';
     const content=index<=reached && !current && !w.busy
@@ -50,10 +51,15 @@ function previousStep(w:UiWorkflow,step:0|1) {
     (next===1?"Review prompt":sequentialQuick(w)?"Review success criteria":"Set up evaluation")+' →</button></div></section>';
 }
 function workflowPage(mode:UiMode) {
+  const w=workflows[mode];
+  return '<section class="guided-run wf-page" data-guided-run="'+mode+'"><header class="guided-title"><h1>'+esc(entryName(mode,activeScopes[mode]))+'</h1>'+savedDraftControls(mode)+'</header>'+
+    runVersionContext(w)+runStageRail(w)+(trail()[1]==="gdpval"?stageSurface(w,"input",gdpvalPicker(w,true)):"")+workflowContents(mode)+'</section>';
+}
+function workflowContents(mode:UiMode) {
   const w = workflows[mode];
   if (mode === "dataset" && !w.draft && !w.approved && !w.busy && !w.parentId) w.datasetId = dataset()?.id || "";
   if (mode === "dataset" && !w.approved && !w.draft && !w.parentId && !w.variant)
-    return savedDraftControls(mode)+runVersionContext(w)+datasetRunPage(w);
+    return datasetRunPage(w);
   if(sequentialQuick(w)){
     const reached=quickReached(w),step=Math.min(w.quickStep ?? reached,reached);
     let body:string;
@@ -62,12 +68,12 @@ function workflowPage(mode:UiMode) {
       if(step===2)body='<section class="wf-panel"><h2>Approved success criteria</h2>'+metricList((w.approved.metricCriteria ?? []).map(row=>row.metric+' — '+row.criterion))+'<button type="button" data-wf-step="3">Set up evaluation →</button></section>';
       else body=previousStep(w,step===0?0:1);
     }else body=step===0?workflowCompose(w):quickStagedReview(w,step===2);
-    return savedDraftControls(mode)+runVersionContext(w)+'<section class="wf-page"><div class="wf-title"><h1>'+entryName(mode,activeScopes[mode])+'</h1>'+workflowSteps(w,step,reached,true)+'</div>'+
+    return '<section>'+stageSurface(w,"input",workflowSteps(w,step,reached,true),"input-steps")+
       (w.error?'<div role="alert" class="wf-error">'+esc(w.error)+'</div>':'')+body+'</section>';
   }
   const reached=reachedStep(w);
   const step=w.viewedStep!==undefined && w.viewedStep<reached ? w.viewedStep : reached;
-  return savedDraftControls(mode)+runVersionContext(w)+'<section class="wf-page"><div class="wf-title"><h1>' + entryName(mode,activeScopes[mode]) + '</h1>' + workflowSteps(w,step,reached) + '</div>' +
+  return '<section>'+stageSurface(w,"input",workflowSteps(w,step,reached),"input-steps")+
     (w.error ? '<div role="alert" class="wf-error">' + esc(w.error) + '</div>' : '') +
     (mode === "dataset" && !w.parentId && !w.busy ? '<button class="quiet" type="button" id="dataset-native">← Use dataset instructions</button>' : '') +
     (step<reached && step!==2 ? previousStep(w,step) : w.approved ? workflowReady(w) : w.draft ? workflowReview(w) : workflowCompose(w)) + '</section>';
@@ -146,7 +152,7 @@ async function loadPanelExample(button:HTMLButtonElement,mode:UiMode){
     const edited=mountedIsDirty(mode);
     const allowed=edited?await confirmNavigationLoss(navigationLoss(),"Load inspection example",mode):
       await allowPageReplacement("Load inspection example",unapprovedWorkflowLoss(prior));
-    if(!allowed || !owns() || (!edited && workflows[mode]!==prior))return;
+    if(!allowed || !owns() || pendingPanelReads.get(prior)!==ticket || (!edited && workflows[mode]!==prior))return;
     state=latest;
     detachWorkbenchDraft(mode);
     if(sample.mode==="quick"){
@@ -166,15 +172,15 @@ async function loadPanelExample(button:HTMLButtonElement,mode:UiMode){
       datasetGradeSelections.set(scope,new Set(sample.graderIds));writeGraderAttachment(scope,sample.graderIds);
       datasetScorerChoices.set(dataset.id,"selected-graders");
     }
-    const w=workflows[mode];w.visualEvidence=refs;
+    const w=workflows[mode];w.runStage="candidates";w.visualEvidence=refs;
     const lineup=panelLineup(rosterModels());
     // An unavailable half of the sample pair needs a deliberate roster choice.
     modelSelections[mode]=lineup.includes(null)?emptySelection():{...emptySelection(),lanes:lineup};
     clearBudgetPreviews();installScorecardDraft(mode,cardScope(mode),null);
     if(mode==="quick")rememberQuickLineup(true);else rememberDatasetSetup();
     await render(true);
-    document.querySelector<HTMLElement>('[data-picker-mode="'+mode+'"] .picker-heading h2')?.scrollIntoView({block:"nearest"});
-  }catch(error){if(button.isConnected)status.textContent=errorText(error);}
+    focusCandidateHeading(mode);
+  }catch(error){if(button.isConnected && pendingPanelReads.get(prior)===ticket)status.textContent=errorText(error);}
   finally{button.disabled=false;noise.disabled=false;if(pendingPanelReads.get(prior)===ticket)pendingPanelReads.delete(prior);}
 }
 document.addEventListener("click",event=>{
@@ -474,9 +480,9 @@ function draftRequestedChallenges(draft:UiDraft|null):UiDifficulty[]{
 }
 function selectedChallenges(w:UiWorkflow):UiDifficulty[]{return w.difficulties ?? draftRequestedChallenges(w.draft);}
 function simulationAttribution(s:NonNullable<UiPrompt["simulation"]>) {
-  const question={generated:"The implementer wrote the question.",composed:s.scene?.inferred?"DASH phrased the question from the planner’s selected focus and public excerpt.":"DASH composed the question from the implementer’s selected subject and speaking style.",baseline:"DASH kept your direct question."}[s.questionSource];
-  const aside=s.backgroundSource==="generated"?" The implementer wrote the aside.":s.backgroundSource==="selected"?" The implementer selected the background detail.":"";
-  return question+aside+(s.beliefSource==="generated"?" The implementer wrote the mistaken belief against its cited source.":s.beliefSource==="source-choice"?" The implementer selected a claim that contradicts the case record.":"");
+  const question={generated:"The drafting agent wrote the question.",composed:s.scene?.inferred?"DASH phrased the question from the planner’s selected focus and public excerpt.":"DASH composed the question from the drafting agent’s selected subject and speaking style.",baseline:"DASH kept your direct question."}[s.questionSource];
+  const aside=s.backgroundSource==="generated"?" The drafting agent wrote the aside.":s.backgroundSource==="selected"?" The drafting agent selected the background detail.":"";
+  return question+aside+(s.beliefSource==="generated"?" The drafting agent wrote the mistaken belief against its cited source.":s.beliefSource==="source-choice"?" The drafting agent selected a claim that contradicts the case record.":"");
 }
 function optimizationControl(w:UiWorkflow) {
   const opt=pendingOptimization(w);
@@ -519,18 +525,18 @@ function workflowReady(w:UiWorkflow) {
   if(w.mode==="quick") {
     const fields=p.outputSchema && isRecord(p.outputSchema.properties) ? Object.keys(p.outputSchema.properties).length : 0;
     const responseFormat=fields ? '<span>JSON response · '+fields+(fields===1?' field':' fields')+'</span>' : '';
-    return '<section class="qc-brief" aria-label="Approved task"><div class="qc-brief-top"><span>Approved task · v'+esc(p.version)+'</span><span>'+esc(p.domain)+'</span>'+responseFormat+'</div>'+
+    return stageSurface(w,"input",'<section class="qc-brief" aria-label="Approved task"><div class="qc-brief-top"><span>Approved task · v'+esc(p.version)+'</span><span>'+esc(p.domain)+'</span>'+responseFormat+'</div>'+
       '<h2>'+esc(p.title || p.objective)+'</h2>'+(p.title && p.title!==p.objective ? '<p class="qc-objective">'+esc(p.objective)+'</p>' : '')+
       (p.gdpvalSource?'<p class="wf-hint" data-gdpval-attribution>OpenAI GDPval · '+esc(p.gdpvalSource.occupation)+'<br>'+esc(p.gdpvalSource.scope)+'</p>':"")+
       '<details class="qc-brief-details"><summary>Inspect approved task</summary><div>'+reviewedPromptContent(p)+metricList(p.metrics)+
       '<small>'+esc(capLabel(p))+'</small>'+planningDetails(p)+
-      '<button class="wf-new" type="button" data-wf-reset>New outcome</button></div></details>'+promptActions(p,{reviseLabel:"Revise prompt",runId:w.repeat?.sourceId ?? w.sourceRunId,lineageParentId:w.repeat?.sourceId ?? w.lineageParentId ?? w.sourceRunId})+'</section>'+setupQuick();
+      '<button class="wf-new" type="button" data-wf-reset>New outcome</button></div></details>'+promptActions(p,{reviseLabel:"Revise prompt",runId:w.repeat?.sourceId ?? w.sourceRunId,lineageParentId:w.repeat?.sourceId ?? w.lineageParentId ?? w.sourceRunId})+'</section>')+setupQuick();
   }
-  return '<section class="wf-panel wf-approved"><div class="wf-section-head"><div><small class="wf-eyebrow">Approved prompt · v' +
+  return stageSurface(w,"input",'<section class="wf-panel wf-approved"><div class="wf-section-head"><div><small class="wf-eyebrow">Approved prompt · v' +
     esc(p.version) + '</small><h2>' + esc(p.title || p.objective) + '</h2></div>' + tag(p.domain) + '</div>' +
     '<details class="wf-options"><summary>Inspect approved prompt and success metrics</summary><div class="wf-options-body">' + reviewedPromptContent(p) + metricList(p.metrics) + '<small>' + esc(capLabel(p)) + '</small></div></details>' + planningDetails(p) + scenarioContract(p) +
-    promptActions(p, {reviseLabel:"Revise outcome",runId:w.sourceRunId,lineageParentId:w.lineageParentId ?? w.sourceRunId}) + '<button class="wf-new" type="button" data-wf-reset>New outcome</button></section>' +
-    '<form id="setup" class="qc-workbench">'+runSetupControls("dataset")+'</form>'+endpointForm("dataset");
+    promptActions(p, {reviseLabel:"Revise outcome",runId:w.sourceRunId,lineageParentId:w.lineageParentId ?? w.sourceRunId}) + '<button class="wf-new" type="button" data-wf-reset>New outcome</button></section>') +
+    '<form id="setup" class="qc-workbench">'+runSetupControls("dataset")+'</form>'+stageSurface(w,"candidates",endpointForm("dataset"));
 }
 function promptCatalogPage() {
   const prompts = state.prompts || [];
@@ -1079,7 +1085,7 @@ async function submitWorkflowPreparation(form:HTMLFormElement,intent:string) {
         ...(business && {successCriteria:business,metricCriteria:business.map(({metric,criterion})=>({metric,criterion}))}),
         ...(rows && {metricCriteria:rows.map(({metric,criterion})=>({metric,criterion})),simulationMeasures:rows}),...(sequential?quickStructuredApproval(w):structuredApproval(w))});
       if(!stillCurrent())return;
-      w.approved=approved;w.quickStep=undefined;
+      w.approved=approved;w.runStage="candidates";w.quickStep=undefined;
       if(grader){
         if(!state.prompts.some(p=>p.id===w.approved?.id))state.prompts=[w.approved,...state.prompts];
         await proposeReviewedGraders(grader);
@@ -1160,6 +1166,9 @@ document.addEventListener("click", async e=>{
     const step=Number(stepButton.dataset.wfStep);
     if(!mode || (step!==0 && step!==1 && step!==2 && step!==3))return;
     const w=workflows[mode];
+    if(w.approved && step===(sequentialQuick(w)?3:2)){
+      await showRunStage(w,"candidates");return;
+    }
     if(sequentialQuick(w)){
       if(w.busy || step>quickReached(w))return;
       if(!w.approved && step>0 && w.quickStep===0 && w.draft && (!sameQuickObjectiveSettings(w,w.draft) ||
