@@ -1,8 +1,7 @@
+import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
 import {designGraderPlan} from "../lib/grader-designer.cjs";
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {mkdtemp,rm} from "node:fs/promises";
-import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {randomUUID} from "node:crypto";
 import {Bench} from "../lib/bench.cjs";
@@ -67,8 +66,8 @@ test("source selection is read-only and explicit approval pins the exact weighte
 });
 
 test("occupational slices pin every original task and its own weights while legacy approvals retain their single-case snapshot",async t=>{
-  const dir=await mkdtemp(join(tmpdir(),"dash-occupation-slice-"));t.after(()=>rm(dir,{recursive:true,force:true}));
-  const db=join(dir,"profile.sqlite");let bench=new Bench(db);t.after(()=>bench.db.close());
+  const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-occupation-slice-");
+  const db=join(dir,"profile.sqlite");let bench=new Bench(db);closeAfterTest(()=>bench.db.close());
   const catalog=present(gdpvalCatalog().find(c=>c.id==="automotive"));
   const [first,second]=catalog.tasks;assert.ok(first && second);
   const reads:string[]=[];
@@ -100,8 +99,8 @@ test("occupational slices pin every original task and its own weights while lega
 });
 
 test("a restored occupation snapshot supplies both Quick and knowledge extraction with its original single-case rows offline",async t=>{
-  const dir=await mkdtemp(join(tmpdir(),"dash-slice-restore-"));t.after(()=>rm(dir,{recursive:true,force:true}));
-  const db=join(dir,"profile.sqlite");let bench=new Bench(db);t.after(()=>bench.db.close());
+  const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-slice-restore-");
+  const db=join(dir,"profile.sqlite");let bench=new Bench(db);closeAfterTest(()=>bench.db.close());
   const catalog=present(gdpvalCatalog().find(c=>c.id==="financial-services"));
   const slice=await loadGdpvalExample(bench,{mode:"dataset",scope:"occupation",collectionId:catalog.id},dir,async id=>sourceCase(id));
   const rows=bench.dataset(slice.datasetId).rows;
@@ -123,12 +122,11 @@ test("a restored occupation snapshot supplies both Quick and knowledge extractio
 });
 
 test("GDPval setup persists one verified snapshot and identical shared source for Quick and Dataset after restart",async t=>{
-  const dir=await mkdtemp(join(tmpdir(),"dash-gdpval-setup-"));
-  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-gdpval-setup-");
   const adapters:RuntimeAdapters={discover:async()=>[],invoke:async()=>assert.fail("Browsing should never invoke a model.")};
   const file=join(dir,"profile.sqlite");
   let bench=new Bench(file,adapters,withoutPower);
-  t.after(()=>bench.db.close());
+  closeAfterTest(()=>bench.db.close());
   const entries=gdpvalCatalog();
   assert.equal(entries.length,3);
   assert.ok(entries.every(entry=>entry.tasks.length && entry.tasks.every(task=>!task.prompt)));

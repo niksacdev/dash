@@ -1,10 +1,10 @@
+import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
 import {auditReply} from "./audit-fixture.cjs";
 import { test, type TestContext } from "node:test";
 import assert = require("node:assert/strict");
 import { DatabaseSync } from "node:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as os from "node:os";
 
 import {z} from "zod";
 import {listOccupationalExperts} from "../lib/occupational-experts.cjs";
@@ -54,15 +54,14 @@ import { bundledAgents,readAgentRegistry } from "../agents/registry.cjs";
 import { OutcomeWorkflow } from "../lib/outcome-workflow.cjs";
 
 function setup(t:TestContext) {
-  const folder=fs.mkdtempSync(path.join(os.tmpdir(),"dash-agent-upgrade-"));
-  t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
+  const {directory:folder,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-agent-upgrade-");
   const assets=path.join(folder,"agents");
   fs.cpSync(path.join(__dirname,"../../agents"),assets,{recursive:true,dereference:true});
   const manifestFile=path.join(assets,"manifest.json");
   const entry=z.object({id:z.string(),path:z.string(),version:z.number().int()}).passthrough();
   const manifest=z.object({schemaVersion:z.literal(1),agents:z.array(entry)}).parse(JSON.parse(fs.readFileSync(manifestFile,"utf8")));
   const db=new DatabaseSync(path.join(folder,"workbench.sqlite"));
-  t.after(()=>db.close());
+  closeAfterTest(()=>db.close());
   const offline:PlannerAdapters={discover:async()=>[],invoke:async()=>assert.fail("No inference expected during an upgrade")};
   const work=()=>new OutcomeWorkflow(db,offline, {},readAgentRegistry(assets));
   return {db,work,manifest,manifestFile,assets};
@@ -259,8 +258,8 @@ test("the dispatched domain prompt and approved plan pin the deployed Markdown v
   const saved=initial.approve({draftId:first.draftId,prompt:first.prompt});
   const release=manifest.agents.find(a=>a.id==="manufacturing-expert");
   assert.ok(release);
-  const next=fs.readFileSync(path.join(assets,release.path),"utf8")+"Record the supplied evidence locator.\n";
-  fs.writeFileSync(path.join(assets,release.path),next);
+  const next=fs.readFileSync(path.join(assets,release.path),"utf8").replace(/\r\n/g,"\n")+"Record the supplied evidence locator.\n";
+  fs.writeFileSync(path.join(assets,release.path),next.replace(/\n/g,"\r\n"));
   release.version=2;
   fs.writeFileSync(manifestFile,JSON.stringify(manifest));
   const after=open(), draft=await after.design(request);

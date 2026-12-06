@@ -32,7 +32,7 @@ npm ci
 npm start
 ```
 
-Use a graphical desktop on Windows or Linux. The TypeScript 7 native compiler builds the app for Electron. The workbench uses the Node runtime embedded in Electron for local files and SQLite. Device energy is available on supported Macs with a readable power sensor.
+Use a graphical desktop on Windows or Linux. The TypeScript 7 native compiler builds the app for Electron. The workbench uses the Node runtime embedded in Electron for local files and SQLite. Device energy is available on supported Macs with a readable power sensor. On Ubuntu installations that restrict user namespaces, the Electron executable needs an administrator-approved Chromium sandbox configuration. [Chromium guidance for Ubuntu](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md)
 
 ### Open DASH from Finder on macOS
 

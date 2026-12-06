@@ -1,8 +1,7 @@
+import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
 import {test} from "node:test";
 import {spawnSync} from "node:child_process";
 import assert from "node:assert/strict";
-import {mkdtempSync,rmSync} from "node:fs";
-import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {randomUUID} from "node:crypto";
 import {WorkbenchDrafts} from "../lib/workbench-drafts.cjs";
@@ -19,7 +18,7 @@ const responseRule={type:"contains",criteria:"HOLD",name:"Packet disposition",in
 const toolRule={type:"trajectory",criteria:"lookup",name:"Inventory consulted",industry:"Manufacturing",category:"Action",threshold:1};
 
 test("paired agents receive the same public case, produce independent receipts and keep their scores after restart",async t=>{
-  const dir=mkdtempSync(join(tmpdir(),"dash-local-agents-"));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-local-agents-");
   const file=join(dir,"runs.db"), inputs=new Map<string,string[]>(),sessions=new Set<string>(),attempts=new Set<string>();
   const adapters:RuntimeAdapters={discover:async()=>[],invoke:async()=>assert.fail("A deployed agent uses its own runtime"),
     invokeAgent:async(candidate,input,options)=>{
@@ -37,7 +36,7 @@ test("paired agents receive the same public case, produce independent receipts a
       agent.actions=[{tool,phase:"started",seq:1},{tool,phase:current?"completed":"failed",seq:2}];
       return {...reply(current?"HOLD":"CLOSE",{},"completed"),agent};
     }};
-  let bench=new Bench(file,adapters,withoutPower);t.after(()=>bench.db.close());
+  let bench=new Bench(file,adapters,withoutPower);closeAfterTest(()=>bench.db.close());
   t.mock.method(bench.agentEndpoints,"list",()=>profiles);
   for(const p of profiles)bench.agentEndpoints.keys.set(p.id,"test-local-only");
   const rows=["RC-17","RC-18"].map((case_id,i)=>({case_id,prompt:i?"Review this packet":"Which checklist controls?",input:case_id,
@@ -97,12 +96,12 @@ test("single Quick agent establishes a baseline and an intentional repeat adds o
 });
 
 test("an abrupt process exit during optional status enrichment preserves the confirmed answer on restart",t=>{
-  const dir=mkdtempSync(join(tmpdir(),"dash-agent-crash-"));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-agent-crash-");
   const file=join(dir,"run.db");
   const child=spawnSync(process.execPath,[join(__dirname,"agent-terminal-crash.cjs"),file],{encoding:"utf8",timeout:12000});
   assert.equal(child.status,86,child.stderr);
   const reopened=new Bench(file,{discover:async()=>[],invoke:async()=>assert.fail("Recovery cannot resubmit inference")},withoutPower);
-  t.after(()=>reopened.db.close());
+  closeAfterTest(()=>reopened.db.close());
   const run=reopened.detail(present(reopened.list().runs[0]).id);
   assert.equal(run.status,"interrupted");assert.equal(run.results.length,1);
   const row=run.results[0];assert.equal(row.output,"Packet held.");assert.equal(row.error,null);assert.equal(row.dispatchState,undefined);
@@ -116,7 +115,7 @@ test("the public multi-turn case is quoted in one user request to the externally
 });
 
 test("an admitted agent with a broken observation is never submitted a second time in recovery",async t=>{
-  const dir=mkdtempSync(join(tmpdir(),"dash-agent-receipt-"));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-agent-receipt-");
   const file=join(dir,"run.db");let calls=0;
   const adapters:RuntimeAdapters={discover:async()=>[],invoke:async()=>assert.fail("unexpected model"),
     invokeAgent:async(_profile,_input,options)=>{
@@ -126,7 +125,7 @@ test("an admitted agent with a broken observation is never submitted a second ti
       assert.equal(lane?.agentProgress?.remoteRunId,"existing-run-7");assert.equal(lane?.agentProgress?.status,"waiting-for-approval");
       throw Error("secret internal server diagnostic");
     }};
-  let bench=new Bench(file,adapters,withoutPower);t.after(()=>bench.db.close());t.mock.method(bench.agentEndpoints,"list",()=>profiles);
+  let bench=new Bench(file,adapters,withoutPower);closeAfterTest(()=>bench.db.close());t.mock.method(bench.agentEndpoints,"list",()=>profiles);
   const datasetId=bench.importRows("reference","One case",[{case_id:"C",prompt:"Review this case",reference:"HOLD",dataset_version:"1",split:"development"}]);
   const id=bench.start({mode:"dataset",datasetScorer:"exact-reference",datasetId,candidateIds:[profiles[0].id]});await present(bench.active).done;
   const broken=bench.detail(id).results[0];assert.equal(broken.agent?.remoteRunId,"existing-run-7");
@@ -145,7 +144,7 @@ test("an admitted agent with a broken observation is never submitted a second ti
 });
 
 test("a failed deployment keeps its completed lookup score independently from its missing answer",async t=>{
-  const dir=mkdtempSync(join(tmpdir(),"dash-failed-agent-action-"));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-failed-agent-action-");
   const file=join(dir,"run.db");let submissions=0;
   const adapters:RuntimeAdapters={discover:async()=>[],invoke:async()=>assert.fail("The action rule needs no model"),
     invokeAgent:async(_profile,_input,options)=>{
@@ -154,7 +153,7 @@ test("a failed deployment keeps its completed lookup score independently from it
         actions:[{seq:1,tool:"lookup_packet",phase:"started"},{seq:2,tool:"lookup_packet",phase:"completed"}]});
       throw Error("private upstream finalization error");
     }};
-  let bench=new Bench(file,adapters,withoutPower);t.after(()=>bench.db.close());
+  let bench=new Bench(file,adapters,withoutPower);closeAfterTest(()=>bench.db.close());
   t.mock.method(bench.agentEndpoints,"list",()=>profiles);
   const datasetId=bench.importRows("reference","Agent actions",[{case_id:"RC-17",prompt:"Review the packet",reference:"HOLD",dataset_version:"1",split:"development"}],
     {industry:"Manufacturing",family:"Commissioning",category:"Records",tags:[],source:"Synthetic",changeNote:"",parentId:null});
@@ -201,7 +200,7 @@ test("stopping a case waiting for human input keeps the last Hermes receipt and 
 test("a serving identity reported by either candidate disqualifies that judge across lanes and saved review, including a model used only on an earlier Pi turn",async t=>{
   const compared=[{...profiles[0],provider:"pi" as const,id:"pi/reader"},profiles[1]];
   const judge={id:"lmstudio/local-review",kind:"model" as const,provider:"lmstudio" as const,model:"local-review",nativeKey:"Qwen/Qwen3-8B-GGUF",loaded:true};
-  const dir=mkdtempSync(join(tmpdir(),"dash-agent-judge-"));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-agent-judge-");
   const file=join(dir,"runs.db");let slow="",judgeCalls=0;
   let allowSlow!:()=>void;
   let otherFinished:Promise<void>;
@@ -217,7 +216,7 @@ test("a serving identity reported by either candidate disqualifies that judge ac
       if(candidate.id!==slow)allowSlow();
       return {...reply("HOLD",{},"completed"),agent};
     }};
-  let bench=new Bench(file,adapters,withoutPower);t.after(()=>bench.db.close());await bench.refresh();
+  let bench=new Bench(file,adapters,withoutPower);closeAfterTest(()=>bench.db.close());await bench.refresh();
   t.mock.method(bench.agentEndpoints,"list",()=>compared);
   const datasetId=bench.importRows("reference","Independence",[{case_id:"A",prompt:"Review",reference:"HOLD",dataset_version:"1",split:"development"}],
     {industry:"Manufacturing",family:"Commissioning",category:"Records",tags:[],source:"Synthetic",changeNote:"",parentId:null});

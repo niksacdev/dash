@@ -1,8 +1,7 @@
+import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
 import {acceptedNoiseReview,inspectionAside,inspectionRecollection,fixtureScene} from "./noise-fixture.cjs";
 import {WorkbenchDrafts} from "../lib/workbench-drafts.cjs";
 import {hash} from "../lib/packs.cjs";
-import {mkdtempSync,rmSync} from "node:fs";
-import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {randomUUID} from "node:crypto";
 import {AsyncLocalStorage} from "node:async_hooks";
@@ -28,7 +27,8 @@ const epsMetric="GAAP EPS source agreement";
 const periodMetric="Reporting period citation";
 const epsCriterion="The answer gives the GAAP EPS stated in the supplied release.";
 const periodCriterion="The answer explicitly names a reporting period.";
-async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=>string,echoReference=false,file=":memory:") {
+async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=>string,echoReference=false,file=":memory:",
+  closeAfterTest=(close:()=>void)=>t.after(close)) {
   const models = ["lfm3-1.7b","lane-b","local-judge"].map((model):LocalCandidate => ({
     id:"lmstudio/" + model, provider:"lmstudio", kind:"model", model, revision:"weights-v1", loaded:true,
   }));
@@ -75,7 +75,7 @@ async function setup(t:TestContext,paired=false,candidateAnswer?:(model:string)=
     },
   };
   const bench = new Bench(file, adapters, withoutPower);
-  t.after(() => bench.db.close());
+  closeAfterTest(() => bench.db.close());
   await bench.refresh();
   const draft = await bench.designPrompt({mode:"quick",domain:"Financial Services",objective:paired ? "Extract GAAP EPS and cite the reporting period. The release states June GAAP EPS 1.24 and adjusted EPS 1.80." : "Extract GAAP EPS from the earnings release."});
   const approved = bench.workflow.approve({draftId:draft.draftId,prompt:draft.prompt});
@@ -1041,10 +1041,9 @@ for(const keyFormat of ["legacy","structured"] as const){
 }
 
 test("a terminal series write failure and queued repeat recover on restart without dispatch",async t=>{
-  const directory=mkdtempSync(join(tmpdir(),"dash-repeat-fixture-"));
-  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  const {directory,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-repeat-fixture-");
   const file=join(directory,"runs.sqlite");
-  const {bench,models,start,candidateCalls}=await setup(t,false,undefined,false,file);
+  const {bench,models,start,candidateCalls}=await setup(t,false,undefined,false,file,closeAfterTest);
   const source=start({inspectionOnly:true});
   await present(bench.active).done;
   const request:StartRun={mode:"quick",candidateIds:models.slice(0,2).map(m=>m.id),repeatOf:source,repeatRequestId:randomUUID()};
@@ -1062,7 +1061,7 @@ test("a terminal series write failure and queued repeat recover on restart witho
   bench.db.prepare("INSERT INTO runs VALUES(?,?,?,?)").run(queued,result.manifest.created,"queued",JSON.stringify({...result.manifest,id:queued,parentId:child}));
   bench.series.lineages.register({...result.manifest,id:queued},child,interruptedRequest,"fixture");
   const reopened=new Bench(file,bench.adapters,withoutPower);
-  t.after(()=>reopened.db.close());
+  closeAfterTest(()=>reopened.db.close());
   const timeline=reopened.series.get(series);
   assert.equal(timeline.entries.length,6);
   assert.ok(timeline.entries.filter(e=>e.runId===queued).every(e=>e.status==="interrupted" && e.marks.every(m=>m.score===null)));
@@ -1306,10 +1305,9 @@ test("a persisted five-field strict repeat receipt returns the original run and 
 });
 
 test("Quick repeat tunes only candidates, retains or clears sampling, and compares saved settings after restart", async t=>{
-  const dir=mkdtempSync(join(tmpdir(),"dash-sampling-"));
-  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const {directory:dir,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-sampling-");
   const file=join(dir,"bench.sqlite");
-  const {bench,approved,models}=await setup(t,false,undefined,false,file);
+  const {bench,approved,models}=await setup(t,false,undefined,false,file,closeAfterTest);
   const candidateIds=models.slice(0,2).map(m=>m.id);
   const observations:{candidate:boolean;judge:boolean;settings:StartRun["sampling"]}[]=[];
   const original=bench.adapters.invoke;

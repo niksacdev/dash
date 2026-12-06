@@ -1,3 +1,4 @@
+import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
 import { test } from "node:test";
 import assert = require("node:assert/strict");
 import * as http from "node:http";
@@ -312,11 +313,11 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
   const priorKey=process.env.OPIK_API_KEY;
   process.env.OPIK_API_KEY="isolated-cloud-key";
   t.after(()=>{if(priorKey===undefined)delete process.env.OPIK_API_KEY;else process.env.OPIK_API_KEY=priorKey;});
-  const temp=fs.mkdtempSync(path.join(os.tmpdir(),"dash-opik-test-")), file=path.join(temp,"jobs.sqlite");
-  t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
+  const {directory:temp,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-opik-test-");
+  const file=path.join(temp,"jobs.sqlite");
   const saved=savedRun(),env={DASH_OPIK_API_URL:service.apiUrl,OPIK_WORKSPACE:"test",OPIK_PROJECT_NAME:"QA"};
   let db=new DatabaseSync(file);
-  t.after(()=>db.close());
+  closeAfterTest(()=>db.close());
   let svc=new OpikExperiments(bench(db,saved),{env});
   const beforeSync=svc.status(saved.manifest.id);assert.ok(beforeSync.configured);
   assert.equal(beforeSync.state,"ready");

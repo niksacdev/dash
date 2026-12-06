@@ -57,9 +57,19 @@ jobs:
           npm run test:desktop:compiled
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:workflow:compiled
-      - name: Run Electron with a virtual Linux display
+      - name: Run sandboxed Electron with a virtual Linux display
         if: runner.os == 'Linux'
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" sh -ec 'npm run test:desktop:compiled && npm run test:workflow:compiled'
+        run: |
+          npm exec --no -- install-electron
+          electron_path="$(realpath node_modules/electron/dist/electron)"
+          sudo apparmor_parser -r <<PROFILE
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile dash-ci-electron "$electron_path" flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          xvfb-run -a -s "-screen 0 1920x1080x24" sh -ec 'npm run test:desktop:compiled && npm run test:workflow:compiled'
 
   desktop:
     runs-on: macos-latest
