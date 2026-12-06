@@ -59,7 +59,7 @@ try {
       win.webContents.once("did-finish-load", async () => {
         try {
           const brand = await win.webContents.executeJavaScript(\`(async () => {
-            const tagline = 'Turn a business outcome into a scored model run.';
+            const tagline = 'Evaluate models and deployed agents against your business criteria.';
             const visibleCopy = () => document.querySelector('main')?.innerText ?? '';
             for (let n = 0; n < 50 && !document.querySelector('#overview-tour:modal'); n++)
               await new Promise(resolve => setTimeout(resolve, 100));

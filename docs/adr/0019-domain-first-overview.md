@@ -11,3 +11,5 @@ Keep dataset grading and **Traceability and Observability** in positions four an
 Reserve the sixth slide for **Hardware in the Loop** under **FUTURES**. Show a drive command from the physical controller to a simulated motor and speed feedback returning to the controller. The earlier replay and logging diagram did not show the plant responding to the controller. This decision describes a future evaluation and its illustration. [NI’s hardware-in-the-loop configuration](https://www.ni.com/docs/en-US/bundle/labview-control-design-and-simulation-module/page/lvsimconcepts/sim_c_config.html) · [Captured slides](../design/overview-capabilities.png)
 
 [0087](0087-overview-welcome-tour.md) moves the capability introduction into the Overview welcome dialog and replaces its photographic presentation with animated diagrams.
+
+[0092](0092-overview-agents-hil.md) adds the agent comparison beside the model comparison and moves HIL after the available workflows.

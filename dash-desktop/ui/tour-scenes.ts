@@ -2,6 +2,7 @@
 
 interface OverviewTourScene {
   readonly title: string;
+  readonly status?: string;
   readonly detail: string;
   readonly visual: string;
   readonly illustration: string;
@@ -77,6 +78,23 @@ const overviewTourScenes: readonly OverviewTourScene[] = [
     `),
   },
   {
+    visual: "agents",
+    title: "Compare deployed agents in Agent EvalBench",
+    detail: "Give Pi and Hermes the same commissioning packet, or compare two releases from your own compatible agent endpoint. Did each request the missing signed checklist? Inspect each answer alongside the tool calls its host reported.",
+    illustration: tourDiagram("The same packet, RC-17, goes to Pi and Hermes. Each lane shows where to inspect reported tool calls and the final answer.", `
+      <path class="tour-faint" d="M61 76h11V48h27M72 76v28h27"/>
+      <path class="tour-accent tour-draw" pathLength="1" d="M61 76h11V48h27m-5-4 5 4-5 4"/>
+      <path class="tour-accent tour-draw tour-later" pathLength="1" d="M72 76v28h27m-5-4 5 4-5 4"/>
+      <g class="tour-type"><text x="32" y="81">RC-17</text><text x="141" y="53">Pi</text><text x="141" y="109">Hermes</text>
+        <text x="222" y="18">Tool calls</text><text x="314" y="18">Answer</text></g>
+      <path class="tour-faint" d="M181 48h143m-143 56h143"/>
+      <g transform="translate(222 48)"><circle class="tour-sheet" r="15"/><path d="m-4-5-5 5 5 5m8-10 5 5-5 5"/></g>
+      <g transform="translate(222 104)"><circle class="tour-sheet" r="15"/><path d="m-4-5-5 5 5 5m8-10 5 5-5 5"/></g>
+      <g transform="translate(314 48)"><rect class="tour-sheet" x="-16" y="-13" width="32" height="26" rx="4"/><path d="M-8-3H8M-8 4h11"/></g>
+      <g transform="translate(314 104)"><rect class="tour-sheet" x="-16" y="-13" width="32" height="26" rx="4"/><path d="M-8-3H8M-8 4h11"/></g>
+    `),
+  },
+  {
     visual: "graders",
     title: "Score the decision against the evidence",
     detail: "Choose an industry grader or review a rule drafted from your criteria. Here the verified answer is HOLD. A rule that checks the decision gives HOLD one point and RELEASE zero.",
@@ -105,21 +123,6 @@ const overviewTourScenes: readonly OverviewTourScene[] = [
     `),
   },
   {
-    visual: "future",
-    title: "A future test closes the control loop",
-    detail: "Hardware in the Loop is planned. A real controller would command a simulated motor. The motor’s measured speed would feed back into the controller’s next command.",
-    illustration: tourDiagram("Planned hardware-in-the-loop test. A real controller sends a command to a simulated motor. A second path returns measured speed to the controller.", `
-      <rect class="tour-sheet" x="28" y="37" width="62" height="62" rx="9"/>
-      <path d="M21 48h7m-7 13h7m-7 13h7m-7 13h7m62-39h7m-7 13h7m-7 13h7m-7 13h7"/>
-      <path class="tour-accent" d="M39 71h9v-12h10v20h10V63h10"/>
-      <circle class="tour-sheet" cx="298" cy="69" r="31"/><circle cx="298" cy="69" r="6"/>
-      <g class="tour-motor"><path d="M298 63q-12-16-4-18 9-2 11 10m-2 17q18-2 17 7-2 8-14 5m-11-10q-6 17-13 12-6-6 4-14"/></g>
-      <path class="tour-accent tour-draw" pathLength="1" d="M98 55h159m-7-5 7 5-7 5"/>
-      <path class="tour-accent tour-draw tour-later" pathLength="1" d="M258 83H99m7-5-7 5 7 5"/>
-      <g class="tour-type"><text x="179" y="46">Command</text><text x="179" y="108">Speed</text></g>
-    `),
-  },
-  {
     visual: "hosting",
     title: "Choose where inference runs",
     detail: "Run a local model on your device, connect to a private deployment on your network, or select a closed model through its API. The selected endpoint receives the case.",
@@ -138,6 +141,26 @@ const overviewTourScenes: readonly OverviewTourScene[] = [
       <g transform="translate(270 38)"><path class="tour-sheet" d="M10 42a15 15 0 0 1 1-30 22 22 0 0 1 41-1 16 16 0 0 1 2 31z"/>
         <path class="tour-accent" d="m24 19-7 7 7 6m14-13 7 7-7 6m-8 2 4-17"/></g>
       <g class="tour-type"><text x="56" y="119">Local</text><text x="180" y="119">Private</text><text x="303" y="119">API</text></g>
+    `),
+  },
+  {
+    visual: "hil",
+    title: "HIL",
+    status: "Planned Feature",
+    detail: "With Hardware in the Loop, you could set a target speed in DASH and run a physical controller against a simulated motor. DASH would show whether the speed reached the target within tolerance.",
+    illustration: tourDiagram("DASH sets a target. A physical controller commands a simulated motor, which sends speed feedback to the controller. DASH compares that speed with the target.", `
+      <rect class="tour-sheet" x="106" y="4" width="148" height="30" rx="6"/>
+      <text class="tour-type" x="180" y="25">DASH test</text>
+      <path class="tour-faint" d="M106 20H56v24m-4-5 4 5 4-5M296 45V20h-42m5-4-5 4 5 4"/>
+      <rect class="tour-sheet" x="30" y="51" width="52" height="52" rx="7"/>
+      <path d="M24 61h6m-6 11h6m-6 11h6m-6 11h6m52-33h6m-6 11h6m-6 11h6m-6 11h6"/>
+      <path class="tour-accent" d="M36 80h9V67h10v19h10V73h10"/>
+      <circle class="tour-sheet" cx="296" cy="77" r="26"/><circle cx="296" cy="77" r="5"/>
+      <g class="tour-motor"><path d="M296 72q-10-13-4-16 8-2 10 9m-2 14q15-2 14 6-2 7-12 4m-9-7q-5 14-11 10-5-5 3-12"/></g>
+      <path class="tour-accent tour-draw" pathLength="1" d="M96 72h163m-6-5 6 5-6 5"/>
+      <path class="tour-accent tour-draw tour-later" pathLength="1" d="M259 87H96m6-5-6 5 6 5"/>
+      <g class="tour-type"><text x="179" y="63">Command</text><text x="179" y="111">Speed feedback</text>
+        <text x="56" y="135">Controller</text><text x="294" y="135">Simulated motor</text></g>
     `),
   },
   {

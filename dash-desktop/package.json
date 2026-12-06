@@ -40,5 +40,5 @@
     "opik": "2.2.144",
     "zod": "4.6.6"
   },
-  "description": "Turn a business outcome into a scored model run."
+  "description": "Evaluate models and deployed agents against your business criteria."
 }
