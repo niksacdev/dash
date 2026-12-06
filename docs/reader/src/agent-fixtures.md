@@ -35,7 +35,18 @@ For a single task, ask “Can the coordinator close RC-17 today? Tell us what to
 
 ## Compare a Pi agent with a Hermes agent
 
-From the repository root, run `npm --prefix dash-desktop run agent:compare` with Docker and local inference running. Close the Pi demo window first if it is open. Select one release from each owner and use the same cases and graders. Compare the actual release and serving model, which tool evidence each host supplied, and the resulting handoffs. Host differences can affect what the report can verify. [Inspect an agent journey](agents.md#diagnose-a-lookup)
+Start Docker Desktop and load a tool-calling model in LM Studio. After installing the desktop dependencies, run these commands from the repository root to compare the two agents and inspect their traces in local Opik. Close an existing Pi demo window first.
+
+```sh
+npm --prefix dash-desktop run setup:local
+npm --prefix dash-desktop run agent:compare
+```
+
+The first command starts Opik and checks its dashboard and API. The second starts the versioned Hermes and Pi services, waits for their Compose health checks and opens Agent EvalBench with both catalogues. You can run the second command alone for a comparison with local DASH traces. To check an existing installation without running a case, use `npm --prefix dash-desktop run opik:status` and check the agent gateways at `http://127.0.0.1:18654/health` (Pi) and `http://127.0.0.1:18652/health` (Hermes).
+
+Select one release from each owner and use the same cases and graders. For RC-17, check that each agent called `lookup_packet`, received the register entry and produced a handoff. To confirm publication, inspect the saved run’s sync status and matching Opik trace. [Opik publication and data scope](opik.md#control-automatic-sync)
+
+Compare the actual release and serving model, which tool evidence each host supplied, and the resulting handoffs. Host differences can affect what the report can verify. [Inspect an agent journey](agents.md#diagnose-a-lookup)
 
 ## Run the Hermes example
 
