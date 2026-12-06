@@ -21,7 +21,7 @@ A grader measures the claim you give it. A successful tool call can earn full ac
 ## Configure an Opik G-Eval rubric
 
 <a id="understand-the-proposed-rubric"></a>
-G-Eval uses a **task introduction** to tell the judge what work to assess and **evaluation criteria** to define what earns credit. The judge evaluates the candidate answer with the evidence authorized for that grader. DASH records the score, explanation and grader version. The pass threshold determines how to interpret the score. [Opik G-Eval](https://www.comet.com/docs/opik/evaluation/metrics/g_eval)
+G-Eval uses a **task introduction** to tell the judge what work to assess and **evaluation criteria** to define what earns credit. The judge evaluates the candidate answer with the evidence authorized for that grader. DASH records the score, explanation and grader version. The pass threshold determines how to interpret the score. [Original G-Eval paper](https://aclanthology.org/2023.emnlp-main.153/) · [Opik’s G-Eval documentation](https://www.comet.com/docs/opik/evaluation/metrics/g_eval)
 
 For a receiving handoff, an example introduction is “Assess whether the recommendation follows the active drawing and receiving rule.” The team could approve these scoring anchors:
 
@@ -31,13 +31,13 @@ For a receiving handoff, an example introduction is “Assess whether the recomm
 | 5 | Gives the correct next action but omits the supporting measurements. |
 | 0 | Releases the sample or omits the decision. |
 
-Opik normalizes 5/10 to 0.5. With a pass threshold of 1, that answer earns partial credit and falls below the required standard. This rubric assesses a single handoff. To score each fact independently, use separate checkpoints.
+Opik normalizes 5/10 to 0.5. With a pass threshold of 1, that answer earns partial credit and falls below the required standard. This rubric assesses a single handoff. To score each fact independently, use separate checkpoints. [Opik’s TypeScript scoring implementation](https://github.com/comet-ml/opik/blob/cbc0c11195a51951ad472dde4bb82cab47b21ab6/sdks/typescript/src/opik/evaluation/metrics/llmJudges/gEval/GEval.ts)
 
 ## Grade a GDPval response
 
 GDPval supplies the occupational task, human-authored criteria and their original point weights. For a published work sample, DASH uses an independent local G-Eval judge to assess each selected written criterion. A met criterion earns its published points. The total is earned points divided by the selected points available. An invalid or missing judgment leaves the combined score unavailable. [Tasks and coverage](datasets.md#try-a-published-gdpval-task)
 
-For the automotive sourcing task, limiting repricing to the affected modules when a design changes after supplier nomination is worth 2 points. If the judge awards those points to an answer that merely says “review costs,” inspect its explanation against the actual passage. Test that near miss before using the score to choose a model.
+For the automotive sourcing task, limiting repricing to the affected modules when a design changes after supplier nomination is worth 2 points. If the judge awards those points to an answer that merely says “review costs,” inspect its explanation against the actual passage. Test that near miss before using the score to choose a model. [Purchasing rubric in GDPval](https://huggingface.co/datasets/openai/gdpval/viewer/default/train?row=15)
 
 ## Supply a case answer key
 

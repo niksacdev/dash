@@ -35,7 +35,7 @@ DASH includes occupational experts for industrial engineering, purchasing, finan
 
 GDPval examples can teach a specialist what matters in a job. A useful lesson for a buyer might be to ask whether a design change affects the price of the entire assembly or just one component. Under **Occupational knowledge**, extract a proposed practice, inspect its cited source criteria, edit its scope and adopt it if it applies. Then test the revised specialist on a different assignment. A lesson inferred from one example still needs that independent test.
 
-A specialist can request a verified excerpt from an index of 16 additional development tasks, including an accounting example about audit sampling. The three evaluation starters are excluded from that index. The actual run uses its approved criteria. [GDPval work samples](datasets.md#try-a-published-gdpval-task) · [Inspect the specialist’s trace](results.md#inspect-a-dash-platform-agent)
+A specialist can request a verified excerpt from an index of 16 additional development tasks, including an accounting example about audit sampling. The three evaluation starters are excluded from that index. The actual run uses its approved criteria. [GDPval work samples](datasets.md#try-a-published-gdpval-task) · [DASH’s occupational source selection](https://github.com/niksacdev/dash/blob/31cd2eb855e13af48fe95c877d539afda10aea5a/dash-desktop/bootstrap/sources/gdpval-knowledge.json) · [Inspect the specialist’s trace](results.md#inspect-a-dash-platform-agent)
 
 ## Connect a candidate
 
@@ -46,7 +46,7 @@ A specialist can request a verified excerpt from an index of 16 additional devel
 
 ### Load a downloaded LM Studio model
 
-**On disk** means the weights are downloaded. **Loaded and ready** means LM Studio reported a loaded instance. Use **Load** for each model you intend to compare. If a load times out, check LM Studio and refresh the inventory before retrying. A runtime that exposes only a compatible model list can leave the load state unknown. Load the model in LM Studio in that case.
+**On disk** means the weights are downloaded. **Loaded and ready** means LM Studio reported a loaded instance. Use **Load** for each model you intend to compare. If a load times out, check LM Studio and refresh the inventory before retrying. A runtime that exposes only a compatible model list can leave the load state unknown. Load the model in LM Studio in that case. [LM Studio’s model-loading SDK](https://lmstudio.ai/docs/typescript/manage-models/loading) · [Ollama’s running-model API](https://docs.ollama.com/api/ps)
 
 ## Request structured JSON
 

@@ -21,15 +21,15 @@ Here is the first row. The model receives the prompt. The grader uses the refere
 
 ## Try a published GDPval task
 
-GDPval supplies professional assignments and expert-written criteria. In **GDPval work samples**, preview the request and selected criteria before loading it into Quick compare or Dataset run. Both use the original task and an additional instruction to respond in text.
+GDPval supplies professional assignments and expert-written criteria. In **GDPval work samples**, preview the request and selected criteria before loading it into Quick compare or Dataset run. Both use the original task and an additional instruction to respond in text. [OpenAI’s GDPval paper](https://arxiv.org/abs/2510.04374)
 
 | Collection | Assignment | Criteria scored in DASH |
 | --- | --- | --- |
-| Manufacturing · Industrial Engineers | Map a parcel-routing process | 6 of 31 criteria, worth 10 points |
-| Automotive · Buyers and Purchasing Agents | Revise an automotive electronics sourcing workflow | 6 of 51, worth 11 points |
-| Financial Services · Financial and Investment Analysts | Compare methods for pricing American options | 4 of 43, worth 5 points |
+| Manufacturing · Industrial Engineers | [Map a parcel-routing process](https://huggingface.co/datasets/openai/gdpval/viewer/default/train?row=100) | 6 of 31 criteria, worth 10 points |
+| Automotive · Buyers and Purchasing Agents | [Revise an automotive electronics sourcing workflow](https://huggingface.co/datasets/openai/gdpval/viewer/default/train?row=15) | 6 of 51, worth 11 points |
+| Financial Services · Financial and Investment Analysts | [Compare methods for pricing American options](https://huggingface.co/datasets/openai/gdpval/viewer/default/train?row=63) | 4 of 43, worth 5 points |
 
-For a published-task comparison, keep the verified request and source revision fixed. To test your own wording, create a custom evaluation. Choose a local judge independent of the candidate. A buyer’s score of 11/11 means the written response earned all selected points. The original assignment also required a deliverable. Assessing a file’s layout or running code would require further checks. [Published GDPval dataset](https://huggingface.co/datasets/openai/gdpval/tree/11e7900cdcac61bc4daf59e65feb238acda98fbf) · [Prepare the examples offline](first-run.md#prepare-optional-sources-and-services)
+For a published-task comparison, keep the verified request and source revision fixed. To test your own wording, create a custom evaluation. Choose a local judge independent of the candidate. A buyer’s score of 11/11 means the written response earned all selected points. The original assignment also required a deliverable. Assessing a file’s layout or running code would require further checks. The assignment links open the current public viewer. To reproduce the scores, use the original records and criterion IDs for the revision DASH ships. [OpenAI dataset file at the pinned revision](https://huggingface.co/datasets/openai/gdpval/blob/11e7900cdcac61bc4daf59e65feb238acda98fbf/data/train-00000-of-00001.parquet) · [Criteria selected by DASH](https://github.com/niksacdev/dash/blob/31cd2eb855e13af48fe95c877d539afda10aea5a/dash-desktop/bootstrap/sources/gdpval-launch.json) · [Prepare the examples offline](first-run.md#prepare-optional-sources-and-services)
 
 ## Build a later version
 

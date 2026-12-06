@@ -16,7 +16,7 @@ A saved answer reports **$0.85 as GAAP**. An analyst reviewing that answer needs
 
 1. In **Dataset run**, choose **Earnings release capture**.
 2. Open **Test the scenario grader with saved answers** and select **Replay saved answers**. A fresh workspace scores eight recorded cases without a model or API key.
-3. Under **Cases**, open **eps-gaap**. Compare the requested basis, source quote, expected figure and recorded answer. The quote supports adjusted EPS. The grader flags the answer because the request was for GAAP EPS.
+3. Under **Cases**, open **eps-gaap**. Compare the requested basis, source quote, expected figure and recorded answer. The quote supports adjusted EPS. The grader flags the answer because the request was for GAAP EPS. [Synthetic release and expected figures](https://github.com/niksacdev/dash/blob/31cd2eb855e13af48fe95c877d539afda10aea5a/dash-desktop/packs/earnings/financial_eval_dev_seed.jsonl) · [Recorded answers](https://github.com/niksacdev/dash/blob/31cd2eb855e13af48fe95c877d539afda10aea5a/dash-desktop/packs/earnings/replay.json)
 
 Replay shows whether the grading rule catches this error. To see whether *your model* makes the same mistake, connect it and run the same dataset live. Keep the release, expected figures and grading rule fixed when comparing models. [Connect a model](models.md#connect-a-candidate) · [Run a dataset](dataset-runs.md#run-a-bundled-scenario)
 

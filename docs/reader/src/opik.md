@@ -1,7 +1,7 @@
 # Publish experiments and inspect the evidence in Opik
 
 <a id="sync-runs-and-review-traces"></a>
-DASH uses the Opik TypeScript SDK to grade responses and can publish recorded runs to an Opik project. Those operations can happen at different times. A local G-Eval judge can score a written handoff while the Opik service is stopped. Publishing later lets the team inspect the dataset version, candidate answers, traces and feedback together.
+DASH uses the Opik TypeScript SDK to grade responses and can publish recorded runs to an Opik project. Those operations can happen at different times. A local G-Eval judge can score a written handoff while the Opik service is stopped. Publishing later lets the team inspect the dataset version, candidate answers, traces and feedback together. [Opik’s traces and spans](https://www.comet.com/docs/opik/tracing/concepts)
 
 **Grading and improvement** · [See what Opik grades](#which-engine-grades-a-response) · [Review what gets shared](#control-automatic-sync) · [Follow a Pi trace](#inspect-a-pi-evaluation)
 
@@ -36,4 +36,4 @@ In **Run history → Opik experiments**, verify the destination and disclosure, 
 
 ## Start the local service
 
-With Docker running and Compose 2.24.4 or later, run `npm run setup:local` from `dash-desktop/`. Wait for the dashboard and API to become ready. Use `npm run opik:status` to check them. [Local Opik setup and recovery](https://github.com/niksacdev/dash/blob/main/docs/guides/local-opik.md)
+With Docker running and Compose 2.24.4 or later, run `npm run setup:local` from `dash-desktop/`. Wait for the dashboard and API to become ready. Use `npm run opik:status` to check them. [Opik’s self-hosting guide](https://www.comet.com/docs/opik/self-host/local_deployment) · [Local Opik setup and recovery](https://github.com/niksacdev/dash/blob/main/docs/guides/local-opik.md)

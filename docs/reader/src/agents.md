@@ -7,7 +7,7 @@ A commissioning coordinator asks whether packet RC-17 can close today. The index
 
 ## Connect an agent
 
-Agent EvalBench sends cases to agents deployed by their owners. The owner configures the model, instructions, tools and permissions. Connect the running Pi example with **Connect local Pi sample**. For another deployment, obtain its endpoint and session key from its owner and use **Discover and connect**. Use HTTPS for a remote deployment. Discovery reads the agent catalogue before you spend inference tokens. [Run the local examples](agent-fixtures.md)
+Agent EvalBench sends cases to agents deployed by their owners. The owner configures the model, instructions, tools and permissions. Connect the running Pi example with **Connect local Pi sample**. For another deployment, obtain its endpoint and session key from its owner and use **Discover and connect**. Use HTTPS for a remote deployment. Discovery reads the agent catalogue before you spend inference tokens. [Pi agent runtime](https://github.com/earendil-works/pi/tree/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/agent) · [Nous Research’s Hermes Agent](https://github.com/NousResearch/hermes-agent) · [Run the local examples](agent-fixtures.md)
 
 ![Available Pi reviewer and its two published instruction versions](available-agents.png)
 
@@ -53,7 +53,7 @@ For RC-17, inspect the packet ID in the tool request. Read the required revision
 ![Lookup request for RC-17, the signed revision on file and delivery of the result to the next turn](pi-tool-evidence.png)
 
 <a id="what-hermes-can-show"></a>
-Instrumented Pi deployments can report model turns, tool arguments, results and linkage between them. If the owner supplies an explanation for a tool request, read it as the model’s reported account. Missing events leave gaps in the journey. Native Hermes events can establish which tool ran. The sample’s post-tool hook also reports selected register fields. For either provider, use the observed request and returned record to check an explanation. [Pi instrumentation](https://github.com/niksacdev/dash/tree/main/examples/pi) · [Hermes sample hook](https://github.com/niksacdev/dash/blob/main/examples/hermes/packet-register/__init__.py)
+Instrumented Pi deployments can report model turns, tool arguments, results and linkage between them. If the owner supplies an explanation for a tool request, read it as the model’s reported account. Missing events leave gaps in the journey. Native Hermes events can establish which tool ran. The sample’s post-tool hook also reports selected register fields. For either provider, use the observed request and returned record to check an explanation. [Pi instrumentation](https://github.com/niksacdev/dash/tree/main/examples/pi) · [Hermes sample hook](https://github.com/niksacdev/dash/blob/main/examples/hermes/packet-register/__init__.py) · [Hermes plugin hooks](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins)
 
 If contact drops after dispatch, inspect the recorded run ID at the owner before trying again. DASH saves a confirmed answer before enriching it with usage and trace details. A saved case can therefore have an answer and an incomplete trace.
 
