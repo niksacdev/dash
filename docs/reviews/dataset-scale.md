@@ -1,23 +1,23 @@
 # Single-run dataset capacity
 
-DASH’s public JSONL importer accepts up to 200 cases and 2,000,000 bytes per snapshot. It rejected the 500-case, 80,279-byte fixture at line 201. A separate 100,000-case, 10,788,889-byte fixture hit the byte limit before case validation. Neither public attempt dispatched a candidate. Verified storage capacity above those limits informs the design of larger imports. [Public import checks](../../dash-desktop/lib/dataset-input.cts)
+DASH’s public JSONL importer accepts up to 200 cases and 2,000,000 bytes per snapshot. It rejected the 500-case, 80,279-byte fixture at line 201. A separate 100,000-case, 10,788,889-byte fixture hit the byte limit before case validation. Neither public attempt dispatched a candidate. Verified storage capacity above those limits informs the design of larger imports. [Public import checks](../../packages/service/lib/dataset-input.cts)
 
 ## Operator path and storage workload
 
 A separate run on the application-monitoring build used `Bench.importRows` to insert a 500-case snapshot into a temporary profile, bypassing the public import checks. Each case asked for a sample disposition and supplied a controlling instruction of HOLD. The shared `launchEvaluation` operation admitted two simulated candidates. The normal runner made 1,000 submissions and saved 1,000 passing exact-reference grades. On an Apple M4 Max, the typed import took 2.7 ms, admission 11.9 ms, execution 974.8 ms and loading the completed run detail 50.2 ms. The logical database occupied 4.3 MiB and peak process RSS reached 164.9 MiB. Both adapters returned their answers in process.
 
-The storage experiment measures **one run** with two candidate lanes. It captures four production checkpoint shapes from a two-case control run through the normal runner. Those checkpoints record dispatch intent, a streamed fragment, a confirmed answer and a scored answer. The harness generates distinct records for each case, writes them directly to the SQLite results table and verifies every final record after reopening. It uses a fresh temporary database for each configuration. Production must durably record dispatch intent before contacting a provider. [Benchmark source](../../dash-desktop/scripts/benchmark-case-scale.mts)
+The storage experiment measures **one run** with two candidate lanes. It captures four production checkpoint shapes from a two-case control run through the normal runner. Those checkpoints record dispatch intent, a streamed fragment, a confirmed answer and a scored answer. The harness generates distinct records for each case, writes them directly to the SQLite results table and verifies every final record after reopening. It uses a fresh temporary database for each configuration. Production must durably record dispatch intent before contacting a provider. [Benchmark source](../../packages/service/scripts/benchmark-case-scale.mts)
 
 To reproduce all six measurements, start at the repository root with at least 4 GiB free on the temporary volume. Each invocation emits a JSON result on standard output and removes its temporary profile on normal exit.
 
 ```sh
-npm --prefix dash-desktop ci
-npm --prefix dash-desktop run build
+npm ci
+npm run build --workspace @dash/service
 for cases in 500 100000 300000
 do
   for batch in 1 64
   do
-    node dash-desktop/dist/scripts/benchmark-case-scale.mjs "$cases" "$batch" || exit 1
+    node packages/service/dist/scripts/benchmark-case-scale.mjs "$cases" "$batch" || exit 1
   done
 done
 ```
@@ -45,6 +45,6 @@ Both configurations ended with a 1,340,858,368-byte database (1.25 GiB) and an o
 
 Preserve a run ID for the parent and pin its case snapshot and candidate releases. Give each candidate–case execution its own stable identity. On a single host, limit provider concurrency and serialize short durable writes. In a distributed deployment, workers must claim work and acknowledge completion through a service or shared transactional database. SQLite WAL requires processes accessing the file to run on the same host. [SQLite WAL](https://sqlite.org/wal.html)
 
-The current application stores and loads a snapshot as one JSON array. Opening a detailed report decodes every result for the run. The bounded page timings above come from the benchmark’s reader. [Dataset storage and report loading](../../dash-desktop/lib/bench.cts)
+The current application stores and loads a snapshot as one JSON array. Opening a detailed report decodes every result for the run. The bounded page timings above come from the benchmark’s reader. [Dataset storage and report loading](../../packages/service/lib/bench.cts)
 
 Before exposing large imports, stream records into a normalized snapshot with per-case validation and duplicate detection. Keep a staged snapshot invisible until its full import succeeds. The scheduler can then read bounded pages and independently checkpoint each attempt. Serve status and summary grades from indexed counters or incremental aggregates, and load a page of results on request. Validate these changes through public import, cancellation, worker loss, restart and report navigation on the full workload. Increasing the importer limit alone would leave the existing full-snapshot and full-report reads on the interactive path.

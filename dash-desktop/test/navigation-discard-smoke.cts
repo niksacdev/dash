@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {inspectionDecisionObjective} from "../lib/domain-starters.cjs";
+import {inspectionDecisionObjective} from "../../packages/service/dist/lib/domain-starters.cjs";
 
 interface NavigationHarness {
   chooseSaved():Promise<void>;

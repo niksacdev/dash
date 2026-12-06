@@ -6,10 +6,10 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
-import { localAgentSamples as samples, readSampleProfileKey, sampleAddress as address, type LocalAgentSample } from "../../dash-desktop/lib/sample-owner-key.mts";
+import { localAgentSamples as samples, readSampleProfileKey, sampleAddress as address, type LocalAgentSample } from "../../packages/service/lib/sample-owner-key.mts";
 import { findDemoRuntime } from "./demo-runtime.ts";
-import type { desktopWorkspace } from "../../dash-desktop/desktop.cjs";
-import type { openWindow as openDashWindow } from "../../dash-desktop/desktop.cjs";
+import type { desktopWorkspace } from "../../dash-desktop/dist/desktop.cjs";
+import type { openWindow as openDashWindow } from "../../dash-desktop/dist/desktop.cjs";
 import type { BrowserWindow } from "electron";
 
 const self = fileURLToPath(import.meta.url);

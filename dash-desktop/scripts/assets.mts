@@ -1,7 +1,7 @@
 import {spawnSync} from "node:child_process";
-import {createHash} from "node:crypto";
 import {copyFileSync,existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,realpathSync,rmSync,writeFileSync} from "node:fs";
-import {dirname,join,posix,resolve} from "node:path";
+import {createRequire} from "node:module";
+import {basename,dirname,join,posix,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {z} from "zod";
 
@@ -58,24 +58,14 @@ export function publishAssets(project:string):void {
   const files=new Map<string,string>();
   function add(relative:string){files.set(relative,publicFile(root,relative));}
   add("ui/index.html");
+  const performanceScript=createRequire(import.meta.url).resolve("@dash/service/performance-script");
+  files.set("ui/performance-summary.js",publicFile(dirname(performanceScript),basename(performanceScript)));
   for(const match of index.matchAll(/<link\b[^>]*\bhref=["']([^"']+\.css)["'][^>]*>/giu)){
     if(!/^[\w-]+\.css$/u.test(match[1]))throw Error("Unsupported renderer stylesheet path: "+match[1]);
     add("ui/"+match[1]);
   }
   for(const image of images)add("ui/assets/"+image);
-  const panel="examples/automotive-panel/";
-  add(panel+"SHA256SUMS");
-  const manifest=readFileSync(publicFile(root,panel+"SHA256SUMS"),"utf8");
-  for(const line of manifest.trimEnd().split(/\r?\n/u)){
-    const match=/^([a-f0-9]{64})  ((?:[a-z0-9-]+\/)*[a-z0-9-]+\.(?:jsonl|png|webm))$/u.exec(line);
-    if(!match)throw Error("Invalid path or digest in the automotive release manifest.");
-    const relative=panel+match[2],source=publicFile(root,relative);
-    if(files.has(relative) || createHash("sha256").update(readFileSync(source)).digest("hex")!==match[1])
-      throw Error("Duplicate or changed automotive release asset: "+match[2]);
-    files.set(relative,source);
-  }
   for(const file of ["LICENSE","NOTICE"])files.set(file,publicFile(dirname(root),file));
-  if(existsSync(join(root,"lib/opik_judge.py")))add("lib/opik_judge.py");
 
   const manifestVersion:unknown=JSON.parse(readFileSync(publicFile(root,"package.json"),"utf8"));
   const {version}=z.object({version:z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/)}).parse(manifestVersion);

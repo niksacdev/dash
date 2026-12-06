@@ -47,7 +47,7 @@ DASH includes occupational experts for industrial engineering, purchasing, finan
 
 GDPval examples can teach a specialist what matters in a job. A useful lesson for a buyer might be to ask whether a design change affects the price of the entire assembly or just one component. Under **Occupational knowledge**, extract a proposed practice, inspect its cited source criteria, edit its scope and adopt it if it applies. Then test the revised specialist on a different assignment. A lesson inferred from one example still needs that independent test.
 
-A specialist can request a verified excerpt from an index of 16 additional development tasks, including an accounting example about audit sampling. Evaluation tasks are kept separate from this development index. The actual run uses its approved criteria. [GDPval work samples](datasets.md#try-a-published-gdpval-task) · [DASH’s occupational source selection](https://github.com/niksacdev/dash/blob/main/dash-desktop/bootstrap/sources/gdpval-knowledge.json) · [Inspect the specialist’s trace](results.md#inspect-a-dash-platform-agent)
+A specialist can request a verified excerpt from an index of 16 additional development tasks, including an accounting example about audit sampling. Evaluation tasks are kept separate from this development index. The actual run uses its approved criteria. [GDPval work samples](datasets.md#try-a-published-gdpval-task) · [DASH’s occupational source selection](https://github.com/niksacdev/dash/blob/main/packages/service/bootstrap/sources/gdpval-knowledge.json) · [Inspect the specialist’s trace](results.md#inspect-a-dash-platform-agent)
 
 ## Connect a candidate
 

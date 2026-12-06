@@ -4,9 +4,9 @@ import {mkdirSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {mock} from "node:test";
 import {BrowserWindow} from "electron";
-import {Bench} from "../lib/bench.cjs";
-import type {AgentCandidate,LocalCandidate} from "../lib/runtime-types.cjs";
-import {inventory,present,reply,withoutPower} from "./runtime-fixtures.cjs";
+import {Bench} from "../../packages/service/dist/lib/bench.cjs";
+import type {AgentCandidate,LocalCandidate} from "../../packages/service/dist/lib/runtime-types.cjs";
+import {inventory,present,reply,withoutPower} from "../../packages/service/dist/test/runtime-fixtures.cjs";
 
 interface CaseWindow {
   profile:string;

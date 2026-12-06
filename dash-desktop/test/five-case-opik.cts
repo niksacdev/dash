@@ -4,11 +4,11 @@ import {join} from "node:path";
 import {DatabaseSync,type SQLOutputValue} from "node:sqlite";
 import {setTimeout as delay} from "node:timers/promises";
 import {z} from "zod";
-import {syncReceipt} from "../lib/opik-types.cjs";
-import {feedbackNameDigest} from "../lib/opik-review-read.cjs";
-import {traceReviewRemoteSchema} from "../lib/trace-reviewers.cjs";
+import {syncReceipt} from "../../packages/service/dist/lib/opik-types.cjs";
+import {feedbackNameDigest} from "../../packages/service/dist/lib/opik-review-read.cjs";
+import {traceReviewRemoteSchema} from "../../packages/service/dist/lib/trace-reviewers.cjs";
 import {agentJourneyCases,journeyGraderName} from "./agent-journey-cases.cjs";
-import {startOpikWireFixture} from "./opik-wire-fixture.cjs";
+import {startOpikWireFixture} from "../../packages/service/dist/test/opik-wire-fixture.cjs";
 
 const text=z.string();
 const json=(value:unknown):unknown=>JSON.parse(text.parse(value));

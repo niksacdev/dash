@@ -1,0 +1,81 @@
+{
+  "name": "@dash/service",
+  "version": "0.1.0",
+  "description": "Local workspace service and headless evaluation CLI for DASH.",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.16"
+  },
+  "main": "./dist/lib/workspace-service.cjs",
+  "types": "./dist/lib/workspace-service.d.cts",
+  "exports": {
+    ".": {
+      "types": "./dist/lib/workspace-service.d.cts",
+      "default": "./dist/lib/workspace-service.cjs"
+    },
+    "./contracts": {
+      "types": "./dist/contracts/index.d.cts",
+      "default": "./dist/contracts/index.cjs"
+    },
+    "./desktop": {
+      "types": "./dist/desktop-host.d.cts",
+      "default": "./dist/desktop-host.cjs"
+    },
+    "./errors": {
+      "types": "./dist/lib/desktop-errors.d.cts",
+      "default": "./dist/lib/desktop-errors.cjs"
+    },
+    "./performance-script": {
+      "types": "./dist/shared/performance-summary.d.ts",
+      "default": "./dist/shared/performance-summary.js"
+    }
+  },
+  "bin": {
+    "dash-evaluate": "./dist/scripts/evaluate.mjs"
+  },
+  "files": [
+    "dist/lib/**/*.cjs",
+    "dist/lib/**/*.mjs",
+    "dist/lib/**/*.d.cts",
+    "dist/lib/**/*.d.mts",
+    "dist/lib/opik_judge.py",
+    "dist/agents/*.cjs",
+    "dist/agents/*.d.cts",
+    "dist/contracts/*.cjs",
+    "dist/contracts/*.d.cts",
+    "dist/desktop-host.d.cts",
+    "dist/desktop-host.cjs",
+    "dist/scripts/evaluate.mjs",
+    "dist/bootstrap/dash-bootstrap.sqlite",
+    "dist/examples/automotive-panel",
+    "dist/LICENSE",
+    "dist/NOTICE",
+    "dist/shared/performance-summary.js",
+    "dist/shared/performance-summary.d.ts"
+  ],
+  "scripts": {
+    "bootstrap": "node --experimental-strip-types scripts/check-build-output.mts && tsc -p tsconfig.json && node dist/scripts/bootstrap.mjs",
+    "bootstrap:gdpval": "npm run bootstrap && node dist/scripts/prefetch-gdpval.mjs",
+    "build": "npm run bootstrap && node dist/scripts/assets.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tests.json",
+    "build:test": "npm run build && tsc -p tsconfig.tests.json",
+    "test:unit:compiled": "node --test dist/test/*.test.cjs",
+    "test": "npm run build:test && npm run test:unit:compiled",
+    "evaluate": "node dist/scripts/evaluate.mjs",
+    "prepack": "npm run build",
+    "verify:package": "node --experimental-strip-types test/installed-package.mts"
+  },
+  "dependencies": {
+    "@lmstudio/sdk": "2.1.0",
+    "effect": "4.1.7",
+    "electron-log": "5.4.4",
+    "opik": "2.2.144",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/ws": "8.18.1",
+    "typescript": "7.0.2",
+    "ws": "8.23.0"
+  }
+}

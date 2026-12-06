@@ -1,10 +1,10 @@
 import {BrowserWindow,clipboard} from "electron";
 import assert from "node:assert/strict";
 import {mock} from "node:test";
-import {Bench} from "../lib/bench.cjs";
-import {TraceReviewWorker} from "../lib/trace-review-worker.cjs";
-import {inventory,present,reply,withoutPower} from "./runtime-fixtures.cjs";
-import type {LocalCandidate} from "../lib/runtime-types.cjs";
+import {Bench} from "../../packages/service/dist/lib/bench.cjs";
+import {TraceReviewWorker} from "../../packages/service/dist/lib/trace-review-worker.cjs";
+import {inventory,present,reply,withoutPower} from "../../packages/service/dist/test/runtime-fixtures.cjs";
+import type {LocalCandidate} from "../../packages/service/dist/lib/runtime-types.cjs";
 
 export async function checkExpertLog(file:string,js:(code:string)=>Promise<unknown>,wait:(check:string)=>Promise<void>,checkLayout:()=>Promise<void>){
   const model:LocalCandidate={id:"expert-smoke",kind:"model",model:"lfm3-expert-smoke",provider:"ollama",loaded:true};

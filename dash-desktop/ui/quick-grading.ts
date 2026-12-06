@@ -21,7 +21,6 @@ function quickGradingRows(options:UiQuickOptions):UiQuickMeasure[] {
   if (options.measures.length || !options.generated) return options.measures;
   return [{metric:"Combined outcome rubric",criterion:null,generated:options.generated,reason:null}];
 }
-type CheckpointSetting="proposed"|"custom"|"off";
 function checkpointSetting(editor:UiMeasureEditor,generated?:UiGraderDefinition|null):CheckpointSetting {
   if(editor.checkpointText===undefined && !editor.restoreCheckpoints)return "off";
   return editor.restoreCheckpoints || editor.checkpointText===generated?.checkpoints?.join("\n") ? "proposed" : "custom";

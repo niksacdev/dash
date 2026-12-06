@@ -1,3 +1,4 @@
+import {createWorkspaceService} from "../../packages/service/dist/lib/workspace-runtime.cjs";
 import assert from "node:assert/strict";
 import {execFile,fork} from "node:child_process";
 import {once} from "node:events";
@@ -9,10 +10,10 @@ import {pathToFileURL} from "node:url";
 import {promisify} from "node:util";
 import {mock} from "node:test";
 import {z} from "zod";
-import {Bench} from "../lib/bench.cjs";
-import {openWorkspace,workspaceOperations} from "../lib/workspace-service.cjs";
-import {modelTransport,prepareQuick,privateMarker,publicTask,savedOutcome} from "./workspace-service-fixture.cjs";
-import {present,withoutPower} from "./runtime-fixtures.cjs";
+import {Bench} from "../../packages/service/dist/lib/bench.cjs";
+import {openWorkspace,workspaceOperations} from "@dash/service";
+import {modelTransport,prepareQuick,privateMarker,publicTask,savedOutcome} from "../../packages/service/dist/test/workspace-service-fixture.cjs";
+import {present,withoutPower} from "../../packages/service/dist/test/runtime-fixtures.cjs";
 
 async function prepareInNode(profileDirectory:string){
   assert.equal(process.versions.electron,undefined);
@@ -93,18 +94,18 @@ async function checkDesktop(directory:string,sources:{quick:string;dataset:strin
   const sourceId=sources.quick;
   await app.whenReady();
   await whileNodeHoldsCase(directory,sources.dataset,async()=>{
-    const desktop=await import("../desktop.cjs");
+    const desktop=await import("../dist/desktop.cjs");
     await assert.rejects(desktop.openWorkspaceWindow(),/workspace is already open/i);
     assert.equal(desktop.currentWindow(),null);
   });
   const {adapters,calls}=modelTransport();
   const bench=new Bench(join(directory,"dash.sqlite"),adapters,withoutPower);
-  const window=await (await import("../desktop.cjs")).openWorkspaceWindow(bench);
+  const window=await (await import("../dist/desktop.cjs")).openWorkspaceWindow(options=>createWorkspaceService(bench,options,()=>{}));
   const js=(source:string):Promise<unknown>=>window.webContents.executeJavaScript(source);
   // Headless and preloaded surfaces must agree on every public command, including new ones.
   assert.deepEqual(await js("Object.keys(window.dash).sort()"),[...workspaceOperations,"onPlanningStage"].sort());
   assert.equal(await js("typeof window.dash.dispatch"),"undefined");
-  const foreign=new BrowserWindow({show:false,webPreferences:{preload:join(__dirname,"../preload.cjs"),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  const foreign=new BrowserWindow({show:false,webPreferences:{preload:join(__dirname,"../dist/preload.cjs"),sandbox:true,contextIsolation:true,nodeIntegration:false}});
   try {
     await foreign.loadURL("about:blank");
     await assert.rejects(foreign.webContents.executeJavaScript("window.dash.list()"),/Invalid sender/);
@@ -153,13 +154,13 @@ async function exerciseBothHosts(){
     assert.equal(existsSync(join(directory,"logs")),false);
     await whileNodeHoldsCase(directory,source.dataset,async()=>{
       await assert.rejects(promisify(execFile)(electron,[__filename,"--demo",appData],{
-        timeout:30000,killSignal:"SIGKILL",env:{...process.env,DASH_DESKTOP_DIR:resolve(__dirname,"../..")}
+        timeout:30000,killSignal:"SIGKILL",env:{...process.env,DASH_DESKTOP_DIR:resolve(__dirname,"..")}
       }),error=>error instanceof Error && "code" in error && error.code===1 &&
           "stderr" in error && typeof error.stderr==="string" && /workspace is already open/i.test(error.stderr));
     });
     assert.equal(existsSync(join(directory,"logs")),false,"A rejected demo must not start a journal in the live profile");
     const offline=await promisify(execFile)(electron,[__filename,"--demo-offline",appData,"--versions"],{
-      timeout:30000,killSignal:"SIGKILL",env:{...process.env,DASH_DESKTOP_DIR:resolve(__dirname,"../.."),DASH_OTLP_ENDPOINT:"",
+      timeout:30000,killSignal:"SIGKILL",env:{...process.env,DASH_DESKTOP_DIR:resolve(__dirname,".."),DASH_OTLP_ENDPOINT:"",
         DOCKER_CONTEXT:"",DOCKER_HOST:"https://unsupported.invalid"}
     });
     assert.match(offline.stdout,/Versioned demo retained the commissioning dataset and graders/);
@@ -187,7 +188,7 @@ if(process.argv[2]==="--demo" || process.argv[2]==="--demo-offline"){
       return {response:0,checkboxChecked:false};
     });
   }
-  void import(pathToFileURL(resolve(__dirname,"../../../examples/hermes/demo.mts")).href)
+  void import(pathToFileURL(resolve(__dirname,"../../examples/hermes/demo.mts")).href)
     .catch(error=>{console.error(error);app.exit(1);});
 } else if(process.argv[2]==="--hold"){
   void holdRunInNode(z.string().min(1).parse(process.argv[3]),z.uuid().parse(process.argv[4]))

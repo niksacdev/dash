@@ -4,7 +4,7 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "rootDir": "../..",
-    "typeRoots": ["../../dash-desktop/node_modules/@types"]
+    "typeRoots": ["../../node_modules/@types"]
   },
   "include": ["*.mts", "*.ts", "../../dash-desktop/ui/**/*.d.ts"]
 }

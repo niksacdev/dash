@@ -11,3 +11,6 @@ __pycache__/
 *.log
 dist/
 *.tsbuildinfo
+test-dist/
+/dash-service-*.tgz
+/packages/service/dash-service-*.tgz

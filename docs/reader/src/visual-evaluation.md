@@ -16,7 +16,7 @@ Use **Dataset run → Automotive door panel inspection → Load door inspection 
 | Did it claim to inspect a covered area? | **Panel visibility by zone** compares the reported and known visibility of each half. |
 | Can the whole inspection be accepted? | **Complete panel inspection** requires the correct inventory and visibility. |
 
-Version 1 counts a defect type once per image half, including a mark visible in several frames. Scoring two scratches in the same half individually requires annotations that distinguish them. Inspect the verified inventory before attaching a different part or clip. [Synthetic images and annotations](https://github.com/niksacdev/dash/tree/main/dash-desktop/examples/automotive-panel)
+Version 1 counts a defect type once per image half, including a mark visible in several frames. Scoring two scratches in the same half individually requires annotations that distinguish them. Inspect the verified inventory before attaching a different part or clip. [Synthetic images and annotations](https://github.com/niksacdev/dash/tree/main/packages/service/examples/automotive-panel)
 
 Compare two inference methods. D1 Omni’s native local MLX service answers eight bounded questions. LFM3 Omni 2B returns an inventory through LM Studio visual chat. Inspect each original response alongside the common inventory scores. A probability on a D1 decision and an LFM-generated description report different things. If LM Studio cannot load the D1 architecture, use the native service. [Liquid AI’s D1 Omni MLX checkpoint](https://huggingface.co/LiquidAI/d1-Omni-2B-MLX-fp16) · [LFM3 Omni 2B model card](https://huggingface.co/LiquidAI/LFM3-Omni-2B) · [DASH visual setup](https://github.com/niksacdev/dash/tree/main/examples/d1-omni)
 

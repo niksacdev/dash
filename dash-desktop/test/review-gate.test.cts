@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const entry = "dash-desktop/scripts/review-gate.mts";
-const project = resolve(__dirname, "../../..");
+const project = resolve(__dirname, "../..");
 type Snapshot = { parent: string; tree: string };
 function sandbox() {
   const temp = mkdtempSync(join(tmpdir(), "dash-review-test-"));

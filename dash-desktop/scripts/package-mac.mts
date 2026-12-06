@@ -1,10 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 if (process.platform !== "darwin") throw new Error("Build the Finder launcher on a Mac.");
+const runtime:unknown = createRequire(import.meta.url)("electron");
+if(typeof runtime!=="string")throw Error("Install the Electron runtime before packaging DASH.");
 const project = fileURLToPath(new URL("../", import.meta.url));
 const out = process.argv[2] ? resolve(process.argv[2]) : join(homedir(), "Applications");
 await mkdir(out, { recursive: true });
@@ -15,13 +18,14 @@ try {
   // The signed launcher's resource points at the checkout whose build produced it.
   await writeFile(source, `on run
     set projectDir to read (path to resource "dash-project.txt") as «class utf8»
-    set runtime to projectDir & "/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+    set runtime to read (path to resource "dash-runtime.txt") as «class utf8»
     do shell script "test -x " & quoted form of runtime & " && test -f " & quoted form of (projectDir & "/dist/main.cjs")
     do shell script "cd " & quoted form of projectDir & " && " & quoted form of runtime & " " & quoted form of projectDir & " </dev/null >/dev/null 2>&1 &"
 end run`);
   execFileSync("osacompile", ["-o", app, source]);
   const resources = join(app, "Contents", "Resources");
   await writeFile(join(resources, "dash-project.txt"), project);
+  await writeFile(join(resources, "dash-runtime.txt"), runtime);
   const iconset = join(work, "DASH.iconset");
   await mkdir(iconset);
   const png = join(project, "ui", "assets", "dash-icon.png");

@@ -10,7 +10,7 @@ Does asking an agent to cite its sources improve a commissioning handoff? The sa
 Start Docker Desktop and a local inference server with a loaded tool-calling model. The Pi owner defaults to LM Studio on port 1234 and `google/gemma-4-26b-a4b-qat`. From the repository root, run:
 
 ```sh
-npm --prefix dash-desktop ci
+npm ci
 npm --prefix dash-desktop run agent:pi
 ```
 

@@ -23,7 +23,7 @@ Other tasks have directly verifiable answers. In the recorded earnings example, 
 
 ## Development
 
-The [contributor guide](.github/CONTRIBUTING.md) covers building, testing and submitting changes. The [engineering index](docs/START_HERE.md) links to specifications, architecture decisions and review records. From `dash-desktop/`, run `npm ci`, `npm run docs:check` and `npm run check`. To rebuild the public site, follow the [reader publishing guide](docs/reader/README.md).
+The [contributor guide](.github/CONTRIBUTING.md) covers building, testing and submitting changes. The [engineering index](docs/START_HERE.md) links to specifications, architecture decisions and review records. From the repository root, run `npm ci`, `npm run docs:check` and `npm run check`. The [evaluation service](packages/service/package.json) owns the runner, grading, providers and shared contracts. The [Electron workbench](dash-desktop/package.json) and the headless CI command use its public API. To rebuild the public site, follow the [reader publishing guide](docs/reader/README.md).
 
 ## License
 

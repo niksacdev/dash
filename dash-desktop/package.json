@@ -6,11 +6,11 @@
   "private": true,
   "main": "dist/main.cjs",
   "scripts": {
-    "bootstrap": "node --experimental-strip-types scripts/check-build-output.mts && tsc -p tsconfig.main.json && node dist/scripts/bootstrap.mjs",
-    "bootstrap:gdpval": "npm run bootstrap && node dist/scripts/prefetch-gdpval.mjs",
-    "build": "npm run bootstrap && tsc -p tsconfig.ui.json && node dist/scripts/assets.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.main.json && tsc --noEmit -p tsconfig.ui.json && tsc --noEmit -p tsconfig.tests.json",
-    "evaluate": "node dist/scripts/evaluate.mjs",
+    "bootstrap": "npm --prefix ../packages/service run bootstrap --",
+    "bootstrap:gdpval": "npm --prefix ../packages/service run bootstrap:gdpval --",
+    "build": "npm --prefix ../packages/service run build && npm run build:host",
+    "typecheck": "npm --prefix ../packages/service run build:test && npm run build:host && tsc --noEmit -p tsconfig.tests.json",
+    "evaluate": "node --require ./dist/legacy-grader.cjs ../packages/service/dist/scripts/evaluate.mjs",
     "start": "npm run build && electron .",
     "test": "npm run build:test && npm run test:unit:compiled",
     "test:desktop": "npm run build:test && npm run test:desktop:compiled",
@@ -22,12 +22,13 @@
     "opik:start": "node --experimental-strip-types scripts/local-opik.mts start",
     "opik:status": "node --experimental-strip-types scripts/local-opik.mts status",
     "opik:stop": "node --experimental-strip-types scripts/local-opik.mts stop",
-    "build:test": "npm run build && tsc -p tsconfig.tests.json",
+    "build:test": "npm --prefix ../packages/service run build:test && npm run build:host && node --experimental-strip-types ../packages/service/scripts/check-build-output.mts test-dist && tsc -p tsconfig.tests.json",
     "docs:check": "node --experimental-strip-types scripts/check-docs.mts",
     "package:mac": "npm run build && install-electron && node --experimental-strip-types scripts/package-mac.mts",
-    "test:unit:compiled": "node --test dist/test/*.test.cjs",
-    "test:desktop:compiled": "node dist/test/electron-profile-runner.cjs startup && node dist/test/electron-profile-runner.cjs startup --missing-catalog && node dist/test/electron-profile-runner.cjs startup --damaged-catalog && electron dist/test/desktop-smoke.cjs && electron dist/test/effect-compatibility-smoke.cjs && node dist/test/workspace-service-window.cjs",
-    "test:workflow:compiled": "node dist/test/electron-profile-runner.cjs workflow && node dist/test/electron-profile-runner.cjs workflow --simulation-first && node dist/test/electron-profile-runner.cjs workflow --requested-items && node dist/test/electron-profile-runner.cjs workflow --external-agents && node dist/test/electron-profile-runner.cjs workflow --pi-agents && node dist/test/electron-profile-runner.cjs workflow --cross-agents && node dist/test/electron-profile-runner.cjs workflow --visual-cases && node dist/test/electron-profile-runner.cjs workflow --workbench-drafts && node dist/test/draft-restart.cjs && node dist/test/draft-restart.cjs --agent-journeys"
+    "test:unit:compiled": "npm --prefix ../packages/service run test:unit:compiled && node --test test-dist/*.test.cjs",
+    "test:desktop:compiled": "node test-dist/electron-profile-runner.cjs startup && node test-dist/electron-profile-runner.cjs startup --missing-catalog && node test-dist/electron-profile-runner.cjs startup --damaged-catalog && electron test-dist/desktop-smoke.cjs && electron test-dist/effect-compatibility-smoke.cjs && node test-dist/workspace-service-window.cjs",
+    "test:workflow:compiled": "node test-dist/electron-profile-runner.cjs workflow && node test-dist/electron-profile-runner.cjs workflow --simulation-first && node test-dist/electron-profile-runner.cjs workflow --requested-items && node test-dist/electron-profile-runner.cjs workflow --external-agents && node test-dist/electron-profile-runner.cjs workflow --pi-agents && node test-dist/electron-profile-runner.cjs workflow --cross-agents && node test-dist/electron-profile-runner.cjs workflow --visual-cases && node test-dist/electron-profile-runner.cjs workflow --workbench-drafts && node test-dist/draft-restart.cjs && node test-dist/draft-restart.cjs --agent-journeys",
+    "build:host": "node --experimental-strip-types ../packages/service/scripts/check-build-output.mts && tsc -p tsconfig.main.json && tsc -p tsconfig.ui.json && node dist/scripts/assets.mjs"
   },
   "engines": {
     "node": ">=22.16"
@@ -35,15 +36,13 @@
   "devDependencies": {
     "@types/node": "22.20.5",
     "@types/ws": "8.18.1",
+    "effect": "4.1.7",
     "electron": "^44.0.0",
     "typescript": "7.0.2",
     "ws": "8.23.0"
   },
   "dependencies": {
-    "@lmstudio/sdk": "2.1.0",
-    "effect": "4.1.7",
-    "electron-log": "5.4.4",
-    "opik": "2.2.144",
+    "@dash/service": "0.1.0",
     "zod": "4.6.6"
   },
   "description": "Evaluate models and deployed agents against your business criteria."

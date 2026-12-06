@@ -12,13 +12,15 @@ These seven Library artifacts were verified on November 22, 2026. Revisions refe
 | --- | --- | --- |
 | [Platform specification](specs/Financial_AI_Eval_Lab_Spec.md) | Desktop architecture, workflows, design and acceptance criteria | 12 |
 | [Earnings release scenario](specs/DASH_Use_Case_01_Earnings_Release.md) | Business outcomes, financial evidence and scoring policy for the first domain scenario | 0 |
-| [Synthetic earnings cases](../dash-desktop/packs/earnings/financial_eval_dev_seed.jsonl) | Eight development cases with model input and held-out labels | 0 |
+| [Synthetic earnings cases](../packages/service/packs/earnings/financial_eval_dev_seed.jsonl) | Eight development cases with model input and held-out labels | 0 |
 | [Offline prototype](design/DASH_Design_Prototype.html) | Simulated UI and placeholder results | 0 |
 | [Approved design preview](design/DASH_Design_Preview.png) | Original visual reference | 8 |
 | [Race animation](design/DASH_Run_Animation.gif) | Simulated in-progress comparison | 2 |
 | [Archived logo exploration](design/archive/Eval_Bench_Logo_Concepts.png) | Early concepts retained for provenance | 0 |
 
 ## Design and architecture
+
+The [service package](../packages/service/package.json) owns the evaluation runner, grading, providers, persistence and public contracts. The [desktop host](../dash-desktop/desktop.cts) connects Electron to the same service that a CI job can use. See the [source layout decision](adr/0101-service-package-layout.md).
 
 Read the [chronological decision log](adr/README.md) for status, rationale, related decisions and the PR that reviewed each material product, design or architecture choice. The [workspace service plan](reviews/workspace-service.md) covers desktop and headless execution, proposed durable run admission and crash recovery. Use the [workspace API](guides/headless.md) to call DASH from TypeScript or [run an evaluation from CI](reader/src/ci.md) with the foreground Node client.
 

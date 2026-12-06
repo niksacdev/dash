@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type {Bench} from "../lib/bench.cjs";
+import type {Bench} from "../../packages/service/dist/lib/bench.cjs";
 
 export async function checkDatasetSourceEntry(bench:Bench,js:(code:string)=>Promise<unknown>,wait:(code:string)=>Promise<void>) {
   const q=JSON.stringify;

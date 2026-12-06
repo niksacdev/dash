@@ -10,4 +10,4 @@ Reuse the pinned source reader, occupational router, planning traces, snapshot i
 
 Rewriting a whole dataset would confound a wording change with a change in case mix. Inserting one generic sentence into every request would test a template. A general-purpose perturbation framework would still need to integrate with the local agent registry, source verification, approval and report. The incremental code implements those connections. A failed check leaves the operator able to use the published task or generate a different proposal.
 
-This extends [GDPval source grading](0089-gdpval-industry-samples.md) and [occupational experts](0090-occupational-experts.md). [Operator guide](../reader/src/datasets.md#test-wording-on-one-task-at-a-time) · [Two-occupation regression](../../dash-desktop/test/gdpval-variation.test.cts)
+This extends [GDPval source grading](0089-gdpval-industry-samples.md) and [occupational experts](0090-occupational-experts.md). [Operator guide](../reader/src/datasets.md#test-wording-on-one-task-at-a-time) · [Two-occupation regression](../../packages/service/test/gdpval-variation.test.cts)

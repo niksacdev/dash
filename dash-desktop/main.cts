@@ -1,6 +1,8 @@
 import { app, dialog } from "electron";
 import { join } from "node:path";
-import { desktopFailure } from "./lib/desktop-errors.cjs";
+import { desktopFailure } from "@dash/service/errors";
+
+import "./legacy-grader.cjs";
 
 let opening=false;
 let quitting=false;

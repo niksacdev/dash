@@ -5,12 +5,12 @@ import {join} from "node:path";
 import {mock} from "node:test";
 import type {BrowserWindow} from "electron";
 import {z} from "zod";
-import type {Bench} from "../lib/bench.cjs";
-import type {LocalCandidate} from "../lib/runtime-types.cjs";
-import knowledgeSearch = require("../lib/gdpval-knowledge-search.cjs");
-import {auditReply} from "./audit-fixture.cjs";
-import {passages,verifiedRows} from "./gdpval-search-fixture.cjs";
-import {inventory,present,reply} from "./runtime-fixtures.cjs";
+import type {Bench} from "../../packages/service/dist/lib/bench.cjs";
+import type {LocalCandidate} from "../../packages/service/dist/lib/runtime-types.cjs";
+import knowledgeSearch = require("../../packages/service/dist/lib/gdpval-knowledge-search.cjs");
+import {auditReply} from "../../packages/service/dist/test/audit-fixture.cjs";
+import {passages,verifiedRows} from "../../packages/service/dist/test/gdpval-search-fixture.cjs";
+import {inventory,present,reply} from "../../packages/service/dist/test/runtime-fixtures.cjs";
 
 export async function checkPlatformTraceWindow(bench:Bench,win:BrowserWindow,js:(command:string)=>Promise<unknown>,
     wait:(condition:string)=>Promise<void>,directory:string) {

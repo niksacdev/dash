@@ -1,6 +1,7 @@
 import {checkKeyboardWindow} from "./keyboard-window.cjs";
-import {launchEvaluation,type EvaluationLaunchRequest} from "../lib/evaluation-launch.cjs";
-import {operationCounts} from "./monitor-observations.cjs";
+import {createWorkspaceService} from "../../packages/service/dist/lib/workspace-runtime.cjs";
+import {launchEvaluation,type EvaluationLaunchRequest} from "../../packages/service/dist/lib/evaluation-launch.cjs";
+import {operationCounts} from "../../packages/service/dist/test/monitor-observations.cjs";
 import {checkPlatformTraceWindow} from "./platform-traces-window-smoke.cjs";
 import {checkKnowledgeWindow} from "./expert-knowledge-window-smoke.cjs";
 import {checkProviderReasoning} from "./provider-reasoning-smoke.cjs";
@@ -8,7 +9,7 @@ import {checkDatasetSourceEntry} from "./dataset-source-window.cjs";
 import {checkGdpvalWindow} from "./gdpval-window-smoke.cjs";
 import {checkOverviewTour} from "./overview-tour-smoke.cjs";
 import {checkRerunSharing} from "./rerun-sharing-smoke.cjs";
-import * as providers from "../lib/providers.cjs";
+import * as providers from "../../packages/service/dist/lib/providers.cjs";
 import {checkExpertLog} from "./expert-log-smoke.cjs";
 import {app, BrowserWindow, ipcMain, shell} from "electron";
 import {once} from "node:events";
@@ -18,14 +19,14 @@ import * as path from "node:path";
 import assert from "node:assert/strict";
 import {mock} from "node:test";
 import {z} from "zod";
-import loadTransport = require("../lib/lmstudio-load.cjs");
-import {Bench,replayCandidate} from "../lib/bench.cjs";
-import {appMonitor} from "../lib/application-monitor.cjs";
-import {Graders} from "../lib/graders.cjs";
-import {OpikExperiments} from "../lib/opik-experiments.cjs";
-import power = require("../lib/power.cjs");
-import journal = require("../lib/operations-log.cjs");
-import deviceStats = require("../lib/device-stats.cjs");
+import loadTransport = require("../../packages/service/dist/lib/lmstudio-load.cjs");
+import {Bench,replayCandidate} from "../../packages/service/dist/lib/bench.cjs";
+import {appMonitor} from "../../packages/service/dist/lib/application-monitor.cjs";
+import {Graders} from "../../packages/service/dist/lib/graders.cjs";
+import {OpikExperiments} from "../../packages/service/dist/lib/opik-experiments.cjs";
+import power = require("../../packages/service/dist/lib/power.cjs");
+import journal = require("../../packages/service/dist/lib/operations-log.cjs");
+import deviceStats = require("../../packages/service/dist/lib/device-stats.cjs");
 
 type RendererEval = (source:string)=>Promise<unknown>;
 const pointShape=z.object({x:z.number(),y:z.number()});
@@ -133,7 +134,7 @@ async function checkIpc(window:BrowserWindow) {
   await assert.rejects(contents.executeJavaScript("window.dash.start({mode:'quick',candidateIds:[0,'other']})"), /Invalid run configuration\. Choose a supported model or agent lineup/);
   await assert.rejects(contents.executeJavaScript("window.dash.power('all')"), /measurement scope/);
   const foreign = new BrowserWindow({show:false,webPreferences:{
-    preload:path.join(__dirname,"../preload.cjs"),sandbox:true,contextIsolation:true,nodeIntegration:false
+    preload:path.join(__dirname,"../dist/preload.cjs"),sandbox:true,contextIsolation:true,nodeIntegration:false
   }});
   try {
     await foreign.loadURL("about:blank");
@@ -508,14 +509,14 @@ async function checkOverview(window:BrowserWindow, js:RendererEval, wait:(source
     `document.documentElement.dataset.appearance === "${value}" &&
      document.querySelector('#appearance input[value="${value}"]').checked &&
      getComputedStyle(document.documentElement).colorScheme === "${value}"`;
-  const manifest: unknown = JSON.parse(readFileSync(path.join(__dirname, "../../package.json"), "utf8"));
+  const manifest: unknown = JSON.parse(readFileSync(path.join(__dirname, "../package.json"), "utf8"));
   const {version} = z.object({version:z.string()}).parse(manifest);
   async function checkControlColors() {
     const versionLabel = await js(`document.querySelector(".version-tools .app-version")?.textContent.trim()`);
     const prefix = "DASH version v" + version;
     assert.ok(typeof versionLabel === "string" && versionLabel.startsWith(prefix));
     const build = versionLabel.slice(prefix.length);
-    if (existsSync(path.join(__dirname, "../../..", ".git"))) {
+    if (existsSync(path.join(__dirname, "../..", ".git"))) {
       assert.match(build, /^ · build [a-f0-9]{8,64}(?:-modified)?$/, "The build ID is visible beside the release");
     } else {
       assert.equal(build, "", "An archive build shows its release without a revision");
@@ -691,7 +692,7 @@ app
     const heldInventory=fullSmoke?mock.method(bench,"refresh",async()=>{await inventoryGate;return refresh();}):null;
     // A new profile can start on Developer. Its first successful Overview visit still owns the welcome tour.
     process.argv.push("--developer");
-    const window = await (await import("../desktop.cjs")).openWorkspaceWindow(bench);
+    const window = await (await import("../dist/desktop.cjs")).openWorkspaceWindow(options=>createWorkspaceService(bench,options,()=>{}));
     process.argv.pop();
     // The smoke navigates and reloads before the first compositor frame can
     // fire ready-to-show on Xvfb. Map the loaded test window before those actions.
