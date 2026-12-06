@@ -1,6 +1,8 @@
 # 0100. Share one application contract across DASH clients
 
-**Status** Proposed
+**Status** Accepted
+
+The shared desktop and CI workspace contract reached main in [PR #122](https://github.com/niksacdev/dash/pull/122). The durable queue, scheduling and failover sections remain proposals for a separate implementation.
 
 ## Operator objective
 

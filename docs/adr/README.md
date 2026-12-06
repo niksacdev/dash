@@ -186,6 +186,7 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-06 | [0099 · Application monitoring](0099-application-monitoring.md) | Proposed | Add local operational diagnostics and a portable, opt-in OpenTelemetry destination. Extends 0097. | [Operator guide](../reader/src/opik.md#find-a-slow-or-failed-dash-operation) |
 | 2026-12-06 | [0100 · Shared workspace service](0100-workspace-service.md) | Proposed | Share one application contract across desktop and CI and define durable admission for waiting evaluations. | [Migration plan](../reviews/workspace-service.md) |
 | 2026-12-06 | [0101 · Evaluation service package](0101-service-package-layout.md) | Proposed | Give desktop and headless callers one independently installable service with a shared typed contract. | [Service migration](../reviews/workspace-service.md) |
+| 2026-12-06 | [0100 · Shared workspace service](0100-workspace-service.md) | Accepted | Desktop and CI now use the shared evaluation service on main at `313e6dc0`. Durable multi-run scheduling remains proposed. | [Merged PR #122](https://github.com/niksacdev/dash/pull/122) |
 
 ## Maintaining the history
 
