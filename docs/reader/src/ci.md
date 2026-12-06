@@ -2,7 +2,9 @@
 
 Use a recorded earnings case to check whether the candidate interpreted the revenue unit correctly. CI can gate a change on the same case evidence and thresholds you inspect in the desktop. [Walk through the earnings case](first-run.md)
 
-From `dash-desktop`, install dependencies with `npm ci` and compile DASH with `npm run build`. The foreground Node client uses the same run admission, scoring and saved report as the desktop. Give each concurrent CI job its own local profile directory. To reuse a desktop profile, close its window and quit DASH first. For a copy, use a closed profile or a SQLite online backup. Keep the profile and private request files outside source control. On macOS and Linux, put the profile in a directory only your account can enter, or give the profile directory itself owner-only access.
+From the repository root, run `npm ci` and `npm run build --workspace @dash/service`. Use the repository’s `evaluate` script for the example below. Installing the packed service in another Node project also provides the `dash-evaluate` command. The foreground Node client uses the same run admission, scoring and saved report as the desktop. Give each concurrent CI job its own local profile directory. To reuse a desktop profile, close its window and quit DASH first. For a copy, use a closed profile or a SQLite online backup. Keep the profile and private request files outside source control. On macOS and Linux, put the profile in a directory only your account can enter, or give the profile directory itself owner-only access.
+
+If a saved grader uses the historical Python Opik evaluator, set `DASH_OPIK_VENV` to the absolute path of its existing `.opik-venv` before running the root `evaluate` script or the installed `dash-evaluate` command. For a checkout at `/opt/dash`, the original environment is `/opt/dash/dash-desktop/.opik-venv`. The desktop and its `npm --prefix dash-desktop run evaluate` command locate that environment automatically.
 
 ## Replay a known decision
 

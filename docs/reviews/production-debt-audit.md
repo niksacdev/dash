@@ -1,5 +1,43 @@
 # Production regression and technical debt audit
 
+## Status and measured impact
+
+Checked on 6 December 2026. The production audit, accessibility changes, native platform checks and single-run capacity study landed separately. The absolute timings below come from one Apple M4 Max. [Production fixes](https://github.com/niksacdev/dash/pull/116) · [Accessibility](https://github.com/niksacdev/dash/pull/118) · [Native platform checks](https://github.com/niksacdev/dash/pull/117) · [Capacity study and raw measurements](https://github.com/niksacdev/dash/pull/119)
+
+| Question | Observed result | What it establishes |
+| --- | --- | --- |
+| Is browsing a populated workspace faster? | Median workspace listing fell from 74.4 ms to 1.2 ms with 40 snapshots and 8,000 cases. | The workbench can obtain counts without parsing every case. Empty-profile medians were 0.9 and 1.2 ms. |
+| Does ordinary scoring survive persistence and restart? | 240 simulated runs produced 1,920 saved grades. In the largest history setup the median run took 115.0 ms on file-backed SQLite and 109.7 ms in memory. | SQLite added 5.3 ms to this workload. Real inference, long traces and media have different costs. |
+| Can one local database preserve a large run? | Two simulated lanes, 300,000 cases and 2.4 million checkpoint writes. The extracted service’s storage harness took 55.06 seconds to write in batches of 64 and 69.97 seconds for the measured workload. All 600,000 outcomes reopened. The resulting database occupied 1.25 GiB. | This verifies local storage and paged reads. The public importer still accepts at most 200 cases and 2,000,000 bytes per snapshot. |
+| Do desktop and headless callers agree on the business result? | The same earnings snapshot passed its single correct case. The full snapshot recorded seven passes and one failure in both layouts. Each could reopen the other’s report. The standalone package also ran in a clean Node project. | The split preserved answers, per-case grades, candidate configurations and snapshot hashes for these recorded cases. |
+
+### What an evaluation report tells the operator
+
+Open the saved case under **Run history**. Start with the candidate’s answer, its grader’s expected result and the evidence for the score. In the earnings replay, the candidate attributed $0.85 to GAAP diluted EPS. The release gives $0.74 for GAAP and $0.85 for adjusted diluted EPS. That case remains a failure across both layouts. A report can show partial credit, an unscored check or a failed threshold separately. Measured startup state, latency and token usage help explain execution cost. An SME can challenge a verdict against its pinned rule and source. [Interpret an evaluation report](../reader/src/results.md) · [Replay the case in CI](../reader/src/ci.md)
+
+### Distributed execution
+
+Production admits one active run per SQLite workspace. A separate working prototype stored a parent evaluation and ten candidate-case jobs in the same PostgreSQL transaction using pg-boss. With a 250 ms synthetic endpoint, two worker processes returned the report in 3.512 s versus 6.528 s for one. Each configuration made exactly ten provider submissions. When a worker died before dispatch intent, its replacement finished the case. After an acknowledged submission with no saved answer, redelivery marked the case uncertain and made no duplicate call. A manually promoted standby on the same machine recovered five of five acknowledged jobs. Distributed dispatch through DASH, provider-wide concurrency limits, cancellation and automatic recovery after host loss are open. [Measurements, fault tests and reproduction](distributed-queue-probe.md)
+
+### Database portability
+
+Keep SQLite as the default for disconnected desktop workspaces. In the extracted tree, 31 service implementation modules reference `node:sqlite`, 15 contain `json_extract`, and nine use `BEGIN IMMEDIATE`. These counts overlap. The renderer and the shared command types contain zero SQLite imports. The desktop and CLI already share an application API. A second storage implementation still requires work inside that boundary.
+
+Start with the operations needed to distribute a run. Admit its pinned snapshot and candidate-case jobs atomically, claim a case with a fenced attempt ID, checkpoint its answer and score idempotently, and read results in stable pages. Define those operations in TypeScript with asynchronous results. Keep SQL, isolation levels, conflict handling and JSON queries inside each adapter. Keep a PostgreSQL run and its pg-boss jobs in the same transaction when using the hosted backend. The existing local workspace can retain its SQLite file and recovery rules.
+
+For a first PostgreSQL slice, evaluate Kysely against the existing typed SQLite code. Its typed query builder and dialects can reduce duplicated query construction. Introducing it throughout the current service would also require migrating synchronous call sites and retesting the Electron driver and distribution. Prove the interface on real SQLite and PostgreSQL with the same saved grades, duplicate completions, cancellation, crash/reopen behavior and paging. A later profile migration should preserve run, case, grader and trace IDs and verify record counts and content hashes before cutover. [SQLite deployment guidance](https://www.sqlite.org/whentouse.html) · [Kysely](https://www.kysely.dev/) · [pg-boss](https://github.com/timgit/pg-boss)
+
+### Open debt and acceptance criteria
+
+| Priority | Remaining work | Evidence needed to close it |
+| --- | --- | --- |
+| 1 | Support large snapshots through normal import, run and report entry points. Snapshots are stored as a JSON array and opening a detailed report reads the run’s results. | Stream a 300,000-case import, cancel and resume safely, and open a page of results with bounded memory. Verify each candidate, case and score after restart. |
+| 2 | Expand execution beyond one active run per local workspace when a deployment needs multiple workers. The distributed queue experiment used synthetic HTTP requests and manual database failover. | A deployment test must recover accepted jobs after losing a worker or primary and show zero automatic resubmissions for ambiguous provider calls. |
+| 3 | Extend performance coverage to long tool traces, visual evidence and slow storage. Application operation measurements and Opik’s evaluation traces answer different questions. | Report latency percentiles, row sizes, memory and serving conditions for those workloads, and check the original answer survives a delayed or unavailable exporter. |
+| 4 | Recheck the transitive SDK dependency flagged in the original advisory scan. | Record an updated advisory scan against the lockfile and verify model discovery, token preflight and native inference after an upstream-compatible update. |
+
+The [capacity study](dataset-scale.md) lists the supported public limits and the measured SQLite workloads. The [service migration record](workspace-service.md) and [queue experiment](distributed-queue-probe.md) describe the application boundary and the conditions required for distributed dispatch.
+
 ## Scope
 
 The initial inventory covered 670 tracked files at `56c35257`, including the Electron application, TypeScript contracts, provider integrations, release scripts, Pi and Hermes examples, tests, CI and operator documentation. The acceptance scenario was to launch a case from a fresh profile, make one candidate submission, inspect what earned the grade and reopen the same evidence offline. Additional fault cases included contradictory structured answers, a budget violation after completion, unreadable history, an unavailable service and an incremental desktop build. The original suite passed 628 tests before the new checks were added.
@@ -28,7 +66,7 @@ The initial inventory covered 670 tracked files at `56c35257`, including the Ele
 
 A loopback agent gateway accepted a case and then rate-limited its first status read. The earlier client abandoned the admitted run before the next read could return the final answer. The shared Pi/Hermes adapter now distinguishes admission from status polling. A local SDK test with 16 queued Opik jobs reproduced 16 failed attempts across two immediate checks. After the repair, one failed destination request starts a 15-second cooldown, consecutive failures increase it up to one hour, and recovery permits a single probe across two workers. A run-specific conflict leaves sibling jobs eligible.
 
-For the next harness, implement the existing [agent adapter contract](../../dash-desktop/lib/agent-providers.cts) and register it with the [provider registry](../../dash-desktop/lib/agent-provider-registry.cts). Keep the provider’s admission receipt, run/session identity, cancellation and status-read semantics inside that adapter. For a model runtime, implement the [runtime operations](../../dash-desktop/lib/runtime-types.cts) and return observed usage and completion evidence. Existing reports and offline storage consume those contracts. Exercise rejection before admission, an interrupted response after admission, a completed response with missing telemetry and two independent cancellations before adding a provider to a launch screen.
+For the next harness, implement the existing [agent adapter contract](../../packages/service/lib/agent-providers.cts) and register it with the [provider registry](../../packages/service/lib/agent-provider-registry.cts). Keep the provider’s admission receipt, run/session identity, cancellation and status-read semantics inside that adapter. For a model runtime, implement the [runtime operations](../../packages/service/lib/runtime-types.cts) and return observed usage and completion evidence. Existing reports and offline storage consume those contracts. Exercise rejection before admission, an interrupted response after admission, a completed response with missing telemetry and two independent cancellations before adding a provider to a launch screen.
 
 ## Measurements and verification
 
@@ -36,7 +74,7 @@ A paired local catalog benchmark used 40 snapshots of 200 cases and 24,273,760 b
 
 ### SQLite on the evaluation path
 
-Run `npm --prefix dash-desktop run build` and then `node dash-desktop/dist/scripts/benchmark-sqlite.mjs` from the repository root. The benchmark creates temporary profiles, launches through the real dataset runner and verifies eight candidate submissions and their saved grades per run. Two simultaneous candidates each process four cases. Every simulated candidate waits 25 ms per answer. Twenty quiet and twenty interactive runs per condition produced 240 measured runs. Each interactive run performs one workspace listing during evaluation. Results below use milliseconds on an Apple M4 Max with Node 22.23.4 and SQLite 3.54.1.
+Run `npm run build --workspace @dash/service` and then `node packages/service/dist/scripts/benchmark-sqlite.mjs` from the repository root. The benchmark creates temporary profiles, launches through the real dataset runner and verifies eight candidate submissions and their saved grades per run. Two simultaneous candidates each process four cases. Every simulated candidate waits 25 ms per answer. Twenty quiet and twenty interactive runs per condition produced 240 measured runs. Each interactive run performs one workspace listing during evaluation. Results below use milliseconds on an Apple M4 Max with Node 22.23.4 and SQLite 3.54.1.
 
 | Storage and history at setup | Quiet median | Quiet p95 | With list median | With list p95 |
 | --- | ---: | ---: | ---: | ---: |
@@ -61,7 +99,7 @@ The published npm audit endpoint was unavailable from the audit environment. An 
 
 ## Monitoring DASH itself
 
-The Developer platform traces show model requests made by DASH specialists. Saved case diagnostics explain candidate completion and grading. The Electron entry point reports a startup failure locally. These sources leave an operational question open. If a user waits ten seconds to see a completed answer, an engineer needs to locate the time spent in the renderer request, database, runtime or Opik publisher. [Current diagnostics](../../dash-desktop/lib/diagnostics.cts) · [Desktop entry point](../../dash-desktop/main.cts)
+The Developer platform traces show model requests made by DASH specialists. Saved case diagnostics explain candidate completion and grading. The Electron entry point reports a startup failure locally. Developer’s application monitor records operation counts, outcomes and elapsed time for workspace opening, inference, grading, answer checkpoints and Opik publication. Its local operations journal retains two files of about 1 MiB each. Installations can opt in to OTLP export through a collector. [Application monitoring guide](../reader/src/opik.md#find-a-slow-or-failed-dash-operation) [Current diagnostics](../../packages/service/lib/diagnostics.cts) · [Desktop entry point](../../dash-desktop/main.cts)
 
 Keep the bundled Node SQLite driver and typed operations for local processing. The measured improvement came from changing what the listing reads. A new ORM or native driver would add migration and Electron packaging work. If synchronous queries start delaying interaction, instrument their duration and the main-process event loop, inspect the slow query plan, then benchmark a worker for that operation. [Node SQLite](https://nodejs.org/docs/latest-v22.x/api/sqlite.html) · [SQLite query plans](https://sqlite.org/eqp.html)
 

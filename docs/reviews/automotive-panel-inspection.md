@@ -6,7 +6,7 @@ The product review required a clean control, an obstructed view, an instance wit
 
 For acceptance, run the two-defect door from Quick compare. Load the full case sequence through Dataset run, including the four sampled views of the finish defect. Confirm that score receipts identify missed, extra and misplaced findings and preserve partial credit. Inspect false alarms on a clean panel and whether the model calls defects in an area it also describes as obscured. Verify that a missing runtime or incompatible task blocks the affected lane before dispatch.
 
-[Fixtures and annotation provenance](../../dash-desktop/examples/automotive-panel/README.md) · [Operator workflow](../reader/src/visual-evaluation.md#inspect-automotive-door-panels) · [Architectural decision](../adr/0074-automotive-panel-inspection.md)
+[Fixtures and annotation provenance](../../packages/service/examples/automotive-panel/README.md) · [Operator workflow](../reader/src/visual-evaluation.md#inspect-automotive-door-panels) · [Architectural decision](../adr/0074-automotive-panel-inspection.md)
 
 ## Observed local calibration
 

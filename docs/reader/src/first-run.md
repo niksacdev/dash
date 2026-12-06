@@ -60,13 +60,13 @@ The recorded earnings example is ready after installation. Add a service when yo
 | To do this | What you need |
 | --- | --- |
 | Get fresh answers from a model | Load a model in LM Studio or Ollama, or connect your team’s hosted endpoint. [Model setup](models.md#connect-a-candidate) |
-| Use GDPval examples offline | While connected, run `npm --prefix dash-desktop run bootstrap:gdpval`. The script fetches five evaluation assignments and 16 separate occupational context excerpts. Verify the downloads with `npm --prefix dash-desktop run bootstrap:gdpval -- --offline`. The public files are in `dash-desktop/dist/bootstrap/gdpval-source/`. |
+| Use GDPval examples offline | While connected, run `npm run bootstrap:gdpval --workspace @dash/service` to fetch five evaluation assignments and 16 occupational context excerpts. Run `npm run bootstrap:gdpval --workspace @dash/service -- --offline` to verify every pinned entry without a network connection. Downloads live in `packages/service/dist/bootstrap/gdpval-source/`. When upgrading an existing checkout, the build restores verified entries from `dash-desktop/dist/bootstrap/gdpval-source/`. The existing `npm --prefix dash-desktop run bootstrap:gdpval` command also works. |
 | Test the sample agent | Start Docker and a local model that supports tool calls, then run `npm --prefix dash-desktop run agent:pi`. [Commissioning agent setup](agent-fixtures.md#run-the-agent-in-docker) |
 | Share results with an Opik workspace | Review the data that will be sent and choose a destination. For a local service with Docker, run `npm --prefix dash-desktop run setup:local`. [Sharing settings](opik.md#control-automatic-sync) |
 
 ### Prepare the public catalogue
 
-To inspect the shipped agents, scenarios and grading rules, download the public SQLite catalogue. To build the same file from your checkout after installing dependencies, run `npm --prefix dash-desktop run bootstrap` from the repository root. It writes `dash-desktop/dist/bootstrap/dash-bootstrap.sqlite`. Your own changes and evaluation history live in your local profile. [Download the public catalogue](https://niksacdev.github.io/dash/downloads/dash-bootstrap.sqlite)
+To inspect the shipped agents, scenarios and grading rules, download the public SQLite catalogue. To build the same file from your checkout after installing dependencies, run `npm run bootstrap --workspace @dash/service` from the repository root. It writes `packages/service/dist/bootstrap/dash-bootstrap.sqlite`. Your own changes and evaluation history live in your local profile. [Download the public catalogue](https://niksacdev.github.io/dash/downloads/dash-bootstrap.sqlite)
 
 ### When the desktop cannot open
 

@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import {once} from "node:events";
 import {z} from "zod";
 import {mock} from "node:test";
-import {Bench} from "../lib/bench.cjs";
+import {Bench} from "../../packages/service/dist/lib/bench.cjs";
 import {industrialWindowTask,industrialCriterion} from "./gdpval-window-fixture.cjs";
-import source=require("../lib/gdpval-source.cjs");
-import examples=require("../lib/gdpval-example.cjs");
-import {inventory,reply,present,useSavedDataset} from "./runtime-fixtures.cjs";
-import {opikJudgeRequest} from "./opik-judge-fixture.cjs";
-import type {LocalCandidate} from "../lib/runtime-types.cjs";
+import source=require("../../packages/service/dist/lib/gdpval-source.cjs");
+import examples=require("../../packages/service/dist/lib/gdpval-example.cjs");
+import {inventory,reply,present,useSavedDataset} from "../../packages/service/dist/test/runtime-fixtures.cjs";
+import {opikJudgeRequest} from "../../packages/service/dist/test/opik-judge-fixture.cjs";
+import type {LocalCandidate} from "../../packages/service/dist/lib/runtime-types.cjs";
 
 type Js=(code:string)=>Promise<unknown>;
 

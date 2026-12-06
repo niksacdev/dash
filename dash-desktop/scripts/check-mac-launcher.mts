@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -42,7 +43,9 @@ async function shutdownProbe() {
 try {
   await mkdir(join(project, "scripts"), { recursive: true });
   await copyFile(join(root, "scripts", "package-mac.mts"), join(project, "scripts", "package-mac.mts"));
-  for (const name of ["ui", "node_modules", "dist"]) await symlink(join(root, name), join(project, name), "dir");
+  const electronModules=dirname(dirname(createRequire(import.meta.url).resolve("electron/package.json")));
+  await symlink(electronModules,join(project,"node_modules"),"dir");
+  for (const name of ["ui", "dist"]) await symlink(join(root, name), join(project, name), "dir");
   await writeFile(join(project, "package.json"), JSON.stringify({ name: "dash-finder-check", productName: "DASH", main: "probe.cjs" }));
   const profile = join(temp, "profile");
   const receipt = join(temp, "window.json");

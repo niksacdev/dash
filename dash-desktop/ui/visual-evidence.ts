@@ -1,6 +1,5 @@
 "use strict";
 
-interface UiVisualRef {caseId:string;evidenceId:string}
 interface VisualEditorState {
   selected:string;snapshot?:string;cases?:string[];casesLoading?:boolean;caseError?:string;
   operation?:AbortController;notice?:string;

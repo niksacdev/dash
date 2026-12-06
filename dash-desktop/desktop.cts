@@ -4,14 +4,9 @@ import * as fs from "node:fs/promises";
 import {constants} from "node:fs";
 import {randomUUID} from "node:crypto";
 import {pathToFileURL} from "node:url";
-import type {Bench} from "./lib/bench.cjs";
-import {appMonitor} from "./lib/application-monitor.cjs";
-import {desktopFailure} from "./lib/desktop-errors.cjs";
-import {startOperationsLog} from "./lib/operations-log.cjs";
-import {createDeviceSampler} from "./lib/device-stats.cjs";
-import {judgeReadinessReasons} from "./lib/judge-readiness.cjs";
-import {openWorkspace,workspaceOperations,type WorkspaceHost,type WorkspaceService} from "./lib/workspace-service.cjs";
-import {createWorkspaceService} from "./lib/workspace-runtime.cjs";
+import {openWorkspace,workspaceOperations,type WorkspaceHost,type WorkspaceService} from "@dash/service";
+import {appMonitor,createDeviceSampler,judgeReadinessReasons,startOperationsLog} from "@dash/service/desktop";
+import {desktopFailure} from "@dash/service/errors";
 
 const page=path.join(__dirname,"ui","index.html");
 const pageUrl=pathToFileURL(page).href;
@@ -112,13 +107,12 @@ function desktopHost(profileDirectory:string):WorkspaceHost {
   };
 }
 
-function initialize(prepared?:Bench):WorkspaceService {
+function initialize(createService:typeof openWorkspace=openWorkspace):WorkspaceService {
   if(workspace)return workspace;
   const profileDirectory=app.getPath("userData");
   const options={profileDirectory,host:desktopHost(profileDirectory),
     onPlanningStage:(stage:UiPlanningEvent)=>win?.webContents.send("dash:planningStage",stage)};
-  // The smoke test supplies and retains its already populated runner.
-  const service=prepared ? createWorkspaceService(prepared,options,()=>{}) : openWorkspace(options);
+  const service=createService(options);
   workspace=service;
   startDesktopMonitoring(service.profileDirectory);
   session.defaultSession.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
@@ -141,10 +135,10 @@ export function desktopWorkspace():WorkspaceService {
 
 export function currentWindow():BrowserWindow|null {return win;}
 export function openWindow():Promise<BrowserWindow> { return openWorkspaceWindow(); }
-export async function openWorkspaceWindow(prepared?:Bench):Promise<BrowserWindow> {
+export async function openWorkspaceWindow(createService?:typeof openWorkspace):Promise<BrowserWindow> {
   if (win && !win.isDestroyed()) return win;
   return appMonitor.async("workspace.open",async()=>{
-    initialize(prepared);
+    initialize(createService);
     const window=new BrowserWindow({
       title:"DASH",width:1310,height:910,minWidth:760,minHeight:590,backgroundColor:"#edf3f6",show:false,
       webPreferences:{preload:path.join(__dirname,"preload.cjs"),sandbox:true,contextIsolation:true,nodeIntegration:false,webviewTag:false},

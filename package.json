@@ -1,0 +1,21 @@
+{
+  "name": "dash-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "packages/service",
+    "dash-desktop"
+  ],
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "build": "npm run build --workspace dash-eval-bench",
+    "typecheck": "npm run typecheck --workspace dash-eval-bench",
+    "test": "npm run test --workspace dash-eval-bench",
+    "check": "npm run check --workspace dash-eval-bench",
+    "docs:check": "npm run docs:check --workspace dash-eval-bench",
+    "start": "npm run start --workspace dash-eval-bench",
+    "evaluate": "node packages/service/dist/scripts/evaluate.mjs"
+  }
+}

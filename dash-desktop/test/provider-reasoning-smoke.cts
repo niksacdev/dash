@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import {mock} from "node:test";
-import {Bench} from "../lib/bench.cjs";
-import type {AgentCandidate,AgentRunReceipt,LocalCandidate} from "../lib/runtime-types.cjs";
-import {inventory,present,reply,withoutPower} from "./runtime-fixtures.cjs";
+import {Bench} from "../../packages/service/dist/lib/bench.cjs";
+import type {AgentCandidate,AgentRunReceipt,LocalCandidate} from "../../packages/service/dist/lib/runtime-types.cjs";
+import {inventory,present,reply,withoutPower} from "../../packages/service/dist/test/runtime-fixtures.cjs";
 
 type Render=(source:string)=>Promise<unknown>;
 

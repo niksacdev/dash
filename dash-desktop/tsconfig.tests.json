@@ -1,4 +1,12 @@
 {
   "extends": "./tsconfig.main.json",
-  "include": ["test/**/*.cts", "ui/**/*.d.ts"]
+  "compilerOptions": {
+    "declaration": false,
+    "rootDir": "test",
+    "outDir": "test-dist"
+  },
+  "include": [
+    "test/**/*.cts",
+    "ui/**/*.d.ts"
+  ]
 }

@@ -1,4 +1,4 @@
-import {gdpvalRevision,gdpvalSourceUrl,type GdpvalTask,type GdpvalTaskPin} from "../lib/gdpval-source.cjs";
+import {gdpvalRevision,gdpvalSourceUrl,type GdpvalTask,type GdpvalTaskPin} from "../../packages/service/dist/lib/gdpval-source.cjs";
 
 export const industrialCriterion="The process identifies the exception handoff and the role receiving it.";
 export function industrialWindowTask(pin:GdpvalTaskPin):GdpvalTask {

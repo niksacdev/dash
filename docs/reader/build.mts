@@ -95,8 +95,8 @@ try {
   for (const name of ["LICENSE", "NOTICE"]) copyFileSync(join(root, name), join(output, name + ".txt"));
   // Generate from repository sources into this empty build. A workspace database is never a publication input.
   mkdirSync(join(output, "downloads"));
-  execFileSync(process.execPath, [join(root, "dash-desktop/dist/scripts/bootstrap.mjs"), "--output", join(output, publicCatalog)], {
-    cwd: join(root, "dash-desktop"), stdio: "inherit",
+  execFileSync(process.execPath, [join(root, "packages/service/dist/scripts/bootstrap.mjs"), "--output", join(output, publicCatalog)], {
+    cwd: join(root, "packages/service"), stdio: "inherit",
   });
   verifyLinks(output);
   rmSync(site, { recursive: true, force: true });

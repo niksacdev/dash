@@ -1,12 +1,9 @@
 import { readFile, stat } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
-const requiredFiles = [
-  "dist/desktop.cjs", "dist/ui/index.html", "dist/lib/workspace-service.cjs",
-  "dist/lib/agent-endpoints.cjs", "dist/lib/hermes-provider.cjs", "node_modules/electron/path.txt",
-];
 const macLaunchers = process.platform === "darwin"
   ? [join(homedir(), "Applications"), "/Applications"].map(apps => join(apps, "DASH.app/Contents/Resources/dash-project.txt"))
   : [];
@@ -19,19 +16,23 @@ interface DemoRuntimeOptions {
 }
 
 async function supportsAgentDemo(directory: string, versions: boolean, pi: boolean): Promise<boolean> {
-  const required = versions ? [...requiredFiles, "dist/lib/agent-versions.cjs", "dist/ui/agent-workbench.js"] : [...requiredFiles];
-  if (pi) required.push("dist/lib/agent-providers.cjs");
-  const isFile=(file:string)=>stat(join(directory,file)).then(info=>info.isFile(),()=>false);
-  const files = await Promise.all(required.map(isFile));
-  if(!files.every(Boolean))return false;
-  // Older compatible desktops load their versioned agents from files. Catalogue-era
-  // desktops must have a readable DASH database before being preferred to a working install.
-  if(!await isFile("dist/lib/bootstrap-catalog.cjs"))return true;
-  const catalog="dist/bootstrap/dash-bootstrap.sqlite";
+  const localRequire=createRequire(join(directory,"package.json"));
+  // Finder launchers may point at a desktop built before the npm workspace split.
+  let service=join(directory,"dist"),electron=join(directory,"node_modules/electron/path.txt");
+  try { service=dirname(dirname(localRequire.resolve("@dash/service"))); } catch { /* Legacy compiled layout. */ }
+  try { electron=join(dirname(localRequire.resolve("electron/package.json")),"path.txt"); } catch { /* Legacy local install. */ }
+  const required=[join(directory,"dist/desktop.cjs"),join(directory,"dist/ui/index.html"),electron,
+    ...["workspace-service","agent-endpoints","hermes-provider"].map(name=>join(service,"lib",name+".cjs"))];
+  if(versions)required.push(join(service,"lib/agent-versions.cjs"),join(directory,"dist/ui/agent-workbench.js"));
+  if(pi)required.push(join(service,"lib/agent-providers.cjs"));
+  const isFile=(file:string)=>stat(file).then(info=>info.isFile(),()=>false);
+  if(!(await Promise.all(required.map(isFile))).every(Boolean))return false;
+  if(!await isFile(join(service,"lib/bootstrap-catalog.cjs")))return true;
+  const catalog=join(service,"bootstrap/dash-bootstrap.sqlite");
   if(!await isFile(catalog))return false;
   let db:DatabaseSync|undefined;
   try{
-    db=new DatabaseSync(join(directory,catalog),{readOnly:true});
+    db=new DatabaseSync(catalog,{readOnly:true});
     return db.prepare("PRAGMA application_id").get()?.application_id===0x44415348; // DASH file signature
   }catch{return false;}finally{db?.close();}
 }

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
-const manager = import("../scripts/local-opik.mjs");
+const manager = import("../dist/scripts/local-opik.mjs");
 
 test("local setup accepts local Docker sockets and rejects remote engines", async () => {
   const { localEndpoint } = await manager;
@@ -21,7 +21,7 @@ test("the setup CLI explains a missing Docker executable before creating a local
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"dash-cli-dependency-"));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const env={...process.env,PATH:root,HOME:root,USERPROFILE:root,DOCKER_HOST:"",DOCKER_CONTEXT:""};
-  const result=spawnSync(process.execPath,[path.resolve(__dirname,"../scripts/local-opik.mjs"),"start"],
+  const result=spawnSync(process.execPath,[path.resolve(__dirname,"../dist/scripts/local-opik.mjs"),"start"],
     {env,cwd:root,encoding:"utf8",timeout:10_000});
   assert.equal(result.status,1);
   assert.match(result.stderr,/Docker CLI was not found.*Compose/);

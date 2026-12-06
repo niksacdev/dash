@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "strict": true,
+    "noImplicitReturns": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "allowUnreachableCode": false,
+    "noEmitOnError": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "sourceMap": true,
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": [
+      "node"
+    ],
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
+    "rootDir": ".",
+    "outDir": "dist",
+    "declaration": true,
+    "moduleDetection": "legacy"
+  },
+  "include": [
+    "*.cts",
+    "lib/**/*.cts",
+    "lib/**/*.mts",
+    "contracts/**/*.cts",
+    "agents/**/*.cts",
+    "scripts/**/*.mts",
+    "shared/**/*.ts"
+  ]
+}

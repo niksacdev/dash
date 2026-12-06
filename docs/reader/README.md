@@ -7,9 +7,9 @@ The [published reader](https://niksacdev.github.io/dash/) is the canonical user 
 Install Node.js 22.16 or later and [mdBook 0.5.4](https://github.com/rust-lang/mdBook/releases/tag/v0.5.4). Put the executable on your PATH or set `MDBOOK` to its path. From the repository root:
 
 ```sh
-npm --prefix dash-desktop ci
-npm --prefix dash-desktop run bootstrap
-npm --prefix dash-desktop run docs:check
+npm ci
+npm run bootstrap --workspace @dash/service
+npm run docs:check
 node --experimental-strip-types docs/reader/build.mts
 ```
 

@@ -1,4 +1,4 @@
-import type {AgentRunReceipt} from "../lib/runtime-types.cjs";
+import type {AgentRunReceipt} from "../../packages/service/dist/lib/runtime-types.cjs";
 
 type PacketEvidence=NonNullable<AgentRunReceipt["actions"][number]["evidence"]>;
 interface AgentJourneyCase {

@@ -1,6 +1,6 @@
 # Liquid D1 Omni visual decisions on Apple Silicon
 
-DASH sends automotive inspection cases to MLX-VLM’s native decision head at `127.0.0.1:52994`. Liquid D1 Omni supplies eight booleans and their measured probabilities per case. The other comparison lane uses the resident LFM3 Omni vision model in LM Studio. Both lanes receive the same public task and ordered JPEGs. The four-case sample is described in the [automotive inspection example](../../dash-desktop/examples/automotive-panel/README.md).
+DASH sends automotive inspection cases to MLX-VLM’s native decision head at `127.0.0.1:52994`. Liquid D1 Omni supplies eight booleans and their measured probabilities per case. The other comparison lane uses the resident LFM3 Omni vision model in LM Studio. Both lanes receive the same public task and ordered JPEGs. The four-case sample is described in the [automotive inspection example](../../packages/service/examples/automotive-panel/README.md).
 
 ## Install once
 

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import {mock} from "node:test";
 import {z} from "zod";
-import type {Bench} from "../lib/bench.cjs";
-import type {AgentCandidate,LocalCandidate} from "../lib/runtime-types.cjs";
-import {inventory,present,reply} from "./runtime-fixtures.cjs";
+import type {Bench} from "../../packages/service/dist/lib/bench.cjs";
+import type {AgentCandidate,LocalCandidate} from "../../packages/service/dist/lib/runtime-types.cjs";
+import {inventory,present,reply} from "../../packages/service/dist/test/runtime-fixtures.cjs";
 
 type Js=(source:string)=>Promise<unknown>;
 /** Native window, main process, runner and enrollment trigger; only inference/network are synthetic. */

@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import {mock} from "node:test";
 import {BrowserWindow} from "electron";
 import {industrialCriterion as criterion,industrialWindowTask} from "./gdpval-window-fixture.cjs";
-import source=require("../lib/gdpval-source.cjs");
-import type {Bench} from "../lib/bench.cjs";
-import {inventory,reply,present,useSavedDataset} from "./runtime-fixtures.cjs";
-import type {LocalCandidate} from "../lib/runtime-types.cjs";
+import source=require("../../packages/service/dist/lib/gdpval-source.cjs");
+import type {Bench} from "../../packages/service/dist/lib/bench.cjs";
+import {inventory,reply,present,useSavedDataset} from "../../packages/service/dist/test/runtime-fixtures.cjs";
+import type {LocalCandidate} from "../../packages/service/dist/lib/runtime-types.cjs";
 
 export async function checkKnowledgeWindow(bench:Bench,js:(expression:string)=>Promise<unknown>,wait:(expression:string)=>Promise<void>){
   const pin=present(source.gdpvalTaskPins.find(t=>t.collectionId==="manufacturing"));

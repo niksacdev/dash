@@ -8,4 +8,4 @@ Use the existing stage events, with one request ID per user action and one query
 
 A time-based counter cannot measure tokens. Local model calls incur no API charge. For the direct OpenAI fallback use the standard text prices only when the response reports the default service tier, an exact supported snapshot, the cache breakdown, and output usage. The stored estimate excludes energy, credits, taxes and negotiated rates. Other model/tier combinations show unreported cost. The three supported 2025-04-14 snapshots are [GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1), [mini](https://developers.openai.com/api/docs/models/gpt-4.1-mini) and [nano](https://developers.openai.com/api/docs/models/gpt-4.1-nano). Rates checked November 24, 2026. Store each estimate with its original receipt so changes to the price table do not reprice saved history.
 
-[Planning implementation](../../dash-desktop/lib/planner-routing.cts) · [Operator guide](../reader/src/models.md)
+[Planning implementation](../../packages/service/lib/planner-routing.cts) · [Operator guide](../reader/src/models.md)

@@ -4,7 +4,7 @@ import {join} from "node:path";
 import {mock} from "node:test";
 import {dialog} from "electron";
 import {z} from "zod";
-import {agentRunReceiptSchema} from "../lib/runtime-types.cjs";
+import {agentRunReceiptSchema} from "../../packages/service/dist/lib/runtime-types.cjs";
 import {agentJourneyCases,journeyGraderName} from "./agent-journey-cases.cjs";
 import {agentGateway,attachGrader,type WindowChecks} from "./agent-workflow-smoke.cjs";
 

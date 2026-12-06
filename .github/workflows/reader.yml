@@ -38,12 +38,11 @@ jobs:
       - name: Check source documentation
         run: npm --prefix dash-desktop run docs:check
       - name: Prepare the public bootstrap builder
-        working-directory: dash-desktop
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: |
-          npm ci
-          npm run bootstrap
+          npm ci --workspace @dash/service --include-workspace-root=false
+          npm run bootstrap --workspace @dash/service
       - name: Build and check reader
         run: node --experimental-strip-types docs/reader/build.mts
       - name: Upload verified site

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 test("the desktop build carries the project and model-logo notices verbatim", () => {
-  const dist = resolve(__dirname, "..");
+  const dist = resolve(__dirname, "../dist");
   const project = resolve(dist, "../..");
   const logos = "ui/assets/model-logos/LICENSE.txt";
   for (const [source, bundled] of [
