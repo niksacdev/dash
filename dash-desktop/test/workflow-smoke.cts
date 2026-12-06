@@ -388,12 +388,18 @@ async function smoke() {
       for(const width of [1280,390]){
         win.setMinimumSize(320,480);win.setContentSize(width,850);
         await wait(()=>js("innerWidth==="+width),"Help viewport "+width);
-        await js(target+'.scrollIntoView({block:"center"})');
+        // Escape deliberately leaves keyboard focus on the invoker. Start each
+        // pointer trial outside it, then let the resized, scrolled view paint.
+        await client.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",x:0,y:0});
+        await js(target+'.blur();'+target+'.scrollIntoView({block:"center",behavior:"instant"});new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
         const placements=()=>js('JSON.stringify([document.querySelector("#sampling-topK"),'+target+'].map(e=>[e.offsetWidth,e.offsetHeight,e.getBoundingClientRect().top]))');
+        const context=mode+" at "+width+"px";
+        await wait(()=>js('(() => {const button='+target+',r=button.getBoundingClientRect();return button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()'),
+          "Top-k help receives pointer input in "+context);
         const start=await placements();
         const pos=await point(selector);
         await client.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",...pos});
-        await wait(open,"Hover reveals the top-k example");
+        await wait(open,"Hover reveals the top-k example in "+context);
         const fits=await js('(() => {const r=document.querySelector('+q(tip)+').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth+1 && r.top>=0 && r.bottom<=innerHeight+1})()');
         assert.equal(fits,true,"Help fits "+width);
         await client.sendCommand("Input.dispatchMouseEvent",{type:"mouseMoved",...await point(tip)});

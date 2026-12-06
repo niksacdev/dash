@@ -759,3 +759,25 @@ a.link:hover {
 .history-choice:focus-visible {outline-offset:-2px}
 .inspected-run .bar {align-items:flex-start;flex-wrap:wrap}
 @media(max-width:900px){.history-master {grid-template-columns:1fr}}
+
+#skip-workspace, .skip-actions {
+  position:fixed;inset-block-start:6px;inset-inline-start:8px;z-index:20;
+  transform:translateY(calc(-100% - 12px));background:var(--panel);color:var(--ink);
+}
+#skip-workspace:focus, .skip-actions:focus {transform:none}
+#screen:focus-visible {outline:2px solid var(--focus);outline-offset:-3px}
+.version-tools {display:flex;align-items:center;gap:.5rem;min-width:0}
+#keyboard-open {anchor-name:--keyboard-open;min-width:38px;min-height:38px;padding:.4rem .6rem;background:var(--panel);color:var(--accent-strong)}
+#keyboard-actions {
+  position:fixed;position-anchor:--keyboard-open;inset:auto;inset-block-start:max(4px,anchor(bottom));inset-inline-start:clamp(8px,anchor(left),calc(100vw - min(22rem,100vw - 16px) - 8px));
+  max-height:calc(100dvh - 95px);overflow:auto;margin:.4rem 0 0;width:min(22rem,calc(100vw - 16px));padding:1rem;
+  background:var(--panel);color:var(--ink);border:1px solid var(--control-border);border-radius:10px;box-shadow:0 8px 34px #17263130;
+}
+#keyboard-title {color:var(--section-heading);font-size:1.1rem}
+#keyboard-help {margin:.35rem 0 .7rem;color:var(--muted);font-size:.9rem}
+#keyboard-actions button {width:100%;min-height:44px;justify-content:flex-start;border:0;background:var(--panel);color:var(--ink)}
+#keyboard-actions button:hover {background:var(--selected)}
+#keyboard-actions kbd {display:inline-grid;place-items:center;min-width:1.6rem;padding:.15rem;border:1px solid var(--control-border);border-radius:.3rem;font:600 .83rem var(--mono)}
+@media(max-width:1000px){#keyboard-open span{display:none}}
+@media(max-width:650px){.version-tools{grid-area:2/1;justify-self:start;gap:.25rem}#keyboard-open{padding:.25rem}}
+@media(pointer:coarse){#keyboard-open{min-width:44px;min-height:44px}}

@@ -81,7 +81,7 @@ overviewTour.addEventListener("click", event => {
   }
 });
 overviewTour.addEventListener("keydown", event => {
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (!plainNavigationKey(event)) return;
   if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
     event.preventDefault();
     paintTourScene(tourSceneIndex + (event.key === "ArrowRight" ? 1 : -1));

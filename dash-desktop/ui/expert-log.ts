@@ -404,9 +404,9 @@ document.addEventListener("click",async event=>{
   }catch(error){message(errorText(error));}
 });
 document.addEventListener("keydown",event=>{
-  if(event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+  if(!plainNavigationKey(event) ||
     (event.key!=="ArrowRight" && event.key!=="ArrowLeft") || !(event.target instanceof Element) ||
-    event.target.closest('input,textarea,select,[contenteditable],dialog,summary'))return;
+    !event.target.closest('[data-expert-title],[data-expert-step]'))return;
   const control=document.querySelector<HTMLElement>('[data-expert-step="'+(event.key==="ArrowRight"?1:-1)+'"]:not(:disabled)');
   if(control){event.preventDefault();control.click();}
 });

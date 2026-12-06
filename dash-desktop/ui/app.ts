@@ -736,7 +736,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
   if (!live) {
     out += responseComparison(run) + evaluationVerdict(run) +
       '<details class="report-disclosure"><summary>Performance and usage</summary>'+sharedPowerMeasurement(m,false)+performanceCharts(await runPerformance(id,run))+'</details>'+
-      '<details class="report-disclosure"><summary>Evaluation scores and evidence</summary>'+scenarioResults(run)+evaluationReport(run)+structuredOutputSummary(run)+'</details>'+
+      '<details class="report-disclosure"><summary data-report-scores>Evaluation scores and evidence</summary>'+scenarioResults(run)+evaluationReport(run)+structuredOutputSummary(run)+'</details>'+
       runTraceStatus(run)+'<details class="report-disclosure"><summary>Run configuration and telemetry</summary>';
   }
   out += workflowRunSummary(m, run.status);

@@ -355,6 +355,7 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     const caseView=await text("document.querySelector('#screen').textContent");
     for(const expected of ["All reported tool events received","lookup_packet","failed","Receiving packet reviewer · v1","Served revision","Public input sent to "+providerName,"RC-18",result.results[index].agent.remoteRunId])assert.ok(caseView.includes(expected),expected);
     assert.doesNotMatch(caseView,/PRIVATE_TOOL_ARGUMENTS|PRIVATE_TOOL_RESULT|PRIVATE_THOUGHT|session-only-/);
+    assert.equal(await js("document.querySelector('.agent-trace [role=tab][aria-selected=true]').dispatchEvent(new KeyboardEvent('keydown',{key:'End',metaKey:true,cancelable:true,bubbles:true}))"),true,"A saved agent trace leaves operating-system navigation unclaimed");
     if(provider==="pi"){
       const ordered=await js("Array.from(document.querySelectorAll('.agent-trace [role=tab]'),tab=>tab.dataset.journeyKind)");
       assert.deepEqual(ordered,["request","model","tool","retry","retry","model","answer","grading"]);
