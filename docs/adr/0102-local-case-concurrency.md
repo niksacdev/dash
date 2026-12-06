@@ -1,6 +1,8 @@
 # 0102. Bound local dataset execution by host and runtime capacity
 
-**Status** Proposed
+**Status** Accepted
+
+DASH adopted local case scheduling and separate candidate, grader and harness measurements in [PR #124](https://github.com/niksacdev/dash/pull/124).
 
 A practitioner runs a saved dataset against a model or deployed agent and wants early scored answers while the rest of the dataset runs. The desktop launches its packaged service and a headless client can own a separate local profile. The service owns each case, its approved input and its saved evaluation. This decision extends [workspace ownership](0100-workspace-service.md) and the [packaged service](0101-service-package-layout.md).
 
