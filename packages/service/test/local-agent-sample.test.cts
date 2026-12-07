@@ -88,3 +88,16 @@ test("the local action uses the verified Pi root, shares ordinary discovery, blo
   assert.equal(await connectLocalPiSample(endpoints, async () => key), "pi/" + id);
   assert.equal(attempt, 2);
 });
+
+test("finance discovery reads only the financial owner key and sends it to the fixed loopback endpoint",async()=>{
+  const finance=localAgentSamples.finance;
+  const commands=simulatedDocker([id,[id,"running","healthy",finance.project,finance.service,"127.0.0.1:18655"].join(" "),key]);
+  let request:unknown;
+  await connectLocalPiSample({connect:async(input:unknown)=>{request=input;return "pi/"+id;}},
+    sample=>readSampleProfileKey(sample,commands.run,{DOCKER_HOST:socket}),finance);
+  assert.ok(commands.calls[0].includes("label=com.docker.compose.service=finance"));
+  assert.deepEqual(request,{provider:"pi",baseUrl:"http://127.0.0.1:18655/v1",key});
+  const wrong=simulatedDocker([id,healthy]);
+  await assert.rejects(readSampleProfileKey(finance,wrong.run,{DOCKER_HOST:socket}),/18655/);
+  assert.equal(wrong.calls.length,2);
+});

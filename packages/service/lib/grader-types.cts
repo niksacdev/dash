@@ -128,6 +128,10 @@ export type DatasetCaseSource = z.infer<typeof datasetCaseSource>;
 export const calibrationTarget=z.number().min(0).max(1).nullable().optional();
 export const storedAssessment = z.object({
   rateLimit:z.strictObject({operation:z.literal("judge_submission"),status:z.literal(429),retryAfterMs:z.int().nonnegative().optional()}).optional().catch(undefined),
+  gdpvalCheckpoints:z.array(z.strictObject({
+    itemId:z.uuid(),criterion:z.string().min(1).max(4000),possiblePoints:z.int().positive().max(100),earnedPoints:z.int().nonnegative().nullable(),
+    verdictAttempts:z.int().min(0).max(2),reason:z.string().max(700),
+  }).refine(item=>item.earnedPoints===null || item.earnedPoints===0 || item.earnedPoints===item.possiblePoints)).max(6).optional(),
   elapsedMs:z.number().int().nonnegative().optional().catch(undefined),
   source:z.literal("saved-output").optional(),
   calibrationTarget,

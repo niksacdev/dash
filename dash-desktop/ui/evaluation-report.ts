@@ -187,6 +187,70 @@ function runConcurrencySummary(m:UiManifest) {
     '<p>'+esc(plan.mode==="auto"?"Automatic":"Manual")+' workspace ceiling · '+esc(plan.workspaceLimit)+'</p>'+
     table(["Candidate","Effective ceiling","Capacity source"],targets)+'</details>';
 }
+function agentDevelopmentReview(run:UiRunDetail):string {
+  const report=run.report;
+  if(!report?.agentReview?.length)return "";
+  const highlights=run.expertHighlights ?? [];
+  const rows=report.agentReview.map(lane=>{
+    const candidate=run.manifest.candidates.find(c=>c.id===lane.candidateId);
+    const findings=lane.findings.map(f=>{
+      const metric=report.metrics.find(m=>m.id===f.metricId);
+      const pin=run.manifest.graders.find(g=>g.id===f.metricId);
+      const check=metric?.label ?? "Business check";
+      const subject=f.kind.startsWith("specialist-")?"Ledger specialist":f.kind==="checkpoint-verdict"?"Grader repair":f.kind==="output-contract"?"Output contract":f.kind==="below-threshold"?"Answer quality":"Agent execution";
+      const count=f.caseCount+" of "+lane.assigned+" assigned "+(lane.assigned===1?"case":"cases");
+      const title=f.kind==="length-stop"?"Length limit before the final answer":f.kind==="tool-failure"?"Tool execution failed":
+        f.kind==="specialist-no-reply"?"Ledger result received, specialist reply missing":f.kind==="specialist-invalid-reply"?"Ledger result received, specialist reply failed validation":
+        f.kind==="output-contract"?"Final response failed the JSON field check":f.kind==="specialist-conflict"?"Specialist reply disagreed with the ledger":f.kind==="checkpoint-verdict"?"Checkpoint grading produced no usable verdict":check+" fell below threshold";
+      const links=f.examples.map(ex=>{
+        const path="run/"+encodeURIComponent(run.manifest.id)+"/trace-"+encodeURIComponent(ex.traceId);
+        const step=ex.turn!==undefined?"model-"+ex.turn:ex.event!==undefined?"event-"+ex.event:
+          f.kind==="checkpoint-verdict" || f.kind==="below-threshold" || f.kind==="output-contract"?"grading":undefined;
+        const evidence=ex.ledger?"ledger "+ex.ledger+(ex.reply?" · specialist returned "+ex.reply:" · no verified reply"):ex.turn!==undefined?"turn "+ex.turn+" · length":ex.event!==undefined?(ex.tool?ex.tool+" · ":"")+"event "+ex.event:
+          ex.score!==undefined?scorePercent(ex.score):f.kind==="tool-failure"?"tool evidence":"grader receipt";
+        const assessment=pin && run.assessments.find(a=>a.candidate===lane.candidateId && a.caseId===ex.caseId &&
+          a.graderId===pin.id && a.version===pin.version && a.engine===pin.type && a.judge===metric?.judge && a.source!=="saved-output");
+        const item=assessment?.gdpvalCheckpoints?.find(cp=>f.kind==="below-threshold"?cp.earnedPoints===0:
+          f.kind==="checkpoint-verdict" && cp.earnedPoints===null);
+        const criterion=item?'<span class="agent-review-checkpoint">'+esc(item.criterion)+' <small>'+
+          esc(item.earnedPoints===null?"Unscored":item.earnedPoints+" / "+item.possiblePoints+" points")+'</small></span>':"";
+        return '<li>'+criterion+link(esc(ex.caseId)+" · "+esc(evidence),path+(step?"/"+step:""),"link")+
+          (f.kind==="checkpoint-verdict"?' '+link("Re-grade saved answer",path+"/regrade","link"):"")+'</li>';
+      }).join("");
+      return '<li class="agent-review-finding" data-finding-kind="'+f.kind+'"><small>'+esc(subject+" · "+count)+'</small>'+
+        '<h4>'+esc(title)+'</h4>'+
+        ((f.kind==="checkpoint-verdict" || f.kind==="output-contract")?'<p>'+esc(check+(pin?" v"+pin.version:"")+(metric?.judge?" · "+metric.judge:""))+'</p>':"")+
+        '<p>'+esc(f.change)+'</p><p><strong>Verify the change</strong> '+esc(f.retest)+'</p>'+
+        '<ul class="agent-review-evidence" aria-label="Affected cases">'+links+'</ul>'+
+        (f.caseCount>f.examples.length?'<small>'+esc("Showing "+f.examples.length+" example cases.")+'</small>':"")+'</li>';
+    }).join("");
+    const reviewed=highlights.filter(h=>h.candidateId===lane.candidateId && run.results.some(r=>
+      r.caseId===h.caseId && r.candidateId===h.candidateId && expertTraceId(r)===h.trace)).map(h=>
+        '<li class="agent-review-finding"><small>'+esc(expertStatuses[h.status]+" · "+expertTargets[h.target]+" · "+h.caseId)+'</small>'+
+        '<h4>'+esc(h.category)+'</h4><p>'+esc(h.observation)+'</p><p>'+esc(h.change)+'</p><p><strong>Verify the change</strong> '+
+        esc(h.retest)+'</p>'+link("Inspect expert evidence",expertDetailPath({run:run.manifest.id,trace:h.trace,findingId:h.id}),"link")+'</li>').join("");
+    const coverage=lane.verifiedTraces+" of "+lane.assigned+" assigned cases have complete tool traces from the selected release.";
+    return '<article><h3>'+esc(candidateName(candidate,lane.candidateId))+'</h3><p class="muted">'+esc(coverage)+'</p>'+
+      (findings || reviewed?'<ul class="agent-review-findings">'+findings+reviewed+'</ul>':
+        '<p>No improvement was identified by the available execution checks and grader receipts.</p>')+'</article>';
+  });
+  return '<section class="panel agent-development-review" aria-labelledby="agent-development-title"><h2 id="agent-development-title">Agent improvement report</h2>'+
+    '<div class="agent-review-lanes">'+rows.join("")+'</div>'+link("Review this run in Expert Log",expertRunPath(run.manifest.id),"link")+'</section>';
+}
+
+function openReportJourneyStep(route:string) {
+  const view=document.querySelector(".agent-case-card .agent-trace");
+  if(!view)return;
+  const match=/^(model|event)-(\d{1,10})$/.exec(route);
+  const selector=route==="grading"?'[data-step-panel="grading"]':match?.[1]==="model"?
+    '[data-step-panel="model"][data-agent-turn="'+match[2]+'"]':match?.[1]==="event"?
+    '[data-step-panel="tool"][data-end-event="'+match[2]+'"]':null;
+  if(!selector)return;
+  const panels=view.querySelectorAll(selector);
+  const tab=panels.length===1?document.getElementById(panels[0].getAttribute("aria-labelledby") ?? ""):null;
+  if(tab instanceof HTMLButtonElement && view.contains(tab)){selectJourneyTab(tab);tab.focus();}
+}
+
 function inferenceDiagnostics(report:UiReport|null) {
   const diagnostics=report?.inferenceDiagnostics;
   if(!report || !diagnostics?.length)return "";
@@ -226,6 +290,16 @@ function harnessRunMeasurements(m:UiManifest) {
   return '<section class="response-timing"><h3>DASH evaluation harness</h3><dl>'+rows+'</dl>'+
     (byRole?'<details><summary>External adapter time by role</summary><dl>'+byRole+'</dl></details>':'')+
     '<p>External time counts each elapsed interval once, even when requests overlap. The remainder covers execution outside those adapters. Background publication has its own status.</p></section>';
+}
+
+function incompleteCheckpointEvidence(grade:UiAssessment|undefined):string {
+  const items=grade?.gdpvalCheckpoints;
+  if(grade?.value!==null || !items?.length)return "";
+  return '<details class="er-original-rule"><summary>Inspect recorded GDPval criteria</summary><ol>'+
+    items.map(item=>'<li><strong>'+esc(item.criterion)+'</strong><p>'+
+      esc(item.earnedPoints===null?"Unscored":item.earnedPoints+" / "+item.possiblePoints+" points")+' · '+
+      esc(item.verdictAttempts+" verdict request"+(item.verdictAttempts===1?"":"s"))+'</p><p>'+esc(item.reason)+'</p></li>').join("")+
+    '</ol></details>';
 }
 
 function caseLaneIdentity(run:UiRunDetail,c:UiReportCandidate,candidates:UiReportCandidate[],caseId:string,result:UiResult|undefined) {
@@ -304,7 +378,7 @@ function caseResponseCard(run:UiRunDetail,c:UiReportCandidate,candidates:UiRepor
       '<span>Pass threshold · '+esc(scorePercent(metric.threshold))+'</span>'+(validTiming(assessment?.elapsedMs)?'<span>Grader elapsed · '+esc(timingDuration(assessment.elapsedMs))+'</span>':'')+'</div>'+judgeLimitDetail+
       (measures.length?'<div class="er-grade-copy"><h6>Expected</h6>'+measures.map(row=>'<p>'+esc(row.criterion || row.metric)+'</p>').join('')+'</div>':'')+
       (grade?.reason?'<div class="er-grade-copy er-grade-evidence"><h6>'+esc(judged?"Recorded judge reason":"Recorded rule result")+'</h6><p>'+esc(gradingExplanation(grade.reason))+'</p></div>':'')+
-      (agent?agentCheckedField(pin):"")+requestedItemEvidence(grade?.completeness)+
+      incompleteCheckpointEvidence(assessment)+(agent?agentCheckedField(pin):"")+requestedItemEvidence(grade?.completeness)+
       (judgeIdentity?'<small class="er-judge-identity">'+esc(judgeIdentity)+(alsoCandidate?' · also a candidate in this run':'')+'</small>':'')+
       (alsoCandidate ? '<p>A candidate also judged this comparison. Choose an independent grader to review the saved responses.</p>' :
         judged && pin && run.conflictingReviewGraderIds?.includes(pin.id) ? '<p>The pinned judge configuration includes a candidate. Choose an independent grader to review the saved responses.</p>' : '')+

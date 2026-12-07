@@ -265,3 +265,16 @@ main:has(.er-report,#grade-case) {max-width:none}
 
 .case-rerun {margin-block:1rem;min-width:0}
 .case-rerun .trace-launch-note {margin:0 0 .6rem}
+
+.agent-development-review {margin-block:1rem}
+.agent-review-lanes {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr));gap:1rem 1.5rem;margin-block:1rem}
+.agent-review-lanes article {min-width:0;overflow-wrap:anywhere}
+.agent-review-lanes article > :first-child,.agent-review-finding h4 {margin:0}
+.agent-review-findings,.agent-review-evidence {list-style:none;padding:0}
+.agent-review-finding {border-top:1px solid var(--border);padding-block:.85rem}
+.agent-review-finding p {max-width:68ch;margin:.45rem 0}
+.agent-review-finding small {color:var(--muted)}
+.agent-review-evidence {margin:.65rem 0 0}
+.agent-review-evidence li {display:flex;flex-wrap:wrap;align-items:baseline;gap:.35rem 1rem}
+
+.agent-review-checkpoint {flex-basis:100%}

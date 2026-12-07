@@ -1,0 +1,4 @@
+{
+  "AP-1001": { "paymentState": "paid" },
+  "AP-1002": { "paymentState": "open" }
+}

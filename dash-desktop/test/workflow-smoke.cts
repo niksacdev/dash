@@ -24,7 +24,7 @@ import {alpamayoVqa} from "../../packages/service/dist/lib/alpamayo-contract.cjs
 import {d1Panel} from "../../packages/service/dist/lib/automotive-visual-contract.cjs";
 import {attachRestartImage,verifyVisualWorkflow,visualGateway,visualModelRows,panelLfm} from "./visual-workflow-smoke.cjs";
 import {verifyAgentWorkflow,verifyCrossProviderWorkflow} from "./agent-workflow-smoke.cjs";
-import {launchFiveAgentJourneys,verifyAgentJourneyReport} from "./agent-journey-smoke.cjs";
+import {launchAgentJourneys,verifyAgentJourneyReport} from "./agent-journey-smoke.cjs";
 import {answerFiveCaseTraceReviewer,startFiveCaseOpik,verifyFiveCaseExpertHistory} from "./five-case-opik.cjs";
 import {verifyLiveRace} from "./live-race-fixture.cjs";
 
@@ -1627,7 +1627,7 @@ async function smoke() {
           const loaded=once(win.webContents,"did-finish-load");win.webContents.reload();await loaded;
         }};
       if(opikFixture){
-        const id=await launchFiveAgentJourneys(tools);
+        const id=await launchAgentJourneys(tools);
         await opikFixture.verify(id,profile);
         console.log("Five-case Agent EvalBench evaluation:",id);
       }else if(journeyPhase==="read"){

@@ -123,6 +123,7 @@ const bridge:DashBridge = {
   cancelGuide: () => invoke("cancelGuide"),
   power: detailed => detailed===undefined ? invoke("power") : invoke("power",detailed),
   connectLocalPiSample: () => invoke("connectLocalPiSample"),
+  connectLocalFinanceSample: () => invoke("connectLocalFinanceSample"),
   connectAgent: request => invoke("connectAgent", request),
   refreshAgentVersions: endpoint => invoke("refreshAgentVersions", endpoint),
   saveEndpoint: (request) => invoke("saveEndpoint", request),

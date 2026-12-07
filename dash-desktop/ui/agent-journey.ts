@@ -26,7 +26,12 @@ function modelJourneyStep(turn:JourneyTurn,tools:UiToolOperation[],provider:stri
   const context=turn.receivedToolResults;
   const selected=turn.requestedTools;
   const toolSummary=(title:string,names:string[])=>traceFact(title,names.length?names.join(", "):"None recorded");
-  const handoff=(context?toolSummary("Tool results in model input",context.map(result=>result.tool+(result.error?" (error)":""))):"")+
+  const offered=turn.offeredTools;
+  const first=selected?.[0]?.tool;
+  const firstIndex=first && offered ? offered.indexOf(first) : -1;
+  const observedOptions=offered?toolSummary("Tools offered in request order",offered.map((name,index)=>(index+1)+". "+name)):"";
+  const choice=offered && selected?traceFact("First tool requested",first?first+(firstIndex>=0?" · position "+(firstIndex+1)+" of "+offered.length:" · position unconfirmed"):"No tool requested"):"";
+  const handoff=observedOptions+choice+(context?toolSummary("Tool results in model input",context.map(result=>result.tool+(result.error?" (error)":""))):"")+
     (selected?toolSummary("Tool calls in model output",selected.map(call=>call.tool)):"");
   const content='<dl class="agent-turn-metrics">'+traceFact("Model",runtime)+traceFact("Duration",duration ?? "Unreported")+
     (tokens || traceFact("Token usage","Unreported"))+traceFact("Started",traceTime(turn.startedAt))+traceFact("Finished",traceTime(turn.finishedAt))+
@@ -44,7 +49,7 @@ function toolJourneyStep(op:UiToolOperation,provider:string,placement?:string):J
   const summary=[outcome,!op.start?"start unreported":"",evidence?.status==="found"?evidence.packetId:undefined].filter(Boolean).join(" · ");
   const facts=traceFact("Start event",op.start?.seq)+traceFact("End event",op.end?.seq)+
     traceFact("Started",traceTime(op.start?.at))+traceFact("Ended",traceTime(op.end?.at))+traceFact("Call ID",op.start?.callId ?? op.end?.callId);
-  return {kind:"tool",title:event.tool,summary,source:provider,placement,operation:op,turn:turnNumber(op),failed:op.end?.phase==="failed",
+  return {kind:"tool",title:op.start?.handoff?"Delegate to ledger specialist":event.tool,summary,source:provider,placement,operation:op,turn:turnNumber(op),failed:op.end?.phase==="failed",
     content:toolOperationRow(op)+'<details class="agent-runtime-details"><summary>Tool events and identifiers</summary><dl>'+facts+'</dl></details>'};
 }
 
@@ -261,7 +266,7 @@ function journeyViewer(scope:string,steps:JourneyStep[],settings:JourneyViewSett
   const panels=steps.map((step,index)=>{
     const key=scope+"-"+index;
     return '<section role="tabpanel" tabindex="0" aria-labelledby="step-'+key+'" id="inspect-'+key+'" data-step-panel="'+step.kind+'"'+
-      (step.turn!==undefined?' data-agent-turn="'+step.turn+'"':'')+(index===active?'':' hidden')+'><div class="journey-inspector-head"><small>'+esc(step.source)+'</small><h4>'+
+      (step.operation?.end?' data-end-event="'+step.operation.end.seq+'"':'')+(step.turn!==undefined?' data-agent-turn="'+step.turn+'"':'')+(index===active?'':' hidden')+'><div class="journey-inspector-head"><small>'+esc(step.source)+'</small><h4>'+
       esc(step.title)+'</h4></div>'+step.content+'</section>';
   }).join("");
   return '<section class="agent-trace" aria-label="'+esc(title)+'"><div class="journey-heading"><h3>'+esc(title)+'</h3><span>'+esc(provider)+'</span></div>'+

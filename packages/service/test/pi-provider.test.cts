@@ -21,7 +21,7 @@ async function owner(t:TestContext){
   const privateTurn={turn:1,text:"  Confirm the correct inspection record.\nRead the signed revision.  ",truncated:false};
   const privateEnvelope={schema:1,provider:"pi",revision,session_id:"lane-one",run_id:"run-one",turns:[privateTurn]};
   const nativeThinking:Record<string,unknown>={observed:true,tokens:5,text:"RAW private thought"};
-  const config={reasoning:false,privateEnvelope,privateReads:0,provider:"pi",owner:"pi",admission:"pi",events:"pi",status:"pi",session:true,output:final,runtime:{...runtime},compact:false,tool:"lookup_packet",refs:[lookupRef] as Record<string,unknown>[],thinking:nativeThinking,maxBytes:4096,toolTurn:1,duplicateEnd:false,duplicateTurn:false,conflicting:false,request:{packet_id:"RC-987123"} as Record<string,unknown>,note:"I will check the current packet register.",finalField:"handoff",usage,postCount:0,evidenceReads:0};
+  const config={section:undefined as unknown,offered:undefined as unknown, child:undefined as Record<string,unknown>|undefined, childTwice:false,crossedChildren:false,childBefore:false,reasoning:false,privateEnvelope,privateReads:0,provider:"pi",owner:"pi",admission:"pi",events:"pi",status:"pi",session:true,output:final,runtime:{...runtime},compact:false,tool:"lookup_packet",refs:[lookupRef] as Record<string,unknown>[],thinking:nativeThinking,maxBytes:4096,toolTurn:1,duplicateEnd:false,duplicateTurn:false,conflicting:false,request:{packet_id:"RC-987123"} as Record<string,unknown>,note:"I will check the current packet register.",finalField:"handoff",usage,postCount:0,evidenceReads:0};
   const server=createServer((req,res)=>{
     if(req.headers.authorization!=="Bearer "+key)return void res.writeHead(401).end();
     const root=req.url==="/v1/capabilities";
@@ -44,12 +44,23 @@ async function owner(t:TestContext){
     if(req.url?.endsWith("/events")){
       const events:[string,Record<string,unknown>][]=[
         ["model.started",{turn:1,runtime,thinking:{observed:true,tokens:42}}],["retry.started",{attempt:1,detail:"RAW retry"}],["retry.completed",{attempt:1,success:true}],
-        ["model.completed",{turn:1,runtime,usage:config.usage,duration:0.8,stop_reason:"toolUse",requested_tools:config.refs,received_tool_results:[],public_note:{source:"assistant-commentary",text:config.note},thinking:config.thinking}],
+        ["model.completed",{turn:1,runtime,usage:config.usage,duration:0.8,stop_reason:"toolUse",offered_tools:config.offered,requested_tools:config.refs,received_tool_results:[],public_note:{source:"assistant-commentary",text:config.note},thinking:config.thinking}],
         ["tool.started",{tool:config.tool,tool_call_id:"lookup",turn:config.toolTurn,request:config.request,arguments:"RAW args"}],
-        ["tool.completed",{tool:config.tool,tool_call_id:"lookup",turn:config.toolTurn,error:false,preview:"RAW preview"}],
+        ["tool.completed",{tool:config.tool,tool_call_id:"lookup",turn:config.toolTurn,error:false,section:config.section,preview:"RAW preview"}],
         ["model.started",{turn:2}],["model.completed",{turn:2,requested_tools:[],received_tool_results:config.refs.map(ref=>({...ref,error:false}))}],
         ["run.completed",config.compact?{}:selected],
       ];
+      if(config.child){
+        const event:[string,Record<string,unknown>]=["agent.handoff",{turn:1,tool:"delegate_ledger_review",tool_call_id:"lookup",handoff:config.child}];
+        events.splice(config.childBefore?4:5,0,event);
+        if(config.childTwice)events.splice(6,0,event);
+        if(config.crossedChildren){
+          const otherChild={...config.child,childId:"ad623346-f0bf-4c1c-a756-ac96a4c953af"};
+          const otherStart={turn:1,tool:"delegate_ledger_review",tool_call_id:"second"};
+          events.splice(6,0,["agent.handoff",{...event[1],handoff:otherChild}],["tool.started",otherStart],
+            ["agent.handoff",{...otherStart,handoff:otherChild}],["tool.completed",{...otherStart,error:false}]);
+        }
+      }
       if(config.duplicateTurn)events.splice(4,0,["model.completed",{turn:1,requested_tools:[]}]);
       if(config.duplicateEnd)events.splice(6,0,["tool.completed",{tool:config.tool,tool_call_id:"lookup",turn:1,error:true}]);
       if(config.conflicting)events.splice(5,0,["tool.started",{tool:"lookup_packet",tool_call_id:"lookup",turn:1,request:{packet_id:"RC-88"}}]);
@@ -207,6 +218,42 @@ test("malformed and ambiguous tool requests are omitted independently of the sav
   assert.equal(agentRunReceiptSchema.safeParse(ambiguous.agent).success,true);
 });
 
+test("split commissioning receipts retain only the requested register section on a uniquely paired pinned call",async t=>{
+  const {registry,baseUrl,config}=await owner(t);
+  await registry.connect({provider:"pi",baseUrl,key});
+  const [agent]=registry.list();
+  config.request={packet_id:"RC-17"};
+  for(const [tool,section] of [
+    ["lookup_checklist_index",{kind:"checklist-index",status:"found",packetId:"RC-17",requiredSignedRevision:"C"}],
+    ["lookup_signed_inventory",{kind:"signed-inventory",status:"found",packetId:"RC-17",signedRevisions:["B"]}],
+    ["lookup_signed_inventory",{kind:"signed-inventory",status:"not_found"}],
+  ] as const){
+    config.tool=tool; config.refs=[{tool,callId:"lookup"}];config.section=section;
+    const checkpoints:AgentRunReceipt[]=[];
+    const result=await submit(agent,checkpoints);
+    const saved=agentRunReceiptSchema.parse(JSON.parse(JSON.stringify(result.agent)));
+    assert.deepEqual(saved.actions[0].request,{packet_id:"RC-17"});
+    assert.deepEqual(saved.actions[1].section,section);
+    assert.equal(saved.actions[1].evidence,undefined);
+    assert.ok(checkpoints.filter(r=>r.traceCoverage!=="complete").every(r=>!r.actions.some(a=>a.section)));
+    assert.equal(config.evidenceReads,0,"split tools do not use the whole-packet evidence endpoint");
+  }
+  config.section={kind:"checklist-index",status:"found",packetId:"RC-17",requiredSignedRevision:"C"};
+  assert.equal((await submit(agent)).agent.actions[1].section,undefined,"wrong result kind");
+  config.tool="lookup_checklist_index";config.refs=[{tool:config.tool,callId:"lookup"}];
+  config.section={kind:"checklist-index",status:"found",packetId:"RC-17",requiredSignedRevision:"C",signedRevisions:["B"]};
+  assert.equal((await submit(agent)).agent.actions[1].section,undefined,"unexpected inventory fields");
+  config.section={kind:"checklist-index",status:"not_found"};
+  config.duplicateEnd=true;
+  const ambiguous=await submit(agent);
+  assert.equal(ambiguous.agent.traceCoverage,"partial");
+  assert.ok(ambiguous.agent.actions.every(a=>!a.section));
+  config.duplicateEnd=false;config.request={packet_id:key};
+  const hidden=await submit(agent);
+  assert.ok(hidden.agent.actions.every(a=>!a.request && !a.section));
+  assert.ok(!JSON.stringify(hidden.agent).includes(key));
+});
+
 test("other Pi owners can report named tool references while tool-specific arguments, result payloads and credentials stay private",async t=>{
   const {baseUrl,registry,config}=await owner(t);
   await registry.connect({provider:"pi",baseUrl,key});const [agent]=registry.list();
@@ -269,4 +316,44 @@ test("private Pi passage comes only from its capability and verified turn after 
   config.duplicateTurn=true;
   await submit(candidate,[],answers,capture);
   assert.equal(captures.length,1);
+});
+
+test("Pi retains the actual tool menu and the correlated specialist execution across offline receipt decoding",async t=>{
+  const {config,baseUrl,registry}=await owner(t);
+  await registry.connect({provider:"pi",baseUrl,key});
+  const [agent]=registry.list();
+  config.tool="delegate_ledger_review";
+  config.refs=[{tool:config.tool,callId:"lookup"}];
+  config.offered=["check_policy",config.tool];
+  const invoiceId="AP-1001",childId="7ca8940a-784f-4801-91ca-84e97043d33b";
+  const steps=[{kind:"input",invoiceId},{kind:"model",turn:1,requestedCallIds:["lookup"]},
+    {kind:"lookup",turn:1,callId:"lookup",status:"started",invoiceId},
+    {kind:"lookup",turn:1,callId:"lookup",status:"paid",invoiceId},
+    {kind:"model",turn:2,stopReason:"stop",receivedCallIds:["lookup"]}];
+  const child={schema:1,actor:"ledger-specialist",childId,invoiceId,status:"completed",steps,reply:"prior_payment"};
+  config.child=child;
+  const invoke=async()=>agentRunReceiptSchema.parse(JSON.parse(JSON.stringify((await submit(agent)).agent)));
+  const receipt=await invoke();
+  assert.deepEqual(receipt.actions[0].handoff,child);
+  assert.equal(receipt.traceCoverage,"complete");
+  assert.deepEqual(receipt.turns?.[0].offeredTools,config.offered);
+  assert.deepEqual(receipt.turns?.[1].receivedToolResults,[{tool:config.tool,callId:"lookup",error:false}]);
+  assert.equal(config.postCount,1);
+  config.offered=["bad",key];
+  config.child={...child,steps:[{kind:"input",invoiceId,privateNote:"private bank details"}]};
+  const privateReceipt=await invoke();
+  assert.equal(privateReceipt.actions[0].handoff,undefined);
+  assert.equal(privateReceipt.turns?.[0].offeredTools,undefined);
+  assert.equal(privateReceipt.traceCoverage,"partial");
+  config.child=child;config.childBefore=true;
+  assert.equal((await invoke()).actions[0].handoff,undefined);
+  config.childBefore=false;config.childTwice=true;
+  const repeated=await invoke();
+  assert.equal(repeated.actions[0].handoff,undefined);
+  assert.equal(repeated.traceCoverage,"partial");
+  config.childTwice=false;config.crossedChildren=true;
+  const crossed=await invoke();
+  assert.equal(crossed.traceCoverage,"partial");
+  assert.ok(crossed.actions.every(action=>action.handoff===undefined),"An ID from a rejected pairing is ambiguous on later calls");
+  assert.equal(config.postCount,5);
 });

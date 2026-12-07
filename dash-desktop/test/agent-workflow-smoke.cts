@@ -93,15 +93,18 @@ export async function agentGateway(provider:"pi"|"hermes",key="session-only-fixt
         if(!events)return void res.end(JSON.stringify({...identity,status:"completed",...done}));
         const duration=item.id==="release-signed"?4.6:.25;
         res.writeHead(200,{"content-type":"text/event-stream"});
+        let seq=0;
+        const record=(event:string,fields:Record<string,unknown>={})=>frame(seq++,event,fields);
         res.end([
-          frame(0,"run.started"),
-          frame(1,"model.started",{turn:1,timestamp:100,runtime}),
-          frame(2,"model.completed",{turn:1,timestamp:100+duration,duration,runtime,stop_reason:"toolUse",requested_tools:[call],usage:{input_tokens:20,output_tokens:4}}),
-          frame(3,"tool.started",{turn:1,timestamp:105,tool:item.tool,tool_call_id:call.callId,...(item.packetId && {request:{packet_id:item.packetId}})}),
-          frame(4,"tool.completed",{turn:1,timestamp:105.05,duration:.05,tool:item.tool,tool_call_id:call.callId,error:item.toolError}),
-          frame(5,"model.started",{turn:2,timestamp:106,runtime}),
-          frame(6,"model.completed",{turn:2,timestamp:106.3,duration:.3,runtime,stop_reason:"stop",received_tool_results:[{...call,error:item.toolError}],usage:{input_tokens:28,output_tokens:5}}),
-          frame(7,"run.completed",done)
+          record("run.started"),
+          record("model.started",{turn:1,timestamp:100,runtime}),
+          record("model.completed",{turn:1,timestamp:100+duration,duration,runtime,stop_reason:"toolUse",...(item.handoff && {offered_tools:["check_policy",item.tool]}),requested_tools:[call],usage:{input_tokens:20,output_tokens:4}}),
+          record("tool.started",{turn:1,timestamp:105,tool:item.tool,tool_call_id:call.callId,...(item.packetId && {request:{packet_id:item.packetId}})}),
+          ...(item.handoff?[record("agent.handoff",{turn:1,tool:item.tool,tool_call_id:call.callId,handoff:item.handoff})]:[]),
+          record("tool.completed",{turn:1,timestamp:105.05,duration:.05,tool:item.tool,tool_call_id:call.callId,error:item.toolError}),
+          record("model.started",{turn:2,timestamp:106,runtime}),
+          record("model.completed",{turn:2,timestamp:106.3,duration:.3,runtime,stop_reason:"stop",received_tool_results:[{...call,error:item.toolError}],usage:{input_tokens:28,output_tokens:5}}),
+          record("run.completed",done)
         ].join(""));
         return;
       }
@@ -461,16 +464,16 @@ async function verifyLocalSampleConnection(ui:WindowChecks,gatewayOrigin:string)
   let attempts=0,release=()=>{};
   const held=new Promise<void>(done=>{release=done;});
   const connect=localSample.connectLocalPiSample;
-  const lookup=mock.method(localSample,"connectLocalPiSample",(endpoints:Parameters<typeof connect>[0])=>
+  const lookup=mock.method(localSample,"connectLocalPiSample",(endpoints:Parameters<typeof connect>[0],_read?:Parameters<typeof connect>[1],sample?:Parameters<typeof connect>[2])=>
     connect(endpoints,async()=>{
       attempts++;
       if(attempts===1){await held;throw Error("Start the local Pi sample in Docker and try again.");}
       return key;
-    }));
+    },sample));
   // Keep the published address in the registration while limiting all HTTP to the synthetic owner.
   globalThis.fetch=(url,options)=>{
     const target=new URL(url instanceof Request?url.url:url);
-    return read(target.origin===base?gatewayOrigin+target.pathname:url,options);
+    return read([base,"http://127.0.0.1:18655"].includes(target.origin)?gatewayOrigin+target.pathname:url,options);
   };
   try {
     await route("agents");await ui.reveal(form);
@@ -492,6 +495,10 @@ async function verifyLocalSampleConnection(ui:WindowChecks,gatewayOrigin:string)
     await wait(()=>js("document.activeElement?.matches('[data-agent-version]') && state.agentEndpoints.some(a=>a.id===document.activeElement.dataset.agentVersion && a.flow?.endpoint==="+JSON.stringify(endpoint)+")"),
       "Successful retry focuses a release from the local sample");
     assert.equal(attempts,2);
+    await click("[data-connect-local-finance]");
+    await wait(()=>js("state.agentEndpoints.some(a=>a.flow?.endpoint==='http://127.0.0.1:18655/v1')"),
+      "The finance action uses its own profile endpoint");
+    assert.equal(attempts,3);
     assert.equal(await js("Array.from(document.querySelectorAll('[name=key]')).some(input=>input.value.length>0)"),false);
     assert.ok(!(await text("document.body.textContent")).includes(key),"The owner key never appears in the rendered connection");
     await route("agents");

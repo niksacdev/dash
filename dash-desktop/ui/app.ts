@@ -766,7 +766,10 @@ function executionProgress(run:UiRunDetail) {
 }
 function runResponseIndex(run:UiRunDetail, record:string|undefined):number {
   if (!record)return -1;
-  if (record.startsWith("trace-")) return run.results.findIndex(item=>expertTraceId(item)===record.slice(6));
+  if (record.startsWith("trace-")) {
+    try {const trace=decodeURIComponent(record.slice(6));return run.results.findIndex(item=>expertTraceId(item)===trace);}
+    catch {return -1;}
+  }
   return /^\d+$/.test(record) ? Number(record) : -1;
 }
 async function runPage(id:string, record:string|undefined, seq:number) {
@@ -870,7 +873,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
   }
   if (m.guardrailFailure) out += guardrailDetails(m.guardrailFailure);
   if (!live) {
-    out += responseComparison(run) + evaluationVerdict(run) + inferenceDiagnostics(run.report) +
+    out += agentDevelopmentReview(run) + responseComparison(run) + evaluationVerdict(run) + inferenceDiagnostics(run.report) +
       '<details class="report-disclosure"><summary>Performance and usage</summary>'+harnessRunMeasurements(m)+sharedPowerMeasurement(m,false)+performanceCharts(await runPerformance(id,run))+'</details>'+
       '<details class="report-disclosure"><summary data-report-scores>Evaluation scores and evidence</summary>'+scenarioResults(run)+evaluationReport(run)+structuredOutputSummary(run)+'</details>'+
       runTraceStatus(run)+'<details class="report-disclosure"><summary>Run configuration and telemetry</summary>';
@@ -1258,7 +1261,10 @@ async function render(discardEdits=false) {
       document
         .querySelector<HTMLElement>('[data-act="' + CSS.escape(focus) + '"]')
         ?.focus({ preventScroll: true });
-    if(replacing && route==="run" && rec!==undefined && index==="regrade")openAgentRegrade();
+    if(replacing && route==="run" && rec!==undefined && index){
+      if(index==="regrade")openAgentRegrade();
+      else openReportJourneyStep(index);
+    }
     if (
       route === "run" &&
       rec === undefined &&

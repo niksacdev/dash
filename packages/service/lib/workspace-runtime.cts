@@ -3,6 +3,7 @@ import {gdpvalBootstrapDirectory,loadGdpvalTask,gdpvalRevision,gdpvalSourceUrl,g
 import {gdpvalKnowledgePins} from "./gdpval-knowledge-catalog.cjs";
 import {gdpvalCatalog,previewGdpvalTask,loadGdpvalExample,useGdpvalVariations} from "./gdpval-example.cjs";
 import {ExpertRetests} from "./expert-retests.cjs";
+import {localAgentSamples} from "./sample-owner-key.mjs";
 import {connectLocalPiSample} from "./local-agent-sample.cjs";
 import {candidateScope} from "./candidate-scope.cjs";
 import {launchEvaluation} from "./evaluation-launch.cjs";
@@ -28,13 +29,14 @@ import { PromptGuide } from "./prompt-guide.cjs";
 import { startPostRunServices } from "./post-run.cjs";
 import { OpikExperiments } from "./opik-experiments.cjs";
 import { confirmGraderPlan, designGraderPlan } from "./grader-designer.cjs";
-import { graderEvidence } from "./evaluation-cases.cjs";
+import {isGdpvalJudge} from "./gdpval-grading.cjs";
+import { gdpvalJudgeSpec, graderEvidence } from "./evaluation-cases.cjs";
 import { diagnostics } from "./diagnostics.cjs";
 import { performance } from "./performance.cjs";
 import { createDeviceSampler } from "./device-stats.cjs";
 import { readPower } from "./power.cjs";
 import { isRecord, type DatasetCase } from "./run-types.cjs";
-import { quickGradingReference, graderRequiredEvidence, requireAssessmentEvidence, type GraderEvidence } from "./grader-types.cjs";
+import { quickGradingReference, graderRequiredEvidence, requireAssessmentEvidence, type GraderEvidence, type GraderSpec } from "./grader-types.cjs";
 import {isWorkspaceOperation,minimumArguments,type WorkspaceHost,type WorkspaceOptions,type WorkspaceService,type WorkspaceOperation,type WorkspaceReply} from "./workspace-contract.cjs";
 
 type Handlers = {[K in WorkspaceOperation]:(...args:unknown[])=>WorkspaceReply<K>|Promise<WorkspaceReply<K>>};
@@ -47,7 +49,7 @@ function capability<K extends keyof WorkspaceHost>(host:WorkspaceHost,key:K,desc
 
 const idSchema=z.string().min(1).max(200);
 const modelId=z.string().min(1).max(400);
-const caseAssessment=z.strictObject({allowHostedDecision:z.boolean().optional(),grader:idSchema,run:idSchema,index:z.number().int().nonnegative()});
+const caseAssessment=z.strictObject({useCurrentGdpval:z.literal(true).optional(),allowHostedDecision:z.boolean().optional(),grader:idSchema,run:idSchema,index:z.number().int().nonnegative()});
 const sampleAssessment=z.strictObject({calibrationTarget,allowHostedDecision:z.boolean().optional(),grader:idSchema,evidence:z.object({
   output:z.string().min(1).max(100000),input:z.unknown().optional(),reference:z.unknown().optional(),trajectory:z.array(z.unknown()).optional(),
   rubric:z.string().optional(),sme_rationale:z.string().optional()
@@ -163,6 +165,7 @@ export function createWorkspaceService(bench:Bench,options:WorkspaceOptions,rele
     saveDomainRole:value=>bench.workflow.saveRole(value),
     savePlannerFallback:value=>bench.plannerSettings.save(value),
     connectLocalPiSample:()=>connectLocalPiSample(bench.agentEndpoints),
+    connectLocalFinanceSample:()=>connectLocalPiSample(bench.agentEndpoints,undefined,localAgentSamples.finance),
     connectAgent:value=>bench.agentEndpoints.connect(value),
     refreshAgentVersions:value=>bench.agentEndpoints.refresh(value),
     saveEndpoint:value=>bench.endpoints.save(value),
@@ -204,21 +207,25 @@ export function createWorkspaceService(bench:Bench,options:WorkspaceOptions,rele
     assess:async value=>{
       if(isRecord(value) && "datasetId" in value)return bench.testGraderOnDatasetCase(value);
       const saved=caseAssessment.safeParse(value);
-      let evidence:GraderEvidence, graderId:string, comparison:JudgeComparison|undefined;
+      let evidence:GraderEvidence, selected:GraderSpec, comparison:JudgeComparison|undefined;
       let allowHostedDecision = false;
       let where:{source?:"saved-output";run?:string;candidate?:string;caseId?:string;calibrationTarget?:number|null}={};
       if (saved.success) {
         const {grader,run,index}=saved.data;
         allowHostedDecision = saved.data.allowHostedDecision === true;
         const {manifest,results}=bench.detail(run), result=results[index];
-        const selected=bench.graders.get(grader);
+        if(saved.data.useCurrentGdpval){
+          const pin=manifest.graders.find(g=>g.id===grader && isGdpvalJudge(g));
+          if(!pin?.judge)throw Error("This run has no matching published GDPval grader.");
+          selected=gdpvalJudgeSpec(pin.judge);
+        }else selected=bench.graders.get(grader);
         if (!result || (result.error && !(selected.type==="trajectory" && result.agent?.remoteRunId))) throw Error("Choose a completed response or a saved agent trace for an action check.");
         const row=manifest.datasetId ? bench.dataset(manifest.datasetId).rows.find(x=>x.case_id===result.caseId) : undefined;
         comparison=bench.requireIndependentJudge(selected,manifest.candidates,results);
         evidence=graderEvidence(manifest,row ?? {case_id:result.caseId},result,selected.type==="catalog",grader);
         if (manifest.mode==="quick" && graderRequiredEvidence(selected).includes("reference"))
           evidence.reference=quickGradingReference(selected,bench.quickExpectedAnswer(run,selected));
-        graderId=grader;where={run,candidate:result.candidateId,caseId:result.caseId,source:"saved-output"};
+        where={run,candidate:result.candidateId,caseId:result.caseId,source:"saved-output"};
       } else {
         const sample=sampleAssessment.safeParse(value);
         if (!sample.success) throw Error("Provide an output and an optional JSON array of agent steps.");
@@ -226,10 +233,10 @@ export function createWorkspaceService(bench:Bench,options:WorkspaceOptions,rele
         where.calibrationTarget=sample.data.calibrationTarget;
         const data=sample.data.evidence;
         if (JSON.stringify(data).length>240000) throw Error("Grading evidence exceeds the size limit.");
-        graderId=sample.data.grader;
+        selected=bench.graders.get(sample.data.grader);
         evidence={...data,input:data.input??null,reference:data.reference??null};
       }
-      const grader=bench.graders.get(graderId);
+      const grader=selected;
       if(!comparison && grader.judge)bench.requireIndependentJudge(grader,[]);
       requireAssessmentEvidence(grader,evidence);
       const record=()=>bench.graders.record(grader,evidence,where,bench.adapters,AbortSignal.timeout(190000),allowHostedDecision,comparison);

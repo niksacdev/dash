@@ -27,6 +27,14 @@ export async function verifyAgentJourneyReport(ui:WindowChecks,runId:string) {
     assert.equal(new Set(unique).size,agentJourneyCases.length);
     assert.ok(unique.every(Boolean));
   }
+  await ui.route("run/"+runId);
+  await ui.click('.agent-development-review [data-finding-kind="tool-failure"] a[href*="/event-"]');
+  await ui.wait(()=>ui.exists('.agent-case-card [data-step-panel="tool"]:not([hidden])'),"Open the failed tool directly from the improvement report");
+  assert.match(await ui.text("document.querySelector('.agent-case-card [role=tabpanel]:not([hidden])').innerText"),/lookup_policy/);
+  await ui.route("run/"+runId);
+  await ui.click('.agent-development-review [data-finding-kind="below-threshold"] a[href$="/grading"]');
+  await ui.wait(()=>ui.exists('.agent-case-card [data-step-panel="grading"]:not([hidden])'),"Open the scored business miss");
+  assert.match(await ui.text("document.querySelector('.agent-case-card [role=tabpanel]:not([hidden])').innerText"),/Below threshold/);
   for(const [index,c] of agentJourneyCases.entries()){
     const row=detail.results.find(r=>r.caseId===c.id);
     assert.ok(row);assert.equal(row.candidateId,agent.id);
@@ -59,7 +67,12 @@ export async function verifyAgentJourneyReport(ui:WindowChecks,runId:string) {
     const verdict=await panel("grading");
     assert.ok(verdict.includes(journeyGraderName) && verdict.includes(c.expectPass?"Passed":"Below threshold"),verdict);
     const tool=await panel("tool");
-    assert.ok(tool.includes(c.tool),tool);
+    if(c.handoff){
+      assert.ok(tool.includes("Specialist journey") && tool.includes("AP-1001") && tool.includes("Prior payment found") && tool.includes("Result in model turn 2"),tool);
+      assert.deepEqual(receipt.actions[0].handoff,c.handoff);
+      const selection=await panel("model");
+      assert.ok(selection.includes("position 2 of 2") && selection.includes("check_policy"),selection);
+    }else assert.ok(tool.includes(c.tool),tool);
     if(c.evidence?.status==="found")assert.ok(tool.includes(c.evidence.packetId) && tool.includes("Signed revisions on file"),tool);
     if(c.evidence?.status==="not_found")assert.ok(tool.includes("No matching packet"),tool);
     if(c.toolError)assert.ok(tool.includes("Tool failed"),tool);
@@ -67,11 +80,11 @@ export async function verifyAgentJourneyReport(ui:WindowChecks,runId:string) {
   }
 }
 
-export async function launchFiveAgentJourneys(ui:WindowChecks):Promise<string>{
+export async function launchAgentJourneys(ui:WindowChecks):Promise<string>{
   const host=await agentGateway("pi","qa-dataset-session",undefined,true);
   try {
     ui.allowOrigin(host.origin);
-    const file=join(ui.profile,"five-agent-journeys.jsonl");
+    const file=join(ui.profile,"agent-journeys.jsonl");
     writeFileSync(file,agentJourneyCases.map(c=>q({case_id:c.id,split:"development",dataset_version:"1",
       prompt:c.prompt,reference:c.reference,sme_rationale:"PRIVATE SME CONTROL "+c.id})).join("\n"));
     const picker=mock.method(dialog,"showOpenDialog",async()=>({canceled:false,filePaths:[file]}));

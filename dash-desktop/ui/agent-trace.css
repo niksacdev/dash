@@ -127,3 +127,14 @@
 @media(pointer:coarse){.provider-reasoning summary {min-height:44px}}
 
 .journey-controls {display:flex;gap:.6rem;flex-wrap:wrap}
+
+.specialist-journey {
+  padding-inline-start: 1.5rem;
+}
+.specialist-journey > li + li {
+  margin-block-start: .65rem;
+}
+.specialist-journey small {
+  display: block;
+  overflow-wrap: anywhere;
+}

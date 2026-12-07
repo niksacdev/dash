@@ -1,3 +1,4 @@
+import {publicHandoff} from "./finance-receipt.ts";
 import { hasPrivateChannelMarker, publicAgentMetadata } from "./public-text.ts";
 
 // The owner publishes only observed operations and the commissioning tool's public projection.
@@ -25,7 +26,18 @@ function usage(value:unknown) {
   return Object.keys(fields).length?fields:undefined;
 }
 const revision=(v:unknown):v is string=>typeof v==="string" && /^[A-Z]$/.test(v);
-export interface ToolRef {tool:"lookup_packet";callId:string}
+export const commissioningTools = ["lookup_checklist_index", "lookup_signed_inventory"] as const;
+export type CommissioningTool = typeof commissioningTools[number];
+const publicTools = ["lookup_packet", ...commissioningTools, "delegate_ledger_review", "lookup_invoice"] as const;
+export type PublicTool = typeof publicTools[number];
+export function isPublicTool(name: unknown): name is PublicTool {
+  return publicTools.some(tool => tool === name);
+}
+export function offeredTools(value: unknown): PublicTool[] | undefined {
+  if (!Array.isArray(value) || value.length > publicTools.length || !value.every(isPublicTool) || new Set(value).size !== value.length) return;
+  return [...value];
+}
+export interface ToolRef {tool:PublicTool;callId:string}
 export interface ToolResultRef extends ToolRef {error:boolean}
 export interface PacketRecordDetails {
   cell:string; document:"commissioning checklist"; inventoryComplete:boolean; inventory:readonly {revision:string;signed:boolean}[];
@@ -33,6 +45,23 @@ export interface PacketRecordDetails {
 export type PacketEvidence =
   | {kind:"commissioning-packet";status:"not_found"}
   | {kind:"commissioning-packet";status:"found";packetId:string;requiredSignedRevision:string;signedRevisions:readonly string[];record?:PacketRecordDetails};
+export type SectionEvidence =
+  | {kind:"checklist-index" | "signed-inventory"; status:"not_found"}
+  | {kind:"checklist-index"; status:"found"; packetId:string; requiredSignedRevision:string}
+  | {kind:"signed-inventory"; status:"found"; packetId:string; signedRevisions:readonly string[]};
+export function sectionEvidence(tool: unknown, value: unknown): SectionEvidence | undefined {
+  const kind = tool === "lookup_checklist_index" ? "checklist-index" : tool === "lookup_signed_inventory" ? "signed-inventory" : undefined;
+  if (!kind || !record(value) || value.kind !== kind) return;
+  if (value.status === "not_found") return { kind, status:"not_found" };
+  const { packetId, requiredSignedRevision, signedRevisions } = value;
+  if (value.status !== "found" || typeof packetId !== "string" || !/^RC-\d{1,6}$/.test(packetId)) return;
+  if (kind === "checklist-index" && revision(requiredSignedRevision)) {
+    return { kind, status:"found", packetId, requiredSignedRevision };
+  }
+  if (kind === "signed-inventory" && Array.isArray(signedRevisions) && signedRevisions.length <= 8 && signedRevisions.every(revision)) {
+    return { kind, status:"found", packetId, signedRevisions:[...signedRevisions] };
+  }
+}
 export function packetRequest(v:unknown):{packet_id:string}|undefined {
   if(record(v) && Object.keys(v).length===1 && typeof v.packet_id==="string" && /^RC-\d{1,6}$/.test(v.packet_id))return {packet_id:v.packet_id};
 }
@@ -61,10 +90,10 @@ function turnRefs(v:unknown,returned:boolean,ownerKey?:string):ToolRef[]|undefin
   if(!Array.isArray(v) || v.length>8)return;
   const refs:ToolRef[]=[], seen=new Set<string>();
   for(const row of v){
-    if(!record(row) || row.tool!=="lookup_packet" || typeof row.callId!=="string" || !identifier.test(row.callId) ||
+    if(!record(row) || !isPublicTool(row.tool) || typeof row.callId!=="string" || !identifier.test(row.callId) ||
        !label(row.callId,ownerKey) || seen.has(row.callId) || (returned && typeof row.error!=="boolean"))return;
     seen.add(row.callId);
-    refs.push({tool:"lookup_packet",callId:row.callId,...(returned && {error:row.error})});
+    refs.push({tool:row.tool,callId:row.callId,...(returned && {error:row.error})});
   }
   return refs;
 }
@@ -75,16 +104,25 @@ export function publicEvent(raw:unknown,ownerKey?:string):Projection | undefined
   if(typeof raw.timestamp==="number" && raw.timestamp>=0 && raw.timestamp<=253402300799)event.timestamp=raw.timestamp;
   if(count(raw.turn) && raw.turn>0)event.turn=raw.turn;
   if(typeof raw.duration==="number" && raw.duration>=0 && raw.duration<86400)event.duration=raw.duration;
+  if(raw.event==="agent.handoff"){
+    if(raw.tool!=="delegate_ledger_review" || !event.turn || typeof raw.tool_call_id!=="string" ||
+       !identifier.test(raw.tool_call_id) || !label(raw.tool_call_id,ownerKey))return;
+    const handoff=publicHandoff(raw.handoff);
+    if(!handoff || (ownerKey && JSON.stringify(handoff).includes(ownerKey)))return;
+    return {event:{...event,tool:raw.tool,tool_call_id:raw.tool_call_id,handoff}};
+  }
   if(["tool.started","tool.completed","tool.failed"].includes(raw.event)){
-    if(raw.tool!=="lookup_packet" || typeof raw.tool_call_id!=="string" || !identifier.test(raw.tool_call_id) || !label(raw.tool_call_id,ownerKey))return;
+    if(!isPublicTool(raw.tool) || typeof raw.tool_call_id!=="string" || !identifier.test(raw.tool_call_id) || !label(raw.tool_call_id,ownerKey))return;
     event.tool=raw.tool;event.tool_call_id=raw.tool_call_id;
-    const request=raw.event==="tool.started"?packetRequest(raw.request):undefined;
+    const request=raw.event==="tool.started" && (raw.tool==="lookup_packet" || commissioningTools.some(name=>name===raw.tool))?packetRequest(raw.request):undefined;
     if(request && !(ownerKey && request.packet_id.includes(ownerKey)))event.request=request;
     if(raw.event==="tool.completed" || raw.event==="tool.failed"){
       if(typeof raw.error!=="boolean")return;
       event.error=raw.error;
     }
-    return {event,evidence:raw.event==="tool.completed" && event.error===false?packetEvidence(raw.evidence):undefined};
+    const section = raw.event==="tool.completed" && event.error===false ? sectionEvidence(raw.tool,raw.section) : undefined;
+    if (section && !(ownerKey && JSON.stringify(section).includes(ownerKey))) event.section=section;
+    return {event,evidence:raw.event==="tool.completed" && raw.tool==="lookup_packet" && event.error===false?packetEvidence(raw.evidence):undefined};
   }
   if(raw.event==="model.started" || raw.event==="model.completed"){
     if(!event.turn)return;
@@ -102,6 +140,8 @@ export function publicEvent(raw:unknown,ownerKey?:string):Projection | undefined
           event.thinking={...(observed && {observed:true}),...(count(measured) && {tokens:measured})};
         }
       }
+      const offered=offeredTools(raw.offered_tools);
+      if(offered)event.offered_tools=offered;
       const received=turnRefs(raw.received_tool_results,true,ownerKey),requested=turnRefs(raw.requested_tools,false,ownerKey);
       if(received)event.received_tool_results=received;
       if(requested)event.requested_tools=requested;

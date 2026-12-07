@@ -1,6 +1,6 @@
 name: dash-pi-agent
 services:
-  owner:
+  owner: &pi-owner
     build:
       context: ..
       dockerfile: pi/Dockerfile
@@ -8,7 +8,7 @@ services:
         NPM_REGISTRY: ${DASH_PI_NPM_REGISTRY:-https://registry.npmjs.org}
     init: true
     restart: unless-stopped
-    environment:
+    environment: &pi-model
       DASH_PI_MODEL: ${DASH_PI_MODEL:-google/gemma-4-26b-a4b-qat}
       DASH_PI_MAX_OUTPUT_TOKENS: ${DASH_PI_MAX_OUTPUT_TOKENS:-3072}
       DASH_PI_THINKING_LEVEL: ${DASH_PI_THINKING_LEVEL:-provider-default}
@@ -28,5 +28,16 @@ services:
       timeout: 3s
       retries: 8
     stop_grace_period: 15s
+  finance:
+    <<: *pi-owner
+    profiles: ["finance"]
+    environment:
+      <<: *pi-model
+      DASH_PI_FLOW: finance-payables
+    ports:
+      - "127.0.0.1:18655:8642"
+    volumes:
+      - finance-records:/var/lib/packet-agent
 volumes:
   records:
+  finance-records:

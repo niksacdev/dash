@@ -417,7 +417,7 @@ aside {overflow-y:auto}
 .agent-version-issue {font-weight:650;color:var(--warning-ink)}
 .agent-local-connect {margin-block:1rem}
 .agent-local-connect span,#agent-key-help {font-size:.85rem;color:var(--muted);font-weight:400}
-.agent-local-connect[hidden],[data-connect-local-pi][hidden] {display:none}
+.agent-local-connect[hidden],[data-connect-local-pi][hidden],[data-connect-local-finance][hidden] {display:none}
 @media(hover:hover){.agent-version:has(input:enabled):hover {border-color:var(--accent)}}
 @media(forced-colors:active){.agent-version:has(input:checked),.agent-version[aria-pressed=true]{outline:2px solid Highlight}}
 .agent-launch-actions,.agent-roster-toolbar {margin-block:1rem}

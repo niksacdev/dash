@@ -29,6 +29,10 @@ export interface ExpertFindingView extends Omit<ExpertReceiptView,"ref"|"score"|
   ref:ExpertFindingRef;score:null;threshold:null;observation:ExpertObservation;
 }
 export type ExpertCardView=ExpertReceiptView|ExpertFindingView;
+export interface ExpertReportHighlight {
+  id:string;candidateId:string;caseId:string;trace:string;category:ExpertCategory;status:"pending"|"approved";
+  target:ExpertTarget;observation:string;change:string;retest:string;
+}
 export interface ExpertTraceReviewCounts {pending:number;reviewed:number;noFindings:number;partial:number;unavailable:number;findings:number;modelUnavailable:number;insufficientEvidence:number}
 export interface ExpertTraceReviewCoverage {local:ExpertTraceReviewCounts;opik:ExpertTraceReviewCounts}
 export interface ExpertRetestSelection {run:string;candidate:string;measure:string}

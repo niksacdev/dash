@@ -149,8 +149,8 @@ export function exportDiagnostics(run:Pick<RunDetail,"manifest"|"results"|"repor
     let result=source;
     if(source.agent){
       const {publicRationale:_localExplanation,actions,turns,...receipt}=source.agent;
-      result={...source,agent:{...receipt,actions:actions.map(({evidence:_evidence,request:_request,...action})=>action),
-        ...(turns && {turns:turns.map(({publicNote:_localNote,receivedToolResults:_received,requestedTools:_requested,...turn})=>turn)})}};
+      result={...source,agent:{...receipt,actions:actions.map(({evidence:_evidence,section:_section,request:_request,handoff:_child,...action})=>action),
+        ...(turns && {turns:turns.map(({publicNote:_localNote,offeredTools:_offered,receivedToolResults:_received,requestedTools:_requested,...turn})=>turn)})}};
     }
     if (!result.error || fixtures.has(result.candidateId)) return result;
     const error=publicProviderError(result.error);
@@ -158,14 +158,17 @@ export function exportDiagnostics(run:Pick<RunDetail,"manifest"|"results"|"repor
     replacements.set(key(result.candidateId,result.caseId,null,result.error),error);
     return {...result,error};
   });
-  const assessments=run.assessments.map(a=>{
+  const assessments=run.assessments.map(({gdpvalCheckpoints:_localItemReceipts,...a})=>{
     const reason=privateGraders.has(a.graderId) ? localOnly : publicAssessmentReason(a);
     if(reason===a.reason) return a;
     replacements.set(key(a.candidate,a.caseId,a.graderId,a.reason),reason);
     return {...a,reason};
   });
-  if (!run.report || (!replacements.size && !privateGraders.size)) return {manifest,results,assessments,report:run.report};
-  const metrics=run.report.metrics.map(metric=>({...metric,caseScores:metric.caseScores.map(row=>
+  // Developer findings can cite locally authorized specialist tool results and trace positions.
+  const report=run.report ? {...run.report} : null;
+  if(report){delete report.agentReview;delete report.agentReviewVersion;}
+  if (!report || (!replacements.size && !privateGraders.size)) return {manifest,results,assessments,report};
+  const metrics=report.metrics.map(metric=>({...metric,caseScores:metric.caseScores.map(row=>
     ({...row,values:row.values.map(value=>{
       if(privateGraders.has(metric.id)) return {...value,reason:localOnly};
       if(value.score!==null) return value;
@@ -174,7 +177,7 @@ export function exportDiagnostics(run:Pick<RunDetail,"manifest"|"results"|"repor
       return reason ? {...value,reason} : value;
     })})
   )}));
-  return {manifest,results,assessments,report:{...run.report,metrics}};
+  return {manifest,results,assessments,report:{...report,metrics}};
 }
 
 function operatorFailure(reason:string,kind:"candidate"|"grader",decision?:{probabilityYes?:number;failAt:number;passAt:number}) {

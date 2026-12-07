@@ -31,6 +31,18 @@ In **Responses and grader results**, select the same case for both candidates. R
 | Unscored | The check produced no usable result. Inspect missing references, judge availability or the recorded reason. |
 | Equal grades | The selected rules awarded equal credit. Check whether they actually distinguish the decisions you care about. |
 
+## Find a change to test in an agent release
+
+Open the saved run’s **Agent improvement report**. Each release has its own findings and count of assigned cases. Suppose v2 produced a final answer on one of two cases. If the other case’s verified last model turn reported `length`, open that turn from the finding. Check the input size and deployed context limit, then try one change to the generation budget. Replay the same case and compare both final-answer completion and the original business scores. The stop reason alone cannot identify which limit the runtime hit.
+
+An agent can recover from a failed lookup and still make the correct decision. A failed-tool finding links directly to the observed tool event. Check the returned answer and business grade before choosing a fallback to test. Below-threshold answers link to the actual grader result. For an incomplete checkpoint verdict on a saved answer, use **Re-grade saved answer** to verify a grader change. The original grade and agent release stay attached to the run.
+
+In the financial services sample, a completed ledger lookup can pinpoint a later failure. If the specialist received the paid record and its reply failed validation, inspect the role-to-role reply format. If a valid reply conflicts with the record, inspect how the specialist interpreted the ledger state. Replay paid, open and missing invoices, then compare the coordinator’s final decision against each held-out answer. The exact lookup and developer findings remain local to the report.
+
+A field grader can give zero when an otherwise plausible decision arrives inside a Markdown fence or is followed by prose. **Final response failed the JSON field check** identifies that output-contract issue. Test that the whole answer parses, then check the actual field value with the same grader. A valid JSON answer containing the wrong decision remains an answer-quality finding.
+
+The report also shows recorded expert proposals, their review state and the evidence behind each change. Open **Expert Log** to record an SME decision or verify an approved proposal against a follow-up. Archived runs support offline inspection using their saved evidence. Older traces may lack a confirmed serving release or complete tool events.
+
 ## Compare a control with its wording variation
 
 In a paired GDPval dataset report, find the **Source task**, **Condition** and **Candidate** in **Control and variation scores**. Read across the row to compare the candidate’s **Control** and **Variation** scores against the same published written-content criteria. A control score of 100% and a variation score of 75% produce a **Change** of −25 percentage points. Inspect both answers and their grader receipts to find which criterion lost credit. If either grade is **Unscored**, the change is **Unavailable**.

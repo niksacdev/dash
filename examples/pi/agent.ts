@@ -1,16 +1,16 @@
-import { createHash } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { hasPrivateChannelMarker, publicAgentMetadata, publicSuffix } from "./public-text.ts";
 import {thinkingParts,type RecordReasoning} from "./owner-reasoning.ts";
-import {identifier, packetEvidence, packetRequest, type PacketEvidence, type ToolRef, type ToolResultRef} from "./owner-projection.ts";
+import {commissioningTools, isPublicTool, offeredTools, type CommissioningTool, type PublicTool, identifier, packetEvidence, packetRequest, sectionEvidence, type SectionEvidence, type PacketEvidence, type ToolRef, type ToolResultRef} from "./owner-projection.ts";
 import { Agent, type AgentTool } from "@earendil-works/pi-agent-core";
 import type { Model } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/api/openai-completions";
 import { obj, str } from "@earendil-works/pi-schema";
 
 export interface PiRelease {
-  label: "v1" | "v2";
+  label: "v1" | "v2" | "v3";
   model: string;
   digest: string;
   description: string;
@@ -24,9 +24,9 @@ export interface PiUsage {
 interface Runtime { provider: string; model: string }
 export type PiObservation =
   | { event: "model.started"; timestamp: number; turn: number }
-  | { event: "model.completed"; timestamp: number; turn: number; duration: number; stop_reason?:"stop"|"length"|"toolUse"|"error"|"aborted"; runtime?: Runtime; usage?: PiUsage; thinking?: { observed:true; tokens?:number } | { observed?:true; tokens:number }; received_tool_results?:ToolResultRef[]; requested_tools?:ToolRef[]; public_note?: { source: "assistant-commentary"; text: string } }
+  | { event: "model.completed"; timestamp: number; turn: number; duration: number; stop_reason?:"stop"|"length"|"toolUse"|"error"|"aborted"; runtime?: Runtime; usage?: PiUsage; thinking?: { observed:true; tokens?:number } | { observed?:true; tokens:number }; offered_tools?: PublicTool[]; received_tool_results?:ToolResultRef[]; requested_tools?:ToolRef[]; public_note?: { source: "assistant-commentary"; text: string } }
   | { event: "tool.started"; timestamp: number; turn: number; tool: string; tool_call_id: string; request?:{packet_id:string} }
-  | { event: "tool.completed"; timestamp: number; turn: number; tool: string; tool_call_id: string; error: boolean; evidence?: PacketEvidence }
+  | { event: "tool.completed"; timestamp: number; turn: number; tool: string; tool_call_id: string; error: boolean; evidence?: PacketEvidence; section?: SectionEvidence }
   | { event: "retry.started" | "retry.completed"; timestamp: number; attempt: number; success?: boolean };
 export interface PiAnswer {
   output: string;
@@ -35,8 +35,9 @@ export interface PiAnswer {
   public_rationale?: { source: "final-answer"; field: "handoff" | "rationale" };
 }
 
-const ownerFile = (name: string) => readFile(new URL(name, import.meta.url), "utf8");
+export const ownerFile = (name: string) => readFile(new URL(name, import.meta.url), "utf8");
 const releaseNotes = {
+  v3: "Selects the document index or signed inventory according to the evidence the question requires.",
   v1: "Brief paperwork disposition and next action.",
   v2: "Cites the required checklist revision and the signed inventory before recommending closure.",
 };
@@ -49,13 +50,13 @@ const maxTurns = 5;
 const maxToolCalls = 8;
 
 type ThinkingSetting="provider-default"|"off"|"low"|"medium"|"high";
-function thinkingSetting():ThinkingSetting {
+export function thinkingSetting():ThinkingSetting {
   const level=process.env.DASH_PI_THINKING_LEVEL ?? "provider-default";
   if (level==="provider-default" || level==="off" || level==="low" || level==="medium" || level==="high") return level;
   throw new Error("Choose provider-default, off, low, medium or high for DASH_PI_THINKING_LEVEL.");
 }
 
-function modelConfig(): Model<"openai-completions"> {
+export function modelConfig(): Model<"openai-completions"> {
   const maxTokens=Number(process.env.DASH_PI_MAX_OUTPUT_TOKENS ?? 3072);
   if (!Number.isInteger(maxTokens) || maxTokens<128 || maxTokens>4096) throw new Error("DASH_PI_MAX_OUTPUT_TOKENS must be an integer from 128 to 4096.");
   const id = process.env.DASH_PI_MODEL ?? "google/gemma-4-26b-a4b-qat";
@@ -71,11 +72,11 @@ function modelConfig(): Model<"openai-completions"> {
       supportsUsageInStreaming: true, maxTokensField: "max_tokens" } };
 }
 
-export const releaseFiles = ["agent.ts", "public-text.ts", "owner.ts", "owner-store.ts", "owner-projection.ts", "owner-reasoning.ts", "Dockerfile", "package-lock.json", "register.json"];
+export const releaseFiles = ["agent.ts", "public-text.ts", "owner.ts", "owner-store.ts", "owner-projection.ts", "owner-reasoning.ts", "finance-receipt.ts", "Dockerfile", "package-lock.json", "register.json"];
 export async function piReleases(): Promise<readonly PiRelease[]> {
   const files = await Promise.all(releaseFiles.map(ownerFile));
   const model = modelConfig();
-  return Promise.all((["v2", "v1"] as const).map(async label => {
+  return Promise.all((["v3", "v2", "v1"] as const).map(async label => {
     const prompt = await ownerFile("packet-review-" + label + ".md");
     const digest = createHash("sha256").update(JSON.stringify({version:1,label,model,thinking:thinkingSetting(),files,prompt})).digest("hex");
     return { label, digest, model: "packet-review-" + label, description: releaseNotes[label] };
@@ -87,7 +88,7 @@ interface PacketRecord {
   packet_id:string; cell:string; index:{document:"commissioning checklist";required_signed_revision:string};
   packet_inventory:InventoryItem[]; inventory_complete:true;
 }
-function readInventory(raw: string): Map<string, PacketRecord> {
+export function readInventory(raw: string): Map<string, PacketRecord> {
   const value:unknown = JSON.parse(raw);
   if (!isObject(value) || Object.keys(value).length > 100) throw new Error("Invalid bundled register.");
   const records = new Map<string,PacketRecord>();
@@ -125,7 +126,30 @@ function packetTool(records:Map<string,PacketRecord>): AgentTool<typeof schema,P
   };
 }
 
-interface ObservedTurn { receivedToolResults?:ToolResultRef[]; model?:string; modelChanged?:boolean; usage?:PiUsage; reasoningTokens?:number }
+function sectionTool(name: CommissioningTool, records: Map<string, PacketRecord>): AgentTool<typeof schema> {
+  const index = name === "lookup_checklist_index";
+  return {
+    name, label: index ? "Read checklist index" : "Read signed inventory",
+    description: index
+      ? "Read the document index for a commissioning packet, including the required signed checklist revision."
+      : "Read the receipt inventory for a commissioning packet, including the revisions actually signed and on file.",
+    parameters: schema, executionMode: "sequential",
+    async execute(_id, args, signal) {
+      signal?.throwIfAborted();
+      const row = records.get(args.packet_id);
+      const result = !row ? { status: "not_found" }
+        : index ? { packet_id: row.packet_id, index: row.index }
+        : { packet_id: row.packet_id, inventory_complete: row.inventory_complete, packet_inventory: row.packet_inventory };
+      const kind = index ? "checklist-index" : "signed-inventory";
+      const details: SectionEvidence = !row ? { kind, status:"not_found" }
+        : kind === "checklist-index" ? {kind, status:"found", packetId:row.packet_id, requiredSignedRevision:row.index.required_signed_revision}
+        : {kind, status:"found", packetId:row.packet_id, signedRevisions:row.packet_inventory.filter(item=>item.signed).map(item=>item.revision)};
+      return { content: [{ type: "text", text: JSON.stringify(result) }], details };
+    }
+  };
+}
+
+interface ObservedTurn { offeredTools?: PublicTool[]; receivedToolResults?:ToolResultRef[]; model?:string; modelChanged?:boolean; usage?:PiUsage; reasoningTokens?:number }
 const count=(v:unknown):v is number=>typeof v==="number" && Number.isSafeInteger(v) && v>=0;
 /** Pi normalizes absent fields to zero and may omit responseModel when it matches the request.
  * Read only the wire's scalar measurements through its supported observation hook. Never retain the event. */
@@ -148,7 +172,7 @@ function observeMetadata(event:unknown, observed:ObservedTurn):void {
     ...(count(read) && read<=u.prompt_tokens && {cache_read_tokens:read}),
     ...(count(write) && write<=u.prompt_tokens && {cache_write_tokens:write})};
 }
-function totalUsage(turns:PiUsage[]):PiUsage {
+export function totalUsage(turns:PiUsage[]):PiUsage {
   const total:PiUsage={input_tokens:0,output_tokens:0};
   for (const turn of turns) { total.input_tokens += turn.input_tokens; total.output_tokens += turn.output_tokens; }
   for (const key of ["cache_read_tokens","cache_write_tokens"] as const) {
@@ -181,35 +205,64 @@ export function publicAnswer(text:string): Pick<PiAnswer,"output"|"public_ration
   return {output};
 }
 
-export async function runPi(release:PiRelease,input:string,signal:AbortSignal,emit:(event:PiObservation)=>void,recordReasoning?:RecordReasoning):Promise<PiAnswer> {
+export async function runPi(release: PiRelease, input: string, signal: AbortSignal, emit: (event: PiObservation) => void,
+  recordReasoning?: RecordReasoning, studyOrder?: readonly CommissioningTool[]): Promise<PiAnswer> {
+  signal.throwIfAborted();
+  const current = (await piReleases()).find(r => r.digest === release.digest && r.label === release.label && r.model === release.model);
+  if (!current) throw new Error("The selected Pi release is unavailable.");
+  const [systemPrompt, rawRegister] = await Promise.all([ownerFile("packet-review-"+current.label+".md"), ownerFile("register.json")]);
+  const order = studyOrder ?? (current.label === "v3" && randomInt(2) === 1 ? [...commissioningTools].reverse() : commissioningTools);
+  if (order.length !== commissioningTools.length || !commissioningTools.every(name => order.includes(name))) {
+    throw new Error("The tool-order trial requires each commissioning tool exactly once.");
+  }
+  const records = readInventory(rawRegister);
+  const tools = current.label === "v3" ? order.map(name => sectionTool(name, records)) : [packetTool(records)];
+  return runPiRole(modelConfig(), systemPrompt, tools, input, signal, emit, recordReasoning);
+}
+
+export async function runPiRole(model: Model<"openai-completions">, systemPrompt: string, tools: AgentTool[], input: string,
+  signal: AbortSignal, emit: (event: PiObservation) => void, recordReasoning?: RecordReasoning,
+  onInitialInput?: (text: string) => void): Promise<PiAnswer> {
   signal.throwIfAborted();
   if (!input.trim() || Buffer.byteLength(input)>32768) throw new Error("A bounded public case is required.");
-  const current = (await piReleases()).find(r=>r.digest===release.digest && r.label===release.label && r.model===release.model);
-  if (!current) throw new Error("The selected Pi release is unavailable.");
-  const model=modelConfig();
-  const [systemPrompt, rawRegister] = await Promise.all([ownerFile("packet-review-"+current.label+".md"),ownerFile("register.json")]);
-  const tool = packetTool(readInventory(rawRegister));
+  const knownTool = (name: string): name is PublicTool => isPublicTool(name) && tools.some(tool => tool.name === name);
   let turn=0, calls=0, turnStart=0, exceeded=false;
   const usages:PiUsage[]=[];
   let runtime:Runtime|undefined;
   let observed:ObservedTurn={};
   const setting=thinkingSetting();
-  const agent=new Agent({initialState:{model,systemPrompt,tools:[tool],thinkingLevel:setting==="provider-default" ? "off" : setting},
+  const agent=new Agent({initialState:{model,systemPrompt,tools,thinkingLevel:setting==="provider-default" ? "off" : setting},
     getApiKey:()=>"local", toolExecution:"sequential",
     // A failed provider request is visible on this attempt. Never resubmit ambiguous inference.
     streamFn:(_requested,context,options)=>{
       const results=context.messages.filter(msg=>msg.role==="toolResult");
-      if(results.length<=maxToolCalls && results.every(msg=>msg.toolName===tool.name && identifier.test(msg.toolCallId) && typeof msg.isError==="boolean") &&
+      if(results.length<=maxToolCalls && results.every(msg=>knownTool(msg.toolName) && identifier.test(msg.toolCallId) && typeof msg.isError==="boolean") &&
          new Set(results.map(msg=>msg.toolCallId)).size===results.length){
-        observed.receivedToolResults=results.map(msg=>({tool:"lookup_packet",callId:msg.toolCallId,error:msg.isError}));
+        observed.receivedToolResults=results.flatMap(msg=>knownTool(msg.toolName) ? [{tool:msg.toolName,callId:msg.toolCallId,error:msg.isError}] : []);
       }
       return streamSimple(model,context,{...options,maxTokens:model.maxTokens,temperature:0.1,maxRetries:0,
+        onPayload: payload => {
+          if (!isObject(payload)) return;
+          if (Array.isArray(payload.tools)) {
+            observed.offeredTools = offeredTools(payload.tools.map(tool =>
+              isObject(tool) && tool.type === "function" && isObject(tool.function) ? tool.function.name : undefined));
+          }
+          if (turn === 1 && onInitialInput && Array.isArray(payload.messages)) {
+            const users = payload.messages.filter(m => isObject(m) && m.role === "user");
+            if (users.length === 1 && isObject(users[0])) {
+              const body = users[0].content;
+              const text = typeof body === "string" ? body : Array.isArray(body) && body.length === 1 && isObject(body[0]) &&
+                body[0].type === "text" && typeof body[0].text === "string" ? body[0].text : undefined;
+              if (text !== undefined) onInitialInput(text);
+            }
+          }
+        },
         onProviderStreamEvent:event=>observeMetadata(event,observed)});
     },
     beforeToolCall:async()=>{
       if (++calls>maxToolCalls) {
         exceeded=true;
-        return {block:true,reason:"Packet lookup budget reached.",terminate:true};
+        return {block:true,reason:"Tool call budget reached.",terminate:true};
       }
     },
     finishTurn:async({message})=>{
@@ -234,23 +287,23 @@ export async function runPi(release:PiRelease,input:string,signal:AbortSignal,em
       const reason=msg.stopReason;
       const stop_reason=reason==="stop" || reason==="length" || reason==="toolUse" || reason==="error" || reason==="aborted" ? reason : undefined;
       const calls=msg.content.filter(block=>block.type==="toolCall");
-      const requested=calls.length<=maxToolCalls && calls.every(block=>block.name===tool.name && identifier.test(block.id))
+      const requested=calls.length<=maxToolCalls && calls.every(block=>knownTool(block.name) && identifier.test(block.id))
         && new Set(calls.map(block=>block.id)).size===calls.length
-        ? calls.map(block=>({tool:"lookup_packet" as const,callId:block.id})):undefined;
-      emit({event:"model.completed",turn,timestamp,stop_reason,received_tool_results:observed.receivedToolResults,requested_tools:requested,duration:(performance.now()-turnStart)/1000,runtime,usage,thinking,public_note:evidencePlan(msg.content)});
+        ? calls.flatMap(block=>knownTool(block.name) ? [{tool:block.name,callId:block.id}] : []):undefined;
+      emit({event:"model.completed",turn,timestamp,stop_reason,offered_tools:observed.offeredTools,received_tool_results:observed.receivedToolResults,requested_tools:requested,duration:(performance.now()-turnStart)/1000,runtime,usage,thinking,public_note:evidencePlan(msg.content)});
       if(recordReasoning){
         try {
           const parts=thinkingParts(msg.content);
           if(parts.length)recordReasoning(turn,parts);
         }catch{/* Optional owner-local capture cannot interrupt the agent. */}
       }
-    } else if (event.type==="tool_execution_start" && event.toolName===tool.name) {
-      emit({event:"tool.started",turn,timestamp,tool:event.toolName,tool_call_id:event.toolCallId,request:packetRequest(event.args)});
-    } else if (event.type==="tool_execution_end" && event.toolName===tool.name) {
+    } else if (event.type==="tool_execution_start" && knownTool(event.toolName)) {
+      emit({event:"tool.started",turn,timestamp,tool:event.toolName,tool_call_id:event.toolCallId,request:event.toolName==="lookup_packet" || commissioningTools.some(name=>name===event.toolName) ? packetRequest(event.args) : undefined});
+    } else if (event.type==="tool_execution_end" && knownTool(event.toolName)) {
       // Details are the structured projection generated by this owner tool on its real invocation.
       const details:unknown=event.result?.details;
-      const evidence=event.isError?undefined:packetEvidence(details);
-      emit({event:"tool.completed",turn,timestamp,tool:event.toolName,tool_call_id:event.toolCallId,error:event.isError,evidence});
+      const evidence=event.isError || event.toolName!=="lookup_packet" ? undefined : packetEvidence(details);
+      emit({event:"tool.completed",turn,timestamp,tool:event.toolName,tool_call_id:event.toolCallId,error:event.isError,evidence,section:event.isError ? undefined : sectionEvidence(event.toolName,details)});
     }
   });
   const abort=()=>agent.abort();

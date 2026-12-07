@@ -23,12 +23,14 @@ jobs:
         working-directory: examples/pi
         run: npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck && npm test
       - name: Typecheck, test and start the Pi owner
-        run: docker compose -f examples/pi/compose.yaml up --build --wait --wait-timeout 60 -d
+        run: docker compose -f examples/pi/compose.yaml up --build --wait --wait-timeout 60 -d owner finance
       - name: Verify owner availability
-        run: curl --fail --silent --show-error http://127.0.0.1:18654/health
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:18654/health
+          curl --fail --silent --show-error http://127.0.0.1:18655/health
       - name: Stop the isolated owner
         if: always()
-        run: docker compose -f examples/pi/compose.yaml down --volumes
+        run: docker compose -f examples/pi/compose.yaml --profile finance down --volumes
 
   gdpval-integration:
     runs-on: ubuntu-latest

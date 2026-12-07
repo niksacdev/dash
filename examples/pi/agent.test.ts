@@ -9,6 +9,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import * as pi from "./agent.ts";
+import {publicEvent} from "./owner-projection.ts";
 import {publicAnswer,type PiObservation} from "./agent.ts";
 
 // The container has the generated public register. Exercise the identical owner from a
@@ -18,7 +19,7 @@ async function sdkFixture(t:TestContext):Promise<typeof pi> {
   if(!existsSync(exporter))return pi;
   const dir=await mkdtemp(join(tmpdir(),"dash-pi-test-"));
   t.after(()=>rm(dir,{recursive:true,force:true}));
-  const sources=[...pi.releaseFiles.filter(file=>file!=="register.json"),"package.json","packet-review-v1.md","packet-review-v2.md"];
+  const sources=[...pi.releaseFiles.filter(file=>file!=="register.json"),"package.json","packet-review-v1.md","packet-review-v2.md","packet-review-v3.md"];
   await Promise.all(sources.map(file=>copyFile(new URL(file,import.meta.url),join(dir,file))));
   await symlink(await realpath(fileURLToPath(new URL("./node_modules",import.meta.url))),join(dir,"node_modules"),"junction");
   const register=execFileSync("python3",["-B",fileURLToPath(exporter),fileURLToPath(new URL("../hermes/packet-register/__init__.py",import.meta.url))],{timeout:10000,maxBuffer:64*1024});
@@ -86,7 +87,7 @@ test("actual Pi SDK sends the public case and one read-only tool; model turns, p
   try {
     process.env.DASH_PI_MODEL=modelId;process.env.DASH_PI_MODEL_URL="http://127.0.0.1:"+addr.port+"/v1";
     process.env.DASH_PI_THINKING_LEVEL="provider-default";
-    const [v2,v1]=await piReleases();assert.notEqual(v2.digest,v1.digest);
+    const [,v2,v1]=await piReleases();assert.notEqual(v2.digest,v1.digest);
     const events:PiObservation[]=[];
     const sourceTurns:{turn:number;parts:readonly string[]}[]=[];
     const result=await runPi(v2,"Only public case RC-17",AbortSignal.timeout(10000),e=>events.push(e),(turn,parts)=>sourceTurns.push({turn,parts}));
@@ -117,7 +118,7 @@ test("actual Pi SDK sends the public case and one read-only tool; model turns, p
     assert(!JSON.stringify({events,result}).includes("private-sdk-only"));
     assert(JSON.stringify(requests[1]).includes("required_signed_revision"));
     process.env.DASH_PI_THINKING_LEVEL="medium";
-    const [adjusted]=await piReleases();assert.notEqual(adjusted.digest,v2.digest);
+    const [,adjusted]=await piReleases();assert.notEqual(adjusted.digest,v2.digest);
     await assert.rejects(runPi(v2,"stale",new AbortController().signal,()=>{}),/unavailable/);
     assert.equal((await runPi(adjusted,"RC-17",AbortSignal.timeout(10000),()=>{},()=>{throw Error("Optional capture unavailable");})).output,answer);
     assert.equal(requests.length,4);assert.equal(requests[2].reasoning_effort,"medium");
@@ -166,5 +167,78 @@ test("actual Pi SDK sends the public case and one read-only tool; model turns, p
     for(const [key,old] of Object.entries({DASH_PI_MODEL:oldModel,DASH_PI_MODEL_URL:oldUrl,DASH_PI_THINKING_LEVEL:oldLevel}))
       if(old===undefined) delete process.env[key];else process.env[key]=old;
     server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
+});
+
+test("v3 exposes both tool orders on the actual wire and each invocation returns only the requested register section", async t => {
+  const { piReleases, runPi } = await sdkFixture(t);
+  const modelId="local/commissioning-v3-test";
+  const seen: { offered: string[]; returned?: {name:string; value:unknown} }[]=[];
+  const server=createServer(async(req,res)=>{
+    let text=""; for await(const chunk of req) text+=chunk;
+    const body=JSON.parse(text);
+    const tools=body.tools.map((v:{function:{name:string}})=>v.function.name);
+    const tool=body.messages.find((m:{role:string})=>m.role==="tool");
+    const requested=text.includes("Review the signed inventory")
+      ? "lookup_signed_inventory" : "lookup_checklist_index";
+    seen.push({offered:tools,returned:tool ? { name:requested, value:JSON.parse(tool.content) } : undefined});
+    const delta=tool ? {role:"assistant",content:'{"revision":"C"}'} :
+      {role:"assistant",tool_calls:[{index:0,id:"read",type:"function",function:{name:requested,arguments:'{"packet_id":"RC-17"}'}}]};
+    res.writeHead(200,{"content-type":"text/event-stream"});
+    res.end("data: "+JSON.stringify({id:"fixture",created:1720000000,object:"chat.completion.chunk",model:modelId,
+      choices:[{index:0,delta,finish_reason:tool?"stop":"tool_calls"}]})+"\n\ndata: [DONE]\n\n");
+  });
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  const addr=server.address();assert(addr && typeof addr==="object");
+  const old=process.env.DASH_PI_MODEL_URL;
+  process.env.DASH_PI_MODEL_URL="http://127.0.0.1:"+addr.port+"/v1";
+  try {
+    const releases=await piReleases();assert.deepEqual(releases.map(r=>r.label),["v3","v2","v1"]);
+    const orders=[["lookup_checklist_index","lookup_signed_inventory"],["lookup_signed_inventory","lookup_checklist_index"]] as const;
+    for(const order of orders){
+      for(const [question,tool] of [["Review the signed inventory","lookup_signed_inventory"],["Review the required document","lookup_checklist_index"]] as const){
+        const events:PiObservation[]=[];const offset=seen.length;
+        await runPi(releases[0],question,AbortSignal.timeout(10000),e=>events.push(e),undefined,order);
+        const turns=events.filter(e=>e.event==="model.completed");
+        assert.equal(turns.length,2);
+        for(const [i,turn] of turns.entries()){
+          assert.deepEqual(seen[offset+i].offered,order);assert.deepEqual(turn.offered_tools,seen[offset+i].offered);
+        }
+        assert.deepEqual(turns[0].requested_tools,[{tool,callId:"read"}]);
+        assert.deepEqual(turns[1].received_tool_results,[{tool,callId:"read",error:false}]);
+        const returned=seen[offset+1].returned?.value;assert(returned && typeof returned==="object");
+        assert.equal("index" in returned,tool==="lookup_checklist_index");
+        assert.equal("packet_inventory" in returned,tool==="lookup_signed_inventory");
+        assert(events.some(e=>e.event==="tool.started" && e.tool===tool && e.request?.packet_id==="RC-17"));
+        const completed=events.find(e=>e.event==="tool.completed");
+        assert(completed?.event==="tool.completed" && completed.tool===tool && !completed.evidence && !completed.error);
+        const expected = tool==="lookup_checklist_index"
+          ? {kind:"checklist-index",status:"found",packetId:"RC-17",requiredSignedRevision:"C"}
+          : {kind:"signed-inventory",status:"found",packetId:"RC-17",signedRevisions:["B"]};
+        assert.deepEqual(completed.section, expected);
+        assert.deepEqual(publicEvent(completed)?.event.section, expected);
+      }
+    }
+    const ordinary:PiObservation[]=[];
+    await runPi(releases[0],"Review the required document",AbortSignal.timeout(10000),e=>ordinary.push(e));
+    const normal=ordinary.filter(e=>e.event==="model.completed").map(e=>e.offered_tools);
+    assert.equal(normal.length,2);assert(orders.some(order=>JSON.stringify(order)===JSON.stringify(normal[0])));assert.deepEqual(normal[0],normal[1]);
+  } finally {
+    if(old===undefined) delete process.env.DASH_PI_MODEL_URL; else process.env.DASH_PI_MODEL_URL=old;
+    server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
+});
+
+
+test("v3 section receipts preserve missing, failed and found-empty results and only disclose the requested source",()=>{
+  const base={event:"tool.completed",tool:"lookup_signed_inventory",tool_call_id:"read",turn:1,error:false};
+  const empty={kind:"signed-inventory",status:"found",packetId:"RC-18",signedRevisions:[]};
+  const absent={kind:"signed-inventory",status:"not_found"};
+  assert.deepEqual(publicEvent({...base,section:{...empty,raw:"private note",requiredSignedRevision:"Q"}})?.event.section,empty);
+  assert.deepEqual(publicEvent({...base,section:absent})?.event.section,absent);
+  for(const event of [{...base,error:true,section:empty},{...base,tool:"lookup_checklist_index",section:empty},
+    {...base,event:"tool.started",section:absent},{...base,section:{...empty,packetId:"private"}},
+    {...base,section:{...empty,signedRevisions:["secret"]}},{...base,section:{...empty,signedRevisions:Array(9).fill("C")}}]){
+    assert.equal(publicEvent(event)?.event.section,undefined);
   }
 });

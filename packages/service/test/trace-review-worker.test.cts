@@ -51,6 +51,8 @@ test("each admitted lane is reviewed once, skips history, and a simulated native
     assert.equal(max,1);assert.deepEqual([...calls].sort(),["M1/A/local","M1/B/local","M2/A/local","M2/B/local"]);
     assert.equal(worker.admitted(history),false);
     assert.equal(worker.summary(run).local.noFindings,3);
+    assert.deepEqual(bench.expertLog.reportHighlights(history),[]);
+    assert.ok(bench.expertLog.reportHighlights(run).some(h=>h.trace===trace && h.status==="pending" && h.retest===finding.retest));
     const original=present(bench.expertLog.list({status:"pending",trace},id=>bench.detail(id)).entries[0]);
     assert.equal(original.score,null);assert.equal(original.threshold,null);assert.equal(original.grader,null);
     assert.equal(original.traceReview?.reviewer,grounding.reviewer);assert.match(original.improvement!.identity,/M1-1/);
@@ -62,6 +64,8 @@ test("each admitted lane is reviewed once, skips history, and a simulated native
     bench.saveExpertFeedback(note);assert.equal(bench.saveExpertFeedback(note).feedback.length,1);
     assert.throws(()=>bench.saveExpertFeedback({...note,expectedScore:0}),/Save feedback/);
     bench.expertLog.decide({id:original.id,decision:"approved",category:"Source grounding",focus:"Repeat with a different authority."});
+    assert.ok(bench.expertLog.reportHighlights(run).some(h=>h.trace===trace && h.status==="approved" && h.retest==="Repeat with a different authority."));
+    assert.equal(calls.length,4,"Reading the report must not dispatch either reviewer");
     assert.throws(()=>worker.enqueueOpik(history,trace,remote(trace)),/not been enabled/);
     assert.throws(()=>worker.enqueueOpik(run,trace,remote("foreign")),/different saved/);
     assert.equal(worker.enqueueOpik(run,trace,remote(trace)),true);

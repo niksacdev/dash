@@ -44,3 +44,52 @@ test("published content points survive Opik pinning, partial credit, abstention 
     assert.match(grade.reason,/pinned GDPval task rubric.*Reload its source task/);
   }
 });
+
+test("GDPval v2 corrects only an unusable verdict, retains evidence and leaves historical pins intact",async t=>{
+  const db=new DatabaseSync(":memory:");t.after(()=>db.close());
+  const graders=new Graders(db);
+  const judge:LocalCandidate={kind:"model",id:"lmstudio/checkpoint-verdict",provider:"lmstudio",model:"checkpoint-verdict"};
+  const spec=gdpvalJudgeSpec(judge);
+  assert.equal(spec.version,2);
+  const items=[
+    {id:"0b407374-ba53-47f1-9027-1dfb5f22eef8",criterion:"Identify the received document.",points:3},
+    {id:"4383ae9f-6c07-44b5-be14-292a16fc84c6",criterion:"Explain the timeline.",points:2},
+    {id:"4f17b090-56c5-4bd1-975a-689bbdf57055",criterion:"Describe the release decision.",points:1},
+  ];
+  const reference:GdpvalContentRubric={kind:"gdpval-content-v1",revision:"f".repeat(40),taskId:"1e6efab9-8da4-40ba-b333-503cb33a6bd8",items,totalItems:3};
+  const evidence={input:"Review the delivery.",output:"Signed document received; hold for three months.",reference};
+  for(const scenario of ["corrected","still-invalid","provider-error","legacy"] as const){
+    const selected=scenario==="legacy"?{...spec,version:1}:spec;
+    const calls:number[]=[];
+    const transport:RuntimeAdapters={discover:async()=>[],invoke:async(model,messages,options)=>{
+      assert.equal(model.id,judge.id,"only the judge may receive a submission");
+      const request=present(opikJudgeRequest(messages));
+      if(request.stage==="geval-steps")return reply("Inspect the requested item.");
+      assert.deepEqual(request.evidence,{input:evidence.input,output:evidence.output});
+      const properties=options.structured?.properties;
+      assert.ok(properties && typeof properties==="object" && "score" in properties && properties.score && typeof properties.score==="object");
+      assert.deepEqual("enum" in properties.score?properties.score.enum:undefined,scenario==="legacy"?undefined:[0,10]);
+      const i=items.findIndex(item=>messages.at(-1)?.content.includes("Score exactly this checkpoint: "+item.criterion));
+      assert.notEqual(i,-1);
+      calls.push(i);
+      if(i===1 && scenario==="provider-error")throw Error("private provider text");
+      const score=i===0?10:i===1 && (scenario!=="corrected" || calls.filter(n=>n===1).length===1)?1:0;
+      return reply(JSON.stringify({score,reason:"Checked the submitted text."}));
+    }};
+    const grade=await graders.record(selected,evidence,{run:"receipt-tests",caseId:scenario,candidate:"saved-agent",source:"saved-output"},transport,AbortSignal.timeout(5000));
+    const saved=present(graders.recorded("receipt-tests").find(a=>a.caseId===scenario));
+    assert.equal(saved.source,"saved-output");assert.deepEqual(saved.gdpvalCheckpoints,grade.gdpvalCheckpoints);
+    if(scenario==="legacy"){
+      assert.deepEqual(calls,[0,1]);assert.equal(saved.gdpvalCheckpoints,undefined);assert.equal(saved.value,null);
+      continue;
+    }
+    const receipts=present(saved.gdpvalCheckpoints);
+    assert.deepEqual(receipts.map(r=>r.itemId),items.slice(0,receipts.length).map(item=>item.id));
+    assert.deepEqual(calls,scenario==="provider-error"?[0,1]:[0,1,1,2]);
+    assert.deepEqual(receipts.map(r=>r.verdictAttempts),scenario==="provider-error"?[1,1]:[1,2,1]);
+    assert.deepEqual(receipts.map(r=>r.earnedPoints),scenario==="corrected"?[3,0,0]:scenario==="provider-error"?[3,null]:[3,null,0]);
+    assert.equal(saved.value,scenario==="corrected"?.5:null);
+    assert.equal(saved.pass,scenario==="corrected"?false:null);
+    assert.ok(!JSON.stringify(saved).includes("private provider text"));
+  }
+});
