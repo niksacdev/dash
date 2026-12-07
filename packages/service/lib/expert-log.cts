@@ -33,7 +33,7 @@ const noteRequest=noteFields.extend({ref:sourceRef}).refine(note=>"findingId" in
   {message:"Enter the score you expected from this check, from 0 to 1.",path:["expectedScore"]});
 const storedNote=noteFields.extend({identity:z.string(),at:z.iso.datetime()});
 const maxNotes=100;
-type ReadRun=(id:string)=>RunData;
+type ReadRun=(id:string,trace:string)=>RunData;
 type ReadCase=(run:RunData,caseId:string,graderId:string)=>CaseRow|undefined;
 const entry=z.object({id:z.string(),run:z.string(),created:z.string(),trace:z.string(),caseId:z.string(),candidateId:z.string(),model:z.string(),
   revision:z.string().nullable(),industry:z.string(),scenario:z.string(),mode:z.enum(["quick","dataset"]),metric:z.string(),grader:z.string().nullable(),
@@ -63,13 +63,13 @@ function choicesFor(grader:GraderSpec|undefined,result:RunResult,builtIn:boolean
   return [...new Set<ExpertCategory>([...options,"Grader calibration"])];
 }
 type Flag={entry:ExpertObservation & {score:number;threshold:number;grader:string};choices:ExpertCategory[];targets:ExpertImprovement[];hasDispatchInput:boolean;trajectory?:{coverage:"complete"|"partial"|"unavailable";count:number}};
-export function flaggedCases(run:RunData):Flag[] {
+export function flaggedCases(run:RunData,metrics?:ReturnType<typeof analyzeOutputs>["metrics"]):Flag[] {
   const m=run.manifest;
   if(m.fixture || run.status==="running" || run.status==="queued")return [];
   const results=new Map(run.results.map(r=>[JSON.stringify([r.candidateId,r.caseId]),r]));
   const pins=new Map(m.graders.map(g=>[g.id,g]));
   const flags:Flag[]=[];
-  for(const metric of analyzeOutputs(run,true).metrics){
+  for(const metric of metrics ?? analyzeOutputs(run,true).metrics){
     if(metric.informational)continue;
     for(const row of metric.caseScores)for(const v of row.values){
       if(v.pass!==false || v.score===null || v.score>=metric.threshold)continue;
@@ -214,7 +214,7 @@ function decode(raw:unknown,rawReview:unknown,count:unknown=0):ExpertObservation
     review:rawReview===null?null:review.parse(JSON.parse(rawReview))};
 }
 function openReceipt(ref:ExpertReceiptRef,read:ReadRun,caseRead:ReadCase) {
-  const run=read(ref.run),matches=run.results.filter(result=>result.trace.id===ref.trace);
+  const run=read(ref.run,ref.trace),matches=run.results.filter(result=>result.trace.id===ref.trace);
   const result=matches[0],candidate=run.manifest.candidates.find(c=>c.id===result?.candidateId);
   if(run.manifest.id!==ref.run || matches.length!==1 || !candidate || result.trace.runId!==ref.run ||
     result.trace.candidateId!==candidate.id || result.trace.caseId!==result.caseId || !run.manifest.caseIds.includes(result.caseId))
@@ -238,6 +238,7 @@ function feedbackObservation({run,result,candidate,view}:ReturnType<typeof openR
 const domainOrder="trim(CASE WHEN json_valid(body) THEN json_extract(body,'$.industry') END) COLLATE NOCASE";
 const countNotes="((SELECT COUNT(*) FROM expert_sme_feedback f WHERE f.observation=expert_observations.id)+(SELECT COUNT(*) FROM expert_finding_feedback n WHERE n.observation=expert_observations.id)) AS notes";
 export class ExpertLog {
+  recoverBatch?:(id:string)=>"more"|"done"|undefined;
   traceWorker?:Pick<TraceReviewWorker,"summary"|"retry">;
   constructor(private readonly db:DatabaseSync){
     db.exec(`CREATE TABLE IF NOT EXISTS expert_log_runs(run TEXT PRIMARY KEY,state TEXT NOT NULL,retry_count INTEGER NOT NULL DEFAULT 0);
@@ -264,11 +265,14 @@ export class ExpertLog {
     });
   }
   capture(run:string,flags:Flag[]){
-    transaction(this.db,()=>{
-      const insert=this.db.prepare("INSERT OR IGNORE INTO expert_observations VALUES(?,?,?,?,?,'pending',?,NULL)");
-      for(const {entry:e} of flags)insert.run(e.id,run,e.trace,e.created,e.category,JSON.stringify(e));
-      this.db.prepare("INSERT INTO expert_log_runs(run,state) VALUES(?,'indexed') ON CONFLICT(run) DO UPDATE SET state='indexed'").run(run);
-    });
+    transaction(this.db,()=>this.capturePage(run,flags,true));
+  }
+  /** The caller keeps observation writes and its durable page cursor in one transaction. */
+  capturePage(run:string,flags:Flag[],complete:boolean){
+    const insert=this.db.prepare("INSERT OR IGNORE INTO expert_observations VALUES(?,?,?,?,?,'pending',?,NULL)");
+    for(const {entry:e} of flags)insert.run(e.id,run,e.trace,e.created,e.category,JSON.stringify(e));
+    if(complete)this.db.prepare("INSERT INTO expert_log_runs(run,state) VALUES(?,'indexed') ON CONFLICT(run) DO UPDATE SET state='indexed'").run(run);
+    else this.db.prepare("UPDATE expert_log_runs SET state='indexing' WHERE run=? AND state='unreadable'").run(run);
   }
   private latest(ref:ExpertReceiptRef):ExpertObservation|undefined {
     const row=this.db.prepare(`SELECT body,review,${countNotes} FROM expert_observations WHERE run=? AND trace=?
@@ -385,19 +389,24 @@ export class ExpertLog {
   }
   private recover(read:(id:string)=>RunData,trace?:string,retryUnavailable=false,run?:string){
     // The trace link can open an older run before the global backfill reaches it.
-    const rows=this.db.prepare(`SELECT r.id FROM runs r LEFT JOIN expert_log_runs p ON p.run=r.id WHERE (p.run IS NULL OR (?=1 AND p.state='unreadable'))
+    const rows=this.db.prepare(`SELECT r.id FROM runs r LEFT JOIN expert_log_runs p ON p.run=r.id WHERE (p.run IS NULL OR p.state='indexing' OR (?=1 AND p.state='unreadable'))
       AND r.status NOT IN ('running','queued') ${run?"AND r.id=?":""} ${trace?"AND EXISTS(SELECT 1 FROM results s WHERE s.run=r.id AND CASE WHEN json_valid(s.record) THEN json_extract(s.record,'$.trace.id') END=?)":""}
       ORDER BY COALESCE(p.retry_count,-1), r.created DESC,r.id LIMIT 3`).all(Number(retryUnavailable),...(run?[run]:[]),...(trace?[trace]:[]));
+    let remaining=false;
     for(const row of rows){
       if(typeof row.id!=="string")continue;
       let flags:Flag[];
-      try{flags=flaggedCases(read(row.id));}
+      try{
+        const batch=this.recoverBatch?.(row.id);
+        if(batch){if(batch==="more")remaining=true;continue;}
+        flags=flaggedCases(read(row.id));
+      }
       catch(error){if(error instanceof Error && "code" in error && typeof error.code==="string" && error.code.startsWith("ERR_SQLITE"))throw error;
         this.db.prepare(`INSERT INTO expert_log_runs(run,state) VALUES(?,'unreadable')
           ON CONFLICT(run) DO UPDATE SET retry_count=retry_count+1 WHERE state='unreadable'`).run(row.id);continue;}
       this.capture(row.id,flags);
     }
-    return rows.length===3;
+    return remaining || rows.length===3;
   }
   list(raw:unknown,read:(id:string)=>RunData):ExpertLogPage {
     const f=filters.parse(raw);

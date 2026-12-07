@@ -1,4 +1,4 @@
-import type {CandidateUsageSample} from "../contracts/index.cjs";
+import type {AgentContact, AgentWorkEvent, CandidateUsageSample} from "../contracts/index.cjs";
 import type {CandidateScope} from "./candidate-scope.cjs";
 import type {PinnedVisualCase,VisualCaseLink} from "./visual-cases.cjs";
 import type {CandidateSampling} from "./candidate-sampling.cjs";
@@ -67,11 +67,11 @@ export function hasRecordedFinalAnswer(result:RunResult):boolean {
     (stop==null && !!result.dispatchedMessages?.length && Object.hasOwn(result,"reportedFinishReason") && Object.hasOwn(result,"finishReason"));
 }
 
-export interface AgentProgress {status:AgentRunReceipt["status"];remoteRunId?:string;lastTool?:string;lastPhase?:AgentRunReceipt["actions"][number]["phase"]}
+export interface AgentProgress {contact?:AgentContact;work?:AgentWorkEvent;status:AgentRunReceipt["status"];remoteRunId?:string;checkpointAt?:string;rateLimit?:RateLimitEvidence;lastTool?:string;lastPhase?:AgentRunReceipt["actions"][number]["phase"]}
 export interface RunCandidatePartial {agentProgress?:AgentProgress;candidateId:string;caseId:string;text:string;startedAt:string;checkedInputTokens?:number;usage?:CandidateUsageSample;grading?:{name:string;version:number;startedAt:string}}
 export type RunPartial = Omit<RunCandidatePartial,"startedAt"|"grading"> & {grading?:{name:string;version:number}} | {stage:string;text:string};
 export interface RunLaneCursor {candidateId:string;caseId:string;offset:number;usageRevision:number}
-export type RunLaneProgress={kind:"refresh"}|{kind:"lanes";updates:{candidateId:string;caseId:string;text?:string;usage?:CandidateUsageSample}[]};
+export type RunLaneProgress={kind:"refresh"}|{kind:"lanes";updates:{contact?:AgentContact;candidateId:string;caseId:string;text?:string;usage?:CandidateUsageSample}[]};
 export interface SharedDevicePower {scope:"Whole device";source:string|null;samples:number;average_w:number|null;peak_w:number|null;sampled_seconds:number;estimated_energy_j:number|null}
 export interface RunManifest {
   harnessTiming?:import("../contracts/workbench-types.cjs").HarnessRunTiming;
@@ -103,7 +103,7 @@ export interface RunManifest {
 }
 export type CurrentManifest = RunManifest & {tokenBudget:{inputCap:number|null;outputCap:number|null}};
 export interface RunData {status:RunStatus;manifest:RunManifest;results:RunResult[];assessments:RecordedAssessment[];partial:RunPartial|null}
-export interface RunDetail extends RunData {caseQueueReady?:boolean;receivedAnswerCount?:number;smeFeedbackTargets?:ReturnType<import("./expert-log.cjs").ExpertLog["feedbackTargets"]>;lineage?:import("./run-lineage.cjs").RunLineage;repeatSeriesId?:string;scorecardReviews?:ReturnType<import("./run-report.cjs").RunReports["reviews"]>["scorecardReviews"];scorecardReviewIssue?:string;conflictingReviewGraderIds?:string[];hasSourcedInspectionDecision?:boolean;hasInspectionReference?:boolean;hasInspectionRangeReference?:boolean;liveLaneProgressVersion?:1;candidatePartials?:RunCandidatePartial[];decisionReviewTargets?:Record<string,import("./saved-score-review.cjs").DecisionReviewTarget>;savedReviews?:import('./saved-score-review.cjs').SavedReview[];reviewedVerdict?:import('./saved-score-review.cjs').ReviewSummary;quickFieldGraderIds?:string[];hasPrivateQuickEvidence?:boolean;hasQuickExpectedAnswer?:boolean;liveUsageVersion?:1;report:RunReport|null;liveRevision:number|null}
+export interface RunDetail extends RunData {caseQueueReady?:boolean;receivedAnswerCount?:number;smeFeedbackTargets?:ReturnType<import("./expert-log.cjs").ExpertLog["feedbackTargets"]>;lineage?:import("./run-lineage.cjs").RunLineage;repeatSeriesId?:string;scorecardReviews?:ReturnType<import("./run-report.cjs").RunReports["reviews"]>["scorecardReviews"];scorecardReviewIssue?:string;conflictingReviewGraderIds?:string[];gdpvalReviewJudges?:{id:string;model:string}[];hasSourcedInspectionDecision?:boolean;hasInspectionReference?:boolean;hasInspectionRangeReference?:boolean;liveLaneProgressVersion?:1;candidatePartials?:RunCandidatePartial[];decisionReviewTargets?:Record<string,import("./saved-score-review.cjs").DecisionReviewTarget>;savedReviews?:import('./saved-score-review.cjs').SavedReview[];reviewedVerdict?:import('./saved-score-review.cjs').ReviewSummary;quickFieldGraderIds?:string[];hasPrivateQuickEvidence?:boolean;hasQuickExpectedAnswer?:boolean;liveUsageVersion?:1;report:RunReport|null;liveRevision:number|null}
 export interface StartRun {
   candidateScope?:CandidateScope;
   visualEvidence?:VisualCaseLink[];

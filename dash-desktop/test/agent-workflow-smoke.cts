@@ -41,6 +41,12 @@ export async function agentGateway(provider:"pi"|"hermes",key="session-only-fixt
   const errors:string[]=[];
   const sessions=new Set<string>();
   let pendingReview=true,finishReview:()=>void=()=>{};
+  let pendingAdmission:Promise<void>|undefined;
+  function holdAdmission(){
+    let admit!:()=>void;
+    pendingAdmission=new Promise<void>(resolve=>{admit=resolve;});
+    return ()=>{admit();pendingAdmission=undefined;};
+  }
   const humanReview=new Promise<void>(resolve=>{finishReview=resolve;});
   function reviewedInGateway(){pendingReview=false;finishReview();}
   const server=createServer(async(req,res)=>{
@@ -68,6 +74,7 @@ export async function agentGateway(provider:"pi"|"hermes",key="session-only-fixt
         sessions.add(task.session_id);
         const id="run-"+(requests.length+1);
         requests.push({...task,id,profile:name});
+        if(pendingAdmission)await pendingAdmission;
         res.setHeader("X-Dash-Agent-Version",digest);res.writeHead(202);return void res.end(JSON.stringify({run_id:id,status:"started",provider,session_id:task.session_id}));
       }
       if(req.method==="POST" && route==="runs/run-4/stop"){
@@ -118,7 +125,12 @@ export async function agentGateway(provider:"pi"|"hermes",key="session-only-fixt
       if(events) {
         res.writeHead(200,{"content-type":"text/event-stream"});
         res.write(frame(0,"run.started"));
-        if(id==="run-4"){res.write(frame(1,"clarify.request"));return;}
+        if(id==="run-4"){
+          res.write(frame(1,"tool.started",{tool:"lookup_packet",tool_call_id:"lookup-4"}));
+          res.write(frame(2,"tool.completed",{tool:"lookup_packet",tool_call_id:"lookup-4",error:false,preview:"PRIVATE_TOOL_RESULT"}));
+          res.write(frame(3,"clarify.request"));
+          return;
+        }
         const first=id==="run-1" && pendingReview;
         if(first){
           res.write(frame(1,"approval.request"));
@@ -152,7 +164,7 @@ export async function agentGateway(provider:"pi"|"hermes",key="session-only-fixt
   });
   server.listen(0,"127.0.0.1");await once(server,"listening");
   const address=server.address();assert.ok(address && typeof address!=="string");
-  return {requests,visits,errors,withoutEvents,reviewedInGateway,publish(count:0|1|2){published=count;},origin:"http://127.0.0.1:"+address.port,async close(){
+  return {requests,visits,errors,withoutEvents,reviewedInGateway,holdAdmission,publish(count:0|1|2){published=count;},origin:"http://127.0.0.1:"+address.port,async close(){
     reviewedInGateway();server.closeAllConnections();await new Promise<void>(done=>server.close(()=>done()));
   }};
 }
@@ -348,8 +360,14 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
       assert.equal(result.assessments.find(row=>row.candidate===current && row.graderId===grade)?.value,1);
       assert.equal(result.assessments.find(row=>row.candidate===archive && row.graderId===grade)?.value,0);
     }
-    await route("history");await click('a.history-choice[href^="#history/'+run.id+'"]');
-    await click('.inspected-run a[href="#run/'+run.id+'"]');
+    const versionRow='a.history-choice[href^="#run/'+run.id+'/agent-history"]';
+    await click(versionRow);
+    await wait(()=>exists(".run-history-return"),"One click opens the saved agent report");
+    await click(".run-history-return");
+    await wait(()=>exists(versionRow),"Return to this report in Agent EvalBench history");
+    assert.ok((await text("document.querySelector('#screen h1').textContent")).includes("Agent EvalBench"));
+    assert.equal(await js("document.activeElement.matches("+q(versionRow)+")"),true);
+    await click(versionRow);
     const summary="Array.from(document.querySelectorAll('details>summary')).find(s=>s.textContent==='Inference reliability and paired results')";
     await wait(()=>js("!!("+summary+")"),"The saved report offers inference reliability and paired results");
     await js(summary+".click()");
@@ -430,8 +448,22 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     await verifyLegacyGrading(ui,baseline.approvedPromptId,datasetId,current,answer,action);
     // Send a real app quit while a fourth admitted agent is waiting on the host.
     // Cancel only the final will-quit so the smoke can inspect the durable checkpoint.
-    const closingRun=await text("window.dash.start("+q({mode:"dataset",datasetScorer:"exact-reference",datasetId,candidateIds:[current]})+")");
-    await wait(()=>js("window.dash.detail("+q(closingRun)+").then(d=>d.candidatePartials?.[0]?.agentProgress?.status==='waiting-for-input')"),"Fourth case is admitted before quitting");
+    const admit=gateway.holdAdmission();
+    let closingRun:string;
+    const caseText=()=>text("document.querySelector('[aria-label=\"Live case status\"]')?.innerText ?? ''");
+    try{
+      closingRun=await text("window.dash.start("+q({mode:"dataset",datasetScorer:"exact-reference",datasetId,candidateIds:[current]})+")");
+      await route("run/"+closingRun);
+      await wait(async()=>(await caseText()).includes("Waiting for "+providerName+" to confirm the request"),"The case shows a local attempt before a matching host acknowledgement");
+      assert.ok(!(await caseText()).includes("run-4"));
+      assert.equal(await exists("[data-response-case] a[href^='#run/']"),false);
+    }finally{admit();}
+    await wait(async()=>(await caseText()).includes("Answer the question in "+providerName),"The status identifies which host needs a response");
+    const receipt=await caseText();
+    assert.ok(receipt.includes("run-4") && /Last status reply|Awaiting a verified status reply/.test(receipt) && receipt.includes("Case elapsed"));
+    assert.ok(receipt.includes("lookup_packet completed") && !receipt.includes("PRIVATE_TOOL_RESULT"));
+    assert.equal(await js("document.body.innerText.includes('Waiting for case results.')"),false);
+    assert.equal(gateway.requests.length,4,"Reading a live case must never submit another run");
     let finished:()=>void=()=>{};
     const quiesced=new Promise<void>(resolve=>{finished=resolve;});
     const keepTestProcess=(event:Electron.Event)=>{event.preventDefault();finished();};

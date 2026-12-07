@@ -86,6 +86,7 @@ if(!isMainThread && workerData?.type==="dash-operations-log" && typeof workerDat
 export function startOperationsLog(directory:string):OperationsLog {
   const session=randomUUID();
   let pending=0,dropped=0,closing=false;
+  let drainDeadline:NodeJS.Timeout|undefined;
   let status:"starting"|"ready"|"unavailable"="starting";
   let worker:Worker|undefined;
   let initialized=(_success:boolean)=>{};
@@ -104,10 +105,14 @@ export function startOperationsLog(directory:string):OperationsLog {
     worker.on("message",message=>{
       if(message==="ready" && status==="starting"){
         status="ready";
+        drainDeadline?.refresh();
         initialized(true);
         if(!closing)worker?.unref();
       }
-      if(message==="written" && pending>0)pending--;
+      if(message==="written" && pending>0){
+        pending--;
+        drainDeadline?.refresh();
+      }
       if(message==="failed")unavailable();
     });
     worker.once("error",unavailable);
@@ -145,14 +150,15 @@ export function startOperationsLog(directory:string):OperationsLog {
         const active=worker;
         active.ref();
         try {active.postMessage(null);} catch {unavailable();}
-        const timer=setTimeout(()=>{
+        // Allow an active drain to finish. A stalled worker still has a bounded shutdown.
+        drainDeadline=setTimeout(()=>{
           unavailable();
           void active.terminate().catch(()=>{});
           // terminate() refs the thread; a stalled filesystem must not hold the host open.
           active.unref();
           finished();
         },1500);
-        void closed.then(()=>clearTimeout(timer));
+        void closed.then(()=>clearTimeout(drainDeadline));
       }
       return closed;
     },

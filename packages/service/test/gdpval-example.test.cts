@@ -291,3 +291,43 @@ test("domain planning sees the published occupation and request while grader des
   await assert.rejects(designGraderPlan(b,{datasetId:loaded.datasetId,objective:"Evaluate the published response.",metrics:"Professional content"}));
   assert.ok(requests.some(body=>body.includes("publishedTaskRubrics") && body.includes(task.rubric[0].id) && body.includes(source.occupation)));
 });
+
+test("occupational questions pin their own input and written checkpoints across Quick, Dataset and offline preview",async t=>{
+  const bench=new Bench(":memory:",{discover:async()=>[],invoke:async()=>assert.fail("No inference during setup")},withoutPower);
+  t.after(()=>bench.db.close());
+  const read=async(id:string)=>{
+    const pin=present(gdpvalTaskPins.find(p=>p.taskId===id));
+    return {...sourceCase(id),rubric:pin.rubricItemIds.map((id,index)=>({id,criterion:"Private scoring checkpoint "+index,weight:index+1}))};
+  };
+  for(const collection of gdpvalCatalog()){
+    const written=collection.tasks.filter(task=>task.writtenTitle);
+    assert.ok(written.length);
+    const reviewed=await Promise.all(written.map(async task=>{
+      const key={collectionId:collection.id,taskId:task.id};
+      const pin=present(gdpvalTaskPins.find(p=>p.taskId===task.id)?.writtenQuestion);
+      const source=await previewGdpvalTask(bench,key,"",read);
+      const question=await previewGdpvalTask(bench,{...key,format:"written"},"",read);
+      assert.equal(question.prompt,pin.prompt);assert.equal(question.publishedPrompt,source.prompt);
+      assert.deepEqual(question.rubricItems?.map(item=>item.id),pin.rubricItemIds);
+      assert.notEqual(question.reviewDigest,source.reviewDigest);
+      assert.ok(!pin.prompt.includes("Private scoring checkpoint"));
+      const launch={mode:"quick",...key,format:"written"};
+      await assert.rejects(loadGdpvalExample(bench,{...launch,reviewDigest:source.reviewDigest},"",read,true),/changed after preview/);
+      const original=await loadGdpvalExample(bench,{mode:"quick",...key,reviewDigest:source.reviewDigest},"",read,true);
+      const quick=await loadGdpvalExample(bench,{...launch,reviewDigest:question.reviewDigest},"",read,true);
+      assert.ok(quick.mode==="quick" && original.mode==="quick");
+      assert.equal(quick.approved.prompt,question.prompt);assert.notEqual(quick.datasetId,original.datasetId);
+      return {taskId:task.id,reviewDigest:present(question.reviewDigest)};
+    }));
+    const loaded=await loadGdpvalExample(bench,{mode:"dataset",collectionId:collection.id,format:"written",scope:"occupation",reviewed},"",read,true);
+    const dataset=bench.dataset(loaded.datasetId);
+    assert.deepEqual(dataset.rows.map(row=>row.case_id),written.map(task=>task.id));
+    for(const row of dataset.rows){
+      const saved=await previewGdpvalTask(bench,{datasetId:dataset.id,taskId:row.case_id},"",async()=>{throw Error("Offline")});
+      assert.ok(saved.writtenQuestion);assert.equal(saved.prompt,row.prompt);assert.deepEqual(saved.rubricItems,readGdpvalRubric(row.reference).items);
+    }
+    for(const omitted of collection.tasks.filter(row=>!row.writtenTitle)){
+      await assert.rejects(previewGdpvalTask(bench,{collectionId:collection.id,taskId:omitted.id,format:"written"},"",read),/no standalone written question/);
+    }
+  }
+});

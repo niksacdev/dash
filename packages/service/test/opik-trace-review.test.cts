@@ -139,7 +139,7 @@ test("readback recovers its published run across restart, refuses a different de
   let loseAcknowledgement=false;
   function profile(project="DASH"){
     const db=localDatabase(file),service=opik(db,apiUrl,project);
-    const worker=new TraceReviewWorker(db,new ExpertLog(db),{busy:()=>true,readRun:()=>assert.fail("Unexpected inference."),
+    const worker=new TraceReviewWorker(db,new ExpertLog(db),{busy:()=>true,
       review:async()=>assert.fail("Unexpected inference.")});
     const native=new OpikTraceReview(db,service,(run,trace,facts)=>{
       worker.enqueueOpik(run,trace,facts);
@@ -184,7 +184,7 @@ test("readback recovers its published run across restart, refuses a different de
 test("a malformed recorded case stays unavailable while healthy siblings and later runs reach readback",async t=>{
   const {apiUrl}=await remote(t);
   const db=localDatabase(":memory:"),service=opik(db,apiUrl);assert.ok(service.config.configured);
-  const local=new TraceReviewWorker(db,new ExpertLog(db),{busy:()=>true,readRun:()=>assert.fail(),review:async()=>assert.fail()});
+  const local=new TraceReviewWorker(db,new ExpertLog(db),{busy:()=>true,review:async()=>assert.fail()});
   const native=new OpikTraceReview(db,service,()=>{},()=>true);
   t.after(async()=>{await native.stop();local.stop();await local.whenIdle();db.close();});
   const broken="a-corrupt-run";

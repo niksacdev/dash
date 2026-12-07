@@ -36,6 +36,8 @@ If a subject-matter expert adds feedback in Opik, choose **Check Opik for new fe
 
 In **Run history → Opik experiments**, verify the destination and disclosure, then choose **Sync saved run to Opik**. This publishes saved data without another candidate request. If delivery was interrupted, use **Resume saved run sync** for the same run and destination. Inspect delivery status before starting a second experiment.
 
+The current publisher sends an entire pinned dataset version in one atomic update. Its local input budget is 500 cases and 32 MiB of source data and saved run records. The case limit applies to the full source snapshot even when a run selects one of its cases. Above either limit, DASH shows the reason in the run and keeps the scores, traces and expert review available on the device. To share a smaller evaluation through Opik, import a smaller snapshot and run it. Existing local results retain their original case identities. When reusing a dataset on a shared Opik destination, DASH reads up to 500 cases and 64 MiB of native case data to verify the immutable version. The native representation contains both the source row and its searchable fields. A larger existing version requires a smaller dataset family for publication.
+
 ## Start the local service
 
 With Docker running and Compose 2.24.4 or later, run `npm run setup:local` from `dash-desktop/`. Wait for the dashboard and API to become ready. Use `npm run opik:status` to check them. [Opik’s self-hosting guide](https://www.comet.com/docs/opik/self-host/local_deployment) · [Local Opik setup and recovery](https://github.com/niksacdev/dash/blob/main/docs/guides/local-opik.md)

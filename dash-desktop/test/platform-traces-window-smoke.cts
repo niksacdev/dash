@@ -105,13 +105,45 @@ export async function checkPlatformTraceWindow(bench:Bench,win:BrowserWindow,js:
       assert.equal(await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',altKey:true,ctrlKey:true,cancelable:true,bubbles:true}))"),true,"Developer leaves modified assistive navigation unclaimed");
       win.webContents.sendInputEvent({type:"keyDown",keyCode:"Down"});win.webContents.sendInputEvent({type:"keyUp",keyCode:"Down"});
       await wait("document.activeElement?.dataset.journeyKind==='model' && !document.querySelector('[data-trace-exchange] pre')");
-      release();await js("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
-      assert.equal(await js("document.body.textContent.includes("+q(present(passages.get(87)))+")"),false);
+      // Watch the actual renderer across both IPC replies. An added and removed
+      // text node can disappear before a later DOM snapshot ever sees it.
+      await js(`(() => {
+        const passage=${q(present(passages.get(87)))}, marker="SMOKE_TRANSIENT_NODE";
+        const root=document.body;
+        let exposed=false, sawMarker=false;
+        const inspectText=text=>{
+          if(!text)return;
+          exposed ||= text.includes(passage);
+          sawMarker ||= text.includes(marker);
+        };
+        const inspect=records=>{
+          inspectText(root.textContent);
+          for(const record of records){
+            inspectText(record.oldValue);
+            for(const node of [...record.addedNodes,...record.removedNodes])inspectText(node.textContent);
+            if(record.type==="characterData")inspectText(record.target.textContent);
+          }
+        };
+        inspect([]);
+        const observer=new MutationObserver(inspect);
+        observer.observe(root,{subtree:true,childList:true,characterData:true,characterDataOldValue:true});
+        const control=document.createTextNode(marker);
+        root.append(control);control.remove();
+        window.finishPlatformExposureCheck=()=>{
+          inspect(observer.takeRecords());observer.disconnect();
+          delete window.finishPlatformExposureCheck;
+          return {exposed,sawMarker};
+        };
+      })()`);
+      release();
+      await delayed.mock.calls[0]?.result;
       assert.equal(delayed.mock.callCount(),1);
       assert.ok(String(delayedOutput).includes(present(passages.get(87))),"The late reply contained the real saved tool passage");
     }finally{release();delayed.mock.restore();}
     await click(selected+" [data-trace-exchange] > summary");
     await wait("document.querySelector("+q(selected+" [data-trace-exchange-body] pre")+")?.textContent.includes("+q(metric)+")");
+    assert.deepEqual(await js("window.finishPlatformExposureCheck()"),{exposed:false,sawMarker:true},
+      "The renderer detected a transient control but never displayed the prior tool passage on the selected model turn");
     await click(selected+" .provider-reasoning > summary");
     await wait("document.querySelector("+q(selected+" .provider-reasoning pre")+")?.textContent==="+q(reasoning));
     assert.equal(privateReads.mock.callCount(),1);

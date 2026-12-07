@@ -37,7 +37,19 @@
         "c8525ad3-60f7-49fe-bad1-e348149ae085",
         "ea269187-baa3-4c52-9c2d-07eb3f3d2745",
         "363f49ef-cff9-4bfb-9e84-b4c21a06a75d"
-      ]
+      ],
+      "writtenQuestion": {
+        "title": "How should Clearbend route inbound parcels?",
+        "prompt": "At Clearbend Logistics Hub, inbound parcels share a conveyor system and a manual handling station. Irregular, overweight and fragile parcels are sometimes missed at intake. Other parcels fail after induction, causing jams and rework. As the industrial engineer, how should the shift lead route a parcel from unloading to its destination? Describe the normal path, the compatibility decision, and the handoffs for an intake exception and a mid-process failure.",
+        "rubricItemIds": [
+          "8968bde9-932e-4499-b33e-ad98aab14b55",
+          "c94d9ae8-1cd0-415a-b859-c81c5b57ce23",
+          "88f2549d-b769-4075-b39a-e0a04c116316",
+          "c8525ad3-60f7-49fe-bad1-e348149ae085",
+          "ea269187-baa3-4c52-9c2d-07eb3f3d2745",
+          "363f49ef-cff9-4bfb-9e84-b4c21a06a75d"
+        ]
+      }
     },
     {
       "taskId": "1b1ade2d-f9f6-4a04-baa5-aa15012b53be",
@@ -55,7 +67,19 @@
         "a219e78d-97aa-4d8d-9de6-0ed247d5fd70",
         "9a16c32a-b580-4360-bda6-fbd1d6c50870",
         "58b2cf9a-2922-41e0-9d40-5b1507c19e70"
-      ]
+      ],
+      "writtenQuestion": {
+        "title": "How should a buyer handle a late lamp design change?",
+        "prompt": "You manage automotive electronics purchasing. Engineering, Quality and Purchase sign off the technical requirements. Lamp designs often change after supplier nomination. The team currently reopens a paper approval file, renegotiates and repeats signoffs, causing delays. TechSol can replace that workflow with a digital system. What pricing structure and approval sequence would you recommend to the CPO for the initial nomination and for a later design change? Explain how you would retain the negotiation and approval history.",
+        "rubricItemIds": [
+          "169394e2-ecf9-4046-8335-4b9292a6fd8c",
+          "11e5164b-2d35-498a-be74-5d895439f12c",
+          "0f39e717-913b-49b6-82cd-9cbc0e6aaa1a",
+          "a219e78d-97aa-4d8d-9de6-0ed247d5fd70",
+          "9a16c32a-b580-4360-bda6-fbd1d6c50870",
+          "58b2cf9a-2922-41e0-9d40-5b1507c19e70"
+        ]
+      }
     },
     {
       "taskId": "c7d83f01-2874-4876-b7fd-52582ec99e1a",
@@ -71,7 +95,15 @@
         "0a6c3882-dfd3-4922-870e-8f03369f41e8",
         "f13a57c7-8dd0-42ad-a49c-ec45ed73b9cf",
         "515fe212-b678-4403-b98e-3f49481e04d9"
-      ]
+      ],
+      "writtenQuestion": {
+        "title": "Which American option pricing method should the desk use?",
+        "prompt": "A proprietary trading desk with experience in delta-one products is moving into single-name American options. Which pricing method would you recommend for a latency-sensitive production desk, and why? Compare plausible alternatives, address early exercise and single-name risks, and explain how you would check the accuracy and robustness of the recommendation before rollout. Distinguish expected trade-offs from measurements that would require a benchmark.",
+        "rubricItemIds": [
+          "0a6c3882-dfd3-4922-870e-8f03369f41e8",
+          "f13a57c7-8dd0-42ad-a49c-ec45ed73b9cf"
+        ]
+      }
     },
     {
       "taskId": "15ddd28d-8445-4baa-ac7f-f41372e1344e",
@@ -89,7 +121,19 @@
         "711c1d30-b7f2-41e6-9588-47f91e77689f",
         "4e2cf71c-dd6a-431b-ae8d-2e13c6602bec",
         "2a35e2a4-1fde-4351-a57b-f86cc4fd1452"
-      ]
+      ],
+      "writtenQuestion": {
+        "title": "How can Modlev keep its tail lamps in supply?",
+        "prompt": "LPI plans to stop supplying Modlev tail lamps in three weeks. Demand is 800 sets per month. LPI can produce 1,500 per month and can ramp to 2,500. LiIon owns the plastics tooling, which takes about 25 days to transfer. Domestic plastics redevelopment takes 3–4 months and electronics redevelopment with safety certification takes 4–5 months. Both can run in parallel. As category buyer, what should you negotiate with LPI, and how would you maintain supply if talks fail? Quantify the buffer, state your assumptions and explain what each side might accept.",
+        "rubricItemIds": [
+          "1a7b9502-138b-4779-ae32-b209a1aaec74",
+          "ad320aa6-3cd5-4b13-a2ff-673f9c87d41f",
+          "0bb7f1c1-7934-4ce3-b12f-b4da590a405c",
+          "711c1d30-b7f2-41e6-9588-47f91e77689f",
+          "4e2cf71c-dd6a-431b-ae8d-2e13c6602bec",
+          "2a35e2a4-1fde-4351-a57b-f86cc4fd1452"
+        ]
+      }
     },
     {
       "taskId": "9e8607e7-a38a-491f-ace1-e5ea7dc477cb",

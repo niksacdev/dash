@@ -177,7 +177,7 @@ export function exportDiagnostics(run:Pick<RunDetail,"manifest"|"results"|"repor
   return {manifest,results,assessments,report:{...run.report,metrics}};
 }
 
-function operatorFailure(reason:string,kind:"candidate"|"grader",decision?:{probabilityYes?:number;failAt:number;passAt:number}) {
+export function operatorFailure(reason:string,kind:"candidate"|"grader",decision?:{probabilityYes?:number;failAt:number;passAt:number}) {
   if(kind==="grader"){
     if(reason===historicalOpenFailure)return historicalOpenExplanation;
     if(knownGradingFailures.has(reason))return reason;

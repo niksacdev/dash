@@ -73,10 +73,14 @@ export function calculateScorecard(policy:Policy,analysis:Metrics){
   return {policy,lanes};
 }
 export function scorecardVerdict(card:z.infer<typeof scorecardResult>,a:Metrics,status:string){
-  const lanes=card.lanes,safety=a.observedOutcomes.find(o=>o.field==="falseAccept");
-  if(status!=="completed" || !lanes.length || lanes.some(l=>l.score===null) || safety?.values.some(v=>v.total!==a.caseCount))
+  const safety=a.observedOutcomes.find(o=>o.field==="falseAccept");
+  return weightedVerdict(card.lanes.map(l=>({candidateId:l.candidateId,score:l.score,failed:l.failed.length>0})),status,
+    !safety?.values.some(v=>v.total!==a.caseCount));
+}
+export function weightedVerdict(lanes:{candidateId:string;score:number|null;failed:boolean}[],status:string,observedEveryCase:boolean){
+  if(status!=="completed" || !lanes.length || lanes.some(l=>l.score===null) || !observedEveryCase)
     return {verdict:"incomplete" as const,summary:"A required score or domain outcome is missing. Inspect the case evidence before comparing totals."};
-  const eligible=lanes.filter(l=>!l.failed.length).sort((x,y)=>(y.score ?? 0)-(x.score ?? 0));
+  const eligible=lanes.filter(l=>!l.failed).sort((x,y)=>(y.score ?? 0)-(x.score ?? 0));
   if(!eligible.length)return {verdict:"unsafe" as const,summary:"Every candidate failed a mandatory check. Inspect the affected cases."};
   if(lanes.length===1)return {verdict:"single" as const,summary:"The candidate met the mandatory checks. Its weighted results are shown below."};
   if(eligible.length>1 && Math.abs((eligible[0].score ?? 0)-(eligible[1].score ?? 0))<1e-12)return {verdict:"tie" as const,summary:"The eligible candidates earned equal weighted totals."};

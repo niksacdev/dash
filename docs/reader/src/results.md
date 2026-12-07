@@ -7,6 +7,12 @@ Two models give opposite instructions for an out-of-limit part. Both responses a
 
 If a saved run has unreadable history metadata, **Run history** lists its ID separately. You can still open other reports. The ID identifies the original record if you restore a workspace backup.
 
+### Follow an active case
+
+Open a running dataset evaluation and read **Case status** for each candidate. **Queued in DASH** means the case is waiting for a local execution slot. Once a Pi or Hermes deployment acknowledges the request, the row shows its host run ID. The latest checkpoint, elapsed time and reported tool activity help distinguish a long-running request from one that needs input or approval in the host. A saved answer opens from that same row while other cases continue. If DASH loses contact, use the recorded host run ID to check the outcome before submitting another evaluation.
+
+For dataset runs with more than 500 cases, open a page of 25 assigned cases. Each case links its recorded output, grade and trace to the selected candidate. The summary counts all verified grades per candidate and reports their mean, threshold passes, failures and coverage. Missing answers or grades stay visible in the denominator. The service saves its place while building the summary and indexing findings for Expert Log. These large reports omit the AI-written whole-run narrative and weighted winner.
+
 ### Where the evidence is saved
 
 DASH keeps each local workspace in the Electron profile’s `dash.sqlite`. SQLite stores the run identity, candidate results, grader receipts and trace relationships. JSON columns preserve the fields each provider returned. Attached frames are stored separately as binary data. A per-run JSON file is created when you choose **Export run JSON** and select a destination. An exported dataset run can include its case references. The public GDPval download cache holds verified task material and occupational excerpts. Local Opik setup also saves its connection port in a small configuration file. Connected services have their own storage and retention settings. [Opik publication scope](opik.md)
@@ -33,7 +39,7 @@ In **Responses and grader results**, select the same case for both candidates. R
 
 ## Compare a control with its wording variation
 
-In a paired GDPval dataset report, find the **Source task**, **Condition** and **Candidate** in **Control and variation scores**. Read across the row to compare the candidate’s **Control** and **Variation** scores against the same published written-content criteria. A control score of 100% and a variation score of 75% produce a **Change** of −25 percentage points. Inspect both answers and their grader receipts to find which criterion lost credit. If either grade is **Unscored**, the change is **Unavailable**.
+In a paired GDPval dataset report, find the **Source task**, **Condition** and **Candidate** in **Control and variation scores**. Read across the row to compare the candidate’s **Control** and **Variation** scores against the same published written-content criteria. When several conditions appear in one row, the change measures their combined effect. To isolate one condition, run a separate comparison with only that condition selected. A control score of 100% and a variation score of 75% produce a **Change** of −25 percentage points. Inspect both answers and their grader receipts to find which criterion lost credit. If either grade is **Unscored**, the change is **Unavailable**.
 
 ## Read a weighted result
 
@@ -50,6 +56,10 @@ Read the named baseline candidate and the number of matched, scored cases. A ris
 Choose **Start next iteration** on the original report. To test a prompt revision, keep the model, cases and scoring rules fixed. To test a new agent release, keep the prompt and cases fixed and verify which deployment served each run. For a sampling experiment, change a supported setting such as temperature while keeping the other settings fixed. Repeat on additional cases before attributing improvement to the change.
 
 ## Interpret model comparisons in Run history
+
+Select a run title in **Saved runs** to open its live progress or completed report. **← Run history** returns to that run in the same list. Choose **Summary** beside a run to compare its saved measurements within the history view.
+
+For dataset runs with more than 500 assigned cases, DASH shows 25 cases per page. Candidate checkpoints count recorded dispatches and results. Grader receipts count recorded assessments. Open a case to read the answer, inspect its trace, or find observations in the Expert Log. Once all cases have been reviewed, the report shows scored, passed, failed and unscored counts for each candidate and grader. Compare means alongside coverage because candidates can have different sets of scored cases.
 
 **Full-case pass rate** asks how many answers met every required scenario check. Zero of eight *passed* can mean all eight were scored and each failed at least one check. Look under **Why cases failed**. In the earnings pack, **Scenario routing** flags cases that failed a required check or whose answer called for review. The fraction describes potential analyst workload. To establish actual time saved, measure the work analysts did.
 
@@ -127,3 +137,7 @@ For an issue before dispatch, [review model and grader setup](models.md#finish-a
 ## Inspect a DASH platform agent
 
 When an expert proposes an unsuitable prompt or measure, open **Developer → Platform agent traces**. Inspect which occupational expert was selected, the public GDPval material it retrieved and the proposal that followed. Revise its instructions if the evidence supports a change, then test the new version on an unfamiliar task. To inspect an external agent being evaluated, open the case journey in **Run history**.
+
+### Grade saved GDPval answers with another judge
+
+Open the finished comparison and choose **Grade saved answers**. Select the original GDPval written-content grader and an independent local judge. DASH uses the saved candidate responses, published criteria and point values for the selected case. The separate review records the judge and its versioned grader, source rubric, and grade receipts. You can compare that review with the scores recorded during the run.

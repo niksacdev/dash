@@ -168,7 +168,7 @@ export async function checkExpertLog(file:string,js:(code:string)=>Promise<unkno
   }
   // Read a trace finding for one run, add a case-specific correction and dismiss the proposal.
   const stored=new Bench(file,{discover:async()=>[],invoke:async()=>reply("unused")},withoutPower);
-  const reviewer=new TraceReviewWorker(stored.db,stored.expertLog,{readRun:id=>stored.detail(id),review:async(_run,result)=>({
+  const reviewer=new TraceReviewWorker(stored.db,stored.expertLog,{review:async(_run,result)=>({
     status:"reviewed",reviewers:[{reviewer:"trace-grounding-reviewer",version:1,hash:"smoke-review",model:"Recorded reviewer",
       provider:"ollama",revision:"v1",status:"reviewed"}],
     findings:result.trace.id===passingTrace?[{reviewer:"trace-grounding-reviewer",category:"Source grounding",target:"model",

@@ -1,7 +1,7 @@
 "use strict";
 
 interface VisualEditorState {
-  selected:string;snapshot?:string;cases?:string[];casesLoading?:boolean;caseError?:string;
+  selected:string;snapshot?:string;caseOffset?:number;caseCount?:number;cases?:string[];casesLoading?:boolean;caseError?:string;
   operation?:AbortController;notice?:string;
   descriptions:Map<string,UiVisualEvidence>;layoutReads:Set<string>;failedReads:Set<string>;firstConversation?:string;firstNonPanelCase?:string;
 }
@@ -108,7 +108,9 @@ function visualEditorContents(w:UiWorkflow):string {
   const choose=quick?"":'<label class="field"><span>Dataset case</span><select data-visual-case'+(!options.length?' disabled':'')+'>'+
     '<option value="">'+(edit.caseError?'Case list unavailable':edit.casesLoading?'Loading cases…':'Choose a case')+'</option>'+
     options.map(id=>opt(id,id+(refs.some(row=>row.caseId===id)?" · attached":""),edit.selected)).join("")+
-    '</select></label>'+(edit.caseError?'<p role="alert">'+esc(edit.caseError)+' <button type="button" class="link" data-visual-retry>Retry case list</button></p>':'');
+    '</select></label>'+((edit.caseOffset ?? 0)>0 || (edit.caseCount ?? 0)>options.length?'<div class="row" aria-label="Case pages">'+
+    '<button type="button" class="quiet" data-visual-page="0"'+(!edit.caseOffset?' disabled':'')+'>First cases</button>'+
+    '<button type="button" class="quiet" data-visual-page="'+((edit.caseOffset??0)+options.length)+'"'+((edit.caseOffset??0)+options.length>=(edit.caseCount??0)?' disabled':'')+'>Next cases</button></div>':'')+(edit.caseError?'<p role="alert">'+esc(edit.caseError)+' <button type="button" class="link" data-visual-retry>Retry case list</button></p>':'');
   const missing=firstMissingVisual(w);
   const recovery=missing?'<div class="wf-error" role="alert" data-visual-missing><p>'+esc(visualStoredIssue(w))+'</p>'+
     '<button type="button" class="quiet" data-visual-read-retry>Retry saved frames</button>'+
@@ -167,23 +169,26 @@ function paintVisualEditor(w:UiWorkflow,updateRoster=false) {
     if(picker)updateGrid(picker);
   }
 }
-async function visualDatasetCases(w:UiWorkflow) {
+async function visualDatasetCases(w:UiWorkflow,requestedOffset?:number) {
   if(workflows.dataset!==w || workflowMode()!=="dataset")return;
   const id=w.approved?.datasetId || dataset()?.id;
   if(!id)return;
   const edit=visualEditorState(w);
-  if(edit.snapshot===id && (edit.cases || edit.casesLoading || edit.caseError))return;
+  const offset=requestedOffset ?? (edit.snapshot===id?edit.caseOffset ?? 0:0);
+  if(edit.snapshot===id && edit.caseOffset===offset && (edit.cases || edit.casesLoading || edit.caseError))return;
+  edit.caseOffset=offset;
   edit.snapshot=id;edit.casesLoading=true;delete edit.caseError;delete edit.cases;
   try {
-    const detail=await api.dataset(id);
-    if(edit.snapshot!==id || workflows.dataset!==w)return;
+    const detail=await readDatasetPage(id,offset,200);
+    if(edit.snapshot!==id || edit.caseOffset!==offset || workflows.dataset!==w)return;
+    edit.caseCount=detail.count;
     edit.cases=detail.rows.map(row=>row.case_id);
     const task=state.automotivePanelTask;
     edit.firstNonPanelCase=task?detail.rows.find(row=>!supportsPanelTask(row,w,task))?.case_id:undefined;
     edit.firstConversation=detail.rows.find(row=>row.messages && (row.messages.length>2 || row.messages.length===2 && (!isRecord(row.messages[0]) || row.messages[0].role!=="system")))?.case_id;
     if(!edit.cases.includes(edit.selected))edit.selected=w.visualEvidence?.find(ref=>edit.cases?.includes(ref.caseId))?.caseId ?? (edit.cases.length===1?edit.cases[0]:"") ?? "";
-  }catch(error){if(edit.snapshot===id)edit.caseError=errorText(error);}
-  finally{if(edit.snapshot===id){edit.casesLoading=false;paintVisualEditor(w,true);}}
+  }catch(error){if(edit.snapshot===id && edit.caseOffset===offset)edit.caseError=errorText(error);}
+  finally{if(edit.snapshot===id && edit.caseOffset===offset){edit.casesLoading=false;paintVisualEditor(w,true);}}
 }
 function cancelVisualPreparation(w:UiWorkflow) {
   visualEditors.get(w)?.operation?.abort();
@@ -246,7 +251,7 @@ document.addEventListener("toggle",async e=>{
   catch(error){host.textContent=errorText(error)+" Close and reopen to retry.";}
 },true);
 document.addEventListener("click",async e=>{
-  const button=e.target instanceof Element?e.target.closest<HTMLButtonElement>("[data-visual-remove],[data-visual-frame],[data-visual-retry],[data-visual-read-retry],[data-visual-select-missing],[data-remove-agent-images]"):null;
+  const button=e.target instanceof Element?e.target.closest<HTMLButtonElement>("[data-visual-remove],[data-visual-frame],[data-visual-page],[data-visual-retry],[data-visual-read-retry],[data-visual-select-missing],[data-remove-agent-images]"):null;
   if(!button || button.disabled)return;
   if(button.hasAttribute("data-visual-frame")){
     const review=button.closest<HTMLElement>("[data-visual-review]"),stage=review?.querySelector<HTMLElement>("[data-visual-stage]");
@@ -279,6 +284,7 @@ document.addEventListener("click",async e=>{
     if(missing){edit.selected=missing.caseId;paintVisualEditor(w);document.querySelector<HTMLInputElement>("[data-visual-files]")?.focus();}
     return;
   }
+  if(button.dataset.visualPage!==undefined){edit.operation?.abort();await visualDatasetCases(w,Number(button.dataset.visualPage));return;}
   if(button.hasAttribute("data-visual-retry")){delete edit.caseError;await visualDatasetCases(w);return;}
   edit.operation?.abort();delete edit.operation;
   w.visualEvidence=w.visualEvidence?.filter(ref=>ref.caseId!==edit.selected);
@@ -297,8 +303,10 @@ function visualD1Issue(w:UiWorkflow,model:UiModel):string {
   if(w.mode==="quick")return w.approved?.prompt.includes(task)?"":"Use the complete automotive panel inspection task before selecting D1 Omni.";
   const edit=visualEditorState(w);
   if(!edit.cases)return edit.caseError || "Checking each case for the D1 panel task.";
+  if(edit.caseCount && edit.caseCount>200)return "D1 panel inspection supports visual evidence for up to 200 cases per snapshot.";
   const missing=edit.cases.find(id=>!refs.some(ref=>ref.caseId===id));
   if(missing)return "Attach visual evidence to "+missing+" before selecting D1 Omni.";
+  if(refs.length!==(edit.caseCount ?? edit.cases.length))return "Attach visual evidence to every dataset case.";
   return edit.firstNonPanelCase?"Case "+edit.firstNonPanelCase+" needs the complete panel task in one question with optional system instructions.":"";
 }
 function supportsPanelTask(row:UiCase,w:UiWorkflow,task:string) {

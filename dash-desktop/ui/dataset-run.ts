@@ -8,7 +8,7 @@ function datasetCaseDetails(row:UiCase,pack?:UiPack|null,snapshot?:UiDataset) {
   let attribution="";
   if(gdpvalSnapshot(snapshot) && isRecord(source) && typeof source.occupation==="string" && typeof source.taskId==="string"){
     const label=source.kind==="gdpval-content-v1"?"OpenAI GDPval":source.kind==="dash-gdpval-variation-v1"?
-      (source.arm==="control"?"Published control":"Reviewed wording variation · "+String(source.condition)):"";
+      (source.arm==="control"?"Published control":"Reviewed wording variation · "+(Array.isArray(source.conditions)?source.conditions:[source.condition]).filter((kind):kind is UiVariationKind=>allVariationKinds.some(k=>k===kind)).map(kind=>conditionNames[kind]).join(" + ")):"";
     if(label)attribution='<p class="wf-hint">'+esc(label)+' · '+esc(source.occupation)+' · '+esc(source.taskId)+'</p>';
   }
   return attribution+prompt + (row.input != null ? box("Case input",row.input) : "") +
@@ -159,8 +159,12 @@ function datasetScorerControl() {
       '<div class="wf-options"><strong>Scenario grader</strong><p>'+esc(scenario.scorer)+' · '+esc(scenario.metrics.join(" · "))+'</p></div>');
 }
 function savedSnapshotLabel(d:UiDataset) {
-  const source=d.origin==="bundled"?"DASH synthetic fixture · ":"";
+  const source=d.writtenGdpval?"Written questions · ":d.publishedGdpval?"Original assignment · ":d.origin==="bundled"?"DASH synthetic fixture · ":"";
   return (d.metadata.family || d.name)+" · "+d.version+" · "+source+d.split+" · "+d.count+(d.count===1?" case":" cases");
+}
+function defaultDatasetForPack(pack:string){
+  const choices=state.datasets.filter(d=>d.pack===pack);
+  return choices.find(d=>d.writtenGdpval) ?? choices.find(d=>!d.publishedGdpval && !d.derivedGdpval);
 }
 function savedDatasetChoice() {
   const choices=state.datasets.map(d=>opt(d.id,savedSnapshotLabel(d),"")).join("");

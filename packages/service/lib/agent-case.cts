@@ -2,7 +2,7 @@ import {appMonitor} from "./application-monitor.cjs";
 import {agentNoAnswer,agentLengthStop,lastLengthLimitedTurn} from "./agent-length-stop.cjs";
 import {randomUUID} from "node:crypto";
 import {AsyncResource} from "node:async_hooks";
-import {AgentCredentialExposure,AgentPrivateChannelExposure,AgentStatusReadFailure,AgentWithheldAnswer,agentAnswerExposure,agentRunReceiptSchema,bindPublicRationale,ProviderPreflightError,ProviderRejectedError,type AgentCandidate,type AgentRunReceipt,type ChatTurn,type RuntimeAdapters} from "./runtime-types.cjs";
+import {AgentConnectionLost,AgentCredentialExposure,AgentPrivateChannelExposure,AgentStatusReadFailure,AgentWithheldAnswer,agentAnswerExposure,agentRunReceiptSchema,bindPublicRationale,ProviderPreflightError,ProviderRejectedError,type AgentCandidate,type AgentRunReceipt,type ChatTurn,type RuntimeAdapters} from "./runtime-types.cjs";
 import type {RunResult} from "./run-types.cjs";
 
 // The endpoint owns its system message and conversation. Submit the scenario and
@@ -16,6 +16,7 @@ export async function executeAgentCase(
   candidate:AgentCandidate, messages:ChatTurn[], result:RunResult, invoke:RuntimeAdapters["invokeAgent"],
   apiKey:string|undefined,signal:AbortSignal,save:()=>void,
   onProviderReasoning?:import("./runtime-types.cjs").ProviderReasoningSink,
+  onLiveObservation?:import("./runtime-types.cjs").AgentInvokeOptions["onLiveObservation"],
 ):Promise<void> {
   if(!invoke)throw new ProviderPreflightError("Agent dispatch is unavailable in this runner. Reopen DASH and reconnect the deployment.");
   signal.throwIfAborted();
@@ -86,6 +87,7 @@ export async function executeAgentCase(
   };
   const receive=async()=>{
     const response=await invoke(candidate,input,{apiKey,signal,sessionKey,idempotencyKey,onReceipt,onConfirmedAnswer,
+      onLiveObservation:event=>{if(observing && !confirmed && !signal.aborted)onLiveObservation?.(event);},
       ...(onProviderReasoning && {onProviderReasoning:(turn,text,truncated)=>{if(observing && !signal.aborted)onProviderReasoning(turn,text,truncated);}})});
     if(response.agent.status!=="completed")throw Error("The agent has no confirmed completed answer.");
     if(!confirmed && response.output.trim())onConfirmedAnswer(response.output,response.agent);
@@ -127,7 +129,7 @@ export async function executeAgentCase(
       result.error=error instanceof ProviderRejectedError?error.message:lastLengthLimitedTurn(result)?agentLengthStop:agentNoAnswer;
     }else{
       result.dispatchState=signal.aborted?"canceled":"interrupted";
-      result.error=error instanceof AgentStatusReadFailure ? error.message :
+      result.error=error instanceof AgentStatusReadFailure || error instanceof AgentConnectionLost ? error.message :
         "DASH could not confirm the agent’s final answer. Inspect the host run before starting another attempt.";
     }
     throw error;

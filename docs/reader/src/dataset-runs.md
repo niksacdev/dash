@@ -7,7 +7,7 @@ A model can catch an oversized part and still hold a part exactly on its permitt
 
 ## Choose an occupational dataset
 
-Open **New run → Dataset run**. **Define outcome** starts with **GDPval work samples**, grouped by Manufacturing, Automotive and Financial Services. The assessed collections contain one industrial engineering assignment, two purchasing assignments and two financial analysis assignments. Choose the occupation whose work you want to assess. Review the source cases, the evidence a candidate will receive and which published criteria DASH can score for each assignment. A saved snapshot identifies the exact cases entering this comparison. [GDPval assignments and scoring scope](datasets.md#try-a-published-gdpval-task)
+Open **New run → Dataset run**. **Define outcome** starts with **GDPval work samples**, grouped by Manufacturing, Automotive and Financial Services. The default collections contain one industrial engineering question, two automotive purchasing questions and one financial analysis question. Choose **Original GDPval assignments** to evaluate the published requests instead. Choose the occupation whose work you want to assess. Review the source cases, the evidence a candidate will receive and which published criteria DASH can score for each assignment. A saved snapshot identifies the exact cases entering this comparison. [GDPval assignments and scoring scope](datasets.md#try-a-published-gdpval-task)
 
 Choose **Use a saved dataset** when repeating an earlier measurement or evaluating your own cases. Under **Choose a snapshot**, select the saved version to open its scenario and scoring controls. The development fixtures are useful for checking the pipeline. The five incoming-inspection records belong to that fixture and have their own scenario rules. If you replay its saved answers while editing a setup, DASH lets you save the draft, discard it or stay before the replay starts.
 
@@ -23,7 +23,7 @@ Choose **Use a saved dataset** when repeating an earlier measurement or evaluati
 
 ## Compare different wording on the same assignment
 
-Under **Define outcome**, select a GDPval collection and choose a condition separately for each task. Each published case retains its own selected criteria and point weights. Review the occupation agent’s wording, approve the pairs and run your candidates against that snapshot. Compare each candidate with itself on the published control and reviewed variation. [Prepare paired GDPval cases](datasets.md#test-wording-on-one-task-at-a-time)
+Under **Define outcome**, select a GDPval collection and choose zero or more wording conditions separately for each task. Each published case retains its own selected criteria and point weights. Review the occupation agent’s wording, approve the pairs and run your candidates against that snapshot. Compare each candidate with itself on the published control and reviewed variation. [Prepare paired GDPval cases](datasets.md#test-wording-on-one-task-at-a-time)
 
 ## Compare a change
 
@@ -33,8 +33,14 @@ DASH can send requests to both models concurrently. A shared server may still ma
 
 ## Choose case concurrency
 
-Open **Developer → Case concurrency** to choose how many dataset cases may run at once in this workspace. **Automatic** estimates a ceiling from the computer’s available processors and memory. DASH also respects the prediction slots reported by a loaded LM Studio model. An endpoint with unknown capacity starts at one active request in automatic mode. Select **1 case**, **2 cases**, **3 cases** or **4 cases** to set the workspace ceiling yourself. The setting applies to subsequent dataset runs, including runs against deployed agents. Each agent keeps its full tool session for a case.
+Open **Developer → Case concurrency** to choose how many dataset cases may run at once in this workspace. **Automatic** uses the computer’s processors, available memory and reported prediction slots for local model inference. For deployed agents, DASH can observe up to four requests across active dataset runs. Each comparison can send one case to each of its two agents at the same time. The agent host controls when inference begins. Select **1 case**, **2 cases**, **3 cases** or **4 cases** to set the workspace ceiling yourself. The setting applies to subsequent dataset runs, including runs against deployed agents. Each agent keeps its full tool session for a case.
 
-The report records the limit used for that run. To tune it, use the same dataset, model revision, settings and graders. Compare time to the first answer and the whole batch, then inspect paired scores and truncated responses. A shorter batch can still mean a slower individual response. Stopping a run closes admission to new cases while DASH finishes observing active requests. Reopening an interrupted run shows saved answers and flags any dispatch whose final answer could not be confirmed.
+When two agent datasets overlap, they share the lower of their saved workspace ceilings. Quick compare and local model runs use the workspace exclusively. The report records the limit used for that run. To tune it, use the same dataset, model revision, settings and graders. Compare time to the first answer and the whole batch, then inspect paired scores and truncated responses. A shorter batch can still mean a slower individual response. Stopping a run closes its queue while DASH finishes observing its active requests. Other active comparisons keep their own queues. Reopening an interrupted run shows saved answers and flags any dispatch whose final answer could not be confirmed.
 
 Open **DASH case concurrency** in the run to see the workspace setting, the effective ceiling for each candidate and its source. A ceiling limits simultaneous cases. Only an endpoint response establishes that the endpoint rate-limited a request. [Read performance measurements](results.md#separate-candidate-and-harness-measurements)
+
+### Follow a live agent comparison
+
+The monitor shows the number of input cases, selected releases and planned executions. One invoice sent to two releases counts as two executions. Each release shows its latest reported model turn, tool call or retry when the host supplies those events. A turn start means Pi entered that turn. Its duration can grow before the next observable event.
+
+The status reply time measures contact between DASH and the agent host. A recent reply during a quiet turn means the host still answers status requests. A failed or rate-limited check displays its retry separately from the last observed work. Grading starts after an answer is available.

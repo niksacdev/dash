@@ -1,5 +1,14 @@
 "use strict";
 const api = window.dash;
+async function readDatasetPage(id:string,offset:number,limit:number){
+  if(typeof api.datasetPage==="function")return api.datasetPage(id,offset,limit);
+  const previous=await api.dataset(id);
+  return {...previous,offset,count:previous.rows.length,rows:previous.rows.slice(offset,offset+limit)};
+}
+async function readDatasetCase(id:string,caseId:string){
+  if(typeof api.datasetCase==="function")return api.datasetCase(id,caseId);
+  return (await api.dataset(id)).rows.find(row=>row.case_id===caseId) ?? null;
+}
 type UiField = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 function textInput(target: unknown): target is UiField {
   return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement;
@@ -291,8 +300,8 @@ async function readApplicationMonitoring():Promise<{html:string;ok:boolean}> {
       esc(operationLabels[row.operation]),developerMetric(row.active),developerMetric(row.completed),developerMetric(row.failed),developerMetric(row.canceled),
       row.lastMs===null?"—":esc(timingDuration(row.lastMs)),row.lastMs===null?"—":esc(timingDuration(row.maxMs)),
     ])) : "<p>No monitored operations have started in this session.</p>";
-    const queue=snapshot.caseQueue?.length?'<details><summary>DASH case admission</summary>'+
-      table(["Run ceiling","Cases admitted","Mean wait","Longest wait"],snapshot.caseQueue.filter(row=>row.samples>0).map(row=>[
+    const queue=snapshot.caseQueue?.length?'<details><summary>DASH execution queue</summary>'+
+      table(["Concurrency limit","Cases started","Mean wait","Longest wait"],snapshot.caseQueue.filter(row=>row.samples>0).map(row=>[
         esc(row.limit),esc(row.samples),esc(timingDuration(row.totalWaitMs/row.samples)),esc(timingDuration(row.maxWaitMs)),
       ]))+'</details>':"";
     const outcomes={success:"Succeeded",failed:"Failed",canceled:"Canceled"};
@@ -336,10 +345,10 @@ async function caseConcurrencyPanel() {
     const selected=settings.mode==="auto"?"auto":String(settings.limit);
     return title+'<form id="case-concurrency"><label class="field">Maximum concurrent cases'+
       '<select id="case-concurrency-limit" aria-describedby="case-concurrency-help">'+
-      opt("auto","Automatic ("+settings.automaticLimit+")",selected)+'<optgroup label="Manual">'+
+      opt("auto","Automatic",selected)+'<optgroup label="Manual">'+
       [1,2,3,4].map(n=>opt(String(n),n===1?"1 case":n+" cases",selected)).join("")+
       '</optgroup></select></label><p id="case-concurrency-help"><span data-capacity-rationale>'+esc(settings.rationale)+'</span>'+
-      ' New dataset runs honor each runtime’s reported limit. Automatic uses one case per target when its limit is unknown. A manual setting can raise that limit.</p>'+
+      ' Automatic allows up to four deployed-agent requests across dataset runs, with one case per agent per run. Local models use the host estimate and their reported prediction slots. A manual limit applies across runs.</p>'+
       '<button type="submit" disabled>Save case limit</button> <span role="status">Current setting is saved.</span></form></section>';
   } catch(error) {
     return title+(incompatibleDesktopMethod(error)?restart:"<p>Couldn’t read the case limit. "+btn("Retry case limit","retry-read")+"</p>")+"</section>";
@@ -754,11 +763,13 @@ function executionProgress(run:UiRunDetail) {
     const lane=manifest.candidates.find(c=>c.id===waiting.candidateId);
     activity=candidateName(lane,waiting.candidateId)+" · "+agentWaitingAction(waiting.agentProgress?.status,agentProviderName(lane?.provider));
   }
-  else if (active.length>1) activity=active.length+" cases in progress · "+active.filter(lane=>lane.grading).length+" being graded";
+  else if (active.length===1 && candidate && part && !part.grading && isAgentLane(candidate) && !saved.some(r=>r.candidateId===candidate.id && r.caseId===part.caseId))
+    activity=liveAgentStage(part.agentProgress,agentProviderName(candidate.provider));
+  else if (active.length>1) activity=active.length+" executions in progress · "+active.filter(lane=>lane.grading).length+" being graded";
   else if (candidate && part?.grading) activity="Scoring "+candidateName(candidate)+" · "+part.grading.name+" v"+part.grading.version;
   else if (candidate) activity=saved.some(r=>r.candidateId===candidate.id && r.caseId===part?.caseId)
     ? "Recording the result for "+candidateName(candidate) : candidateName(candidate)+(manifest.mode==="dataset" && part?.caseId ? " · "+part.caseId : " · Candidate response");
-  return '<section class="run-activity" aria-label="Evaluation progress"><h2>Evaluation in progress</h2><p role="status">'+esc(activity)+'</p>'+
+  return '<section class="run-activity" aria-label="Evaluation progress"><h2>Evaluation in progress</h2><p>'+esc(runWorkload(manifest.caseIds.length,manifest.candidates.length,manifest.candidates.every(c=>c.kind==="agent")))+'</p><p role="status">'+esc(activity)+'</p>'+
     candidateRace(run)+'<div class="run-activity-counts"><div><strong>'+esc(answers)+' / '+esc(total)+'</strong><span>Answers received</span>'+
     (issues ? '<small>'+esc(issues)+' interrupted or failed</small>' : '')+'</div>'+
     (estimates ? '<div><strong>'+esc(grades)+' / '+esc(estimates)+'</strong><span>Grader assessments recorded</span>'+
@@ -780,9 +791,7 @@ async function runPage(id:string, record:string|undefined, seq:number) {
     if (!r) throw Error("Case result unavailable.");
     const snapshot=state.datasets.find(item=>item.id===m.datasetId);
     const row = m.datasetId
-      ? (await api.dataset(m.datasetId)).rows.find(
-          (x) => x.case_id === r.caseId,
-        )
+      ? await readDatasetCase(m.datasetId,r.caseId)
       : null;
     const deployment=m.candidates.find(candidate=>candidate.id===r.candidateId);
     if(isAgentLane(deployment)){
@@ -859,13 +868,13 @@ async function runPage(id:string, record:string|undefined, seq:number) {
   const partials=activeRunPartials(run);
   const sharedPower=concurrentRun(m);
   out+=runConcurrencySummary(m);
-  if (live && m.caseExecution)out+=responseComparison(run);
+  if (live && m.mode==="dataset")out+=responseComparison(run);
   if (live) out+=sharedPowerMeasurement(m,true);
   if (live && !m.fixture && m.mode==="dataset") for(const part of partials) {
     if(part.grading)continue;
     const candidate=m.candidates.find(c=>c.id===part.candidateId);
     const saved=run.results.find(r=>r.candidateId===part.candidateId && r.caseId===part.caseId);
-    if (candidate && (!saved || saved.dispatchState==="pending")) out+='<p class="muted">'+esc(candidateName(candidate))+
+    if (candidate && !isAgentLane(candidate) && (!saved || saved.dispatchState==="pending")) out+='<p class="muted">'+esc(candidateName(candidate))+
       ' · '+esc(part.caseId)+'</p>'+responseTokenUsage(saved,part,true,candidate.provider,sharedPower);
   }
   if (m.guardrailFailure) out += guardrailDetails(m.guardrailFailure);
@@ -921,8 +930,8 @@ async function runPage(id:string, record:string|undefined, seq:number) {
   } else {
     if (live) out+=scenarioResults(run);
     if (!live) out+=bar("Candidate progress")+candidateRace(run);
-    out +=
-      bar("Cases") +
+    if (!live || run.results.length) out +=
+      bar(live?"Saved cases":"Cases") +
       '<div class="panel">' +
       (run.results.length
         ? table(
@@ -940,12 +949,12 @@ async function runPage(id:string, record:string|undefined, seq:number) {
               esc(r.error || r.gradingError || r.score?.reasons.join(", ") || (r.score ? "Matched reference" : "See grader scores and rationale")),
             ]),
           )
-        : '<div class="empty">Waiting for case results.</div>') +
+        : '<div class="empty">This run ended before DASH saved a case result.</div>') +
       "</div>";
     if (!live && m.pack?.kind !== "reference") out += await paired(run);
   }
   if(live && run.assessments?.length)out+=bar("Grader evaluations")+'<div class="panel">'+scoreRows(run.assessments)+"</div>";
-  if (!m.fixture)
+  if (!m.fixture && (!live || run.results.length))
     out +=
       bar("Telemetry") +
       '<div class="panel">' +
@@ -989,6 +998,13 @@ async function runPage(id:string, record:string|undefined, seq:number) {
 }
 function updateLaneStream(part:UiLanePartial,cursor:UiLaneCursor,update:UiLaneUpdate) {
   const id=CSS.escape(part.candidateId);
+  if(update.contact && part.agentProgress && !part.grading){
+    part.agentProgress.contact=update.contact;
+    const label=agentStatusContact(part.agentProgress);
+    for(const slot of document.querySelectorAll<HTMLElement>('[data-agent-contact="'+id+'"][data-contact-case="'+CSS.escape(part.caseId)+'"]')){
+      if(slot.textContent!==label)slot.textContent=label;
+    }
+  }
   let outputObserved=!!update.text;
   if(update.usage) {
     const previous=part.usage;
@@ -1070,10 +1086,12 @@ async function render(discardEdits=false) {
   const [route, id, segment, index] = trail();
   if (route!=="home") setOverviewTourAvailable(false);
   const measure = route==="run" && segment==="measure" && /^\d+$/.test(index ?? "") ? index : undefined;
-  const rec = measure===undefined ? segment : undefined;
+  const historyOrigin=route==="run" && (segment==="history" || segment==="agent-history")
+    ? (segment==="agent-history"?"history/agents/":"history/")+id+(index?"/"+index:"") : undefined;
+  const rec = measure===undefined && historyOrigin===undefined ? segment : undefined;
   const place=visibleHash;
   const screen=$("#screen"), replacing=renderedLocation!==place;
-  const selectedFromList=route==="history" && document.activeElement?.matches(".history-choice");
+  const historyFocus=renderedLocation?.startsWith("#run/")?"run":document.activeElement?.matches(".history-summary")?"summary":undefined;
   if(replacing){
     current=null;
     screen.innerHTML='<p role="status">Loading workspace…</p>';
@@ -1187,7 +1205,11 @@ async function render(discardEdits=false) {
         html = id==="agents"?await historyPage(segment,seq,index,true):await historyPage(id,seq,segment);
         break;
       case "run":
+        const runSummary=state.runs.find(run=>run.id===id);
+        if(runSummary?.caseWindow){html=await largeDatasetPage(runSummary,seq);break;}
         html = await runPage(id, rec, seq);
+        if(rec===undefined && measure===undefined)
+          html='<p class="trace-navigation">'+link("← Run history",historyOrigin ?? "history/"+id,"link run-history-return")+'</p>'+html;
         break;
       default:
         html = await home();
@@ -1224,7 +1246,7 @@ async function render(discardEdits=false) {
     const connectionForm=screen.querySelector<HTMLFormElement>("#agent-endpoint-form");
     if(connectionForm)syncLocalPiAction(connectionForm);
     if(route==="agents" || route==="eval-agent")syncAgentCatalog();
-    if(route==="history" && replacing)revealHistorySelection(screen,Boolean(selectedFromList));
+    if(route==="history" && replacing)revealHistorySelection(screen,historyFocus);
     if(route==="expert-log" && replacing)screen.querySelector<HTMLElement>("[data-expert-title]")?.focus();
     renderedLocation=place;
     if(route==="compare" || route==="new")establishDraft(route==="new"?"dataset":"quick");
@@ -1258,6 +1280,7 @@ async function render(discardEdits=false) {
       document
         .querySelector<HTMLElement>('[data-act="' + CSS.escape(focus) + '"]')
         ?.focus({ preventScroll: true });
+    if(route==="run")pollLargeRun(screen,seq);
     if(replacing && route==="run" && rec!==undefined && index==="regrade")openAgentRegrade();
     if (
       route === "run" &&
@@ -1290,7 +1313,8 @@ document.addEventListener("change", (e) => {
   if (t.id==="pack" || t.id==="ds") {
     const previous=dataset();
     if(t.id==="pack"){
-      packId=t.value;datasetId=state.datasets.find(d=>d.pack===packId)?.id ?? "";
+      packId=t.value;datasetId=defaultDatasetForPack(packId)?.id ?? "";
+      if(!datasetId && trail()[0]==="new"){workflows.dataset.datasetId="";workflows.dataset.runStage="input";resetDatasetSetupReceipt();}
     }else datasetId=t.value;
     if(trail()[0]==="new" && dataset()?.id!==previous?.id)clearVisualSnapshot(workflows.dataset);
     if(trail()[0]==="new" && workflows.dataset.lineageParentId){
@@ -1353,7 +1377,7 @@ document.addEventListener("submit", async (e) => {
   const runMode = workflowMode();
   if (!runMode) return;
   const w = workflows[runMode],ownsSetup=launchOwnsSetup();
-  if (!w?.approved || w.busy || state.active || currentRunStage(w)!=="execute") return;
+  if (!w?.approved || w.busy || runWorkspaceBusy(runMode) || currentRunStage(w)!=="execute") return;
   const form = e.target, approved = w.approved;
   const candidateIds = selectedModels(runMode);
   if (runMode === "quick" ? !canStartQuick() : !canStartDataset()) return;
@@ -1437,7 +1461,7 @@ document.addEventListener("click", async (e) => {
         if(stillHere())await render();
       }
     }
-    if (act === "cancel-import" && await allowPageReplacement("Discard import metadata") && stillHere()) { importDraft = null; await render(true); }
+    if (act === "cancel-import" && await allowPageReplacement("Discard import metadata") && stillHere()) { await discardDatasetImport(); await render(true); }
     if (act === "import") {
       if (!api.commitImport) throw Error("Reopen DASH to register a dataset with metadata.");
       if(importPicking || document.querySelector("#catalog-import[data-nav-saving]"))return;

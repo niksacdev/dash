@@ -61,3 +61,10 @@
 @media (prefers-reduced-motion:reduce) {
   .timing-signal { translate:none !important; }
 }
+
+.live-case-error { color:var(--danger-ink); }
+
+.agent-lane-contact { color:var(--muted); font-variant-numeric:tabular-nums; }
+@media (max-width:700px) {
+  .candidate-race-lane .agent-lane-contact { grid-column:1/-1; grid-row:2; }
+}

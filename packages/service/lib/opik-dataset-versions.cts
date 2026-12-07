@@ -1,4 +1,5 @@
 import {isDeepStrictEqual} from "node:util";
+import {largeRunCaseThreshold} from "./run-window-limits.cjs";
 import type {PinnedVisualCase} from "./visual-cases.cjs";
 import type {CaseRow} from "./run-types.cjs";
 import {statusCode,type CaseItem,type DatasetVersion,type NativeOpik} from "./opik-types.cjs";
@@ -36,15 +37,23 @@ export async function nativeVersion(api:NativeOpik,datasetId:string,items:CaseIt
   async function contents(v:DatasetVersion|undefined) {
     const rows=new Map<string,{id:string;data:Record<string,unknown>}>();
     if(!v)return rows;
+    const checkCount=(count:number)=>{
+      if(count>largeRunCaseThreshold)throw problem("The existing Opik dataset version exceeds the publisher’s "+largeRunCaseThreshold+"-case limit. Use a smaller dataset family for publication.");
+    };
+    checkCount(v.itemsTotal ?? 0);
+    let storedBytes=0;
     if(!v.versionHash)throw problem("Opik has not indexed the dataset version hash. Retry after indexing.",true);
     for(let page=1;;page++){
       const result=await api.datasets.getDatasetItems(datasetId,{page,size:100,version:v.versionHash,truncate:false},options);
       const items=result.content || [];
+      checkCount(Math.max(result.total ?? 0,rows.size+items.length));
       for(const row of items){
         // Native delta writes allocate IDs for new cases on the server. Read the
         // version's returned IDs before linking experiments or editing cases.
         const key=row.data?.case_id;
         if(!row.id || typeof key!=="string" || rows.has(key))throw problem("The native version contains an unidentified or duplicate case.");
+        storedBytes+=Buffer.byteLength(JSON.stringify(row.data),"utf8");
+        if(storedBytes>64*1024*1024)throw problem("The existing Opik dataset version exceeds the publisher’s 64 MiB readback limit. Use a smaller dataset family for publication.");
         rows.set(key,{id:row.id,data:row.data});
       }
       if(items.length<100 || page*100>=(result.total ?? Infinity))return rows;

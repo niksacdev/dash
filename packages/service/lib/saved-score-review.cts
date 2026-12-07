@@ -6,7 +6,8 @@ import {z} from "zod";
 import type {JudgeComparison} from "./judge-independence.cjs";
 import type {Graders} from "./graders.cjs";
 import {graderEvidence} from "./evaluation-cases.cjs";
-import {graderRequiredEvidence,requireAssessmentEvidence,storedAssessment,type GraderSpec} from "./grader-types.cjs";
+import {readGdpvalRubric} from "./gdpval-grading.cjs";
+import {savedGrader,graderRequiredEvidence,requireAssessmentEvidence,storedAssessment,type GraderSpec} from "./grader-types.cjs";
 import {quickGradingReference,hasExpectedAnswerFor} from "./grader-types.cjs";
 import {inspectionCaseReference,isInspectionCheck} from "./inspection-decision.cjs";
 import {isInformationalRule} from "./grader-catalog.cjs";
@@ -15,10 +16,11 @@ import {analyzeOutputs,buildReport,type RunReport} from "./run-report.cjs";
 import type {RuntimeAdapters} from "./runtime-types.cjs";
 
 export const reviewRequest=z.strictObject({run:z.string().min(1).max(200),caseId:z.string().min(1).max(200),grader:z.string().min(1).max(200),
-  expectedAnswer:z.string().trim().min(1).max(12000).optional(),allowHostedDecision:z.literal(true).optional()});
+  gdpvalJudgeId:z.string().trim().min(1).max(256).optional(),expectedAnswer:z.string().trim().min(1).max(12000).optional(),allowHostedDecision:z.literal(true).optional()});
 const record=storedAssessment.extend({candidate:z.string(),caseId:z.string()});
 const reviewSchema=z.object({id:z.string(),caseId:z.string(),graderId:z.string(),graderName:z.string(),version:z.number(),created:z.string(),
   source:z.enum(["saved run","dataset case","supplied for review","task and answer"]),status:z.enum(["grading","completed","interrupted"]),
+  gdpvalReview:z.object({originalGraderId:z.string(),grader:savedGrader,taskId:z.uuid(),sourceRevision:z.string(),rubricHash:z.string(),criteria:z.number().int().positive(),points:z.number().int().positive()}).optional(),
   checklistHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),comparisonIssue:z.string().optional(),finding:z.object({status:z.enum(["higher","equal","inconclusive"]),candidateId:z.string().optional()}).optional(),grades:z.array(record).max(2)});
 export type SavedReview=z.infer<typeof reviewSchema>;
 export type ReviewSummary=Pick<RunReport,"verdict"|"winnerId"|"summary">;
@@ -108,14 +110,15 @@ export class SavedScoreReviews {
     return this.db.prepare("SELECT record FROM saved_score_reviews WHERE run=? ORDER BY rowid").all(run).map(r=>reviewSchema.parse(jsonText(r.record)));
   }
   async assess(request:z.infer<typeof reviewRequest>,run:RunDetail,g:GraderSpec,row:CaseRow,
-    originalAnswer:string|null,graders:Graders,adapters:RuntimeAdapters,comparison:JudgeComparison) {
+    originalAnswer:string|null,graders:Graders,adapters:RuntimeAdapters,comparison:JudgeComparison,shutdown:AbortSignal) {
+    shutdown.throwIfAborted();
     if(this.busy)throw Error("A saved-answer review is already running. Wait for it to finish.");
     if(!run.report || (!["incomplete","ungraded"].includes(run.report.verdict) && !canChallengeVerdict(run.report,run)))
       throw Error("Open a finished comparison with saved answers before requesting a review.");
     if(g.type==="catalog" && isInformationalRule(g.ruleKey))throw Error("Choose a business quality grader for the saved answers.");
     if(g.type==="decision" && g.decision.provider==="openrouter" && !request.allowHostedDecision)
       throw Error("Confirm the hosted decision grader before sending saved answers and any grading facts.");
-    if(!graders.appliesToDataset(g,run.manifest.industry ?? "",run.manifest.pack?.id ?? "") && !run.manifest.graders.some(pin=>pin.id===g.id))
+    if(!request.gdpvalJudgeId && !graders.appliesToDataset(g,run.manifest.industry ?? "",run.manifest.pack?.id ?? "") && !run.manifest.graders.some(pin=>pin.id===g.id))
       throw Error("Choose a grader for this run’s industry and scenario.");
     const needs=graderRequiredEvidence(g).includes("reference");
     const captured=run.manifest.mode==="quick" ? quickGradingReference(g,originalAnswer) :
@@ -124,6 +127,7 @@ export class SavedScoreReviews {
     if(request.expectedAnswer && (!needs || sourced || hasExpectedAnswerFor(g,captured)))
       throw Error("This check uses the evidence already saved for the case. Clear the additional expected answer.");
     const reference=request.expectedAnswer ? quickGradingReference(g,request.expectedAnswer) : captured;
+    const rubric=request.gdpvalJudgeId?readGdpvalRubric(reference):undefined;
     const prepared=run.manifest.candidates.map(c=>{
       const result=run.results.find(r=>r.caseId===request.caseId && r.candidateId===c.id);
       if(!result || result.dispatchState || result.error || !result.output?.trim())throw Error("A candidate has no saved answer for this case. Open its trace and rerun that candidate if you need its response.");
@@ -134,6 +138,8 @@ export class SavedScoreReviews {
     });
     const id=randomUUID(),created=new Date().toISOString();
     const review:SavedReview={id,created,caseId:request.caseId,graderId:g.id,graderName:g.name,version:g.version,
+      ...(rubric && {gdpvalReview:{originalGraderId:request.grader,grader:g,taskId:rubric.taskId,sourceRevision:rubric.revision,
+        rubricHash:hash(rubric),criteria:rubric.items.length,points:rubric.items.reduce((sum,item)=>sum+item.points,0)}}),
       ...(isCompleteness(g) && prepared[0]?.evidence.completenessChecklist && {checklistHash:hash(prepared[0].evidence.completenessChecklist)}),
       status:"grading",source:request.expectedAnswer?"supplied for review":!needs?"task and answer":run.manifest.mode==="quick"?"saved run":"dataset case",grades:[]};
     const prior=this.list(run.manifest.id);
@@ -145,7 +151,11 @@ export class SavedScoreReviews {
     const save=()=>this.db.prepare("UPDATE saved_score_reviews SET record=? WHERE id=?").run(JSON.stringify(review),id);
     try {
       for(const {candidate,evidence} of prepared) {
-        const grade=await graders.assess(g,evidence,adapters,AbortSignal.timeout(190000),!!request.allowHostedDecision,comparison);
+        shutdown.throwIfAborted();
+        const signal=AbortSignal.any([shutdown,AbortSignal.timeout(190000)]);
+        const grade=await graders.assess(g,evidence,adapters,signal,!!request.allowHostedDecision,comparison);
+        // The grader converts a cancelled transport to an unscored observation. A closing review keeps only finished candidates.
+        shutdown.throwIfAborted();
         review.grades.push({...grade,id:randomUUID(),created:new Date().toISOString(),candidate,caseId:request.caseId});
         save();
       }

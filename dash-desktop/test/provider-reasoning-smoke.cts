@@ -52,7 +52,7 @@ async function checkLiveCaseQueue(bench:Bench,js:Render,wait:(check:string)=>Pro
     await wait(stage("Preparing evaluation"));
     assert.deepEqual(submitted,[]);
     releaseCheck();
-    await wait(stage("Waiting for DASH case admission"));
+    await wait(stage("Queued in DASH"));
     await Promise.race([firstCall,runDone.then(()=>{throw Error("Run ended before the first candidate request.");})]);
     assert.deepEqual(submitted,["first"]);
     releaseAnswer();
@@ -67,7 +67,7 @@ async function checkLiveCaseQueue(bench:Bench,js:Render,wait:(check:string)=>Pro
     const second=present(bench.detail(id).results.find(row=>row.caseId==="second"));
     const waited=present(second.dashQueue?.waitMs);
     assert.ok(waited>0);
-    expectDuration(groups["DASH evaluation harness"]["Wait for DASH case admission"],waited);
+    expectDuration(groups["DASH evaluation harness"]["Time in DASH queue"],waited);
     expectDuration(groups["Grader execution"]["Evaluate and record grades"],present(second.dashEvaluation?.gradingMs));
     assert.deepEqual(submitted,["first","second"]);
     assert.equal(second.score?.pass,true);
@@ -144,7 +144,7 @@ export async function checkProviderReasoning(file:string,appBench:Bench,js:Rende
     assert.equal(agentGroups["Model runtime · provider reported"],undefined);
     assert.deepEqual(agentGroups["Agent execution · host reported"],{"Reported model turns":"2","Reported tool completions":"1","Reported failed tool calls":"0","Tool trace coverage":"complete"});
     const agentResult=appBench.detail(agent.id).results[0];
-    expectDuration(agentGroups["DASH evaluation harness"]["Wait for DASH case admission"],present(agentResult.dashQueue?.waitMs));
+    expectDuration(agentGroups["DASH evaluation harness"]["Time in DASH queue"],present(agentResult.dashQueue?.waitMs));
     expectDuration(agentGroups["Grader execution"]["Evaluate and record grades"],present(agentResult.dashEvaluation?.gradingMs));
     await click(".agent-trace [data-journey-kind=tool]");
     const issuer="Array.from(document.querySelectorAll("+q(visible+" button")+")).find(b=>b.textContent==='Issuing model turn 1')";
@@ -173,7 +173,7 @@ export async function checkProviderReasoning(file:string,appBench:Bench,js:Rende
     assert.deepEqual(modelGroups["Model runtime · provider reported"],{"Model TTFT":"37 ms","Model load":"9 ms"});
     assert.deepEqual(modelGroups["Request observed by DASH"],{"Request to completion":"650 ms","Request to first visible output":"200 ms","First visible output to completion":"450 ms"});
     const modelResult=appBench.detail(model.id).results[0];
-    expectDuration(modelGroups["DASH evaluation harness"]["Wait for DASH case admission"],present(modelResult.dashQueue?.waitMs));
+    expectDuration(modelGroups["DASH evaluation harness"]["Time in DASH queue"],present(modelResult.dashQueue?.waitMs));
     expectDuration(modelGroups["Grader execution"]["Evaluate and record grades"],present(modelResult.dashEvaluation?.gradingMs));
     assert.equal(monitor.mock.callCount(),2);
     monitor.mock.mockImplementationOnce(()=>{throw Error("SYNTHETIC_PRIVATE_ERROR");});

@@ -498,7 +498,7 @@ function snapshotLabel(d:UiDataset) {
 function snapshotChooser(snapshots:UiDataset[]) {
   return formField("Choose a dataset snapshot",'<select data-grade-snapshot>'+opt("","Select a snapshot","")+
     snapshots.map(d=>opt(d.id,snapshotLabel(d),"")).join("")+'</select>')+
-    '<button type="button" data-grade-continue>Continue to dataset run</button> <button type="button" class="gc-secondary" data-grade-cancel>Cancel</button>';
+    '<button type="button" class="primary-action" data-grade-continue>Continue to dataset run</button> <button type="button" class="gc-secondary" data-grade-cancel>Cancel</button>';
 }
 let graderActionSequence=0;
 async function openGraderRun(g:UiGrader,d:UiDataset,isCurrent:()=>boolean) {
@@ -507,7 +507,7 @@ async function openGraderRun(g:UiGrader,d:UiDataset,isCurrent:()=>boolean) {
   const options=read.options;
   if(!isCurrent())return;
   const w=workflows.dataset;
-  if(state.active || w.busy)throw Error("Another run or preparation is active. Finish it before setting up a dataset run.");
+  if(runWorkspaceBusy("dataset") || w.busy)throw Error("Another run or preparation is active. Finish it before setting up a dataset run.");
   if(!options.available.some(row=>row.id===g.id))throw Error("This version applies to a different industry or scenario.");
   const issue=datasetGraderEvidenceIssue(g,options,d.count);
   if(issue)throw Error(issue);
@@ -1148,7 +1148,7 @@ document.addEventListener("submit",async e=>{
         if (!run || run.manifest.id!==f.dataset.id || !result?.output) throw Error("Open the saved response before testing its output.");
         if (retrySample && !await allowPageReplacement("Replace output test","the current output test",f)) return;
         const row=!result.dispatchedMessages && run.manifest.datasetId ?
-          (await api.dataset(run.manifest.datasetId)).rows.find(r=>r.case_id===result.caseId) : undefined;
+          await readDatasetCase(run.manifest.datasetId,result.caseId) : undefined;
         if (!stillHere()) return;
         const input=result.dispatchedMessages ?? row?.messages ?? (row ? {prompt:row.prompt || run.manifest.pack?.system,input:row.input} : run.manifest.prompt);
         retrySample={error:"",draft:{grader,input:typeof input==="string"?input:JSON.stringify(input ?? "",null,2),output:result.output,reference:"",trajectory:""}};

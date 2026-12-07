@@ -129,7 +129,7 @@ function agentCatalogPage(bench=false) {
     heading("Workspace","Agents","Connect owner-deployed agents. Compare two agents across providers or compare versions of the same agent.");
   const actions=(families.length || bench?'<div class="agent-launch-actions"><span data-agent-count role="status"></span>'+
       (valid?'<button type="button" class="primary-action" data-agent-attach="'+mode+'">Use in '+target+'</button>':
-        '<button type="button" class="primary-action" data-agent-launch="quick">'+(bench?'Single case':'Agent EvalBench · Single case')+'</button><button type="button" data-agent-launch="dataset">'+(bench?'Dataset':'Agent EvalBench · Dataset')+'</button>')+
+        '<button type="button" class="primary-action" data-agent-launch="quick">'+(bench?'Single case':'Agent EvalBench · Single case')+'</button><button type="button" class="primary-action" data-agent-launch="dataset">'+(bench?'Dataset':'Agent EvalBench · Dataset')+'</button>')+
       '</div>':'');
   return title+
     (valid?'<p>'+link("← Return to "+target,modeRoute(mode),"link")+'</p><p>Use your selected versions to replace the candidates in this draft. Return to keep the current lanes.</p>':'')+

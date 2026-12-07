@@ -449,7 +449,14 @@ form:has([data-gdpval-mode][open][data-reviewing-case]) [data-custom-outcome] {d
 .variation-proposal h4 {margin-block:0 .35rem}
 .variation-proposal > details {margin-block:.75rem}
 .variation-request,.variation-proposal details p {white-space:pre-wrap;overflow-wrap:anywhere}
-.variation-request mark {background:var(--selected);color:var(--ink);text-decoration:underline;text-decoration-color:var(--accent-strong);text-underline-offset:.18em}
+.gdpval-condition-set {border:0;padding:0;min-width:0;margin:.65rem 0}
+.gdpval-condition-set legend {font-weight:650}
+.gdpval-condition-set p {margin:.25rem 0}
+.gdpval-condition-options {display:flex;gap:.4rem .9rem;flex-wrap:wrap}
+.gdpval-condition-options label {display:inline-flex;align-items:center;gap:.45rem;min-height:44px;cursor:pointer}
+.gdpval-condition-options input {width:1.1rem;height:1.1rem;margin:0}
+.gdpval-variations .sim-kind-anchoring {--sim-line:light-dark(#216954,#86cfb5);--sim-wash:light-dark(#e9f6ef,#19352e)}
+.variation-request mark {background:var(--sim-wash);color:var(--ink);text-decoration:underline;text-decoration-color:var(--sim-line);text-underline-offset:.18em}
 
 .overview-gdpval {margin-block:1rem;padding:1rem 1.15rem;border:1px solid var(--border);border-radius:.6rem;background:var(--panel)}
 .overview-gdpval h2,.overview-gdpval p {margin:0 0 .4rem}

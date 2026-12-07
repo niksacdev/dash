@@ -62,7 +62,7 @@ export interface UiPairedVerdicts {metricId:string;paired:number;gained:number;l
 export interface UiReport {
   inferenceDiagnostics?:UiInferenceDiagnostics[];
   pairedVerdicts?:UiPairedVerdicts[];
-  variationScores?:{taskId:string;title:string;occupation:string;condition:UiVariationKind;candidateId:string;control:number|null;variation:number|null;delta:number|null}[];
+  variationScores?:{taskId:string;title:string;occupation:string;condition:UiVariationKind;conditions?:UiVariationKind[];candidateId:string;control:number|null;variation:number|null;delta:number|null}[];
   caseCount:number;
   scorecard?:UiScorecard;
   cacheIssue?: string;
@@ -170,6 +170,7 @@ export type UiOpikStatus =
       project: string;
       apiUrl: string;
       hasDashboard: boolean;
+      publicationIssue?: string;
     } & (
       | { state: "synced"; receipt: UiOpikReceipt }
       | { state: "ready" | "syncing"; receipt: null }

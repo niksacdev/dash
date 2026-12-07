@@ -1,3 +1,5 @@
+import {stageDatasetStream,type StagedDataset} from "./paged-datasets.cjs";
+import {checkUserDatasetCase} from "./dataset-input.cjs";
 import type {UiPlanningEvent, UiVisualEvidence} from "../contracts/index.cjs";
 import {gdpvalBootstrapDirectory,loadGdpvalTask,gdpvalRevision,gdpvalSourceUrl,gdpvalRowUrl,gdpvalTaskPins} from "./gdpval-source.cjs";
 import {gdpvalKnowledgePins} from "./gdpval-knowledge-catalog.cjs";
@@ -13,6 +15,7 @@ import { z } from "zod";
 import {previewStructuredMessages} from "./quick-structure.cjs";
 import {calibrationTarget} from "./grader-types.cjs";
 import {weightsSchema} from "./scorecard.cjs";
+import {readRunWindow,readRunWindowCase,windowRequest} from "./run-window.cjs";
 import {operatorRunDetail} from "./export-diagnostics.cjs";
 import { desktopFailure } from "./desktop-errors.cjs";
 import {alpamayoFrameIssue} from "./alpamayo-contract.cjs";
@@ -77,13 +80,19 @@ export function createWorkspaceService(bench:Bench,options:WorkspaceOptions,rele
   const sampleDevice=ports.sampleDevice ?? createDeviceSampler({userData:options.profileDirectory,getAppMetrics:()=>[]});
   const cursorNumber=z.number().int().nonnegative().safe();
   const laneCursors=z.array(z.strictObject({candidateId:modelId,caseId:idSchema,offset:cursorNumber,usageRevision:cursorNumber})).max(4);
-  let pendingImport:{token:string;name:string;pack:string;rows:DatasetCase[]}|null=null;
+  let pendingImport:{token:string;name:string;pack:string;rows:DatasetCase[]}|{token:string;staged:StagedDataset}|null=null;
+  let importing:AbortController|undefined;
+  function clearImport(){
+    importing?.abort();importing=undefined;
+    if(pendingImport && "staged" in pendingImport)pendingImport.staged.discard();
+    pendingImport=null;
+  }
   let importGeneration=0;
   function cancelPlanning():void {
     guide.cancel();
     bench.workflow.cancel();
     importGeneration++;
-    pendingImport=null;
+    clearImport();
   }
   async function openExternal(url:string,recovery:string):Promise<void> {
     const open=capability(ports,"openExternal","open a browser");
@@ -116,8 +125,21 @@ export function createWorkspaceService(bench:Bench,options:WorkspaceOptions,rele
     readVisualEvidence:id=>visualReview(bench.visualEvidence.describe(id)),
     readVisualFrame:(id,index)=>bench.visualEvidence.readFrame(id,index),
     reviseVisualEvidence:(id,frames)=>visualReview(bench.visualEvidence.revise(id,frames)),
-    dataset:raw=>bench.dataset(identifier(raw)),
+    dataset:raw=>{
+      const id=identifier(raw),page=bench.datasetPage(id,0,200);
+      if(page.count>page.rows.length)throw Error("Open the dataset catalogue to browse this snapshot in pages.");
+      const {count:_,offset:__,...snapshot}=page;
+      return snapshot;
+    },
+    datasetPage:(raw,offset,limit)=>bench.datasetPage(identifier(raw),z.number().int().nonnegative().safe().parse(offset),z.number().int().min(1).max(200).parse(limit)),
+    datasetCase:(raw,caseId)=>bench.datasetCase(identifier(raw),identifier(caseId)),
     detail:raw=>operatorRunDetail(bench.detail(identifier(raw))),
+    runWindow:raw=>{
+      const request=windowRequest.parse(raw),job=bench.activeRun(request.id);
+      const active=Array.from(job?.lanes.values() ?? [],({caseId,candidateId,grading,agentProgress})=>({caseId,candidateId,grading,agentProgress}));
+      return readRunWindow(bench.db,request,(id,status)=>bench.visibleStatus(id,status),{active,...(job?.partial && "stage" in job.partial && {stage:job.partial.stage})});
+    },
+    runWindowCase:raw=>readRunWindowCase(bench.db,raw,(id,status)=>bench.visibleStatus(id,status)),
     listPlatformTraces:()=>bench.platformTraces.list(),
     getPlatformTrace:request=>bench.platformTraces.detail(identifier(request)),
     readPlatformReasoning:(request,step)=>bench.platformTraces.readReasoning(identifier(request),z.uuid().parse(step)),
@@ -188,7 +210,7 @@ export function createWorkspaceService(bench:Bench,options:WorkspaceOptions,rele
       z.enum(["systemone","mlx-vlm"]).optional().parse(protocol)),
     saveGrader:value=>bench.graders.save(value,bench.servers.filter(s=>s.online).flatMap(s=>s.models)),
     graderDatasetIds:id=>bench.graderDatasetIds(identifier(id)),
-    datasetGraderOptions:(id,prompt)=>bench.datasetGraderOptions(identifier(id),prompt===undefined ? undefined : identifier(prompt)),
+    datasetGraderOptions:(id,prompt)=>bench.reviewDatasetGraderOptions(identifier(id),prompt===undefined ? undefined : identifier(prompt)),
     graderRuns:id=>bench.graderRuns(identifier(id)),
     setGeneralGraderDefault:(id,enabled)=>bench.setGeneralGraderDefault(identifier(id),z.boolean().parse(enabled)),
     draftCaseAnswer:(id,requestId)=>bench.draftCaseAnswer(identifier(id),z.uuid().parse(requestId)),
@@ -213,7 +235,7 @@ export function createWorkspaceService(bench:Bench,options:WorkspaceOptions,rele
         const {manifest,results}=bench.detail(run), result=results[index];
         const selected=bench.graders.get(grader);
         if (!result || (result.error && !(selected.type==="trajectory" && result.agent?.remoteRunId))) throw Error("Choose a completed response or a saved agent trace for an action check.");
-        const row=manifest.datasetId ? bench.dataset(manifest.datasetId).rows.find(x=>x.case_id===result.caseId) : undefined;
+        const row=manifest.datasetId ? bench.datasetCase(manifest.datasetId,result.caseId) : undefined;
         comparison=bench.requireIndependentJudge(selected,manifest.candidates,results);
         evidence=graderEvidence(manifest,row ?? {case_id:result.caseId},result,selected.type==="catalog",grader);
         if (manifest.mode==="quick" && graderRequiredEvidence(selected).includes("reference"))
@@ -273,20 +295,35 @@ export function createWorkspaceService(bench:Bench,options:WorkspaceOptions,rele
       const pack=identifier(value);
       bench.pack(pack);
       const generation=++importGeneration;
+      clearImport();
       const file=source===undefined ? await capability(ports,"chooseDatasetFile","choose a dataset file")() :
         z.strictObject({name:z.string().min(1).max(255).regex(/^[^/\\\x00-\x1f]+$/),text:z.string().max(2_000_000)}).parse(source);
       if(!file || importGeneration!==generation)return null;
+      if("stream" in file){
+        const controller=new AbortController();
+        importing=controller;
+        let staged:StagedDataset;
+        try{staged=await stageDatasetStream(bench.db,bench.pack(pack).pack,path.basename(file.name),file.stream(),controller.signal);}
+        catch(error){if(controller.signal.aborted)return null;throw error;}
+        finally{if(importing===controller)importing=undefined;}
+        if(importGeneration!==generation){staged.discard();return null;}
+        const token=randomUUID();
+        pendingImport={token,staged};
+        return {token,name:staged.name,pack,version:staged.first.dataset_version,split:staged.first.split,count:staged.count};
+      }
       const rows=bench.previewImport(pack,file.text);
+      rows.forEach(checkUserDatasetCase);
       const draft={token:randomUUID(),name:path.basename(file.name),pack,rows};
       pendingImport=draft;
       return {token:draft.token,name:draft.name,pack,version:rows[0].dataset_version,split:rows[0].split,count:rows.length};
     },
+    cancelDatasetImport:raw=>{if(pendingImport?.token===identifier(raw))clearImport();},
     commitImport:(token,metadata)=>{
       if (!pendingImport || token!==pendingImport.token) throw Error("Choose your dataset file again.");
       if (!metadata || typeof metadata!=="object" || Array.isArray(metadata)) throw Error("Enter dataset metadata.");
-      const {pack,name,rows}=pendingImport;
-      const result=bench.importRows(pack,name,rows,metadata);
-      pendingImport=null;
+      const result="staged" in pendingImport ? pendingImport.staged.commit(bench.catalog,metadata) :
+        bench.importRows(pendingImport.pack,pendingImport.name,pendingImport.rows,metadata);
+      clearImport();
       return result;
     },
     export:async value=>{
@@ -326,20 +363,20 @@ export function createWorkspaceService(bench:Bench,options:WorkspaceOptions,rele
   }
   async function waitForRun(raw:string):Promise<void> {
     if(closing)throw Error("The workspace is closing. Reopen it before trying this action.");
-    const id=identifier(raw), job=bench.active;
-    if(job?.id===id){await job.done;return;}
+    const id=identifier(raw), job=bench.activeRun(id);
+    if(job){await job.done;return;}
     try {
       if(!bench.db.prepare("SELECT 1 FROM runs WHERE id=?").get(id))throw Error("Unknown run.");
+      const task=bench.finishBatchSummary(id);
+      pending.add(task);
+      try{await task;}finally{pending.delete(task);}
     } catch(error){throw Error(desktopFailure("detail",error));}
   }
   async function drain():Promise<void> {
     cancelPlanning();
     historyRestore.abort();
-    const job=bench.active;
-    // A model-only job also retains the connection for its terminal write.
-    if(job)bench.stop(job.id);
     const shutdown=bench.beginShutdown();
-    await Promise.allSettled([shutdown,job?.done,historyTask,postRun.stop(),...pending]);
+    await Promise.allSettled([shutdown,historyTask,postRun.stop(),...pending]);
     bench.postRun=undefined;
     try {await ports.stopMonitoring?.();} finally {release();}
   }

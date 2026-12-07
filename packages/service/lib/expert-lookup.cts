@@ -23,7 +23,7 @@ interface ExpertRequest<T> {
   stage:string; instructions:string; payload:Record<string,unknown>; schema:FindingsSchema;
   validate:(value:Record<string,unknown>)=>T;
   route:PlanningRoute;signal:AbortSignal;domain:Domain;excludeTaskIds:readonly string[];
-  search?:ExpertSearch;toolInstructions:string;modelId?:string|null;actor:UiPlatformActor;activeObjective:string;
+  search?:ExpertSearch;maxTokens?:number;toolInstructions:string;modelId?:string|null;actor:UiPlatformActor;activeObjective:string;
 }
 /** Both planning stages consult the same verified public excerpts and retain identical source receipts. */
 export async function readExpertLookup({search,domain,query,activeObjective,excludeTaskIds,signal}:{
@@ -46,15 +46,16 @@ export async function readExpertLookup({search,domain,query,activeObjective,excl
 }
 export async function consultDomainExpert<T>(request:ExpertRequest<T>):Promise<{findings:T;receipt?:ExpertLookupReceipt}> {
   const {route,stage,instructions,payload,schema,validate,signal,search}=request;
+  const maxTokens=request.maxTokens ?? 550;
   const output={advisoryMetrics:true,modelId:request.modelId,actor:request.actor} as const;
-  if(!search)return {findings:await route.ask(stage,instructions,payload,schema,550,validate,undefined,output)};
+  if(!search)return {findings:await route.ask(stage,instructions,payload,schema,maxTokens,validate,undefined,output)};
   const querySchema={type:"string",maxLength:180,description:"Short professional search terms when necessary. Use an empty string to answer directly."};
   // The same first turn either answers or requests a lookup. The second turn cannot request another tool.
   const properties={...schema.properties,gdpvalSearch:querySchema};
   // While requesting evidence the expert has no findings yet.
   const optionalFindings={type:"array",items:{type:"string",maxLength:180},maxItems:3};
   const toolSchema={...schema,properties:{...properties,...("metrics" in schema.properties && {metrics:optionalFindings}),...("requirements" in schema.properties && {requirements:optionalFindings})},required:[...schema.required,"gdpvalSearch"]};
-  const initial=await route.ask<{query:string}|{findings:T}>(stage,instructions+"\n"+request.toolInstructions,payload,toolSchema,550,
+  const initial=await route.ask<{query:string}|{findings:T}>(stage,instructions+"\n"+request.toolInstructions,payload,toolSchema,maxTokens,
     result=>typeof result.gdpvalSearch==="string" && result.gdpvalSearch.trim()
       ? {query:queryText.parse(result.gdpvalSearch)}:{findings:validate(result)},undefined,output);
   if("findings" in initial)return initial;
@@ -68,6 +69,6 @@ export async function consultDomainExpert<T>(request:ExpertRequest<T>):Promise<{
   const status=receipt.status;
   const findings=await route.ask(stage+" after GDPval lookup",instructions+"\n"+request.toolInstructions+
     "\nThe lookup has finished. Return final findings grounded in the operator's task. No further tool is available.",
-    {...payload,gdpvalLookup:{status,examples:hits.map(({occupation,excerpt})=>({occupation,excerpt}))}},schema,550,validate,undefined,output);
+    {...payload,gdpvalLookup:{status,examples:hits.map(({occupation,excerpt})=>({occupation,excerpt}))}},schema,maxTokens,validate,undefined,output);
   return {findings,receipt};
 }

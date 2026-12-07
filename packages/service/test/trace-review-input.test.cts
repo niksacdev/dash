@@ -7,7 +7,7 @@ import type {PublishedCase} from "../lib/opik-review-read.cjs";
 import type {SyncReceipt} from "../lib/opik-types.cjs";
 import {startPostRunServices} from "../lib/post-run.cjs";
 import type {LocalCandidate} from "../lib/runtime-types.cjs";
-import {readTraceReviewRun} from "../lib/trace-review-input.cjs";
+import {openTraceReviewSource} from "../lib/trace-review-input.cjs";
 import {inventory,present,reply,withoutPower} from "./runtime-fixtures.cjs";
 
 async function recorded(){
@@ -85,7 +85,24 @@ test("malformed records that claim a sibling trace cannot authorize that identit
   const record=original.assessments.find(a=>a.candidate===fourth.candidateId && a.caseId===fourth.caseId && a.graderId===grade);
   assert.ok(record);
   bench.db.prepare("INSERT INTO assessments VALUES(?,?,?,?,?,?)").run("foreign-row",id,fourth.candidateId,fourth.caseId,record.created,JSON.stringify(record));
-  const snapshot=readTraceReviewRun(bench.db,id);
+  const source=openTraceReviewSource(bench.db,id);
+  for(const invalid of [first,second,third])assert.equal(source.read(invalid.candidateId,invalid.caseId,invalid.trace.id),undefined);
+  const snapshot=present(source.read(fourth.candidateId,fourth.caseId,fourth.trace.id));
   assert.deepEqual(snapshot.results.map(r=>r.trace.id),[fourth.trace.id]);
   assert.equal(snapshot.assessments.filter(a=>a.graderId===grade).length,1);
+});
+
+test("a reviewer reads only the indexed case and its grader receipts in a sparse 300,000-case run",async t=>{
+  const {bench,id,original}=await recorded();
+  t.after(()=>bench.db.close());
+  const selected=original.results[0];
+  bench.db.prepare(`WITH RECURSIVE cases(n,id) AS (
+    VALUES(1,'lot-1') UNION ALL SELECT n+1,'lot-'||(n+1) FROM cases WHERE n<300000)
+    UPDATE runs SET manifest=json_set(manifest,'$.caseIds',json((SELECT json_group_array(id) FROM cases))) WHERE id=?`).run(id);
+  const source=openTraceReviewSource(bench.db,id),page=present(source.read(selected.candidateId,selected.caseId,selected.trace.id));
+  assert.deepEqual(page.manifest.caseIds,[selected.caseId]);
+  assert.deepEqual(page.results.map(r=>r.trace.id),[selected.trace.id]);
+  assert.ok(page.assessments.every(a=>a.candidate===selected.candidateId && a.caseId===selected.caseId));
+  assert.equal(source.read(selected.candidateId,"lot-300000",selected.trace.id),undefined);
+  assert.equal(source.reviewable(),true);
 });

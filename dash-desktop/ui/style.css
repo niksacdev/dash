@@ -89,6 +89,9 @@ button,
   --button-active: #e8b700;
   --button-ink: #252116;
   --button-border: light-dark(transparent, #806300);
+  --button-disabled: light-dark(#f2e8bf, #3d392c);
+  --button-disabled-ink: light-dark(#5d553c, #c7c1b0);
+  --button-disabled-border: light-dark(#a79868, #6f6751);
 }
 :where(button[aria-pressed], .choose-slot, .remove-model, .wf-domain) {
   --button-fill: var(--surface-soft);
@@ -742,6 +745,8 @@ a.link:hover {
 @media(max-width:790px){.starting-grid{grid-template-columns:1fr}.roster-group{grid-template-columns:1fr;gap:0}.group-name{padding:2px 0 6px}}
 @media(max-width:680px){.launch-strip{flex-direction:column}.launch-side{width:100%;grid-template-columns:1fr 90px}}
 
+[data-window-jump] input {width:7em}
+.history-choice strong {color:var(--accent-strong)}
 .history-master {display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:14px;margin-block:14px;align-items:start}
 .run-browser-list {max-height:clamp(180px,35vh,360px);overflow:auto;scrollbar-gutter:stable}
 .run-browser-list ul {list-style:none;margin:0;padding:0}
@@ -755,8 +760,15 @@ a.link:hover {
 .history-row-tags {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:4px}
 .history-collections>summary {cursor:pointer;color:var(--muted);margin:.75rem 0}
 .history-choice {border-left:3px solid transparent;padding:8px}
-.history-choice[aria-current=page] {border-left-color:var(--accent);background:var(--selected)}
-.history-choice:focus-visible {outline-offset:-2px}
+.history-run-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;border-bottom:1px solid var(--border)}
+.history-run-row .history-choice {min-width:0;border-bottom:0}
+.history-run-row .history-choice>div {min-width:0;overflow-wrap:anywhere}
+.history-run-row:has(.history-summary[aria-current=page]) {background:var(--selected)}
+.history-run-row:has(.history-summary[aria-current=page]) .history-choice {border-left-color:var(--accent)}
+.history-summary {align-self:center;padding:.5rem;font-size:.85rem}
+.history-choice:hover strong {text-decoration:underline}
+.history-choice:focus-visible,.history-summary:focus-visible {outline-offset:-2px}
+@media(max-width:560px){.history-run-row .history-choice {align-items:flex-start;flex-direction:column;gap:.35rem}.history-summary {padding-inline:.25rem}}
 .inspected-run .bar {align-items:flex-start;flex-wrap:wrap}
 @media(max-width:900px){.history-master {grid-template-columns:1fr}}
 

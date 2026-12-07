@@ -1,4 +1,4 @@
-import type {CandidateUsage, UiStartEvidence} from "../contracts/index.cjs";
+import type {AgentContact, AgentWorkEvent, CandidateUsage, UiStartEvidence} from "../contracts/index.cjs";
 import {agentDigest,matchesSavedAgentVersion,savedAgentFlow,type AgentFlow} from "./agent-versions.cjs";
 import {z} from "zod";
 import {hasPrivateAgentChannel,publicAgentMetadata} from "./agent-public-text.cjs";
@@ -28,6 +28,9 @@ export class AgentStatusReadFailure extends ProviderFailure {
       (status===401 || status===403 ? "Check the profile credentials and access to the recorded run ID." :
         "Inspect the recorded run ID in the gateway before starting another attempt."));
   }
+}
+export class AgentConnectionLost extends ProviderFailure {
+  constructor(){super("DASH lost contact with the accepted agent run after three failed status checks. Inspect the recorded run ID in the gateway before starting another attempt.");}
 }
 /** Safe to surface even when the final host output itself must be withheld. */
 export class AgentWithheldAnswer extends ProviderFailure {}
@@ -176,6 +179,7 @@ export function bindPublicRationale(receipt:AgentRunReceipt,output:string|null):
 /** A separate local trace channel. Candidate answers and shared telemetry never carry these bytes. */
 export type ProviderReasoningSink = (turn:number,text:string,truncated?:boolean)=>void;
 export interface AgentInvokeOptions {
+  onLiveObservation?:(event:{contact:AgentContact}|{work:AgentWorkEvent})=>void;
   onProviderReasoning?:ProviderReasoningSink;
   signal:AbortSignal;
   apiKey?:string;

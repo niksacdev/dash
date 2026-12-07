@@ -7,6 +7,8 @@ export type * from "./grader-plan-types.cjs";
 export type * from "./platform-trace-types.cjs";
 export type * from "./report-types.cjs";
 export type * from "./run-series-types.cjs";
+export type * from "./run-window-types.cjs";
+import type {RunWindowCommands} from "./run-window-types.cjs";
 export type * from "./visual-evidence-types.cjs";
 export type * from "./workbench-types.cjs";
 
@@ -17,4 +19,4 @@ import type {VisualEvidenceCommands} from "./visual-evidence-types.cjs";
 import type {WorkbenchCommands} from "./workbench-types.cjs";
 
 /** Operations shared by the desktop transport and programmatic callers. */
-export interface WorkspaceCommands extends ExpertKnowledgeCommands, GdpvalCommands, PlatformTraceCommands, VisualEvidenceCommands, WorkbenchCommands {}
+export interface WorkspaceCommands extends RunWindowCommands, ExpertKnowledgeCommands, GdpvalCommands, PlatformTraceCommands, VisualEvidenceCommands, WorkbenchCommands {}

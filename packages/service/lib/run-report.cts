@@ -28,7 +28,7 @@ const gradedCase = z.object({caseId:z.string(),values:z.array(scoreValue)});
 const method = z.enum(["deterministic","llm-judge","opik-judge","opik-metric","decision-model"]);
 const lineage = graderLibrary.pick({scope:true,familyId:true,parentRevisionId:true});
 const metricSpec = z.object({id:z.string(),label:z.string(),version:z.union([z.number(),z.string()]).nullable(),method,threshold:z.number(),judge:z.string().nullable(),builtIn:z.boolean(),decisionPolicy:decisionPolicy.optional(),lineage:lineage.optional(),informational:z.boolean().optional()});
-const variationScore=z.object({taskId:z.string(),title:z.string(),occupation:z.string(),condition:z.enum(variationKinds),
+const variationScore=z.object({taskId:z.string(),title:z.string(),occupation:z.string(),condition:z.enum(variationKinds),conditions:z.array(z.enum(variationKinds)).optional(),
   candidateId:z.string(),control:z.number().nullable(),variation:z.number().nullable(),delta:z.number().nullable()});
 const reportMetric = metricSpec.extend({
   comparisonIssue:z.string().optional(),totalCases:z.number(), pairedCases:z.number(), caseScores:z.array(gradedCase), values:z.array(z.object({
@@ -241,7 +241,7 @@ function variationScores(manifest:RunData["manifest"],metrics:Metric[]) {
   return pairs.flatMap(pair=>manifest.candidates.map(candidate=>{
     const control=scores.get(coordinate(candidate.id,pair.controlCaseId)) ?? null;
     const variation=scores.get(coordinate(candidate.id,pair.variationCaseId)) ?? null;
-    return {taskId:pair.taskId,title:pair.title,occupation:pair.occupation,condition:pair.condition,
+    return {taskId:pair.taskId,title:pair.title,occupation:pair.occupation,condition:pair.condition,...(pair.conditions && {conditions:pair.conditions}),
       candidateId:candidate.id,control,variation,delta:control===null || variation===null ? null : variation-control};
   }));
 }
@@ -284,7 +284,12 @@ export function analyzeOutputs({ manifest, results, assessments }:Pick<RunData,"
   };
 }
 
-function comparison(status:string, analysis:ReturnType<typeof analyzeOutputs>, guardFalseAccepts:boolean,unscoredMeasures:number):{verdict:RunReport["verdict"];summary:string;winnerId?:string} {
+type ComparisonEvidence={
+  caseCount:number;candidates:{id:string;label:string}[];
+  metrics:{informational?:boolean;pairedCases:number;values:{score:number|null}[]}[];
+  observedOutcomes:{field:string;values:{candidateId:string;count:number;total:number}[]}[];
+};
+export function comparison(status:string, analysis:ComparisonEvidence, guardFalseAccepts:boolean,unscoredMeasures:number):{verdict:RunReport["verdict"];summary:string;winnerId?:string} {
   const {caseCount,candidates}=analysis;
   const metrics=analysis.metrics.filter(metric=>!metric.informational);
   if (status !== "completed") return { verdict: "incomplete", summary: "The run ended with status " + status + ". Available case evidence is shown below." };

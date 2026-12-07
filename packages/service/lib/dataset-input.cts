@@ -26,6 +26,32 @@ export function validateCase(row:Record<string,unknown>, pack:ScenarioPack) {
   if (typeof row.reference === "string" && !row.reference.trim()) throw Error("The reference answer is empty");
 }
 
+export function checkUserDatasetCase(row:DatasetCase){
+  if(isRecord(row.source_locator) && ["gdpval-content-v1","dash-gdpval-variation-v1"].includes(String(row.source_locator.kind)))
+    throw Error("Use the GDPval catalogue to import a published or approved case.");
+}
+
+export function parseDatasetRow(line:string,pack:ScenarioPack):DatasetCase {
+  let parsed:unknown;
+  try{parsed=jsonText(line);}catch{throw Error("Invalid JSON");}
+  const row=objectValue(parsed,"case");
+  if (duplicateKey(line) !== null) throw Error("Duplicate JSON key");
+  if(typeof row.case_id!=="string" || !/^[\w.-]{1,100}$/.test(row.case_id))throw Error("Missing, invalid or duplicate case ID");
+  validateCase(row, pack);
+  if (pack.kind !== "reference") {
+    if(!isRecord(row.input) || !isRecord(row.gold))throw Error("Expected input and gold objects");
+    if (pack.sourceText && typeof row.input[pack.sourceText] !== "string")
+      throw Error("Missing source text");
+    for(const check of pack.checks){
+      if(!check.optional && field(row,check.ref)===undefined)throw Error("Missing "+check.ref);
+    }
+    if (![pack.accept, pack.review].includes(String(row.gold[pack.decisionField])))
+      throw Error("Invalid gold decision");
+  }
+  if (!isCaseRow(row) || !row.dataset_version.trim()) throw Error("Expected split and dataset_version");
+  return row;
+}
+
 export function parseDataset(text:string, pack:ScenarioPack):DatasetCase[] {
   if (Buffer.byteLength(text) > 2_000_000)
     throw Error("Maximum dataset size is 2 MB.");
@@ -34,31 +60,8 @@ export function parseDataset(text:string, pack:ScenarioPack):DatasetCase[] {
   for (const [i, line] of text.split(/\r?\n/).entries()) {
     if (!line.trim()) continue;
     try {
-      const row = objectValue(jsonText(line),"case");
-      if (duplicateKey(line) !== null) throw Error("Duplicate JSON key");
-      if (
-        !row ||
-        !/^[\w.-]{1,100}$/.test(
-          typeof row.case_id === "string" ? row.case_id : "",
-        ) ||
-        seen.has(row.case_id)
-      )
-        throw Error("Missing, invalid or duplicate case ID");
-      validateCase(row, pack);
-      if (pack.kind !== "reference") {
-        if (
-          !isRecord(row.input) || !isRecord(row.gold)
-        )
-          throw Error("Expected input and gold objects");
-        if (pack.sourceText && typeof row.input[pack.sourceText] !== "string")
-          throw Error("Missing source text");
-        for (const check of pack.checks)
-          if (!check.optional && field(row, check.ref) === undefined)
-            throw Error("Missing " + check.ref);
-        if (![pack.accept, pack.review].includes(String(row.gold[pack.decisionField])))
-          throw Error("Invalid gold decision");
-      }
-      if (!isCaseRow(row) || !row.dataset_version.trim()) throw Error("Expected split and dataset_version");
+      const row=parseDatasetRow(line,pack);
+      if(seen.has(row.case_id))throw Error("Missing, invalid or duplicate case ID");
       if (
         rows.length &&
         (rows[0].split !== row.split ||
