@@ -20,6 +20,8 @@ test("stream a large dataset, reopen both active agent comparisons and verify sa
   const directory=mkdtempSync(join(tmpdir(),"dash-large-agent-workspace-"));
   const file=join(directory,"inspection.jsonl");
   const profileDirectory=join(directory,"profile");
+  const minFree=3*1024**3;
+  const familyLimitGiB=size<=5000?2:complete && size>=300_000?12:8;
   const budget=()=>{const fs=statfsSync(directory);return fs.bavail*fs.bsize;};
   const dbBytes=()=>["","-shm","-wal"].map(suffix=>join(profileDirectory,"dash.sqlite"+suffix))
     .reduce((sum,path)=>sum+(existsSync(path)?statSync(path).size:0),0);
@@ -62,7 +64,7 @@ test("stream a large dataset, reopen both active agent comparisons and verify sa
     host:{chooseDatasetFile:async()=>({name:"inspection.jsonl",stream:()=>createReadStream(file)})},
     adapters:{discover:async()=>[],invoke:async()=>assert.fail("Unexpected model call"),...operations}};
   try{
-    assert.ok(budget()>=3*1024**3,"This probe needs at least 3 GiB free.");
+    assert.ok(budget()>=minFree,"This probe needs at least 3 GiB free.");
     const writer=await open(file,"wx",0o600);
     try{
       for(let first=0;first<size;first+=512){
@@ -85,9 +87,15 @@ test("stream a large dataset, reopen both active agent comparisons and verify sa
       peakSqliteBytes=Math.max(peakSqliteBytes,bytes);
       if(complete && size>5_000 && Math.floor(elapsed()/5000)%6===0)console.error(JSON.stringify({elapsedMs:elapsed(),submissions,answered,peak,sqliteBytes:bytes}));
       if(stopReason)return;
-      if(budget()<3*1024**3 || bytes>8*1024**3 || performance.now()-startedMonotonic>14_300_000){
-        stopReason="Benchmark reached its storage or elapsed-time budget.";
-        void Promise.allSettled(ids.map(id=>service.invoke("stop",id)));
+      const free=budget();
+      if(free<minFree)stopReason="Temporary volume fell below the 3 GiB reserve.";
+      else if(bytes>familyLimitGiB*1024**3)stopReason="SQLite family exceeded the "+familyLimitGiB+" GiB benchmark budget.";
+      else if(performance.now()-startedMonotonic>14_300_000)stopReason="Benchmark reached its elapsed-time budget.";
+      if(stopReason){
+        console.error(JSON.stringify({stopReason,submissions,answered,peakSqliteBytes,freeBytes:free,elapsedMs:elapsed()}));
+        // Closing the fixture also stops terminal indexing after dispatch has ended.
+        // The finally block awaits this same, idempotent close and surfaces any error.
+        void service.close().catch(()=>{});
       }
     },5000);
     try{
@@ -155,9 +163,10 @@ test("stream a large dataset, reopen both active agent comparisons and verify sa
         assert.equal(page.caseCount,size);
         const last=await saved.invoke("runWindow",{id,page:page.pageCount-1});
         assert.equal(last.pageCount,Math.ceil(size/25));peakSqliteBytes=Math.max(peakSqliteBytes,dbBytes());
-        for(const candidateId of candidateIds){
-          const {detail:receipt}=await saved.invoke("runWindowCase",{id,candidateId,caseId:"case-0"});
-          const result=present(receipt.results.find(row=>row.caseId==="case-0" && row.candidateId===candidateId));
+        const sampleIds=complete?["case-0","case-"+Math.floor(size/2),"case-"+(size-1)]:["case-0"];
+        for(const candidateId of candidateIds)for(const caseId of sampleIds){
+          const {detail:receipt}=await saved.invoke("runWindowCase",{id,candidateId,caseId});
+          const result=present(receipt.results.find(row=>row.caseId===caseId && row.candidateId===candidateId));
           const digest=present(releaseFor.get(candidateId));
           assert.equal(result.agent?.servedRevision,digest);
           assert.equal(result.agent?.actions[0]?.tool,"lookup_record");

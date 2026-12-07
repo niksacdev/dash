@@ -1,4 +1,4 @@
-# Single-run dataset capacity
+# Dataset capacity on one host
 
 An operator-selected JSONL file can be up to 2 GiB and each line can contain up to 2 MB of case data. The service stages validated rows in SQLite before the operator commits the snapshot. Inline imports retain the existing limits of 200 cases and 2 MB. [Streamed import](../../packages/service/lib/paged-datasets.cts) · [Inline import](../../packages/service/lib/dataset-input.cts)
 
@@ -20,7 +20,7 @@ At 500 cases per comparison, the earlier queue opened independent SQLite migrati
 
 ### Public workspace measurements
 
-The [operator-path probe](../../packages/service/test/large-agent-workspace.integration.cts) writes a synthetic JSONL file, previews and commits the selected file through the workspace service, connects two simulated Pi releases and starts two comparisons. It opens each run through the history list and the current case page. After closing the workspace it reopens the saved runs offline, visits the last page and verifies both releases’ recorded answers, revision identities, tool calls and exact-reference grades. The complete mode also checks scenario totals for every assigned case. It uses a temporary profile and never calls the user’s agents.
+The [operator-path probe](../../packages/service/test/large-agent-workspace.integration.cts) writes a synthetic JSONL file, previews and commits the selected file through the workspace service, connects two simulated Pi releases and starts two comparisons. It opens each run through the history list and the current case page. After closing the workspace it reopens the saved runs offline, visits the last page and verifies both releases’ recorded answers, revision identities, tool calls and exact-reference grades. Complete mode checks the scenario grade totals for every assigned case and opens the first, middle and last trace for each release in each run. It uses a temporary profile and never calls the user’s agents.
 
 | Cases assigned per run | Runs × releases | Work verified | Elapsed, including offline checks | Peak process RSS |
 | ---: | --- | --- | ---: | ---: |
@@ -33,9 +33,28 @@ On the earlier 300,001-case run, the stream imported in 8.69 seconds. By 54.58 s
 
 A separate live check used a temporary DASH workspace and the two releases of the local Docker Pi commissioning reviewer. DASH sent the same synthetic RC-17 packet to v1 (`e291c052`) and v2 (`a0033870`). The two provider requests overlapped for 130.816 seconds. Both releases returned an answer, identified their served revision, and reported the start and completion of `lookup_packet`. This measures overlap at the Pi inference endpoint. The probe did not measure GPU scheduling or verify numerical grades for these two live answers.
 
-On the live 300,001-case profile with about 944 saved results in one run, a read-only query returned the first 50 candidate rows in a median 16.1 ms (8,616 JSON bytes), 50 waiting rows in the middle in 15.2 ms (8,764 bytes), and the two waiting rows on the final page in 17.6 ms (797 bytes). Each median covers five reads through the production page reader. At 65,252 persisted rows in the same run during concurrent regression tests, page zero took 107.03 ms (8,620 bytes), populated page 1,044 took 87.70 ms (8,793 bytes), and the final waiting page took 97.31 ms (801 bytes). The first two pages each had 50 observed responses.
+On the live 300,001-case profile with about 944 saved results in one run, a read-only query returned the first 50 candidate rows in a median 16.1 ms (8,616 JSON bytes), 50 waiting rows in the middle in 15.2 ms (8,764 bytes), and the two waiting rows on the final page in 17.6 ms (797 bytes). Each median covers five reads through the production page reader. At 65,252 persisted rows in the same run during concurrent regression tests, page zero took 107.03 ms (8,620 bytes), populated page 1,044 took 87.70 ms (8,793 bytes), and the final waiting page took 97.31 ms (801 bytes). The first two pages each had 50 observed responses. At 581,824 stored candidate results, the first page took 762.43 ms (8,622 bytes), populated page 11,403 took 178.03 ms (8,846 bytes) and the last waiting page took 160.65 ms (803 bytes). Case pages limit the response size. Calculating the record count and extracting case IDs still cost time as a run grows.
 
-The 501- and 1,501-case completed profiles used 13,880,640 and 40,072,656 bytes respectively after reopening. The difference is approximately 6,548 bytes per additional simulated invocation, including all run storage. This estimates a disk budget. A measurement of a fully completed larger job must include terminal summaries and review records.
+### Sustained execution and offline verification
+
+Two simultaneous public-service comparisons each processed 300,001 cases through two simulated Pi revisions. All 1,200,004 submissions returned confirmed answers by the 7,171.4-second sample. Peak concurrency was four. This development build included the shared queue, streamed input and paged result index. It was launched before the later cooperative admission and CLI coverage changes. Its exact source commit was not captured.
+
+Both jobs durably completed. The automated probe exited with code 1 after 7,582.57 seconds because the SQLite database, WAL and shared memory exceeded its original 8 GiB budget during terminal indexing. Their largest sampled combined size was 9,168,963,232 bytes (8.54 GiB). The closed database occupied 7,554,224,128 bytes (7.04 GiB). During terminal indexing macOS reported a lifetime peak physical memory footprint of 886.62 MiB for the workload process. The probe exited before its own offline checks and final RSS report.
+
+An independent offline check retained a read-only file descriptor and APFS-cloned the database after clean shutdown. A one-time SQL audit checked every saved record’s case ordinal, output, pass flag, confirmed agent revision, tool name, remote run identifier and trace-to-case identity. All four run/release combinations held 300,001 distinct, valid candidate results. The grading results agreed with the public service’s persisted aggregate.
+
+| Run | Agent revision | Passed | Failed | Unscored |
+| --- | --- | ---: | ---: | ---: |
+| First | v1 (HOLD) | 300,001 | 0 | 0 |
+| First | v2 (RELEASE) | 0 | 300,001 | 0 |
+| Second | v1 (HOLD) | 300,001 | 0 | 0 |
+| Second | v2 (RELEASE) | 0 | 300,001 | 0 |
+
+The compiled service at `f23b765` reopened both terminal jobs, including their first and last case pages and first, middle and last traces from each release in each job. All 12 selected traces included the corresponding output, served revision, remote run ID and tool action. The combined independent checks took 69.09 seconds, with 135 MiB peak RSS and zero provider submissions. These measurements cover the local evaluation service under synthetic inference and deterministic scoring. The real Pi transport check above measures a separate workload.
+
+The opt-in complete probe now uses a 12 GiB SQLite-family budget for datasets with at least 300,000 cases. It uses 2 GiB for up to 5,000 cases and 8 GiB for other configurations. Allow 15 GiB or more free on the test volume for a full-scale reproduction. A 3 GiB free-space safeguard and four-hour timeout remain in place. These limits apply to the benchmark. The revised complete probe ran at 501 cases per job and verified the four grade totals and 12 offline traces in 5.81 seconds. The larger budget has not been exercised in a second full-scale execution.
+
+The 501- and 1,501-case completed profiles used 13,880,640 and 40,072,656 bytes respectively after reopening. The difference is approximately 6,548 bytes per additional simulated invocation, including all run storage. The sustained measurement above includes terminal summaries and review records.
 
 ```sh
 npm run build:test --workspace @dash/service
