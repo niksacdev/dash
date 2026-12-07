@@ -7,13 +7,16 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { identifier, publicAnswer, publicEvent } from "./owner-projection.ts";
 import { RequestFailure, RunStore } from "./owner-store.ts";
+import type {FinanceHandoffEvent} from "./finance-receipt.ts";
 import type {RecordReasoning} from "./owner-reasoning.ts";
 import type { PiAnswer, PiObservation, PiRelease } from "./agent.ts";
 
-const flow={schema:1,flowId:"commissioning",name:"Pi commissioning packet reviewer",
+const commissioningFlow={schema:1,flowId:"commissioning",name:"Pi commissioning packet reviewer",
   description:"Checks signed commissioning paperwork against the public packet register."};
 const inputBytes=32*1024;
-type Runner=(release:PiRelease,input:string,signal:AbortSignal,emit:(event:PiObservation)=>void,recordReasoning:RecordReasoning)=>Promise<PiAnswer>;
+const financeFlow={schema:1,flowId:"finance-payables",name:"Pi accounts payable reviewer",
+  description:"Verifies prior invoice payments with a ledger specialist before recommending a disposition."};
+type Runner=(release:PiRelease,input:string,signal:AbortSignal,emit:(event:PiObservation|FinanceHandoffEvent)=>void,recordReasoning:RecordReasoning)=>Promise<PiAnswer>;
 function json(res:ServerResponse,status:number,value:unknown){
   res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(JSON.stringify(value));
 }
@@ -72,7 +75,7 @@ async function streamRun(req:IncomingMessage,res:ServerResponse,store:RunStore,d
   }finally{res.off("close",release);if(!res.destroyed)res.end();}
 }
 
-export function createPiOwner(key:string,releases:readonly PiRelease[],store:RunStore,run:Runner,abortGraceMs=5000){
+export function createPiOwner(key:string,releases:readonly PiRelease[],store:RunStore,run:Runner,abortGraceMs=5000,flow=commissioningFlow){
   const byDigest=new Map(releases.map(release=>[release.digest,release]));
   if(!key || releases.length===0 || releases.length>32 || releases.length!==byDigest.size ||
     releases.some(release=>!(/^[0-9a-f]{64}$/.test(release.digest)) || !release.model || JSON.stringify(release).includes(key)))
@@ -136,7 +139,7 @@ export function createPiOwner(key:string,releases:readonly PiRelease[],store:Run
       if(release && !id){
         if(req.method==="GET" && kind==="capabilities")
           return json(res,200,{...caps,dash_agent_version:{schema:1,flowId:flow.flowId,digest},
-            dash_tool_evidence:{schema:1,kinds:["commissioning-packet"]},dash_reasoning:{schema:1}});
+            ...(flow.flowId==="commissioning" && {dash_tool_evidence:{schema:1,kinds:["commissioning-packet"]}}),dash_reasoning:{schema:1}});
         if(req.method==="GET" && kind==="models")
           return json(res,200,{object:"list",data:[{id:release.model,object:"model",owned_by:"pi",parent:null,root:release.model}]});
         if(req.method==="POST" && kind==="runs"){
@@ -193,12 +196,16 @@ async function profileKey(path:string){
 
 async function main(){
   process.umask(0o077);
+  const selected=process.env.DASH_PI_FLOW ?? "commissioning";
+  if(selected!=="commissioning" && selected!=="finance-payables")throw Error("Choose a published Pi flow.");
   const {piReleases,runPi}=await import("./agent.ts");
+  const finance=selected==="finance-payables" ? await import("./finance-agent.ts") : undefined;
   const dir=process.env.PI_OWNER_STATE_DIR || "/var/lib/packet-agent";
   await mkdir(dir,{recursive:true,mode:0o700});
-  const releases=await piReleases(), key=await profileKey(join(dir,"profile-key"));
+  const releases=await (finance ? finance.financeReleases() : piReleases()), key=await profileKey(join(dir,"profile-key"));
   const store=new RunStore(join(dir,"runs.sqlite"));
-  const owner=createPiOwner(key,releases,store,runPi);
+  const flow=finance?financeFlow:commissioningFlow;
+  const owner=createPiOwner(key,releases,store,finance?.runFinance ?? runPi,5000,flow);
   const stop=()=>{
     owner.close();
     // An inference transport that ignores abort cannot hold container shutdown indefinitely.
@@ -208,7 +215,7 @@ async function main(){
   try{
     const ready=once(owner.server,"listening");
     owner.server.listen(8642,"0.0.0.0");await ready;
-    console.log("Pi commissioning owner ready on port 8642.");
+    console.log(flow.name+" ready on port 8642.");
   }catch(error){owner.close();throw error;}
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href){

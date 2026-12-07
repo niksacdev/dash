@@ -125,7 +125,8 @@ export interface UiCompletenessReceipt {
   source:string;
 }
 export interface UiJudgeRateLimit {operation:"judge_submission";status:429;retryAfterMs?:number}
-export interface UiAssessment {rateLimit?:UiJudgeRateLimit;elapsedMs?:number;source?:"saved-output";graderId?:string;threshold?:number;calibrationTarget?:number|null;completeness?:UiCompletenessReceipt;datasetCase?:UiDatasetCaseSource;opikMetric?:{metricKey:UiOpikMetricKey;nativeScore:number;direction:"higher-is-better"|"higher-is-risk"};decisionAttempt?:UiDecisionAttempt;decisionRequest?:UiDecisionRequest;decision?:UiDecisionObservation;engine?:UiGradeType;name:string;version:number;candidate?:string|null;caseId?:string|null;judge?:string|null;value:number|null;pass:boolean|null;reason:string}
+export interface UiGdpvalCheckpoint {itemId:string;criterion:string;possiblePoints:number;earnedPoints:number|null;verdictAttempts:number;reason:string}
+export interface UiAssessment {gdpvalCheckpoints?:UiGdpvalCheckpoint[];rateLimit?:UiJudgeRateLimit;elapsedMs?:number;source?:"saved-output";graderId?:string;threshold?:number;calibrationTarget?:number|null;completeness?:UiCompletenessReceipt;datasetCase?:UiDatasetCaseSource;opikMetric?:{metricKey:UiOpikMetricKey;nativeScore:number;direction:"higher-is-better"|"higher-is-risk"};decisionAttempt?:UiDecisionAttempt;decisionRequest?:UiDecisionRequest;decision?:UiDecisionObservation;engine?:UiGradeType;name:string;version:number;candidate?:string|null;caseId?:string|null;judge?:string|null;value:number|null;pass:boolean|null;reason:string}
 export interface UiScore {pass:boolean;ready?:boolean;falseAccept?:boolean;review?:boolean;reasons:string[]}
 export interface UiDeviceEnergy {scope?:string;source?:string|null;sampled_seconds?:number;estimated_energy_j?:number|null}
 export type UiStartEvidence = "inventory-loaded"|"inventory-unloaded"|"loaded-instance"|"runtime-load";
@@ -139,11 +140,11 @@ export interface UiTelemetry {
 export interface UiRateLimit {operation:"model_submission"|"agent_submission"|"agent_status_read";status:429;count:number;readRetries:number;retryAfterMs?:number}
 export interface UiAgentReceipt {rateLimit?:UiRateLimit; servedRevision?:string;
   provider:UiAgentProvider;sessionKey:string;remoteRunId?:string;status:string;traceCoverage:"complete"|"partial"|"unavailable";
-  turns?:{turn:number;requestedTools?:{tool:string;callId:string}[];receivedToolResults?:{tool:string;callId:string;error:boolean}[];stopReason?:"stop"|"length"|"toolUse"|"error"|"aborted";publicNote?:{source:"assistant-commentary";text:string};thinking?:{observed?:true;tokens?:number};startedAt?:string;finishedAt?:string;durationMs?:number;runtime?:{provider:string;model:string};usage?:{inputTokens?:number;outputTokens?:number;cacheReadTokens?:number;cacheWriteTokens?:number}}[];
+  turns?:{turn:number;offeredTools?:string[];requestedTools?:{tool:string;callId:string}[];receivedToolResults?:{tool:string;callId:string;error:boolean}[];stopReason?:"stop"|"length"|"toolUse"|"error"|"aborted";publicNote?:{source:"assistant-commentary";text:string};thinking?:{observed?:true;tokens?:number};startedAt?:string;finishedAt?:string;durationMs?:number;runtime?:{provider:string;model:string};usage?:{inputTokens?:number;outputTokens?:number;cacheReadTokens?:number;cacheWriteTokens?:number}}[];
   retries?:{attempt:number;phase:"started"|"completed";at?:string;success?:boolean}[];
   publicRationale?:{source:"final-answer";field:"rationale"|"handoff";text:string};
   actions:{seq:number;turn?:number;tool:string;phase:"started"|"completed"|"failed";at?:string;callId?:string;durationMs?:number;
-    durationSource?:"native"|"event-interval";request?:{packet_id:string};evidence?:{kind:"commissioning-packet";status:"not_found"}|
+    section?:import("../lib/runtime-types.cjs").CommissioningSection;handoff?:import("../lib/runtime-types.cjs").SpecialistHandoff;durationSource?:"native"|"event-interval";request?:{packet_id:string};evidence?:{kind:"commissioning-packet";status:"not_found"}|
       {kind:"commissioning-packet";status:"found";packetId:string;requiredSignedRevision:string;signedRevisions:string[];
        record?:{cell:string;document:"commissioning checklist";inventoryComplete:boolean;inventory:{revision:string;signed:boolean}[]}}}[];
   runtime?:{provider?:string;model?:string};
@@ -212,7 +213,7 @@ export interface UiLaneCursor {candidateId:string;caseId:string;offset:number;us
 export interface UiLaneUpdate {candidateId:string;caseId:string;text?:string;usage?:CandidateUsageSample}
 export type UiLaneProgress = {kind:"refresh"}|{kind:"lanes";updates:UiLaneUpdate[]};
 export interface UiSavedReview {finding?:{status:"higher"|"equal"|"inconclusive";candidateId?:string};comparisonIssue?:string;id:string;caseId:string;graderId:string;graderName:string;version:number;created:string;source:string;status:"grading"|"completed"|"interrupted";grades:(UiAssessment & {candidate:string})[]}
-export interface UiRunDetail {caseQueueReady?:boolean;receivedAnswerCount?:number;smeFeedbackTargets?:{trace:string;grader:string;target:ExpertTarget}[];lineage?:UiRunLineage;repeatSeriesId?:string;hasPrivateQuickEvidence?:boolean;
+export interface UiRunDetail {expertHighlights?:import("./expert-log-types.cjs").ExpertReportHighlight[];caseQueueReady?:boolean;receivedAnswerCount?:number;smeFeedbackTargets?:{trace:string;grader:string;target:ExpertTarget}[];lineage?:UiRunLineage;repeatSeriesId?:string;hasPrivateQuickEvidence?:boolean;
  scorecardReviewIssue?:string;scorecardReviews?:{created:string;card:UiScorecard;summary:string;winnerId?:string}[];conflictingReviewGraderIds?:string[];hasSourcedInspectionDecision?:boolean;hasInspectionReference?:boolean;hasInspectionRangeReference?:boolean;decisionReviewTargets?:Record<string,{model:string;caseIds:string[]}>;savedReviews?:UiSavedReview[];reviewedVerdict?:Pick<UiReport,"verdict"|"summary"|"winnerId">;quickFieldGraderIds?:string[];hasQuickExpectedAnswer?:boolean;liveUsageVersion?:1;liveRevision:number|null;manifest:UiManifest;status:string;results:UiResult[];assessments:UiAssessment[];report:UiReport|null;liveLaneProgressVersion?:1;candidatePartials?:UiLanePartial[];partial?:UiRunPartial|null}
 export interface UiDiagnostic {status:string;fixture:boolean;candidates:Pick<UiModel,"model"|"id">[];traces:{
   candidateId:string;caseId:string;index:number;telemetry?:UiTelemetry|null;stage:string;note:string;traceId:string;started:string;finished?:string;finishReason?:string|null;adapter?:string|null}[]}
@@ -235,7 +236,7 @@ export interface UiStartRun extends UiTokenCaps {candidateScope?:UiCandidateScop
  inspectionOnly?:true;caseAnswerKey?:{facts?:string;inspection?:string};expectedAnswer?:string;allowHostedDecision?:true;datasetScorer?:string;caseJudgeId?:string;measureGraders?:UiMeasureAssignment[];outcomeRubric?:{criteria:string;taskIntroduction?:string;judgeId:string;threshold:number;type:"opik"|"judge"};
 }
 export type UiDatasetCaseTest = {calibrationTarget?:number|null;grader:string;datasetId:string;caseId:string;output:string};
-export type UiGradeRequest = UiDatasetCaseTest | ({grader:string;allowHostedDecision?:true} & ({run:string;index:number} | {calibrationTarget?:number|null;evidence:{input:string;output:string;reference:unknown;trajectory?:unknown[]}}));
+export type UiGradeRequest = UiDatasetCaseTest | ({grader:string;allowHostedDecision?:true} & ({run:string;index:number;useCurrentGdpval?:true} | {calibrationTarget?:number|null;evidence:{input:string;output:string;reference:unknown;trajectory?:unknown[]}}));
 export type UiDesignGraderRequest = {requestId?:string} & ({promptId:string;target?:"response"|"agent"} | {objective:string;metrics:string;domainId?:string;target:"response"|"agent";datasetId?:string});
 export interface PlanningUsage {
   inputTokens:number|null; cachedInputTokens?:number; outputTokens:number|null; estimatedCostUsd:number|null;
@@ -286,6 +287,7 @@ export interface WorkbenchCommands {
  guidePrompt(draft:string):Promise<UiGuideResult>;cancelGuide():Promise<void>;power(detailed?:boolean):Promise<UiPower>;
  refreshAgentVersions(endpoint:string|{provider:UiAgentProvider;baseUrl:string}):Promise<string|null>;
  connectLocalPiSample():Promise<string>;
+ connectLocalFinanceSample():Promise<string>;
  connectAgent(request:{provider?:UiAgentProvider;baseUrl:string;key:string;revision?:string}):Promise<string>;
  saveEndpoint(request:{section:string;model:string;baseUrl:string;key:string;cacheScenarioInstructions?:boolean}):Promise<string>;openCacheGuide():Promise<void>;
  openRepository():Promise<void>;

@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 
 export const localAgentSamples = {
   pi: { provider: "pi", port: 18654, project: "dash-pi-agent", service: "owner", file: "pi/compose.yaml" },
+  finance: { provider: "pi", port: 18655, project: "dash-pi-agent", service: "finance", file: "pi/compose.yaml" },
   hermes: { provider: "hermes", port: 18652, project: "dash-packet-versions", service: "owner", file: "hermes/versions.compose.yaml" },
   single: { provider: "hermes", port: 18651, project: "dash-packet-agent", service: "agent", file: "hermes/compose.yaml" },
 } as const;
@@ -65,7 +66,7 @@ export async function readSampleProfileKey(sample: LocalAgentSample, docker?: Do
   const onDaemon = ["--host", socket];
   const id = await checked([...onDaemon, "ps", "--no-trunc", "--format", "{{.ID}}",
     "--filter", "label=com.docker.compose.project=" + sample.project, "--filter", "label=com.docker.compose.service=" + sample.service], localDocker);
-  const recovery = "Start the bundled agent from the DASH repository with docker compose -f examples/" + sample.file + " up -d --build --wait, then try again.";
+  const recovery = "Start the bundled agent from the DASH repository with docker compose -f examples/" + sample.file + " up -d --build --wait " + sample.service + ", then try again.";
   if (!/^[0-9a-f]{64}$/.test(id)) throw Error(recovery);
   const identity = await checked([...onDaemon, "inspect", "--format", inspectIdentity, id], recovery);
   if (identity !== [id, "running", "healthy", sample.project, sample.service, "127.0.0.1:" + sample.port].join(" ")) {

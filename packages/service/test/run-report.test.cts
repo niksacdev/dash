@@ -1,3 +1,7 @@
+import {structuredAnswerPolicy} from "../lib/run-types.cjs";
+import type {AgentRunReceipt,SpecialistHandoff} from "../lib/runtime-types.cjs";
+import {exportDiagnostics} from "../lib/export-diagnostics.cjs";
+import {invalidCheckpointVerdict} from "../lib/grading-errors.cjs";
 import {auditReply} from "./audit-fixture.cjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -120,6 +124,115 @@ test("agent stop and tool diagnostics use the observed final turn and terminal e
   ];
   assert.deepEqual(buildReport(data)?.inferenceDiagnostics,[{candidateId:"agent",assignedCases:4,confirmedAnswers:3,
     stopReasons:{known:1,length:1},agentTraces:{admittedCases:3,completeCases:2,toolClosures:{observed:2,successful:1}}}]);
+});
+
+test("saved agent report distinguishes release failures, recovered tools, business misses and judge repairs",()=>{
+  const data=run(),base=data.results[0],gdpval=gdpvalJudgeSpec(judge.judge),revision="a".repeat(64);
+  const agent={id:"pi/current",kind:"agent" as const,provider:"pi" as const,model:"packet-review-v2",
+    endpoint:"http://127.0.0.1:8000",revision,toolEvents:true,keyRequired:false};
+  data.manifest={...data.manifest,candidates:[agent],caseIds:["complete","limit","recovered","judge","near-miss","unknown","foreign","duplicate"],
+    graders:[gdpval],datasetScorer:"selected-graders"};
+  data.results=data.manifest.caseIds.map(caseId=>({...base,caseId,candidateId:agent.id,
+    trace:{...base.trace,id:"trace-"+caseId,runId:data.manifest.id,candidateId:agent.id,caseId},
+    agent:{provider:"pi",status:"completed",traceCoverage:"complete",remoteRunId:"remote-"+caseId,sessionKey:"local-"+caseId,
+      servedRevision:revision,actions:[],turns:[{turn:1,stopReason:"stop"}]}}));
+  const [,limited,recovered,,near,unknown,foreign,duplicate]=data.results;
+  limited.output=null;limited.agent!.status="failed";limited.agent!.turns=[{turn:2,stopReason:"length"},{turn:1,stopReason:"toolUse"}];
+  recovered.agent!.actions=[{seq:1,phase:"started",tool:"read"},{seq:2,phase:"failed",tool:"read"},
+    {seq:3,phase:"failed",tool:"read"}];
+  for(const row of [unknown,foreign,duplicate]){
+    row.output=null;row.agent={...limited.agent!,remoteRunId:"remote-"+row.caseId};
+  }
+  unknown.agent!.traceCoverage="partial";foreign.agent!.servedRevision="b".repeat(64);
+  data.results.push(structuredClone(duplicate));
+  const grade=data.assessments[0];
+  data.assessments=data.results.flatMap(r=>r.output?[{...grade,candidate:r.candidateId,caseId:r.caseId,engine:gdpval.type,version:gdpval.version,
+    id:r.caseId,graderId:gdpval.id,judge:judge.judge.id,value:r.caseId==="judge"?null:r===near ? .5 : 1,
+    pass:r.caseId==="judge"?null:r!==near,reason:r.caseId==="judge"?invalidCheckpointVerdict:"private grading commentary"}]:[]);
+  const report=present(buildReport(data));
+  const [lane]=report.agentReview!;
+  assert.equal(lane.assigned,8);assert.equal(lane.verifiedTraces,5);
+  assert.deepEqual(lane.findings.map(f=>[f.kind,f.caseCount,f.examples[0]]),[
+    ["length-stop",1,{caseId:"limit",traceId:"trace-limit",turn:2}],
+    ["tool-failure",1,{caseId:"recovered",traceId:"trace-recovered",event:2,tool:"read"}],
+    ["checkpoint-verdict",1,{caseId:"judge",traceId:"trace-judge"}],
+    ["below-threshold",1,{caseId:"near-miss",traceId:"trace-near-miss",score:.5}],
+  ]);
+  assert.match(lane.findings[0].change,/generation budget/);
+  assert.match(lane.findings[2].retest,/saved answer/);
+  assert.equal(lane.findings[2].metricId,gdpval.id);
+  const unanswered=present(data.assessments.find(a=>a.caseId==="judge"));
+  unanswered.reason="Check the judge connection and available grading evidence for this criterion.";
+  unanswered.gdpvalCheckpoints=[{itemId:"d656f76d-f3a5-45bf-a205-c4541dd44f14",criterion:"Explain the receiving decision.",
+    possiblePoints:2,earnedPoints:null,reason:"Judge connection unavailable.",verdictAttempts:0}];
+  assert.deepEqual(present(buildReport(data)).agentReview,report.agentReview,"A typed incomplete receipt can identify an unavailable judge without guessing from its text.");
+  delete unanswered.gdpvalCheckpoints;unanswered.reason=invalidCheckpointVerdict;
+  assert.doesNotMatch(JSON.stringify(report.agentReview),/private grading commentary/);
+  const db=new DatabaseSync(":memory:");
+  try {
+    const reports=new RunReports(db),prior={...report};delete prior.agentReview;
+    reports.save(data,prior);const read=present(reports.get(data));
+    assert.deepEqual(read.agentReview,report.agentReview);assert.deepEqual(read.metrics,prior.metrics);
+    assert.deepEqual(reports.get(data),read,"The same saved report reopens without a provider");
+  } finally {db.close();}
+});
+
+test("finance developer report attributes a received ledger result and a later specialist failure or conflicting reply",()=>{
+  const data=run(),base=data.results[0],revision="a".repeat(64);
+  const candidate={id:"pi/finance",kind:"agent" as const,provider:"pi" as const,model:"finance-review-v1",
+    endpoint:"http://127.0.0.1:8001",revision,toolEvents:true,keyRequired:false};
+  data.manifest={...data.manifest,candidates:[candidate],caseIds:[],graders:[],datasetScorer:"selected-graders"};
+  data.results=[];data.assessments=[];
+  const id="AP-1001",steps:SpecialistHandoff["steps"]=[
+    {kind:"input",invoiceId:id},{kind:"model",turn:1,requestedCallIds:["lookup"]},
+    {kind:"lookup",turn:1,callId:"lookup",status:"started",invoiceId:id},
+    {kind:"lookup",turn:1,callId:"lookup",status:"paid",invoiceId:id},{kind:"model",turn:2,receivedCallIds:["lookup"]}];
+  function append(caseId:string,options:Pick<SpecialistHandoff,"status"|"reply"|"failureReason">,history=steps) {
+    const handoff:SpecialistHandoff={schema:1,actor:"ledger-specialist",invoiceId:id,childId:"bdebd74b-7e57-47ff-87bf-0d363fdf4514",
+      steps:history,...options};
+    const agent:AgentRunReceipt={provider:"pi",status:"completed",traceCoverage:"complete",remoteRunId:"run-"+caseId,sessionKey:"case-"+caseId,
+      servedRevision:revision,actions:[{tool:"delegate_ledger_review",phase:"started",seq:2,turn:1,callId:"lookup",handoff},
+      {tool:"delegate_ledger_review",phase:options.status==="completed"?"completed":"failed",seq:3,turn:1,callId:"lookup"}]};
+    data.results.push({...base,caseId,candidateId:candidate.id,agent,trace:{...base.trace,id:"trace-"+caseId,caseId,candidateId:candidate.id}});
+    data.manifest.caseIds.push(caseId);
+  }
+  append("legacy",{status:"failed"});append("invalid",{status:"failed",failureReason:"invalid_reply"});
+  append("conflict",{status:"completed",reply:"no_prior_payment"});append("clean",{status:"completed",reply:"prior_payment"});
+  append("no-delivery",{status:"failed"},steps.slice(0,-1));
+  append("reused",{status:"completed",reply:"no_prior_payment"},[...steps,...steps.slice(2,4)]);
+  append("wrong-invoice",{status:"completed",reply:"no_prior_payment"},steps.map(step=>step.kind==="lookup"?{...step,invoiceId:"AP-1002"}:step));
+  append("reversed",{status:"completed",reply:"no_prior_payment"},[...steps].reverse());
+  const detail={...data,report:present(buildReport(data))};
+  const [lane]=detail.report.agentReview!;
+  assert.deepEqual(lane.findings.map(f=>[f.kind,f.caseCount,f.examples[0].caseId]),[
+    ["specialist-no-reply",1,"legacy"],["specialist-invalid-reply",1,"invalid"],["specialist-conflict",1,"conflict"],["tool-failure",1,"no-delivery"]]);
+  assert.deepEqual(lane.findings[2].examples[0],{caseId:"conflict",traceId:"trace-conflict",event:3,ledger:"paid",reply:"no_prior_payment"});
+  assert.equal(exportDiagnostics(detail).report?.agentReview,undefined,"Authorized local handoff evidence stays out of exports");
+  assert.equal(detail.report.agentReview?.length,1,"Export does not mutate the local report.");
+});
+
+test("strict field grading distinguishes an unreadable response from a valid but wrong decision without rewriting either score",()=>{
+  const data=run(),base=data.results[0],revision="f".repeat(64);
+  const candidate={id:"pi/finance",kind:"agent" as const,provider:"pi" as const,model:"finance",revision,
+    endpoint:"http://127.0.0.1:8000",toolEvents:true,keyRequired:false};
+  const grader:GraderSpec={id:"finance/field",name:"Invoice disposition",type:"field",judge:null,version:1,category:"Business decision",
+    industry:"Financial services",criteria:JSON.stringify({outputField:"disposition",referenceField:"disposition"}),threshold:1};
+  const cases=[
+    {caseId:"fenced",output:'```json\n{"disposition":"HOLD"}\n```',reason:"The response is not valid JSON."},
+    {caseId:"trailing",output:'{"disposition":"HOLD"}\nSource checked.',reason:"The response is not valid JSON."},
+    {caseId:"wrong",output:'{"disposition":"RELEASE"}',reason:"Output field differed from the reference."},
+    {caseId:"no-parser-receipt",output:"HOLD",reason:"Output field differed from the reference."},
+  ];
+  data.manifest={...data.manifest,candidates:[candidate],caseIds:cases.map(c=>c.caseId),graders:[grader],datasetScorer:"selected-graders"};
+  data.results=cases.map(c=>({...base,caseId:c.caseId,candidateId:candidate.id,output:c.output,
+    trace:{...base.trace,id:"trace-"+c.caseId,caseId:c.caseId,candidateId:candidate.id}}));
+  data.assessments=cases.map(c=>({...data.assessments[0],caseId:c.caseId,candidate:candidate.id,id:c.caseId,graderId:grader.id,version:1,
+    engine:"field" as const,judge:null,value:0,pass:false,reason:c.reason,evaluator:structuredAnswerPolicy}));
+  const report=present(buildReport(data));
+  assert.deepEqual(report.agentReview?.[0].findings.map(f=>[f.kind,f.examples.map(e=>e.caseId)]),[
+    ["output-contract",["fenced","trailing"]],["below-threshold",["wrong","no-parser-receipt"]]]);
+  assert.deepEqual(report.metrics[0].caseScores.map(c=>c.values[0].score),[0,0,0,0]);
+  assert.doesNotMatch(JSON.stringify(report.agentReview),/HOLD|RELEASE|Source checked/);
 });
 
 test("equal paired means retain the gained and lost threshold verdicts and omit a grade missing from one lane",()=>{

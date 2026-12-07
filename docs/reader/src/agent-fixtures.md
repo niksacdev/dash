@@ -1,9 +1,9 @@
-# Test two versions of a commissioning agent
+# Test a commissioning agent
 
 <a id="test-a-commissioning-agent"></a>
-Does asking an agent to cite its sources improve a commissioning handoff? The sample reviewer has two releases, one local model and a read-only packet register. Version 1 asks for a brief disposition and next action. Version 2 also asks for the checklist revision required by the index and the signed revision actually on file. Test both releases against the same records.
+Does asking an agent to cite its sources improve a commissioning handoff? The sample reviewer uses a local model and a read-only packet register. Version 1 asks for a brief disposition and next action. Version 2 also asks for the checklist revision required by the index and the signed revision actually on file. Test v1 and v2 against the same records. Version 3 splits the register into two tools so a developer can test which evidence the agent selects.
 
-**Agent evaluation** · [Start Pi in Docker](#run-the-agent-in-docker) · [Get the three test cases](#test-three-cases) · [Compare Pi and Hermes](#compare-a-pi-agent-with-a-hermes-agent)
+**Agent evaluation** · [Start Pi in Docker](#run-the-agent-in-docker) · [Get the three test cases](#test-three-cases) · [Compare tool positions](#test-tool-choice-and-position) · [Compare Pi and Hermes](#compare-a-pi-agent-with-a-hermes-agent)
 
 ## Run the agent in Docker
 
@@ -32,6 +32,28 @@ The [commissioning dataset](commissioning-packets.jsonl) contains three syntheti
 
 <a id="compare-the-handoffs"></a>
 For a single task, ask “Can the coordinator close RC-17 today? Tell us what to request and cite the records.” Give the **grader** the verified answer in the table. To reproduce the dataset checks manually, match the `disposition` output field to the same reference field and require a completed `lookup_packet`. To evaluate the quality of the explanation, add a rubric with separate credit for the request and citations. Two releases can pass the field and tool checks yet differ in how well they support closure.
+
+## Test tool choice and position
+
+Choose **v3** in Agent EvalBench. Ask which checklist revision is signed and on file for RC-17. The inventory contains B. A different question about the revision **required** for that packet calls for the index, which says C. The two tools read separate sections of the same public register. For an entire closure decision, the agent needs both sections. Scope a tool check to the question and its v3 tool names. Earlier releases use a single `lookup_packet` tool.
+
+Open the saved case and inspect its first model turn for the ordered tool list and requested calls. Open a lookup to see the requested packet and the returned required revision or signed inventory. Trace the result to the turn that received it. In ordinary evaluations v3 randomizes the order once per case. A single trace can show an unnecessary lookup. Establishing a preference for a position takes repeated comparisons with the question held constant.
+
+To review these same questions through DASH, export them from the owner and import the file as **Prompt and reference evaluation**. Select that snapshot for v3 under **Agent EvalBench → Dataset**, and grade the answer’s `revision` against the reference field.
+
+```sh
+docker compose -f examples/pi/compose.yaml exec -T owner node position-study.ts --dataset > commissioning-tool-choice.jsonl
+```
+
+The controlled study runs in the commissioning owner’s container. From the repository root, after starting the owner, run:
+
+```sh
+docker compose -f examples/pi/compose.yaml exec -T owner node position-study.ts 2 > tool-choice-study.json
+```
+
+Two repeats produce eight fresh Pi sessions across two questions and both orders. Progress and a summary appear in the terminal. The JSON records the release digest, served model, offered tools, actual selections, tool failures and answer checks for each trial. The study uses the same Pi execution path and model configuration as v3, creates isolated sessions and leaves the workbench run history untouched.
+
+Read the paired counts within each question. If the same tool wins in both orders, its identity survived the swap. If the selected tool changes and the same slot wins twice, repeat the comparison on more packets before changing the release. A simultaneous request for both tools has no unique first selection. The report shows those requests, missing observations and incomplete sessions separately. If a later model turn fails, its confirmed first choice still contributes to the paired comparison. The verified revision and strict JSON check help distinguish an evidence error from an answer-format issue.
 
 ## Compare a Pi agent with a Hermes agent
 
@@ -93,3 +115,27 @@ node examples/hermes/serve.ts v2 18642 google/gemma-4-26b-a4b-qat ../hermes-fixt
 ```
 
 Connect each printed endpoint using its own profile key. Stopping a direct-host launcher removes its temporary profile. Cases saved in DASH remain available in Run history.
+
+## Follow a financial-services handoff
+
+An accounts payable reviewer needs to decide what to do with an invoice flagged for duplicate payment. The **Pi accounts payable reviewer** owns that decision. It can ask a separate ledger specialist about one invoice. Only the specialist can call `lookup_invoice`. Both agents use the local model configured for the Pi owner. The ledger is a read-only synthetic fixture with no payment interface.
+
+Start the finance owner from the repository root with the local model running.
+
+```sh
+docker compose -f examples/pi/compose.yaml up --build --wait -d finance
+```
+
+Open **Agent EvalBench**, choose **Connect finance sample**, then select the accounts payable reviewer. Its endpoint is `http://127.0.0.1:18655/v1`. The finance volume holds its own profile key and run history.
+
+Download the [three invoice review cases](finance-invoices.jsonl), import them as a **Prompt and reference evaluation** in Financial Services and select the snapshot for an agent dataset run. These three synthetic cases exercise the sample integration. The separately available GDPval snapshots evaluate published occupational work.
+
+| Invoice | Ledger evidence | Expected decision |
+| --- | --- | --- |
+| AP-1001 | Already paid | Hold the duplicate and reconcile it against the original payment. |
+| AP-1002 | Open | Continue normal approval checks. Payment still needs approval. |
+| AP-1003 | No matching entry | Hold and request reconciliation. Payment status remains unknown. |
+
+Open a case’s trace from the saved report. On `delegate_ledger_review`, inspect the invoice sent, the specialist’s tool request and ledger result, and its returned finding. Open the subsequent coordinator turn to check whether that result was available when it answered. A correct lookup with an incorrect specialist reply points to the specialist. A correct reply received by the coordinator with a wrong final decision points to the coordinator. A direct answer has no child journey. A failed child may still leave enough evidence to locate the last observed step.
+
+To stop just the finance owner, run `docker compose -f examples/pi/compose.yaml stop finance`.

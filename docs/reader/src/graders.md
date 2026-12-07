@@ -45,6 +45,8 @@ Opik normalizes 5/10 to 0.5. With a pass threshold of 1, that answer earns parti
 
 GDPval supplies the occupational task, human-authored criteria and their original point weights. For a published work sample, DASH uses an independent local G-Eval judge to assess each selected written criterion. A met criterion earns its published points. The total is earned points divided by the selected points available. An invalid or missing judgment leaves the combined score unavailable. [Tasks and coverage](datasets.md#try-a-published-gdpval-task)
 
+DASH grader revision 2 asks the judge for 10 or 0 on each selected criterion. If the judge sends an unusable verdict, DASH requests one correction for that criterion against the same saved answer. The receipt keeps the valid item scores. A missing verdict leaves the total unscored. A connection failure stops further judge calls. To reassess a completed answer, open its saved case, choose **GDPval written criteria** under **Rubric from this run**, then **Grade this output**. DASH reuses the recorded judge and stores a separate assessment. The original grade stays in the report.
+
 For the automotive sourcing task, limiting repricing to the affected modules when a design changes after supplier nomination is worth 2 points. If the judge awards those points to an answer that merely says “review costs,” inspect its explanation against the actual passage. Test that near miss before using the score to choose a model. [Purchasing rubric in GDPval](https://huggingface.co/datasets/openai/gdpval/viewer/default/train?row=15)
 
 ## Supply a case answer key

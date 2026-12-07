@@ -639,7 +639,7 @@ export class Bench {
       plannerFallback: this.plannerSettings.status(),
       servers: this.servers,
       endpoints: this.endpoints.list(),
-      agentProviders:[...agentProviders],localPiSampleConnection:true,
+      agentProviders:[...agentProviders],localPiSampleConnection:true,localFinanceSampleConnection:true,
       agentEndpoints: this.agentEndpoints.list(),
       scenarioCacheSupport,
       graders: this.graders.list().map(grader=>({...grader,generalDefaultKey:generalDefaultKey(grader)})),
@@ -1869,8 +1869,10 @@ export class Bench {
     ])] : undefined;
     const lineage=this.series.lineages.forRun(id);
     const repeatSeriesId=manifest.mode==="quick"?lineage?.seriesId:undefined;
-    const feedback=terminal && manifest.candidates.some(c=>c.kind==="agent") ? this.expertLog.feedbackTargets(id) : [];
-    return {...detail,...(this.active?.id===id && manifest.caseExecution && {caseQueueReady:this.active.caseQueueReady===true}),receivedAnswerCount:detail.results.filter(hasRecordedFinalAnswer).length,...(feedback.length && {smeFeedbackTargets:feedback}),...(lineage && {lineage}),...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
+    const agentReport=terminal && manifest.candidates.some(c=>c.kind==="agent");
+    const feedback=agentReport ? this.expertLog.feedbackTargets(id) : [];
+    const expertHighlights=agentReport ? this.expertLog.reportHighlights(id) : [];
+    return {...detail,...(this.active?.id===id && manifest.caseExecution && {caseQueueReady:this.active.caseQueueReady===true}),receivedAnswerCount:detail.results.filter(hasRecordedFinalAnswer).length,...(expertHighlights.length && {expertHighlights}),...(feedback.length && {smeFeedbackTargets:feedback}),...(lineage && {lineage}),...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:this.active?.id===id?[...this.active.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:this.active?.id===id ? this.active.revision : null,report};
   }
   exportRun(id:string) {return this.exportSnapshot(this.detail(id));}
   opikRun(id:string,destination:string) {

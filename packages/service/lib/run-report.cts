@@ -6,6 +6,7 @@ import type { RunData, RunResult, ScenarioPack } from "./run-types.cjs";
 import type { RecordedAssessment, GraderSpec } from "./grader-types.cjs";
 import type { DatabaseSync } from "node:sqlite";
 import type { RuntimeAdapters } from "./runtime-types.cjs";
+import {agentReviewLane,agentReportFindings} from "./agent-report-findings.cjs";
 import {inferenceDiagnostics,pairedVerdicts} from "./inference-diagnostics.cjs";
 import {hasRecordedFinalAnswer,jsonText} from "./run-types.cjs";
 import {opikMetricResult,getOpikTemplate} from "./opik-library.cjs";
@@ -23,7 +24,7 @@ const decisionEvidence = decisionPolicy.extend({
   status:z.enum(["passed","failed","review","unscored"]),
   ...observationSchema.pick({actualModel:true,probabilityYes:true,usage:true,dispatchedModel:true,fallbackReason:true,identityVerification:true}).partial().shape,
 });
-const scoreValue = z.object({fieldEvaluator:z.string().optional(),decision:decisionEvidence.optional(),completeness:completenessReceipt.optional(),opikMetric:opikMetricResult.optional(),candidateId:z.string(),score:z.number().nullable(),pass:z.boolean().nullable(),reason:z.string()});
+const scoreValue = z.object({checkpointIncomplete:z.literal(true).optional(),fieldEvaluator:z.string().optional(),decision:decisionEvidence.optional(),completeness:completenessReceipt.optional(),opikMetric:opikMetricResult.optional(),candidateId:z.string(),score:z.number().nullable(),pass:z.boolean().nullable(),reason:z.string()});
 const gradedCase = z.object({caseId:z.string(),values:z.array(scoreValue)});
 const method = z.enum(["deterministic","llm-judge","opik-judge","opik-metric","decision-model"]);
 const lineage = graderLibrary.pick({scope:true,familyId:true,parentRevisionId:true});
@@ -53,7 +54,7 @@ const inference=z.object({candidateId:z.string(),assignedCases:count,confirmedAn
   structuredOutput:z.object({checked:count,valid:count}).optional(),agentTraces:z.object({admittedCases:count,completeCases:count,
     toolClosures:z.object({observed:count,successful:count}).optional()}).optional()});
 const paired=z.object({metricId:z.string(),paired:count,gained:count,lost:count,unchanged:count});
-export const reportSchema = z.object({inferenceDiagnostics:z.array(inference).optional(),pairedVerdicts:z.array(paired).optional(),version:z.literal(1),analyzer:attribution,reporter:attribution,decisionRule:z.string(),
+export const reportSchema = z.object({agentReviewVersion:z.literal(1).optional(),agentReview:z.array(agentReviewLane).optional(),inferenceDiagnostics:z.array(inference).optional(),pairedVerdicts:z.array(paired).optional(),version:z.literal(1),analyzer:attribution,reporter:attribution,decisionRule:z.string(),
   variationScores:z.array(variationScore).optional(),
   caseCount:z.number(),candidates:z.array(reportCandidate),metrics:z.array(reportMetric),targets:z.array(z.string()),summary:z.string(),
   winnerId:z.string().nullable(),verdict,assistance:assistanceSchema.optional(),cacheIssue:z.string().optional(),scorecard:scorecardResult.optional(),
@@ -171,6 +172,10 @@ function gradeAt(result:RunResult|undefined, assessment:RecordedAssessment|undef
   if(skipped)return missing(skippedJudgeReason(skipped));
   if (!assessment) return missing("The selected grader has no assessment for this case.");
   if (grader?.type === "decision") return gradeDecision(grader, assessment,checklistHash);
+  if(grader && isGdpvalJudge(grader) && assessment.value===null && assessment.pass===null &&
+    assessment.gdpvalCheckpoints?.some(item=>item.earnedPoints===null)){
+    return {...missing(assessment.reason),checkpointIncomplete:true};
+  }
   if (assessment.value===null || !Number.isFinite(assessment.value) || assessment.value < 0 || assessment.value > 1 || typeof assessment.pass !== "boolean")
     return missing(assessment.reason || "The grader did not return a valid score.");
   if (grader?.type === "opik-metric") {
@@ -328,7 +333,8 @@ function withTerminalCoverage(run:RunData,report:RunReport):RunReport {
 
 function withInferenceEvidence(run:RunData,report:RunReport):RunReport {
   const pairs=pairedVerdicts(report.metrics,report.candidates.map(c=>c.id),run.manifest.caseIds);
-  return {...report,inferenceDiagnostics:inferenceDiagnostics(run),...(pairs.length>0 && {pairedVerdicts:pairs})};
+  const agentReview=agentReportFindings(run,report.metrics);
+  return {...report,...(agentReview && {agentReview,agentReviewVersion:1 as const}),inferenceDiagnostics:inferenceDiagnostics(run),...(pairs.length>0 && {pairedVerdicts:pairs})};
 }
 
 export function buildReport(run:RunData):RunReport|null {
@@ -414,7 +420,8 @@ export class RunReports {
         const report=reportSchema.parse(jsonText(existing.report));
         // Refresh older terminal summaries without replacing their saved grader receipts or report assistance.
         const covered=withTerminalCoverage(run,report);
-        return covered.inferenceDiagnostics ? covered : this.save(run,withInferenceEvidence(run,covered),signature);
+        const needsAgentReview=(!covered.agentReview || covered.agentReviewVersion!==1) && !run.manifest.fixture && run.manifest.candidates.some(c=>c.kind==="agent");
+        return covered.inferenceDiagnostics && !needsAgentReview ? covered : this.save(run,withInferenceEvidence(run,covered),signature);
       }
     } catch { /* A missing or damaged cache must leave the primary evidence accessible. */ }
     return this.save(run, buildReport(run), signature);

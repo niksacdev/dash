@@ -45,6 +45,16 @@ async function verifyToolJourneyEvidence(ui:CaseWindow) {
   assert.ok(complete?.includes("includes the required signed revision C"));
   const [mismatch]=await panels([start,{...end,evidence:{...found,packetId:"RC-18"}}]);
   assert.ok(mismatch?.includes("request names RC-17, but the register returned RC-18"));
+  const indexTool="lookup_checklist_index",inventoryTool="lookup_signed_inventory";
+  const [indexPanel]=await panels([{...start,tool:indexTool},{...end,tool:indexTool,evidence:undefined,
+    section:{kind:"checklist-index",status:"found",packetId:"RC-17",requiredSignedRevision:"C"}}]);
+  assert.ok(indexPanel?.includes("Checklist index") && indexPanel.includes("Required signed revision") && !indexPanel.includes("Signed revisions on file"));
+  const [inventoryPanel]=await panels([{...start,tool:inventoryTool},{...end,tool:inventoryTool,evidence:undefined,
+    section:{kind:"signed-inventory",status:"found",packetId:"RC-17",signedRevisions:["B"]}}]);
+  assert.ok(inventoryPanel?.includes("Signed revisions on file") && !inventoryPanel.includes("Required signed revision"));
+  const [emptyPanel]=await panels([{...start,tool:inventoryTool},{...end,tool:inventoryTool,evidence:undefined,
+    section:{kind:"signed-inventory",status:"not_found"}}]);
+  assert.ok(emptyPanel?.includes("No matching packet in this section"));
   const [absent]=await panels([start,{...end,evidence:{kind:"commissioning-packet",status:"not_found"}}]);
   assert.ok(absent?.includes("No matching packet") && !absent.includes("Tool failed"));
   const [failed]=await panels([start,{...end,phase:"failed",evidence:undefined}]);

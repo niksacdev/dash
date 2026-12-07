@@ -62,12 +62,18 @@ function agentHosting(endpoint:string|undefined) {
 function localPiSupported() {
   return state.localPiSampleConnection===true && state.agentProviders?.includes("pi") && typeof api.connectLocalPiSample==="function";
 }
+function localFinanceSupported() {
+  return localPiSupported() && state.localFinanceSampleConnection===true && typeof api.connectLocalFinanceSample==="function";
+}
+function localFinanceConnection(agent:UiModel) {
+  return agent.provider==="pi" && (agent.flow?.endpoint ?? agent.endpoint)==="http://127.0.0.1:18655/v1";
+}
 function localPiConnection(agent:UiModel) {
   return agent.provider==="pi" && (agent.flow?.endpoint ?? agent.endpoint)===agentProviderInfo.pi.sample;
 }
-function localPiButton(reconnect=false) {
-  return '<button type="submit" form="agent-endpoint-form" formnovalidate data-connect-local-pi'+(reconnect?' class="agent-secondary"':'')+'>'+
-    (reconnect?'Reconnect local Pi sample':'Connect local Pi sample')+'</button>';
+function localPiButton(reconnect=false,finance=false) {
+  return '<button type="submit" form="agent-endpoint-form" formnovalidate '+(finance?'data-connect-local-finance':'data-connect-local-pi')+(reconnect?' class="agent-secondary"':'')+'>'+
+    (reconnect?'Reconnect':'Connect')+(finance?' finance sample':' local Pi sample')+'</button>';
 }
 function agentFamilyView(family:UiModel[],mode:UiMode|null,catalog:boolean) {
   const representative=family[0];if(!representative)return "";
@@ -94,6 +100,7 @@ function agentFamilyView(family:UiModel[],mode:UiMode|null,catalog:boolean) {
   let action="";
   if(catalog && needsKey){
     action=localPiSupported() && localPiConnection(representative)?localPiButton(true):'';
+    if(localFinanceSupported() && localFinanceConnection(representative))action=localPiButton(true,true);
     action+='<button class="agent-secondary" type="button" data-agent-reconnect="'+esc(representative.id)+'">Reconnect with key</button>';
   }else if(catalog && f){
     action='<button class="agent-secondary" type="button" data-agent-refresh="'+esc(representative.id)+'">Refresh versions</button>';
@@ -217,8 +224,13 @@ function agentConnections(showConnections=true) {
   const sample=state.agentEndpoints.filter(localPiConnection);
   const localAction=localPiSupported() && !sample.some(agent=>agent.flow?.available!==false && !agent.needsKey) &&
     (showConnections || !sample.some(agent=>agent.needsKey));
+  const finance=state.agentEndpoints.filter(localFinanceConnection);
+  const offerFinance=localFinanceSupported() && !finance.some(agent=>agent.flow?.available!==false && !agent.needsKey) &&
+    (showConnections || !finance.some(agent=>agent.needsKey));
   return (localAction?'<div class="agent-local-connect" data-local-pi-intro>'+localPiButton()+
     '<span>Use the running Docker sample on this device. DASH retrieves its owner-generated key for this session.</span></div>':'')+
+    (offerFinance?'<div class="agent-local-connect" data-local-pi-intro>'+localPiButton(false,true)+
+    '<span>Accounts payable coordinator and ledger specialist in Docker.</span></div>':'')+
     '<details class="card spacer"><summary>Connect an external agent</summary>'+
     (connections?'<ul>'+connections+'</ul>':'')+
     '<form id="agent-endpoint-form" class="spacer"><div class="cols"><label class="field"><span>Agent provider</span>'+
@@ -246,7 +258,7 @@ function localPiFormMatches(form:HTMLFormElement) {
 }
 function syncLocalPiAction(form:HTMLFormElement) {
   const matches=localPiFormMatches(form);
-  for(const button of document.querySelectorAll<HTMLButtonElement>('[data-connect-local-pi]')){
+  for(const button of document.querySelectorAll<HTMLButtonElement>('[data-connect-local-pi],[data-connect-local-finance]')){
     button.hidden=!matches;
     const intro=button.closest<HTMLElement>("[data-local-pi-intro]");
     if(intro)intro.hidden=!matches;
@@ -290,12 +302,13 @@ document.addEventListener("submit",async event=>{
   const form=event.target;
   const button=event.submitter instanceof HTMLButtonElement?event.submitter:form.querySelector<HTMLButtonElement>('button[type="submit"]');
   if(!button || button.disabled || form.matches("[data-nav-saved],[data-nav-saving]"))return;
-  const local=button.hasAttribute("data-connect-local-pi");
+  const finance=button.hasAttribute("data-connect-local-finance");
+  const local=finance || button.hasAttribute("data-connect-local-pi");
   const provider=formText(form,"provider");
   if(!isAgentProvider(provider) || (state.agentProviders?!state.agentProviders.includes(provider):provider!=="hermes")){
     inlineError(form,Error("Quit and reopen the updated DASH app to connect this agent provider."));return;
   }
-  if(local && (!localPiSupported() || !localPiFormMatches(form)))return;
+  if(local && (!(finance?localFinanceSupported():localPiSupported()) || !localPiFormMatches(form)))return;
   const stillHere=currentVisit(),unlock=lockNavigationWrite(form);
   const statusHost=local?(button.closest<HTMLElement>("[data-local-pi-intro],.agent-family") ?? form):form;
   statusHost.querySelector(":scope > [data-action-error]")?.remove();
@@ -304,7 +317,7 @@ document.addEventListener("submit",async event=>{
   try{
     let id:string;
     try{
-      if(local)id=await api.connectLocalPiSample();
+      if(local)id=finance?await api.connectLocalFinanceSample():await api.connectLocalPiSample();
       else{
         if(typeof api.connectAgent!=="function")throw Error("Quit and reopen the updated DASH app to connect an external agent.");
         id=await api.connectAgent({...(state.agentProviders && {provider}),baseUrl:formText(form,"baseUrl"),revision:formText(form,"revision"),key:formText(form,"key")});

@@ -1,4 +1,4 @@
-import type {ExpertCardView, ExpertCategory, ExpertFindingRef, ExpertFindingView, ExpertImprovement, ExpertLogPage, ExpertObservation, ExpertReceiptRef, ExpertReceiptView, ExpertSmeNote} from "../contracts/index.cjs";
+import type {ExpertReportHighlight,ExpertCardView, ExpertCategory, ExpertFindingRef, ExpertFindingView, ExpertImprovement, ExpertLogPage, ExpertObservation, ExpertReceiptRef, ExpertReceiptView, ExpertSmeNote} from "../contracts/index.cjs";
 import {appMonitor} from "./application-monitor.cjs";
 import {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
@@ -236,6 +236,8 @@ function feedbackObservation({run,result,candidate,view}:ReturnType<typeof openR
 }
 // Reuse the same expression in the bounded page query and its index, including pre-feedback records.
 const domainOrder="trim(CASE WHEN json_valid(body) THEN json_extract(body,'$.industry') END) COLLATE NOCASE";
+const reportableTraceFinding="CASE WHEN json_valid(body) THEN json_type(body,'$.traceReview')='object' AND "+
+  "json_type(body,'$.improvement')='object' AND coalesce(json_extract(body,'$.evidence[0].id'),'')<>'terminal-stop' END";
 const countNotes="((SELECT COUNT(*) FROM expert_sme_feedback f WHERE f.observation=expert_observations.id)+(SELECT COUNT(*) FROM expert_finding_feedback n WHERE n.observation=expert_observations.id)) AS notes";
 export class ExpertLog {
   traceWorker?:Pick<TraceReviewWorker,"summary"|"retry">;
@@ -244,6 +246,7 @@ export class ExpertLog {
       CREATE TABLE IF NOT EXISTS expert_observations(id TEXT PRIMARY KEY,run TEXT NOT NULL,trace TEXT NOT NULL,created TEXT NOT NULL,
         category TEXT NOT NULL,status TEXT NOT NULL,body TEXT NOT NULL,review TEXT);
       CREATE INDEX IF NOT EXISTS expert_observation_status ON expert_observations(status,created DESC,id);
+      CREATE INDEX IF NOT EXISTS expert_observation_report ON expert_observations(run,status,created DESC,id) WHERE ${reportableTraceFinding};
       CREATE INDEX IF NOT EXISTS expert_observation_trace ON expert_observations(trace,status);
       CREATE INDEX IF NOT EXISTS expert_observation_domain ON expert_observations(status,${domainOrder},created DESC,id);
       CREATE TABLE IF NOT EXISTS expert_sme_feedback(id TEXT PRIMARY KEY,observation TEXT NOT NULL REFERENCES expert_observations(id),
@@ -254,6 +257,26 @@ export class ExpertLog {
       CREATE INDEX IF NOT EXISTS expert_feedback_receipt ON expert_sme_feedback(run,trace,grader);`);
     if(!db.prepare("SELECT 1 FROM pragma_table_info('expert_log_runs') WHERE name='retry_count'").get())
       db.exec("ALTER TABLE expert_log_runs ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0");
+  }
+  /** The report reads already recorded expert advice; opening it must never start a reviewer. */
+  reportHighlights(run:string):ExpertReportHighlight[] {
+    const highlights:ExpertReportHighlight[]=[];
+    for(const status of ["approved","pending"] as const){
+      const rows=this.db.prepare(`SELECT id,trace,body,review FROM expert_observations
+        WHERE run=? AND status=? AND ${reportableTraceFinding}
+        ORDER BY created DESC,id LIMIT ?`).all(run,status,3-highlights.length);
+      for(const row of rows){
+        try {
+          const e=decode(row.body,row.review),action=e.improvement;
+          if(!action || e.run!==run || e.id!==row.id || e.trace!==row.trace ||
+            (e.review?.decision ?? "pending")!==status)continue;
+          highlights.push({id:e.id,candidateId:e.candidateId,caseId:e.caseId,trace:e.trace,category:e.category,status,
+            target:action.target,observation:action.observation,change:action.change,retest:e.review?.focus ?? action.retest});
+        }catch{/* A damaged optional review must leave the case and its scores readable. */}
+      }
+      if(highlights.length>=3)break;
+    }
+    return highlights;
   }
   feedbackTargets(run:string) {
     const rows=this.db.prepare("SELECT DISTINCT trace,grader,CASE WHEN json_valid(body) THEN json_extract(body,'$.target') END AS target FROM expert_sme_feedback WHERE run=? ORDER BY trace,grader,target").all(run);

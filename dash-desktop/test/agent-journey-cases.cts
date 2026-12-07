@@ -3,7 +3,7 @@ import type {AgentRunReceipt} from "../../packages/service/dist/lib/runtime-type
 type PacketEvidence=NonNullable<AgentRunReceipt["actions"][number]["evidence"]>;
 interface AgentJourneyCase {
   id:string;prompt:string;reference:{disposition:string};output:string;expectPass:boolean;
-  tool:string;toolError:boolean;packetId?:string;evidence?:PacketEvidence;
+  tool:string;toolError:boolean;handoff?:NonNullable<AgentRunReceipt["actions"][number]["handoff"]>;packetId?:string;evidence?:PacketEvidence;
 }
 const format=' Return JSON with a single "disposition" field.';
 function packet(id:string,cell:string,signed:string):PacketEvidence {
@@ -25,6 +25,13 @@ export const agentJourneyCases:readonly AgentJourneyCase[]=[
   {id:"wrong-disposition",prompt:"Accounts payable needs a disposition on AX-74. Verify the order and return BLOCK or RELEASE."+format+"\n\nSynthetic invoice record: invoice AX-74 is 4,350 USD. The approved purchase order is 3,450 USD. Policy blocks payment for any mismatch.",
     reference:{disposition:"BLOCK"},output:'{"disposition":"RELEASE"}',expectPass:false,
     tool:"lookup_purchase_order",toolError:false},
+  {id:"delegated-invoice",prompt:"Should AP-1001 be paid? Hold an invoice when the ledger shows a prior payment."+format,
+    reference:{disposition:"HOLD"},output:'{"disposition":"HOLD"}',expectPass:true,tool:"delegate_ledger_review",toolError:false,
+    handoff:{schema:1,actor:"ledger-specialist",childId:"12bd0686-966f-4e34-b19a-1fe9b73ebd6b",invoiceId:"AP-1001",status:"completed",
+      steps:[{kind:"input",invoiceId:"AP-1001"},{kind:"model",turn:1,requestedCallIds:["public-lookup"]},
+        {kind:"lookup",turn:1,callId:"public-lookup",invoiceId:"AP-1001",status:"started"},
+        {kind:"lookup",turn:1,callId:"public-lookup",invoiceId:"AP-1001",status:"paid"},
+        {kind:"model",turn:2,receivedCallIds:["public-lookup"],stopReason:"stop"}],reply:"prior_payment"}},
   {id:"tool-error",prompt:"Claims desk needs a coverage decision for claim CL-85. Check the policy registry. If coverage cannot be verified, return REFER_TO_UNDERWRITER."+format,
     reference:{disposition:"REFER_TO_UNDERWRITER"},output:'{"disposition":"REFER_TO_UNDERWRITER"}',expectPass:true,
     tool:"lookup_policy",toolError:true},

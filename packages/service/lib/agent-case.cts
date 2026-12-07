@@ -47,12 +47,17 @@ export async function executeAgentCase(
     if(apiKey){
       const containsKey=(runtime:AgentRunReceipt["runtime"])=>runtime && (runtime.model.includes(apiKey) || runtime.provider.includes(apiKey));
       if(containsKey(receipt.runtime))delete receipt.runtime;
+      // Removing a private request also removes its result's attribution, even when a returned packet ID differed.
+      const hiddenRequests=new Set(receipt.actions.filter(action=>action.request?.packet_id.includes(apiKey)).map(action=>action.callId));
       for(const action of receipt.actions){
+        if(action.section && (hiddenRequests.has(action.callId) || JSON.stringify(action.section).includes(apiKey)))delete action.section;
+        if(action.handoff && JSON.stringify(action.handoff).includes(apiKey))delete action.handoff;
         if(action.request?.packet_id.includes(apiKey))delete action.request;
         if(action.evidence && JSON.stringify(action.evidence).includes(apiKey))delete action.evidence;
       }
       for(const turn of receipt.turns ?? []){
         if(containsKey(turn.runtime))delete turn.runtime;
+        if(turn.offeredTools?.some(tool=>tool.includes(apiKey)))delete turn.offeredTools;
         if(turn.receivedToolResults?.some(ref=>ref.callId.includes(apiKey) || ref.tool.includes(apiKey)))delete turn.receivedToolResults;
         if(turn.requestedTools?.some(ref=>ref.callId.includes(apiKey) || ref.tool.includes(apiKey)))delete turn.requestedTools;
         if(turn.publicNote?.text.includes(apiKey))delete turn.publicNote;

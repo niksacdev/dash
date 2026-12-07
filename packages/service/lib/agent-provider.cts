@@ -6,7 +6,7 @@ import {agentVersionCatalog,agentVersionIdentity,matchesAgentVersion,pinnedAgent
 import {setTimeout as delay} from "node:timers/promises";
 import {performance} from "node:perf_hooks";
 import {
-  agentEvidenceEnvelope, packetToolRequest, requestedToolsSchema, receivedToolResultsSchema, publicAnswerField, agentAnswerExposure, AgentStatusReadFailure, AgentWithheldAnswer, ProviderFailure, ProviderPreflightError, ProviderRejectedError, cachedInputTokenCount, isRecord, reportedTokenCount,
+  agentEvidenceEnvelope, commissioningSectionKind, commissioningSectionSchema, type CommissioningSection, packetToolRequest, specialistHandoffSchema, offeredToolsSchema, requestedToolsSchema, receivedToolResultsSchema, publicAnswerField, agentAnswerExposure, AgentStatusReadFailure, AgentWithheldAnswer, ProviderFailure, ProviderPreflightError, ProviderRejectedError, cachedInputTokenCount, isRecord, reportedTokenCount,
   type AgentCandidate, type AgentInferenceResult, type AgentInvokeOptions, type AgentRunReceipt,
 } from "./runtime-types.cjs";
 
@@ -222,11 +222,15 @@ class AgentObservation {
   private observed=false;
   private readonly turnEvents=new Set<string>();
   private readonly ambiguousTurns=new Set<number>();
+  private handoffLimitExceeded=false;
+  private readonly handoffCalls=new Set<string>();
+  private readonly childExecutions=new Set<string>();
   hasReasoningTurn(turn:number):boolean {
     return !this.ambiguousTurns.has(turn) && this.turnEvents.has(turn+":model.completed") &&
       !!this.receipt.turns?.some(t=>t.turn===turn && t.thinking?.observed);
   }
   private readonly openRetries=new Set<number>();
+  private readonly sections=new Map<number,CommissioningSection>();
   private readonly pendingNotes=new Map<number,NonNullable<Turn["publicNote"]>>();
   constructor(readonly provider:AgentProvider,readonly runId:string,sessionKey:string,private readonly key:string,private readonly persist:AgentInvokeOptions["onReceipt"],
       private readonly confirm:AgentInvokeOptions["onConfirmedAnswer"]){
@@ -296,6 +300,8 @@ class AgentObservation {
             note.text.length<=600 && publicAgentMetadata(note.text) && !containsCredential(note.text,this.key))
           this.pendingNotes.set(number,{source:"assistant-commentary",text:note.text});
         if(this.receipt.servedRevision){
+          const offered=offeredToolsSchema.safeParse(value.offered_tools);
+          if(offered.success && !offered.data.some(tool=>containsCredential(tool,this.key)))turn.offeredTools=offered.data;
           const received=receivedToolResultsSchema.safeParse(value.received_tool_results);
           if(received.success && !received.data.some(ref=>containsCredential(ref.callId,this.key) || containsCredential(ref.tool,this.key)))turn.receivedToolResults=received.data;
           const requested=requestedToolsSchema.safeParse(value.requested_tools);
@@ -310,6 +316,27 @@ class AgentObservation {
       }
       this.receipt.turns=existing?turns.map(t=>t===existing?turn:t):[...turns,turn];
       this.attachPublicNote(number);
+    }else if(value.event==="agent.handoff"){
+      const callId=value.tool_call_id;
+      if(!this.receipt.servedRevision || !safeId(callId,this.key) || value.tool!=="delegate_ledger_review" || !boundedIndex(value.turn))return;
+      if(this.handoffLimitExceeded)return;
+      const parsed=specialistHandoffSchema.safeParse(value.handoff);
+      if(!parsed.success || containsCredential(JSON.stringify(parsed.data),this.key)){this.gap=true;return;}
+      const detail=parsed.data,actions=this.receipt.actions,rows=actions.filter(a=>a.callId===callId),parent=rows[0];
+      const repeated=this.handoffCalls.has(callId) || this.childExecutions.has(detail.childId);
+      if(this.handoffCalls.size>=256 || this.childExecutions.size>=256)this.handoffLimitExceeded=true;
+      // Remember both IDs even when their pairing is rejected: either could reappear with another parent.
+      if(!this.handoffLimitExceeded){
+        this.handoffCalls.add(callId);
+        this.childExecutions.add(detail.childId);
+      }
+      if(this.handoffLimitExceeded || repeated || rows.length!==1 || parent.phase!=="started" || parent.tool!==value.tool || parent.turn!==value.turn){
+        this.gap=true;
+        this.receipt.actions=actions.map(row=>{
+          if(!row.handoff || (!this.handoffLimitExceeded && row.callId!==callId && row.handoff.childId!==detail.childId))return row;
+          const {handoff:_ambiguous,...rest}=row;return rest;
+        });
+      }else this.receipt.actions=actions.map(row=>row===parent?{...row,handoff:detail}:row);
     }else if(value.event==="retry.started" || value.event==="retry.completed"){
       const attempt=value.attempt,retries=this.receipt.retries ?? [],phase=value.event==="retry.started"?"started":"completed";
       if(!boundedIndex(attempt) || retries.length>=64){this.gap=true;return;}
@@ -348,15 +375,21 @@ class AgentObservation {
       if(conflicts){
         this.gap=true;
         this.receipt.actions=this.receipt.actions.map(a=>{
-          if(a.callId!==callId || !a.request)return a;
-          const {request:_ambiguous,...rest}=a; return rest;
+          if(a.callId!==callId || (!a.request && !a.handoff))return a;
+          const {request:_ambiguous,handoff:_child,...rest}=a; return rest;
         });
       }
-      const request=this.provider==="pi" && this.receipt.servedRevision && phase==="started" && value.tool==="lookup_packet" && callId && !conflicts
+      const request=this.provider==="pi" && this.receipt.servedRevision && phase==="started" && (value.tool==="lookup_packet" || commissioningSectionKind(value.tool)) && callId && !conflicts
         ? packetToolRequest.safeParse(value.request) : undefined;
       if(phase!=="started" && prior.some(a=>a.phase!=="started")){
         this.gap=true;
         return;
+      }
+      if(this.provider==="pi" && this.receipt.servedRevision && phase==="completed" && !conflicts && prior.length===1 &&
+          prior[0].request && prior[0].turn!==undefined && prior[0].turn===value.turn && commissioningSectionKind(value.tool)){
+        const section=commissioningSectionSchema.safeParse(value.section);
+        if(section.success && section.data.kind===commissioningSectionKind(value.tool) && !containsCredential(JSON.stringify(section.data),this.key))
+          this.sections.set(seq,section.data);
       }
       const matched = phase!=="started" ? prior : [];
       const started = matched.length===1 && matched[0].phase==="started" && matched[0].tool===value.tool ? matched[0].at : undefined;
@@ -380,6 +413,12 @@ class AgentObservation {
       this.terminal={...value,status:value.event.slice(4)};
       const incompleteModel=this.receipt.turns?.some(t=>!this.turnEvents.has(t.turn+":model.completed"));
       this.receipt.traceCoverage=this.gap || incompleteModel || this.openRetries.size || unresolvedToolLifecycles(this.receipt.actions)?"partial":"complete";
+      if(this.receipt.traceCoverage==="complete" && this.sections.size){
+        for(const action of this.receipt.actions){
+          const section=this.sections.get(action.seq);
+          if(section)action.section=section;
+        }
+      }
       this.receipt.status=statuses[value.event.slice(4)];
       this.observeAnswer(this.terminal);
       this.checkpoint();

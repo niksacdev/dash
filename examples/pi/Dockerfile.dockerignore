@@ -10,3 +10,6 @@
 !pi/Dockerfile
 !pi/export-register.py
 !pi/tsconfig.json
+!pi/payables-reviewer.md
+!pi/ledger-specialist.md
+!pi/finance-ledger.json

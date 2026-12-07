@@ -47,6 +47,24 @@ function packetLookupEvidence(end:UiToolEvent|undefined,requestedId:string|undef
 
 }
 
+function specialistExchange(handoff:NonNullable<UiToolEvent["handoff"]>) {
+  const labels={prior_payment:"Prior payment found",no_prior_payment:"No prior payment found",no_record:"No matching ledger record"};
+  const reply=handoff.reply?labels[handoff.reply]:handoff.failureReason==="invalid_reply"?"Specialist reply failed validation":"No verified reply";
+  const steps=handoff.steps.map(step=>{
+    if(step.kind==="input")return "<li><strong>Specialist received</strong> "+esc(step.invoiceId)+"</li>";
+    if(step.kind==="lookup")return "<li><strong>Ledger lookup</strong> "+esc([step.invoiceId,step.status].filter(Boolean).join(" · "))+
+      " <small>Call "+esc(step.callId)+" · specialist turn "+esc(step.turn)+"</small></li>";
+    const received=step.receivedCallIds?.length?traceFact("Tool results in input",step.receivedCallIds.join(", ")):"";
+    const requested=step.requestedCallIds?.length?traceFact("Tool requests",step.requestedCallIds.join(", ")):"";
+    return "<li><strong>Specialist model turn "+esc(step.turn)+"</strong><dl class=\"agent-turn-metrics\">"+
+      traceFact("Finish reason",step.stopReason)+received+requested+"</dl></li>";
+  });
+  return {input:"<p>Review invoice <strong>"+esc(handoff.invoiceId)+"</strong></p>",
+    result:'<ol class="specialist-journey">'+steps.join("")+"</ol><p><strong>Specialist reply</strong> "+esc(reply)+"</p>",
+    detail:'<dl class="agent-turn-metrics">'+traceFact("Specialist execution",handoff.childId)+traceFact("Status",handoff.status)+
+      traceFact("Reply",reply)+"</dl>"};
+}
+
 function toolOperationRow({start,end}:UiToolOperation) {
   const event=end ?? start;
   if(!event)return "";
@@ -54,12 +72,34 @@ function toolOperationRow({start,end}:UiToolOperation) {
   const ms=end?.durationMs;
   const duration=validTiming(ms) && ms>0 ? timingDuration(ms)+(end?.durationSource==="event-interval"?" between events":" reported") :
     ms===0 && end?.durationSource==="event-interval"?"Same recorded timestamp":"Duration unreported";
-  const requestedId=start?.tool==="lookup_packet"?start.request?.packet_id:undefined;
-  const knownLookup=requestedId!==undefined || (end?.tool==="lookup_packet" && end.evidence?.kind==="commissioning-packet");
+  if(start?.handoff){
+    const exchange=specialistExchange(start.handoff);
+    return journeyToolInspector({outcome,phase:event.phase,duration,purpose:"The coordinator delegated an invoice review to the ledger specialist.",
+      input:exchange.input,resultTitle:"Specialist journey",result:exchange.result,access:{kind:"case",input:exchange.input,output:exchange.detail}});
+  }
+  const requestedId=start?.request?.packet_id;
+  const knownLookup=event.tool==="lookup_packet" && (requestedId!==undefined || end?.evidence?.kind==="commissioning-packet");
   const input=requestedId===undefined?'<p class="tool-detail-gap">This saved trace does not include the arguments for this call.</p>':
     '<dl class="agent-turn-metrics">'+traceFact("Packet ID",requestedId)+'</dl><small>Source · Observed tool argument <code>packet_id</code></small>';
   const noResult=end?.phase==="failed"?"The owner reported a tool failure. No successful result was recorded.":
     end?"The owner did not share returned fields for this call.":"A completion event was not recorded for this call.";
+  const sectionLookup=event.tool==="lookup_checklist_index" || event.tool==="lookup_signed_inventory";
+  if(sectionLookup){
+    const index=event.tool==="lookup_checklist_index";
+    const section=end?.section;
+    let result='<p class="tool-detail-gap">'+esc(noResult)+'</p>';
+    if(section?.status==="not_found")result="<p>No matching packet in this section of the register.</p>";
+    if(section?.status==="found"){
+      const mismatch=requestedId && section.packetId!==requestedId
+        ? "<p>The request names "+esc(requestedId)+", but this section returned "+esc(section.packetId)+".</p>" : "";
+      const fact=section.kind==="checklist-index"?traceFact("Required signed revision",section.requiredSignedRevision):
+        traceFact("Signed revisions on file",section.signedRevisions.join(", ") || "None listed");
+      result=mismatch+'<dl class="agent-turn-metrics">'+traceFact("Returned packet",section.packetId)+fact+'</dl>';
+    }
+    return journeyToolInspector({outcome,phase:event.phase,duration,
+      purpose:index?"Read the required checklist revision from the packet index.":"Read the signed revisions in the packet inventory.",
+      input,resultTitle:index?"Checklist index":"Signed inventory",result,access:{kind:"case",input,output:result}});
+  }
   const packet=packetLookupEvidence(end,requestedId);
   const result=packet?.body ?? '<p class="tool-detail-gap">'+esc(noResult)+'</p>';
   return journeyToolInspector({outcome,phase:event.phase,duration,

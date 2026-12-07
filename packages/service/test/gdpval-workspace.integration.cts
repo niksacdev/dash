@@ -157,7 +157,20 @@ test("all five verified GDPval tasks pass through the public workspace, Ollama w
         assert.ok(grade.reason.includes(item.items.length+" of "+item.originalCount+" published criteria"));
         for(const check of item.items)assert.ok(grade.reason.includes(check.id));
       }
-      runs.set(id,detail);
+      const resultIndex=detail.results.findIndex(r=>r.output && !r.error && answers.get(r.caseId)?.score!==null);
+      if(resultIndex>=0){
+        const original=detail.assessments,submissionsBefore=submissions.length;
+        await assert.rejects(workspace.invoke("assess",{run:id,index:resultIndex,grader:"wrong-pin",useCurrentGdpval:true}),/matching published GDPval/);
+        const updated=await workspace.invoke("assess",{run:id,index:resultIndex,grader:grader.id,useCurrentGdpval:true});
+        assert.equal(updated.source,"saved-output");
+        assert.equal(updated.judge,judge.id);
+        assert.equal(updated.value,answers.get(detail.results[resultIndex].caseId)?.score);
+        assert.equal(submissions.length,submissionsBefore);
+        const after=await workspace.invoke("detail",id);
+        assert.deepEqual(after.assessments.slice(0,-1),original);
+        assert.deepEqual(after.report,detail.report);
+        runs.set(id,after);
+      }else runs.set(id,detail);
     }
   }finally{await workspace.close();}
   assert.deepEqual([...submissions].sort(),[...answers.keys()].sort());

@@ -106,7 +106,34 @@ export const packetToolEvidence=z.discriminatedUnion("status",[
     requiredSignedRevision:signedRevision,signedRevisions:z.array(signedRevision).max(8),record:checklistRecord.optional()})
     .refine(v=>!v.record || JSON.stringify(v.record.inventory.filter(row=>row.signed).map(row=>row.revision))===JSON.stringify(v.signedRevisions)),
 ]);
+export function commissioningSectionKind(tool: string) {
+  if(tool==="lookup_checklist_index")return "checklist-index";
+  if(tool==="lookup_signed_inventory")return "signed-inventory";
+  return undefined;
+}
+export const commissioningSectionSchema=z.union([
+  z.strictObject({kind:z.enum(["checklist-index","signed-inventory"]),status:z.literal("not_found")}),
+  z.strictObject({kind:z.literal("checklist-index"),status:z.literal("found"),packetId,requiredSignedRevision:signedRevision}),
+  z.strictObject({kind:z.literal("signed-inventory"),status:z.literal("found"),packetId,signedRevisions:z.array(signedRevision).max(8)}),
+]);
+export type CommissioningSection=z.infer<typeof commissioningSectionSchema>;
 const publicToolIdentifier=agentIdentifier.refine(publicAgentMetadata);
+export const offeredToolsSchema=z.array(publicToolIdentifier).max(32).refine(tools=>new Set(tools).size===tools.length);
+const invoiceSample=z.enum(["AP-1001","AP-1002","AP-1003"]);
+const specialistTurn=z.int().min(1).max(64);
+const childCalls=z.array(publicToolIdentifier).max(8).refine(ids=>new Set(ids).size===ids.length);
+const specialistStep=z.discriminatedUnion("kind",[
+  z.strictObject({kind:z.literal("input"),invoiceId:invoiceSample}),
+  z.strictObject({kind:z.literal("model"),turn:specialistTurn,stopReason:z.enum(["stop","length","toolUse","error","aborted"]).optional(),
+    requestedCallIds:childCalls.optional(),receivedCallIds:childCalls.optional()}),
+  z.strictObject({kind:z.literal("lookup"),turn:specialistTurn,callId:publicToolIdentifier,invoiceId:invoiceSample.optional(),
+    status:z.enum(["started","paid","open","missing","failed"])}),
+]);
+export const specialistHandoffSchema=z.strictObject({schema:z.literal(1),actor:z.literal("ledger-specialist"),
+  childId:z.uuid(),invoiceId:invoiceSample,status:z.enum(["completed","failed","cancelled"]),
+  steps:z.array(specialistStep).max(32),failureReason:z.literal("invalid_reply").optional(),reply:z.enum(["prior_payment","no_prior_payment","no_record"]).optional(),
+}).refine(v=>(v.status==="completed")===(v.reply!==undefined) && (!v.failureReason || v.status==="failed"),"Only a completed specialist exchange carries a reply.");
+export type SpecialistHandoff=z.infer<typeof specialistHandoffSchema>;
 const modelToolCall=z.strictObject({tool:publicToolIdentifier,callId:publicToolIdentifier});
 function uniqueCalls(rows:readonly {callId:string}[]){return new Set(rows.map(row=>row.callId)).size===rows.length;}
 export const requestedToolsSchema=z.array(modelToolCall).max(8).refine(uniqueCalls);
@@ -130,30 +157,43 @@ export const agentRunReceiptSchema=z.strictObject({
     seq:z.number().int().nonnegative(),tool:agentIdentifier,turn:turnNumber.optional(),
     phase:z.enum(["started","completed","failed"]),
     at:z.iso.datetime().optional(),durationMs:z.number().nonnegative().finite().optional(),callId:agentIdentifier.optional(),
-    durationSource:z.enum(["native","event-interval"]).optional(),request:packetToolRequest.optional(),evidence:packetToolEvidence.optional(),
+    handoff:specialistHandoffSchema.optional(),section:commissioningSectionSchema.optional(),durationSource:z.enum(["native","event-interval"]).optional(),request:packetToolRequest.optional(),evidence:packetToolEvidence.optional(),
   })).max(256),
   runtime:agentModelIdentity.optional().catch(undefined),
   turns:z.array(z.strictObject({turn:turnNumber,startedAt:z.iso.datetime().optional(),finishedAt:z.iso.datetime().optional(),
     durationMs:z.number().nonnegative().max(86400000).optional(),runtime:agentModelIdentity.optional().catch(undefined),usage:turnUsage.optional(),
     stopReason:z.enum(["stop","length","toolUse","error","aborted"]).optional(),
-    thinking:turnThinking.optional(),receivedToolResults:receivedToolResultsSchema.optional(),requestedTools:requestedToolsSchema.optional(),
+    thinking:turnThinking.optional(),offeredTools:offeredToolsSchema.optional(),receivedToolResults:receivedToolResultsSchema.optional(),requestedTools:requestedToolsSchema.optional(),
     publicNote:z.strictObject({source:z.literal("assistant-commentary"),text:z.string().min(1).max(600).refine(publicAgentMetadata)}).optional().catch(undefined)})).max(64).optional(),
   retries:z.array(z.strictObject({attempt:turnNumber,phase:z.enum(["started","completed"]),at:z.iso.datetime().optional(),success:z.boolean().optional()})).max(64).optional(),
   publicRationale:z.strictObject({source:z.literal("final-answer"),field:z.enum(["rationale","handoff"]),text:z.string().min(1).max(1200)}).optional(),
 }).refine(receipt=>receipt.actions.every(action=>{
-  if(!action.evidence && !action.request)return true;
+  if(action.handoff){
+    const linked=receipt.actions.filter(row=>row.callId===action.callId);
+    if(receipt.provider!=="pi" || !receipt.remoteRunId || !receipt.servedRevision || !action.callId || !action.turn ||
+       action.phase!=="started" || action.tool!=="delegate_ledger_review" || linked[0]!==action || linked.length>2 ||
+       linked.slice(1).some(row=>row.phase==="started" || row.tool!==action.tool || (row.turn!==undefined && row.turn!==action.turn) || row.seq<=action.seq) ||
+       receipt.actions.some(row=>row!==action && row.handoff?.childId===action.handoff?.childId))return false;
+  }
+  if(!action.evidence && !action.request && !action.section)return true;
   const pair=receipt.actions.filter(row=>row.callId===action.callId);
   if(action.request && (receipt.provider!=="pi" || !receipt.remoteRunId || !receipt.servedRevision || !action.callId ||
-     action.tool!=="lookup_packet" || action.phase!=="started" || pair[0]!==action || pair.length>2 ||
+     (action.tool!=="lookup_packet" && !commissioningSectionKind(action.tool)) || action.phase!=="started" || pair[0]!==action || pair.length>2 ||
      pair.some((row,i)=>row.tool!==action.tool || (i>0 && (row.phase==="started" || row.seq<=action.seq ||
        (row.turn!==undefined && action.turn!==undefined && row.turn!==action.turn))))))return false;
+  if(action.section){
+    if(receipt.provider!=="pi" || !receipt.remoteRunId || !receipt.servedRevision || receipt.traceCoverage!=="complete" ||
+       !action.callId || !action.turn || action.phase!=="completed" || action.section.kind!==commissioningSectionKind(action.tool) ||
+       pair.length!==2 || pair[0].phase!=="started" || !pair[0].request || pair[0].tool!==action.tool ||
+       pair[0].turn!==action.turn || pair[0].seq>=action.seq)return false;
+  }
   if(!action.evidence)return true;
   if(action.evidence.status==="found" && action.evidence.record && receipt.provider!=="pi")return false;
   return !!receipt.remoteRunId && !!receipt.servedRevision && receipt.traceCoverage==="complete" && receipt.status==="completed" &&
     !!action.callId && action.phase==="completed" && action.tool==="lookup_packet" && pair.length===2 && pair[0].phase==="started" &&
     pair[0].tool===action.tool && pair[0].seq<action.seq;
 }),"Public tool data requires an attributable pinned lookup.").refine(receipt=>!receipt.turns?.some(t=>
-  (t.receivedToolResults || t.requestedTools) && (receipt.provider!=="pi" || !receipt.remoteRunId || !receipt.servedRevision)),
+  (t.offeredTools || t.receivedToolResults || t.requestedTools) && (receipt.provider!=="pi" || !receipt.remoteRunId || !receipt.servedRevision)),
 "Model tool references require a pinned Pi turn.").refine(receipt=>!receipt.turns?.some(turn=>turn.publicNote &&
   (receipt.provider!=="pi" || !receipt.remoteRunId || !receipt.actions.some(action=>action.phase==="started" && action.callId && action.turn===turn.turn))),
 "Public assistant commentary requires a matching observed tool call on the same turn.");

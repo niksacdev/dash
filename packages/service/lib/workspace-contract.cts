@@ -66,6 +66,7 @@ export const minimumArguments=Object.freeze({
   saveDomainRole:1,
   savePlannerFallback:1,
   connectLocalPiSample:0,
+  connectLocalFinanceSample:0,
   connectAgent:1,
   refreshAgentVersions:1,
   saveEndpoint:1,

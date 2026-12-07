@@ -57,11 +57,13 @@ export function exactTextScore(output:string, expected:string) {
   return exactMetric.score({output:output.trim(), expected:expected.trim()});
 }
 
+class InvalidJudgeVerdict extends GradingIssue {}
+
 function readVerdict(output:string):unknown {
   const text=output.trim();
   const fenced=/^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text);
   try {return JSON.parse(fenced ? fenced[1] : text);}
-  catch {throw new GradingIssue("The judge returned invalid JSON. Check its prompt template and structured-output support.");}
+  catch {throw new InvalidJudgeVerdict("The judge returned invalid JSON. Check its prompt template and structured-output support.");}
 }
 function gradingReason(error:unknown,signal:AbortSignal,usesJudge:boolean):string {
   if (signal.aborted) return signal.reason instanceof Error && signal.reason.name==="TimeoutError"
@@ -75,7 +77,9 @@ function incompleteVerdict(reason:string|null):boolean {
 }
 export class DashJudgeModel extends OpikBaseModel {
   private lastVerdict?:{prompt:string;response:Promise<string>};
-  constructor(private readonly judge:LocalCandidate,private readonly adapters:RuntimeAdapters,private readonly signal:AbortSignal, private readonly nativeFormat=false) {
+  verdictAttempts=0;
+  constructor(private readonly judge:LocalCandidate,private readonly adapters:RuntimeAdapters,private readonly signal:AbortSignal,
+    private readonly formatMode:"geval"|"native-metric"|"binary-checkpoint"="geval") {
     super([judge.id,judge.revision || "unversioned"].join("@"));
 
   }
@@ -83,10 +87,10 @@ export class DashJudgeModel extends OpikBaseModel {
     this.signal.throwIfAborted();
     const response=await this.adapters.invoke(this.judge,messages,{
       signal:this.signal,judging:true,maxTokens:structured ? 1024 : 1536,
-      ...(structured ? {structured:nativeSchema ?? {type:"object",properties:{score:{type:"integer",minimum:0,maximum:10,description:"Raw G-Eval score. Full credit is 10, no credit is 0."},reason:{type:"string",minLength:1,maxLength:420,description:"One short sentence citing the decisive evidence."}},required:["score","reason"],additionalProperties:false}} : {})
+      ...(structured ? {structured:nativeSchema ?? {type:"object",properties:{score:this.formatMode==="binary-checkpoint"?{type:"integer",enum:[0,10],description:"Use 10 for met or 0 for missed."}:{type:"integer",minimum:0,maximum:10,description:"Raw G-Eval score. Full credit is 10, no credit is 0."},reason:{type:"string",minLength:1,maxLength:420,description:"One short sentence citing the decisive evidence."}},required:["score","reason"],additionalProperties:false}} : {})
     });
     this.signal.throwIfAborted();
-    if (!response.output?.trim() || incompleteVerdict(response.finishReason)) throw new GradingIssue("The Opik judge returned an empty or truncated " + (structured ? "verdict" : "evaluation checklist") + (Number.isFinite(response.telemetry?.output_tokens) ? " after " + response.telemetry.output_tokens + " generated tokens." : "."));
+    if (!response.output?.trim() || incompleteVerdict(response.finishReason)) throw new InvalidJudgeVerdict("The Opik judge returned an empty or truncated " + (structured ? "verdict" : "evaluation checklist") + (Number.isFinite(response.telemetry?.output_tokens) ? " after " + response.telemetry.output_tokens + " generated tokens." : "."));
     return response.output;
   }
   async generateString(prompt:string, format?:Parameters<OpikBaseModel["generateString"]>[1]) {
@@ -94,7 +98,7 @@ export class DashJudgeModel extends OpikBaseModel {
     // G-Eval may ask for text after a provider attempt. Reuse that exact outcome,
     // including errors, so a failed or truncated prediction is never dispatched twice.
     const output=format && this.lastVerdict?.prompt===prompt ? await this.lastVerdict.response :
-      await this.request([{role:"user",content:prompt}],!!format, this.nativeFormat && format ? z.toJSONSchema(format) : undefined);
+      await this.request([{role:"user",content:prompt}],!!format, this.formatMode==="native-metric" && format ? z.toJSONSchema(format) : undefined);
     if (!format) return output;
     // The SDK logs JSON parser errors. Validate the model reply before handing it back.
     const verdict=format.safeParse(readVerdict(output));
@@ -106,13 +110,28 @@ export class DashJudgeModel extends OpikBaseModel {
       if(typeof m.content!=="string" || m.role==="tool")throw new GradingIssue("Unsupported judge message.");
       return {role:m.role,content:m.content};
     });
-    const response=this.readProviderVerdict(turns);
+    const response=this.providerVerdict(turns);
     if(turns.length===1 && turns[0].role==="user")this.lastVerdict={prompt:turns[0].content,response};
     return {text:await response};
   }
+  private async providerVerdict(turns:ChatTurn[]):Promise<string>{
+    try{return await this.readProviderVerdict(turns);}
+    catch(error){
+      if(this.formatMode!=="binary-checkpoint" || !(error instanceof InvalidJudgeVerdict))throw error;
+      this.signal.throwIfAborted();
+      // Correct this one completed, unusable judge response. Never resubmit an uncertain call.
+      const correction="Return only the JSON verdict. The score must be 0 (missed) or 10 (met), with a brief reason.";
+      const corrected=turns.map((turn,index)=>index===turns.length-1?{...turn,content:turn.content+"\n\n"+correction}:turn);
+      return this.readProviderVerdict(corrected);
+    }
+  }
   private async readProviderVerdict(turns:ChatTurn[]){
+    this.verdictAttempts++;
+
     const output=await this.request(turns,true);
     const verdict=z.object({score:z.number().int().min(0).max(10),reason:z.string().min(1)}).safeParse(readVerdict(output));
+    if(this.formatMode==="binary-checkpoint" && (!verdict.success || ![0,10].includes(verdict.data.score) || !verdict.data.reason.trim()))
+      throw new InvalidJudgeVerdict(invalidCheckpointVerdict);
     if (!verdict.success) throw new GradingIssue("The G-Eval judge must return an integer from 0 to 10 and a written rationale.");
     return JSON.stringify(verdict.data);
   }
@@ -622,7 +641,7 @@ export class Graders {
       }
       if (g.type==="opik-metric") {
         requirePinnedSdk(g.opikEngine);
-        const result=await scoreOpikMetric(g.metricKey,disclosedEvidence(e),new DashJudgeModel(g.judge,adapters,signal,true));
+        const result=await scoreOpikMetric(g.metricKey,disclosedEvidence(e),new DashJudgeModel(g.judge,adapters,signal,"native-metric"));
         signal.throwIfAborted();
         return {...base,...result,pass:result.value==null ? null : result.value>=g.threshold, evaluator:opikVersion+" · "+g.metricKey};
       }
@@ -682,7 +701,8 @@ export class Graders {
           requirePinnedSdk(g.opikEngine);
           const answerOnly=g.evidenceView==="answer-only";
           const evidence=answerOnly?{output:e.output}:g.evidenceView==="task-answer"?{input:e.input,output:e.output}:disclosedEvidence(e);
-          const model=new DashJudgeModel(g.judge,adapters,signal);
+          const constrainedCheckpoints=!!publishedRubric && g.version===2;
+          const model=new DashJudgeModel(g.judge,adapters,signal,constrainedCheckpoints?"binary-checkpoint":"geval");
           const reviewedIntroduction=g.taskIntroduction ?? (answerOnly?"Grade only what the candidate wrote in the JSON output field. The rubric describes what to look for. It is never candidate evidence. Cite the candidate's own words for each required element. If an element is absent, apply the omission rule. Return the rubric's integer score from 0 to 10 with a concise reason.":"Grade the candidate output against the approved rubric. Use the supplied input and output as evidence. A trajectory field contains observed agent actions when supplied. Do not infer tool use from the answer. Score on the integer scale from 0 to 10. Give 10 for full credit, 5 for half credit, and 0 for no credit. For a binary requirement, give 10 if met or 0 if missed. Convert any rubric-specific scale to this scale. Give a one-sentence reason citing the decisive evidence.");
           const input={output:JSON.stringify(evidence)};
           const taskIntroduction=g.occupationalJudge
@@ -693,12 +713,30 @@ export class Graders {
             const submitted={output:JSON.stringify({input:e.input,output:e.output})};
             let earned=0,possible=0;
             const reasons:string[]=[];
+            if(constrainedCheckpoints)base.gdpvalCheckpoints=[];
+            base.evaluator=opikVersion;
             for(const [index,item] of rubric.items.entries()){
-              const result=await scoreCheckpoint(item.criterion,index,g.criteria,taskIntroduction,model,submitted,signal);
-              const points=item.points*result.value;
-              earned+=points;
+              const before=model.verdictAttempts;
               possible+=item.points;
-              reasons.push(item.id+" · "+points+"/"+item.points+" · "+item.criterion.slice(0,300)+" — "+result.reason.slice(0,450));
+              try{
+                const result=await scoreCheckpoint(item.criterion,index,g.criteria,taskIntroduction,model,submitted,signal);
+                const points=item.points*result.value;
+                earned+=points;
+                const reason=result.reason.slice(0,450);
+                base.gdpvalCheckpoints?.push({itemId:item.id,criterion:item.criterion,possiblePoints:item.points,earnedPoints:points,verdictAttempts:model.verdictAttempts-before,reason});
+                reasons.push(item.id+" · "+points+"/"+item.points+" · "+item.criterion.slice(0,300)+" — "+reason);
+              }catch(error){
+                if(!constrainedCheckpoints)throw error;
+                const reason=error instanceof InvalidJudgeVerdict?invalidCheckpointVerdict:
+                  signal.aborted?"Grading stopped before a verified verdict arrived.":"Check the judge connection and available grading evidence for this criterion.";
+                base.gdpvalCheckpoints?.push({itemId:item.id,criterion:item.criterion,possiblePoints:item.points,earnedPoints:null,verdictAttempts:model.verdictAttempts-before,reason});
+                if(!(error instanceof InvalidJudgeVerdict) || signal.aborted)throw error;
+                reasons.push(item.id+" · Unscored · "+item.criterion.slice(0,300));
+              }
+            }
+            if(base.gdpvalCheckpoints?.some(item=>item.earnedPoints===null)){
+              const valid=base.gdpvalCheckpoints.filter(item=>item.earnedPoints!==null).length;
+              return {...base,value:null,pass:null,reason:[invalidCheckpointVerdict,valid+" of "+rubric.items.length+" selected criteria have valid verdicts.",...reasons].join("\n")};
             }
             value=earned/possible;
             reason=[earned+" of "+possible+" written-content points. "+rubric.items.length+" of "+rubric.totalItems+" published criteria assessed. File delivery and remaining criteria are outside this score.",...reasons].join("\n");

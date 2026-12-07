@@ -572,7 +572,9 @@ function workspaceGraderReceipt() {
         (g?graderUseActions(g,savedDesignDataset):'')+'</div>';
     }).join("")+'</section>';
 }
-function gradeSelect(selected="",standalone=false,disabled=false){return '<select name="grader" required'+(disabled?' disabled':'')+'>'+opt("","Choose a grader",selected)+catalogSections.map(({scope,title})=>{
+function gradeSelect(selected="",standalone=false,disabled=false,sourcePin?:UiGrader){return '<select name="grader" required'+(disabled?' disabled':'')+'>'+opt("","Choose a grader",selected)+
+  (sourcePin?'<optgroup label="Rubric from this run">'+opt(sourcePin.id,"GDPval written criteria · current grader · "+(sourcePin.judge?.model ?? "recorded judge"),selected)+'</optgroup>':"")+
+  catalogSections.map(({scope,title})=>{
   const list=(state.graders||[]).filter(g=>graderScope(g)===scope && !(standalone && g.type==="catalog" && g.library?.scenario));
   return list.length?'<optgroup label="'+title+'">'+list.map(g=>opt(g.id,[g.name+" v"+g.version,g.category,decisionTarget(g)].filter(Boolean).join(" · "),selected)).join("")+'</optgroup>':"";
 }).join("")+'</select>';}
@@ -810,6 +812,13 @@ function activeCaseForm(form:HTMLFormElement):HTMLFormElement|null{
   const currentForm=dashElement("#grade-case",HTMLFormElement);
   return currentForm && currentForm.dataset.id===form.dataset.id && currentForm.dataset.index===form.dataset.index ? currentForm : null;
 }
+function publishedGraderForCase(run:UiRunDetail|null|undefined) {
+  return run?.manifest.graders.find(g=>g.type==="opik" && g.id.startsWith("gdpval-content-v1/") && g.judge);
+}
+function caseGraderById(id:string):UiGrader|undefined {
+  const source=publishedGraderForCase(current);
+  return source?.id===id?source:state.graders.find(g=>g.id===id);
+}
 function caseGrading(run:UiRunDetail,r:UiResult,index:number,row?:UiCase|null,followUp=false){
   const expected=row?.reference ?? row?.gold;
   const hasExpected=run.hasQuickExpectedAnswer===true || evidencePresent(expected);
@@ -829,13 +838,13 @@ function caseGrading(run:UiRunDetail,r:UiResult,index:number,row?:UiCase|null,fo
   }):rows;
   const pending=pendingCaseGrades.get(run.manifest.id+"/"+index);
   return (followUp?'<p>Apply a grader to the recorded answer. The original grades stay available above.</p>':bar("Grader evaluations"))+'<div class="panel">'+(remaining.length || !followUp?scoreRows(remaining):"")+(!r.error?'<form id="grade-case" '+(pending?'aria-busy="true" ':'')+'data-id="'+esc(run.manifest.id)+'" data-index="'+index+'" data-expected="'+hasExpected+'" data-field-graders="'+esc(JSON.stringify(fieldGraders))+'">'+
-    formField("Apply a saved grader",gradeSelect(pending,false,!!pending))+'<button type="submit" disabled>'+(pending?'Grading…':'Grade this output')+'</button><p data-grade-case-help role="status"></p></form>':'')+'</div>';
+    formField("Apply a saved grader",gradeSelect(pending,false,!!pending,publishedGraderForCase(run)))+'<button type="submit" disabled>'+(pending?'Grading…':'Grade this output')+'</button><p data-grade-case-help role="status"></p></form>':'')+'</div>';
 }
 document.addEventListener("change",e=>{
   if (!textInput(e.target)) return;
 
   if(e.target.matches("#grade-case [name=grader]") && e.target.form) {
-    const form=e.target.form,id=e.target.value,g=state.graders.find(row=>row.id===id);
+    const form=e.target.form,id=e.target.value,g=caseGraderById(id);
     const missing=!!g && savedCaseNeedsAnswer(form,g);
     const trace=!!g && (g.type==="trajectory" || g.requiredEvidence?.includes("trajectory"));
     const scenario=g?.library?.scenario && g.library.scenario!==current?.manifest.pack?.id;
@@ -1140,7 +1149,7 @@ document.addEventListener("submit",async e=>{
       picker.disabled=true;
       b.textContent="Grading…";
       if(!f.dataset.id)throw Error("Reopen the saved case before grading it.");
-      const selected=state.graders.find(g=>g.id===grader);
+      const selected=caseGraderById(grader);
       if (!selected) throw Error("Choose a saved grader.");
       if (savedCaseNeedsAnswer(f,selected) || selected.type==="trajectory" || selected.requiredEvidence?.includes("trajectory")) {
         if (pendingSample) throw Error("An output test is in progress. Wait for it to finish.");
@@ -1155,8 +1164,9 @@ document.addEventListener("submit",async e=>{
         samplePanelOpen=true;
         navigateAfterDecision("graders");return;
       }
-      const request:UiGradeRequest={grader,run:f.dataset.id,index:Number(f.dataset.index)};
-      const consent=graderConsentById([grader],"this saved case");
+      const useCurrentGdpval=publishedGraderForCase(current)?.id===grader;
+      const request:UiGradeRequest={grader,run:f.dataset.id,index:Number(f.dataset.index),...(useCurrentGdpval && {useCurrentGdpval:true})};
+      const consent=hostedDecisionConsent([selected],"this saved case");
       if(!consent)return;
       const key=request.run+"/"+request.index;
       if(pendingCaseGrades.has(key))return;

@@ -95,7 +95,7 @@ export function caseJudgeSpec(judge:LocalCandidate|undefined):GraderSpec {
 /** Pin an operator-selected local judge using the same runtime identity as other case rubrics. */
 export function gdpvalJudgeSpec(judge:LocalCandidate|undefined):GraderSpec {
   const {id:_caseId,...base}=caseJudgeSpec(judge);
-  const spec={...base,name:"GDPval · written-content points",version:1,category:"GDPval published criteria",
+  const spec={...base,name:"GDPval · written-content points",version:2,category:"GDPval published criteria",
     criteria:"Score only the selected published criteria against evidence in the submitted response. Use each source item's original positive point value.",
     taskIntroduction:"Assess only the candidate's written response to the original professional task. For each selected criterion cite what the candidate actually produced. A promise to submit a file provides no evidence of the contents of that file.",
     requiredEvidence:["reference"]};

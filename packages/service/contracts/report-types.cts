@@ -24,6 +24,8 @@ export interface UiDecisionPolicy {
   passAt: number;
 }
 export interface UiReportCaseScore extends UiReportScore {
+  checkpointIncomplete?:true;
+  fieldEvaluator?:string;
   completeness?: UiCompletenessReceipt;
   pass: boolean | null;
   reason: string;
@@ -60,6 +62,10 @@ export interface UiInferenceDiagnostics {
 }
 export interface UiPairedVerdicts {metricId:string;paired:number;gained:number;lost:number;unchanged:number}
 export interface UiReport {
+  agentReview?:{candidateId:string;assigned:number;verifiedTraces:number;findings:{
+    kind:"length-stop"|"tool-failure"|"specialist-no-reply"|"specialist-invalid-reply"|"specialist-conflict"|"output-contract"|"below-threshold"|"checkpoint-verdict";metricId?:string;caseCount:number;change:string;retest:string;
+    examples:{caseId:string;traceId:string;turn?:number;event?:number;tool?:string;ledger?:"paid"|"open"|"missing";reply?:"prior_payment"|"no_prior_payment"|"no_record";score?:number}[];
+  }[]}[];
   inferenceDiagnostics?:UiInferenceDiagnostics[];
   pairedVerdicts?:UiPairedVerdicts[];
   variationScores?:{taskId:string;title:string;occupation:string;condition:UiVariationKind;candidateId:string;control:number|null;variation:number|null;delta:number|null}[];

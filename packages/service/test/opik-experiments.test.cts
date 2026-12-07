@@ -196,6 +196,21 @@ test("exports retain actionable local failures, redact legacy tokenizer and case
   assert.equal(results[0].error,privateText);
 });
 
+test("public diagnostics exclude local GDPval item receipts on scored and incomplete answers",()=>{
+  const run=savedRun();
+  const assessments=run.results.map((result,index)=>({
+    id:"receipt-"+index,created:run.manifest.created,candidate:result.candidateId,caseId:result.caseId,graderId:"gdpval-content-v1/test",
+    name:"Written-content points",version:2,category:"Published criteria",engine:"opik" as const,threshold:.8,
+    judge:"local",value:index?1:null,pass:index?true:null,reason:index?"2 of 2 points.":"No verified total.",
+    gdpvalCheckpoints:[{itemId:"1651ae93-7ecc-46c6-aa21-445af15f58e6",criterion:"Example checkpoint",possiblePoints:2,
+      earnedPoints:index?2:null,verdictAttempts:index?1:2,reason:"private checkpoint observation"}],
+  }));
+  const exported=exportDiagnostics({...run,report:null,assessments});
+  assert.doesNotMatch(JSON.stringify(exported),/private checkpoint observation|gdpvalCheckpoints/);
+  assert.deepEqual(exported.assessments.map(a=>a.value),assessments.map(a=>a.value));
+  assert.equal(assessments[0].gdpvalCheckpoints.length,1);
+});
+
 test("historical unscored judge exceptions are projected in shared JSON while scored rationales remain case evidence",()=>{
   const run=savedRun(), raw="SYNTHETIC_INTERCEPTED_SDK_DETAIL";
   const candidate=run.manifest.candidates[0];
@@ -672,6 +687,16 @@ test("actual SDK syncs saved traces and scores into native version-pinned experi
         evidence:{kind:"commissioning-packet",status:"found",packetId:"RC-982341",requiredSignedRevision:"C",signedRevisions:["B"]}}]} } ];
   assert.ok(JSON.stringify(agentSaved.results).includes("RC-982341"));
   assert.doesNotMatch(JSON.stringify(exportDiagnostics(agentSaved)),/RC-982341|signedRevisions/);
+  const splitSource=present(agentSaved.results[0]);
+  const splitResult={...splitSource,agent:{...present(splitSource.agent),provider:"pi" as const,actions:[
+    {seq:1,turn:1,callId:"index-read",tool:"lookup_checklist_index",phase:"started" as const,request:{packet_id:"RC-527871"}},
+    {seq:2,turn:1,callId:"index-read",tool:"lookup_checklist_index",phase:"completed" as const,
+      section:{kind:"checklist-index" as const,status:"found" as const,packetId:"RC-527871",requiredSignedRevision:"Z"}}
+  ]}};
+  assert.doesNotMatch(JSON.stringify(exportDiagnostics({...agentSaved,results:[splitResult]})),/RC-527871|checklist-index|requiredSignedRevision/);
+  const publishedSplitTools=present(opikAgentTools(splitResult,"redaction-check"));
+  assert.doesNotMatch(JSON.stringify([...publishedSplitTools.actions.values()]),/RC-527871|checklist-index|requiredSignedRevision/);
+
   const nativeAgent=await new OpikExperiments(bench(db,agentSaved),{env}).sync(agentSaved.manifest.id);
   const agentLink=present([...links.values()].find(link=>link.experiment_id===nativeAgent.experiments[0].id));
   const trace=present(traces.get(agentLink.trace_id));
