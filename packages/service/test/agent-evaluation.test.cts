@@ -472,3 +472,31 @@ test("draft catalogues distinguish empty agent setups and preserve pre-workbench
   assert.equal(updated.candidateScope,"legacy-mixed");
   assert.equal(drafts.open(id).info.candidateScope,"legacy-mixed");
 });
+
+test("removing a sensitive split lookup request also removes its returned section on saved case reopen",async t=>{
+  const key="RC-987",digest="9".repeat(64),root="http://127.0.0.1:18654/v1";
+  const candidate:AgentCandidate={...profiles[0],provider:"pi",id:"pi/private-request",revision:digest,
+    endpoint:"http://127.0.0.1:18654/p/"+digest+"/v1",
+    flow:{id:"packet-review",name:"Commissioning",description:"Packet review",endpoint:root,digest,label:"v3",current:true,available:true}};
+  const bench=new Bench(":memory:",{discover:async()=>[],invoke:async()=>assert.fail("unexpected model"),invokeAgent:async(_candidate,_input,options)=>{
+    const tool="lookup_checklist_index",callId="check-index";
+    const agent:AgentRunReceipt={provider:"pi",sessionKey:options.sessionKey,remoteRunId:"test-run",servedRevision:digest,
+      status:"completed",traceCoverage:"complete",actions:[
+        {seq:1,turn:1,phase:"started",tool,callId,request:{packet_id:"RC-987654"}},
+        {seq:2,turn:1,phase:"completed",tool,callId,section:{kind:"checklist-index",status:"found",packetId:"RC-431",requiredSignedRevision:"C"}},
+      ]};
+    options.onReceipt(agent);
+    return {...reply("HOLD",{},"completed"),agent};
+  }},withoutPower);
+  t.after(()=>bench.db.close());t.mock.method(bench.agentEndpoints,"list",()=>[candidate]);
+  bench.agentEndpoints.keys.set(candidate.id,key);
+  const datasetId=bench.importRows("reference","Redaction",[{case_id:"A",prompt:"Review the packet",reference:"HOLD",dataset_version:"1",split:"development"}]);
+  const id=bench.start({mode:"dataset",datasetId,datasetScorer:"exact-reference",candidateIds:[candidate.id]});
+  await present(bench.active).done;
+  const [saved]=bench.detail(id).results;
+  assert.equal(saved.output,"HOLD");
+  assert.equal(saved.agent?.actions.length,2);
+  assert.equal(saved.agent.actions[0].request,undefined);
+  assert.equal(saved.agent.actions[1].section,undefined);
+  assert.doesNotMatch(JSON.stringify(saved),/RC-987|RC-431/);
+});
