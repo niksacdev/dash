@@ -460,7 +460,7 @@ export async function verifyAgentWorkflow(ui:WindowChecks,provider:"pi"|"hermes"
     }finally{admit();}
     await wait(async()=>(await caseText()).includes("Answer the question in "+providerName),"The status identifies which host needs a response");
     const receipt=await caseText();
-    assert.ok(receipt.includes("run-4") && receipt.includes("Last checkpoint") && receipt.includes("Case elapsed"));
+    assert.ok(receipt.includes("run-4") && /Last status reply|Awaiting a verified status reply/.test(receipt) && receipt.includes("Case elapsed"));
     assert.ok(receipt.includes("lookup_packet completed") && !receipt.includes("PRIVATE_TOOL_RESULT"));
     assert.equal(await js("document.body.innerText.includes('Waiting for case results.')"),false);
     assert.equal(gateway.requests.length,4,"Reading a live case must never submit another run");

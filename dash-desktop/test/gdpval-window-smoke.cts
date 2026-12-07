@@ -83,6 +83,7 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
   const currentStage=()=>js("document.querySelector('.run-stages [aria-current=step]').dataset.stageTarget");
   const industrialPin=present(source.gdpvalTaskPins.find(pin=>pin.collectionId==="manufacturing"));
   const industrialTask=industrialWindowTask(industrialPin);
+  const industrialQuestion=present(industrialPin.writtenQuestion);
   const verifyPreviousRunner=async()=>{
     // This is the response returned by the previous release's previewGdpvalTask IPC method.
     const previous=mock.method(examples,"previewGdpvalTask",async()=>({
@@ -156,7 +157,9 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
       assert.equal(await currentStage(),"input");
     }finally{empty.mock.restore();approval.mock.restore();}
     await click(active+" [data-gdpval-preview]");await awaitCriteria();
-    assert.equal(await js("document.querySelector('.gdpval-request').textContent"),industrialTask.prompt);
+    assert.equal(await js("document.querySelector('[data-gdpval-format-choice]').value"),"written");
+    assert.equal(await js("document.querySelector('.gdpval-request').textContent"),industrialQuestion.prompt);
+    assert.equal(await js("document.querySelector('[data-gdpval-preview-body] details pre').textContent"),industrialTask.prompt);
     assert.match(String(await js("document.querySelector('[data-gdpval-scored]').textContent")),/exception handoff/);
     assert.equal(await js("document.querySelector('[data-gdpval-scored]').textContent.includes('facility diagram')"),false);
     assert.ok(String(await js("document.querySelector('[data-gdpval-full]').textContent")).includes("accompanying facility diagram"));
@@ -169,7 +172,7 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     assert.match(String(await js("document.querySelector('[data-gdpval-attribution]').innerText")),/Industrial Engineers/);
     assert.equal(await currentStage(),"candidates");
     const approved=await js("workflows.quick.approved.prompt");
-    assert.ok(typeof approved==="string" && approved.startsWith(industrialTask.prompt) && !approved.includes(industrialCriterion));
+    assert.ok(typeof approved==="string" && approved===industrialQuestion.prompt && !approved.includes(industrialCriterion));
     await click('[data-model="'+judge.id+'"]');
     await wait("document.querySelector('[data-gdpval-judge] select').value===''");
     await click('[data-remove="'+judge.id+'"]');
@@ -211,7 +214,7 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
       assert.match(String(await js("document.querySelector("+q(savedRubric+" [role=alert]")+").textContent")),/interrupted/);
     }finally{interrupted.mock.restore();}
     await click(savedRubric+" [data-gdpval-retry-saved]");await wait(at(savedRubric+" [data-gdpval-scored] li"));
-    assert.equal(await js("document.querySelector('.wf-run-plan h2').textContent"),"GDPval · "+industrialPin.title);
+    assert.equal(await js("document.querySelector('.wf-run-plan h2').textContent"),"GDPval written question · "+industrialQuestion.title);
     const rows=(selector:string)=>js("Array.from(document.querySelectorAll("+q(savedRubric+" "+selector+" li")+"),li=>li.firstElementChild.textContent)");
     assert.deepEqual(await rows("[data-gdpval-scored]"),industrialTask.rubric.map(item=>item.criterion));
     assert.deepEqual(await rows("[data-gdpval-full]"),industrialTask.publishedRubric?.map(item=>item.criterion));
@@ -307,6 +310,10 @@ export async function checkGdpvalWindow(bench:Bench,js:Js,wait:(expression:strin
     const checked=()=>js("Array.from(document.querySelectorAll('input[data-case-condition]:checked'),el=>el.value)");
     const toggle=(kind:string)=>click(active+' [data-case-condition][value="'+kind+'"]');
     const openVariation=async(collection:string)=>{
+      if(await js("document.querySelector('[data-gdpval-format-choice]')?.value")==="written"){
+        await choose("[data-gdpval-format-choice]","original");
+        await wait("document.querySelector('[data-gdpval-format-choice]')?.value==='original' && !!document.querySelector('[data-gdpval-task]')");
+      }
       await click(sample(collection));
       await wait(at("[data-gdpval-scored]")+" && "+at("[data-gdpval-generate]"));
       const closedPanel=active+" [data-variation-panel]:not([open])>summary";

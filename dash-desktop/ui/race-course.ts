@@ -57,14 +57,35 @@ function showGenerating(candidateId:string) {
 function agentWaitingAction(status:string|undefined,provider="the agent host") {
   return status==="waiting-for-approval"?"Review the approval request in "+provider:status==="waiting-for-input"?"Answer the question in "+provider:"";
 }
+function agentWorkLabel(host:UiLanePartial["agentProgress"],provider:string) {
+  const work=host?.work;
+  if(!work)return "";
+  if(work.kind==="model")return provider+" model turn "+work.turn+(work.phase==="started"?" started · awaiting turn result":" completed");
+  if(work.kind==="tool")return work.tool+" · tool "+work.phase;
+  return provider+" retry "+work.attempt+" "+work.phase;
+}
+function agentStatusContact(host:UiLanePartial["agentProgress"]) {
+  const contact=host?.contact;
+  if(!contact)return "Awaiting a verified status reply";
+  const seconds=contact.lastReplyAt?Math.max(0,Math.floor((Date.now()-Date.parse(contact.lastReplyAt))/1000)):undefined;
+  const last=seconds===undefined || !contact.lastReplyAt?"":"Last status reply at "+new Date(contact.lastReplyAt).toLocaleTimeString()+" · "+(seconds<2?"just now":seconds+" s ago");
+  if(contact.state==="confirmed")return last;
+  return (contact.state==="throttled"?"Status check rate limited by host":"Status check failed")+" · retrying"+(last?" · "+last:"");
+}
+function contactSlot(host:UiLanePartial["agentProgress"],candidate:string,caseId:string) {
+  return '<small data-agent-contact="'+esc(candidate)+'" data-contact-case="'+esc(caseId)+'">'+esc(agentStatusContact(host))+'</small>';
+}
+function runWorkload(count:number,candidates:number,agents:boolean) {
+  return count.toLocaleString()+" input case"+(count===1?"":"s")+" × "+candidates+(agents?" agent release":" candidate")+(candidates===1?"":"s")+" = "+(count*candidates).toLocaleString()+" planned execution"+(count*candidates===1?"":"s");
+}
 // A DASH worker can start before the host acknowledges a submission.
 function liveAgentStage(host:UiLanePartial["agentProgress"],provider:string):string {
   if(!host?.remoteRunId)return "Waiting for "+provider+" to confirm the request";
   const action=agentWaitingAction(host.status,provider);
   if(action)return action;
   switch(host.status){
-    case "accepted":return provider+" accepted the request";
-    case "running":return provider+" reports the agent is running";
+    case "accepted":return agentWorkLabel(host,provider) || provider+" accepted the request";
+    case "running":return agentWorkLabel(host,provider) || provider+" reports running · awaiting activity details";
     case "completed":return provider+" reported completion";
     case "failed":return provider+" reported a failure";
     case "cancelled":return provider+" reported cancellation";
@@ -116,10 +137,11 @@ function candidateRace(run:UiRunDetail) {
     return '<div class="candidate-race-lane" data-racer="'+esc(candidate.id)+'" data-state="'+state+'"'+
       (status==="Waiting for response" ? " data-awaiting-output" : "")+'>'+
       '<div class="candidate-race-label"><strong title="'+esc(candidate.model)+'">'+esc(name)+'</strong><small>'+esc(candidate.provider==="lmstudio" ? "LM Studio" : candidate.provider==="ollama" ? "Ollama" : candidate.provider)+'</small></div>'+
-      raceCourse(name+" · "+status,{state,reading,color:colors[index%colors.length],kind:!live ? "measurement" : undefined,valueText:reading ? count : status})+
+      (isAgentLane(candidate) && active && !partial?.grading && total===1 ? '<div class="agent-lane-contact">'+contactSlot(host,candidate.id,partial.caseId)+'</div>' : raceCourse(name+" · "+status,{state,reading,color:colors[index%colors.length],kind:!live ? "measurement" : undefined,valueText:reading ? count : status}))+
       '<div class="candidate-race-state"><span>'+esc(status)+'</span>'+
       (clock?'<small>'+esc(partial?.grading?"Grading":"Request")+' · '+clock+'</small>':'')+
-      (host?.lastTool && host.lastPhase?'<small>'+esc("Latest tool event · "+host.lastTool+" "+host.lastPhase)+'</small>':'')+
+      (host && active && !partial?.grading && total!==1?contactSlot(host,candidate.id,partial.caseId):'')+
+      (host?.lastTool && host.lastPhase && host.work?.kind!=="tool"?'<small>'+esc("Latest tool event · "+host.lastTool+" "+host.lastPhase)+'</small>':'')+
       (host?.remoteRunId?'<small'+(requiredAction?' data-agent-wait':'')+'>'+esc(provider)+' run <code>'+esc(host.remoteRunId)+'</code></small>':'')+
       (manifest.mode==="dataset" && count ? '<small>'+esc(count)+'</small>' : '')+'</div></div>';
   }).join("")+'</div>';

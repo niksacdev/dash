@@ -26,7 +26,7 @@ export const savedRunSummary=runSummary.extend({firstKind:str.nullish(),secondKi
     candidateScope:summary.candidateScope ?? scopeForKinds([firstKind,secondKind].filter((kind):kind is string=>!!kind))}));
 export type RunSummary=z.infer<typeof savedRunSummary>;
 export const decodeRunSummary=(row:unknown):RunSummary=>savedRunSummary.parse(row);
-const datasetSummary=z.object({derivedGdpval:z.union([z.literal(0),z.literal(1)]).transform(value=>value===1).optional(),publishedGdpval:z.union([z.literal(0),z.literal(1)]).transform(bound=>bound===1).optional(),id:str,pack:str,name:str,count:num,casesWithoutReference:num,casesWithRubric:num,version:str,split:z.enum(["development","holdout"]),origin:z.enum(["bundled","legacy","import"]),metadata:z.unknown().transform(v=>savedMetadata.parse(jsonText(v)))});
+const datasetSummary=z.object({writtenGdpval:z.union([z.literal(0),z.literal(1)]).transform(value=>value===1).optional(),derivedGdpval:z.union([z.literal(0),z.literal(1)]).transform(value=>value===1).optional(),publishedGdpval:z.union([z.literal(0),z.literal(1)]).transform(bound=>bound===1).optional(),id:str,pack:str,name:str,count:num,casesWithoutReference:num,casesWithRubric:num,version:str,split:z.enum(["development","holdout"]),origin:z.enum(["bundled","legacy","import"]),metadata:z.unknown().transform(v=>savedMetadata.parse(jsonText(v)))});
 export type DatasetSummary=z.infer<typeof datasetSummary>;
 export const decodeDatasetSummary=(row:unknown):DatasetSummary=>datasetSummary.parse(row);
 const candidate=z.preprocess(v=>{

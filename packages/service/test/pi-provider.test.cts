@@ -9,7 +9,7 @@ import {agentProviders} from "../lib/agent-providers.cjs";
 import type {ProviderReasoningSink} from "../lib/runtime-types.cjs";
 import {invokeAgent} from "../lib/agent-provider.cjs";
 import {scopeForLanes} from "../lib/candidate-scope.cjs";
-import {agentRunReceiptSchema,bindPublicRationale,type AgentCandidate,type AgentRunReceipt} from "../lib/runtime-types.cjs";
+import {agentRunReceiptSchema,bindPublicRationale,type AgentInvokeOptions,type AgentCandidate,type AgentRunReceipt} from "../lib/runtime-types.cjs";
 
 const key="synthetic-pi-session-key",revision="d".repeat(64),model="line-reviewer";
 const runtime={model:"local-reported-model",provider:"local-runtime"};
@@ -75,9 +75,9 @@ async function owner(t:TestContext){
   const baseUrl="http://127.0.0.1:"+address.port+"/v1";
   const db=new DatabaseSync(":memory:");t.after(()=>db.close());return {config,baseUrl,db,registry:new AgentEndpoints(db)};
 }
-function submit(candidate:AgentCandidate,checkpoints:AgentRunReceipt[]=[],answers:string[]=[],onProviderReasoning?:ProviderReasoningSink){
+function submit(candidate:AgentCandidate,checkpoints:AgentRunReceipt[]=[],answers:string[]=[],onProviderReasoning?:ProviderReasoningSink,onLiveObservation?:AgentInvokeOptions["onLiveObservation"]){
   return invokeAgent(candidate,"Check the public drawing.",{sessionKey:"lane-one",idempotencyKey:"attempt-one",apiKey:key,signal:AbortSignal.timeout(6000),
-    onProviderReasoning,onReceipt:r=>checkpoints.push(structuredClone(r)),onConfirmedAnswer:(answer,r)=>{answers.push(answer);checkpoints.push(structuredClone(r));}});
+    onLiveObservation,onProviderReasoning,onReceipt:r=>checkpoints.push(structuredClone(r)),onConfirmedAnswer:(answer,r)=>{answers.push(answer);checkpoints.push(structuredClone(r));}});
 }
 
 test("Pi registration pins a release and records bounded native model, retry and tool evidence beside the public answer",async t=>{
@@ -90,7 +90,16 @@ test("Pi registration pins a release and records bounded native model, retry and
   const afterRestart=new AgentEndpoints(db);assert.equal(afterRestart.list()[0].needsKey,true);
   assert.equal(afterRestart.list()[0].id,id);assert.ok(!JSON.stringify(db.prepare("SELECT * FROM agent_endpoints").all()).includes(key));
   const checkpoints:AgentRunReceipt[]=[];
-  const result=await submit(agent,checkpoints),receipt=agentRunReceiptSchema.parse(result.agent);
+  const work:string[]=[];
+  const result=await submit(agent,checkpoints,[],undefined,event=>{
+    if("work" in event)work.push(JSON.stringify(event.work));
+  }),receipt=agentRunReceiptSchema.parse(result.agent);
+  assert.deepEqual(work.map(text=>{const e=JSON.parse(text);return [e.kind,e.phase];}),[
+    ["model","started"],["retry","started"],["retry","completed"],["model","completed"],
+    ["tool","started"],["tool","completed"],["model","started"],["model","completed"],
+  ]);
+  assert.ok(work.every(text=>!text.includes("RAW") && !text.includes(key)));
+
   assert.equal(result.output,final);assert.equal(receipt.provider,"pi");assert.equal(receipt.servedRevision,revision);assert.equal(receipt.traceCoverage,"complete");
   assert.equal(receipt.turns?.[0]?.durationMs,800);assert.deepEqual(receipt.turns?.[0]?.runtime,runtime);assert.deepEqual(receipt.turns?.[0]?.thinking,{observed:true,tokens:5});assert.equal(receipt.turns?.[0]?.stopReason,"toolUse");
   assert.deepEqual(receipt.turns?.[0].publicNote,{source:"assistant-commentary",text:config.note});

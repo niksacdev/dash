@@ -659,6 +659,7 @@ export class Bench {
       counts.without_reference AS casesWithoutReference,counts.with_rubric AS casesWithRubric,
       c.version,c.split,c.metadata,c.origin,
       EXISTS(SELECT 1 FROM gdpval_snapshots g WHERE g.dataset_id=d.id) AS publishedGdpval,
+      EXISTS(SELECT 1 FROM gdpval_snapshots g WHERE g.dataset_id=d.id AND g.projection LIKE 'written-%') AS writtenGdpval,
       EXISTS(SELECT 1 FROM gdpval_variation_sets v WHERE v.dataset_id=d.id) AS derivedGdpval
       FROM datasets d JOIN dataset_catalog c ON c.dataset_id=d.id
       JOIN dataset_case_counts counts ON counts.dataset_id=d.id ORDER BY d.rowid`).all();
@@ -1534,11 +1535,16 @@ export class Bench {
                 saveResult(rec);
                 if(rec.agent) {
                   const last=rec.agent.actions.at(-1);
-                  lane.agentProgress={status:rec.agent.status,remoteRunId:rec.agent.remoteRunId,lastTool:last?.tool,lastPhase:last?.phase,
+                  lane.agentProgress={...lane.agentProgress,status:rec.agent.status,remoteRunId:rec.agent.remoteRunId,lastTool:last?.tool,lastPhase:last?.phase,
                     ...(rec.agent.remoteRunId && {checkpointAt:now()}),...(rec.agent.rateLimit && {rateLimit:rec.agent.rateLimit})};
                   job.revision++;
                 }
-              },c.provider==="pi"?captureReasoning:undefined);
+              },c.provider==="pi"?captureReasoning:undefined,event=>{
+                const progress=lane.agentProgress;
+                if(!progress?.remoteRunId)return;
+                if("contact" in event)progress.contact={...progress.contact,...event.contact};
+                else progress.work=event.work;
+              });
             observedOutput=rec.output!=null;
             if(rec.error)throw Error(rec.error);
             if(rec.output && m.approvedPrompt?.outputSchema) {
@@ -1860,7 +1866,8 @@ export class Bench {
       seen.add(key);
       const usage=lane.usage && lane.usage.revision!==cursor.usageRevision ? lane.usage : undefined;
       const text=job.mode==="quick" ? lane.text.slice(cursor.offset) : "";
-      if(text || usage)updates.push({candidateId:lane.candidateId,caseId:lane.caseId,...(text && {text}),...(usage && {usage})});
+      const contact=lane.grading ? undefined : lane.agentProgress?.contact;
+      if(text || usage || contact)updates.push({...(contact && {contact}),candidateId:lane.candidateId,caseId:lane.caseId,...(text && {text}),...(usage && {usage})});
     }
     return {kind:"lanes",updates};
   }
@@ -1942,16 +1949,21 @@ export class Bench {
     const run=this.detail(request.run);
     if(!run.manifest.caseIds.includes(request.caseId))throw Error("Choose a case from this run.");
     const original=run.manifest.graders.find(g=>g.id===request.grader);
-    if(original && run.report && canChallengeVerdict(run.report,run))
+    if(request.gdpvalJudgeId && (!original || !isGdpvalJudge(original) || request.expectedAnswer || request.allowHostedDecision))
+      throw Error("Choose the published GDPval grader from this run and its saved criteria for a local judge review.");
+    if(request.gdpvalJudgeId && run.results.some(result=>result.caseId===request.caseId &&
+      run.manifest.candidates.some(candidate=>candidate.id===result.candidateId && candidate.kind==="agent") && !reportedAgentRuntimes([result]).length))
+      throw Error("The agent did not report its serving model. DASH cannot verify an independent judge for this case.");
+    if(!request.gdpvalJudgeId && original && run.report && canChallengeVerdict(run.report,run))
       throw Error("Choose a different grader version for this challenge. The original grades are already recorded.");
-    const grader=original ?? this.graders.get(request.grader);
     const models=this.servers.filter(s=>s.online).flatMap(s=>s.models);
+    const grader=request.gdpvalJudgeId ? gdpvalJudgeSpec(models.find(model=>model.id===request.gdpvalJudgeId)) : original ?? this.graders.get(request.grader);
     const comparison=this.requireIndependentJudge(grader,run.manifest.candidates,run.results);
     const problem=scoringOptions([grader],models).setupIssues[grader.id];
     if(problem)throw Error(problem);
     const row=run.manifest.datasetId ? this.datasetCase(run.manifest.datasetId,request.caseId) ?? undefined : {case_id:request.caseId};
     if(!row)throw Error("This case is missing from its saved dataset snapshot.");
-    return this.withRuntimeUse(()=>this.scoreReviews.assess(request,run,grader,row,this.quickExpectedAnswer(request.run,grader),this.graders,this.adapters,comparison));
+    return this.withRuntimeUse(()=>this.scoreReviews.assess(request,run,grader,row,this.quickExpectedAnswer(request.run,grader),this.graders,this.adapters,comparison,this.exitSignal.signal));
   }
   detail(id:string):RunDetail {
     if(this.usesRunWindow(id))throw Error("Open the batch report in Run history. Use runWindow for the summary and runWindowCase for an individual trace.");
@@ -2002,7 +2014,7 @@ export class Bench {
     } : {};
     for(const item of savedReviews){
       if(!runtimes.length)break;
-      item.grades=excludeAgentJudgeConflicts(item.grades,reviewGraders,runtimes);
+      item.grades=excludeAgentJudgeConflicts(item.grades,item.gdpvalReview?[item.gdpvalReview.grader]:reviewGraders,runtimes);
       if(item.grades.some(g=>g.judgeConflict)){
         item.finding={status:"inconclusive"};item.comparisonIssue=agentJudgeConflict;
       }
@@ -2011,10 +2023,18 @@ export class Bench {
       ...Object.keys(judgeConflictMap(reviewGraders,this.servers.flatMap(s=>s.models),manifest.candidates).judgeCandidateConflicts),
       ...reviewGraders.filter(g=>runtimes.some(runtime=>judgeMatchesAgentRuntime(g,runtime))).map(g=>g.id),
     ])] : undefined;
+    const reviewModels=this.servers.filter(server=>server.online).flatMap(server=>server.models);
+    const gdpvalReviewJudges=terminal && report && manifest.graders.some(isGdpvalJudge) ? reviewModels.flatMap(model=>{
+      if(model.provider!=="lmstudio" && model.provider!=="ollama")return [];
+      const pin=gdpvalJudgeSpec(model);
+      if(runtimes.some(runtime=>judgeMatchesAgentRuntime(pin,runtime)) || independentJudgeIssue([pin],reviewModels,manifest.candidates) ||
+        judgeRegistrationIssue(pin,reviewModels) || scoringOptions([pin],reviewModels).setupIssues[pin.id])return [];
+      return [{id:model.id,model:model.model}];
+    }):undefined;
     const lineage=this.series.lineages.forRun(id);
     const repeatSeriesId=manifest.mode==="quick"?lineage?.seriesId:undefined;
     const feedback=terminal && manifest.candidates.some(c=>c.kind==="agent") ? this.expertLog.feedbackTargets(id) : [];
-    return {...detail,...(job && manifest.caseExecution && {caseQueueReady:job.caseQueueReady===true}),receivedAnswerCount:detail.results.filter(hasRecordedFinalAnswer).length,...(feedback.length && {smeFeedbackTargets:feedback}),...(lineage && {lineage}),...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:job?[...job.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:job?.revision ?? null,report};
+    return {...detail,...(gdpvalReviewJudges && {gdpvalReviewJudges}),...(job && manifest.caseExecution && {caseQueueReady:job.caseQueueReady===true}),receivedAnswerCount:detail.results.filter(hasRecordedFinalAnswer).length,...(feedback.length && {smeFeedbackTargets:feedback}),...(lineage && {lineage}),...(repeatSeriesId && {repeatSeriesId}),...(terminal && this.reports.reviews(id)),...(conflictingReviewGraderIds && {conflictingReviewGraderIds}),liveLaneProgressVersion:1,candidatePartials:job?[...job.lanes.values()]:[],...quickFields,...reviewResults(detail,report,savedReviews),...(manifest.mode==="quick" && {hasQuickExpectedAnswer:!!key?.facts,hasPrivateQuickEvidence:!!key}),liveUsageVersion:1,liveRevision:job?.revision ?? null,report};
   }
   exportRun(id:string) {return this.exportSnapshot(this.detail(id));}
   opikPublicationIssue(id:string):string|undefined {

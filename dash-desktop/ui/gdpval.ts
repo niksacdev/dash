@@ -1,6 +1,17 @@
 "use strict";
 
 let gdpvalCollections:UiGdpvalCollection[]|undefined;
+function writtenGdpvalFormat(panel:HTMLDetailsElement):"written"|undefined{
+  return panel.dataset.gdpvalFormat==="written"?"written":undefined;
+}
+function writtenGdpvalRequest(panel:HTMLDetailsElement):{format?:"written"}{
+  return writtenGdpvalFormat(panel)?{format:"written"}:{};
+}
+function pickerCollections(panel:HTMLDetailsElement){
+  if(!writtenGdpvalFormat(panel))return gdpvalCollections ?? [];
+  return (gdpvalCollections ?? []).map(collection=>({...collection,tasks:collection.tasks.flatMap(task=>
+    task.writtenTitle?[{...task,title:task.writtenTitle}]:[])})).filter(collection=>collection.tasks.length);
+}
 function gdpvalSnapshot(d:UiDataset|undefined) {
   return d?.publishedGdpval===true || d?.derivedGdpval===true;
 }
@@ -25,7 +36,7 @@ function gdpvalPicker(w:UiWorkflow,fromOverview=false) {
 function gdpvalSelection(panel:HTMLDetailsElement) {
   const collectionId=panel.querySelector<HTMLSelectElement>("[data-gdpval-collection]")?.value;
   const taskId=panel.querySelector<HTMLSelectElement>("[data-gdpval-task]")?.value;
-  const collection=gdpvalCollections?.find(item=>item.id===collectionId);
+  const collection=pickerCollections(panel).find(item=>item.id===collectionId);
   return {collection,task:collection?.tasks.find(item=>item.id===taskId)};
 }
 
@@ -39,7 +50,7 @@ function gdpvalTaskOptions(collection:UiGdpvalCollection) {
 }
 
 function selectGdpvalCase(panel:HTMLDetailsElement,collectionId:string,taskId:string){
-  const collection=gdpvalCollections?.find(c=>c.id===collectionId);
+  const collection=pickerCollections(panel).find(c=>c.id===collectionId);
   if(!collection?.tasks.some(t=>t.id===taskId))return false;
   const filter=requireElement("[data-gdpval-collection]",HTMLSelectElement,panel);
   const task=requireElement("[data-gdpval-task]",HTMLSelectElement,panel);
@@ -93,8 +104,9 @@ function displayGdpvalPreview(panel:HTMLDetailsElement,source:UiGdpvalTask,compa
     gdpvalStatus(panel,restartGdpvalReview);
     return;
   }
-  body.innerHTML='<h4>Task objective</h4><pre class="gdpval-request" tabindex="0">'+esc(source.prompt || "")+'</pre>'+gdpvalRubricContent(source)+
-    companions.map(task=>'<details class="gdpval-slice-case"><summary>'+esc(task.title)+'</summary><pre class="gdpval-request">'+esc(task.prompt ?? "")+'</pre>'+gdpvalRubricContent(task)+'</details>').join("");
+  const request=(task:UiGdpvalTask)=>'<h4>'+(task.writtenQuestion?'Occupational question · adapted from GDPval':'Published task objective')+'</h4><pre class="gdpval-request" tabindex="0">'+esc(task.prompt ?? "")+'</pre>'+
+    (task.writtenQuestion && task.publishedPrompt?'<details><summary>Original GDPval assignment</summary><pre class="gdpval-request">'+esc(task.publishedPrompt)+'</pre></details>':'')+gdpvalRubricContent(task);
+  body.innerHTML=request(source)+companions.map(task=>'<details class="gdpval-slice-case"><summary>'+esc(task.title)+'</summary>'+request(task)+'</details>').join("");
   const valid=previews.every(task=>task.status==="ready" && validGdpvalRubric(task));
   approve.disabled=!valid;
   retry.hidden=valid;
@@ -102,7 +114,7 @@ function displayGdpvalPreview(panel:HTMLDetailsElement,source:UiGdpvalTask,compa
   if(!valid)return;
   gdpvalReviewed.set(panel,[source,...companions]);
   refreshVariationPanel(panel,source);
-  if(variationChoices.get(panel)?.size)gdpvalStatus(panel,"Review the selected conditions before approving the variation, or clear them to use the published wording.");
+  if(variationChoices.get(panel)?.size)gdpvalStatus(panel,"Review the selected conditions before approving the variation, or clear them to use the selected wording.");
 }
 function gdpvalApprovedRubric(p:UiApproved){
   const source=p.gdpvalSource;
@@ -140,7 +152,7 @@ function showGdpvalTask(panel:HTMLDetailsElement) {
   }
   const disabled=quick?task.status==="blocked":!ready.length;
   view.innerHTML='<div class="gdpval-provenance"><strong>'+esc(task.title)+'</strong><small>'+esc(task.occupation+' · '+task.sector)+'</small></div>'+
-    (quick?'':'<p>'+esc(task.occupation)+' · '+ready.length+' published '+(ready.length===1?'case':'cases')+' in this dataset. Each case uses its own source rubric.</p>')+
+    (quick?'':'<p>'+esc(task.occupation)+' · '+ready.length+(writtenGdpvalFormat(panel)?' written ':' published ')+(ready.length===1?'case':'cases')+' in this dataset. Each case uses its own source rubric.</p>')+
     '<div data-gdpval-preview-body></div>'+
     '<p role="status" data-gdpval-status>'+(disabled?esc(task.reason || "This case requires source files unavailable in this evaluation."):"Review the verified scoring criteria before approving.")+'</p>'+
     '<div data-gdpval-variation-host></div><div class="gdpval-review-actions"><button type="button" class="primary-action" data-gdpval-load disabled>'+esc(quick?"Approve source rubric and continue":"Approve source rubric and use dataset")+'</button>'+
@@ -160,22 +172,26 @@ async function showGdpvalCatalog(panel:HTMLDetailsElement) {
   const ticket=Symbol();gdpvalReads.set(panel,ticket);
   body.innerHTML='<p role="status">Reading the sample catalogue…</p>';
   try{
-    const collections=gdpvalCollections ?? await api.gdpvalCatalog();
+    const catalog=gdpvalCollections ?? await api.gdpvalCatalog();
     if(!panel.isConnected || !panel.open || gdpvalReads.get(panel)!==ticket)return;
-    gdpvalCollections=collections;
+    gdpvalCollections=catalog;
+    const supportsWritten=catalog.some(collection=>collection.tasks.some(task=>task.writtenTitle));
+    const owner=pickerWorkflow(panel),prior=owner && gdpvalSelections.get(owner);
+    if(!panel.dataset.gdpvalFormat)panel.dataset.gdpvalFormat=supportsWritten && (!prior || prior.source.writtenQuestion)?"written":"original";
+    const written=!!writtenGdpvalFormat(panel);
+    const collections=pickerCollections(panel);
     const first=collections[0];
     if(!first){body.textContent="The GDPval catalogue has no available collections.";return;}
     const dataset=panel.dataset.gdpvalMode==="dataset";
-    const cards=collections.flatMap(collection=>(dataset?collection.tasks.slice(0,1):collection.tasks).map(task=>'<button type="button" class="gdpval-sample quiet" aria-pressed="false" data-gdpval-sample="'+esc(task.id)+'" data-collection="'+esc(collection.id)+'"><strong>'+esc(dataset?task.occupation:task.title)+'</strong><small>'+esc(dataset?(collection.id==="automotive"?"Automotive":collection.industry)+" · "+collection.tasks.length+" published "+(collection.tasks.length===1?"case":"cases"):task.occupation)+'</small></button>')).join("");
-    const scoringScopes=dataset?[...new Set(collections.flatMap(collection=>collection.tasks.map(task=>task.scope)))]:[];
-    body.innerHTML='<div class="gdpval-samples" aria-label="Published GDPval cases">'+cards+'</div>'+
+    const cards=collections.flatMap(collection=>(dataset?collection.tasks.slice(0,1):collection.tasks).map(task=>'<button type="button" class="gdpval-sample quiet" aria-pressed="false" data-gdpval-sample="'+esc(task.id)+'" data-collection="'+esc(collection.id)+'"><strong>'+esc(dataset?task.occupation:task.title)+'</strong><small>'+esc(dataset?(collection.id==="automotive"?"Automotive":collection.industry)+" · "+collection.tasks.length+(written?" written ":" published ")+(collection.tasks.length===1?"case":"cases"):task.occupation)+'</small></button>')).join("");
+    const scoringScopes=dataset && !written?[...new Set(collections.flatMap(collection=>collection.tasks.map(task=>task.scope)))]:[];
+    body.innerHTML=(supportsWritten?'<label class="field"><span>Sample format</span><select data-gdpval-format-choice><option value="written" '+(written?'selected':'')+'>Occupational questions · adapted from GDPval</option><option value="original" '+(!written?'selected':'')+'>Original GDPval assignments</option></select></label>':'')+
+      '<div class="gdpval-samples" aria-label="GDPval samples">'+cards+'</div>'+
       scoringScopes.map(scope=>'<p data-gdpval-score-scope>'+esc(scope)+'</p>').join("")+
       '<details class="gdpval-filters"><summary>Browse by collection</summary><div class="cols"><label class="field"><span>Collection</span><select data-gdpval-collection>'+
       collections.map(item=>'<option value="'+esc(item.id)+'">'+esc(item.id==="automotive"?"Automotive":item.industry)+'</option>').join("")+'</select></label>'+
-      '<label class="field"><span>Published task</span><select data-gdpval-task>'+gdpvalTaskOptions(first)+'</select></label></div></details>'+
+      '<label class="field"><span>Task</span><select data-gdpval-task>'+gdpvalTaskOptions(first)+'</select></label></div></details>'+
       '<div data-gdpval-case></div>';
-    const owner=pickerWorkflow(panel);
-    const prior=owner && gdpvalSelections.get(owner);
     if(prior)selectGdpvalCase(panel,prior.collectionId,prior.source.id);
     showGdpvalTask(panel);
   }catch{
@@ -197,7 +213,7 @@ async function previewGdpvalRequest(panel:HTMLDetailsElement,button:HTMLButtonEl
   try{
     const others=panel.dataset.gdpvalMode==="dataset"?collection.tasks.filter(item=>item.id!==task.id):[];
     const previews=await Promise.all([task,...others].map(async item=>{
-      const verified=await api.previewGdpvalTask({collectionId:collection.id,taskId:item.id});
+      const verified=await api.previewGdpvalTask({collectionId:collection.id,taskId:item.id,...writtenGdpvalRequest(panel)});
       if(verified.id!==item.id || !verified.prompt?.trim())throw Error("The original request was unavailable. Retry the preview.");
       return verified;
     }));
@@ -233,8 +249,8 @@ async function loadGdpvalSelection(panel:HTMLDetailsElement,button:HTMLButtonEle
     if(dirty){prior=workflows[mode];savedDraft=captureRunDraft(mode);privateVersion=mountedDrafts.get(mode)?.privateVersion;}
     if(!owned() || !canApproveGdpvalSelection(panel,variationIds))return;
     cancelVariation(panel);
-    gdpvalStatus(panel,variationIds?"Preparing the approved wording for evaluation…":"Preparing the published cases…");
-    const sample=variationIds ? await api.useGdpvalVariations({mode,ids:variationIds}) : await api.loadGdpvalExample(mode==="quick"?{mode,collectionId:collection.id,taskId:task.id,reviewDigest:reviewed.reviewDigest}:{mode,collectionId:collection.id,scope:"occupation",reviewed:reviews.map(item=>({taskId:item.id,reviewDigest:item.reviewDigest!}))});
+    gdpvalStatus(panel,variationIds?"Preparing the approved wording for evaluation…":"Preparing the approved cases…");
+    const sample=variationIds ? await api.useGdpvalVariations({mode,ids:variationIds}) : await api.loadGdpvalExample(mode==="quick"?{mode,collectionId:collection.id,taskId:task.id,...writtenGdpvalRequest(panel),reviewDigest:reviewed.reviewDigest}:{mode,collectionId:collection.id,scope:"occupation",...writtenGdpvalRequest(panel),reviewed:reviews.map(item=>({taskId:item.id,reviewDigest:item.reviewDigest!}))});
     const latest=await api.list();
     if(!owned())return;
     if(!unchanged() || !canApproveGdpvalSelection(panel,variationIds)){gdpvalStatus(panel,"Your setup changed while the sample loaded. Choose the sample again to replace it.");return;}
@@ -288,8 +304,14 @@ document.addEventListener("change",event=>{
   }
   const panel=field.closest<HTMLDetailsElement>("[data-gdpval-mode]");
   if(!panel)return;
+  if(field.matches("[data-gdpval-format-choice]")){
+    cancelVariation(panel);variationDrafts.delete(panel);variationChoices.delete(panel);gdpvalReviewed.delete(panel);gdpvalReads.delete(panel);
+    const owner=pickerWorkflow(panel);if(owner)gdpvalSelections.delete(owner);
+    panel.dataset.gdpvalFormat=field.value==="written"?"written":"original";delete panel.dataset.reviewingCase;
+    requireElement("[data-gdpval-body]",HTMLElement,panel).replaceChildren();void showGdpvalCatalog(panel);return;
+  }
   if(field.matches("[data-gdpval-collection]")){
-    const collection=gdpvalCollections?.find(item=>item.id===field.value);
+    const collection=pickerCollections(panel).find(item=>item.id===field.value);
     if(collection)requireElement("[data-gdpval-task]",HTMLSelectElement,panel).innerHTML=gdpvalTaskOptions(collection);
   }
   if(field.matches("[data-gdpval-collection],[data-gdpval-task]")){
@@ -410,14 +432,14 @@ function variationPanel(panel:HTMLDetailsElement,task:UiGdpvalTask,open?:boolean
   const legacyCompound=state.gdpvalConditionSetsVersion!==1 && selected.length>1;
   const missing=Array.from(choices?.keys() ?? []).filter(id=>!drafts?.has(id)).length;
   return '<details class="gdpval-variations" data-variation-panel'+((open ?? !!choices?.size)?' open':'')+'><summary>Test a wording variation</summary>'+
-    '<fieldset class="gdpval-condition-set"><legend>Conditions for this task</legend><p class="wf-hint">Select any combination, or leave all unchecked to use the published wording.</p>'+
+    '<fieldset class="gdpval-condition-set"><legend>Conditions for this task</legend><p class="wf-hint">Select any combination, or leave all unchecked to use the selected wording.</p>'+
     '<div class="gdpval-condition-options">'+allVariationKinds.map(kind=>'<label><input type="checkbox" data-case-condition value="'+kind+'"'+(selected.includes(kind)?' checked':'')+'><span>'+esc(conditionNames[kind])+'</span></label>').join("")+'</div></fieldset>'+
     (state.plannerFallback?.enabled && state.plannerFallback.hasKey?'<p class="wf-hint">Your OpenAI planning fallback ('+esc(state.plannerFallback.model)+') is enabled. An unpinned step may send the public task, specialist instructions, selected guidance and proposed wording there.</p>':'')+
     (legacyCompound?'<p role="alert">Quit and reopen DASH to generate a variation with multiple conditions.</p>':'')+
     '<button type="button" class="quiet" data-gdpval-generate'+(!selected.length || legacyCompound || variationRequests.has(panel)?' disabled':'')+'>'+ (drafts?.has(task.id)?"Regenerate this task":"Generate this task’s variation")+'</button>'+
     rows.map(row=>variationProposal(row,choices?.get(row.taskId) ?? [])).join("")+
     (rows.length?'<button type="button" class="primary-action" data-use-variations'+(missing || variationRequests.has(panel)?' disabled':'')+'>Approve and use '+(quick?"this variation":rows.length+" reviewed "+(rows.length===1?"pair":"pairs"))+'</button>':'')+
-    (!quick && choices?.size?'<p class="wf-hint">Each reviewed task contributes its published request and one variation scored with the same rubric.'+
+    (!quick && choices?.size?'<p class="wf-hint">Each reviewed task contributes its selected request and one variation scored with the same rubric.'+
       (missing?' Generate or clear the conditions on '+missing+' '+(missing===1?'task':'tasks')+' before approval.':'')+'</p>':'')+'</details>';
 }
 async function generateGdpvalVariation(panel:HTMLDetailsElement){
@@ -433,12 +455,12 @@ async function generateGdpvalVariation(panel:HTMLDetailsElement){
   refreshVariationPanel(panel,task,true);
   gdpvalStatus(panel,"The occupation agent is writing for this task. A reviewer will check the changes against the original request.");
   try{
-    const request={collectionId:collection.id,taskId:task.id,requestId:id};
+    const request={collectionId:collection.id,taskId:task.id,...writtenGdpvalRequest(panel),requestId:id};
     const row=await api.prepareGdpvalVariation(state.gdpvalConditionSetsVersion===1?{...request,kinds:selected}:{...request,kind:selected[0]});
     if(!panel.isConnected || !panel.open || variationRequests.get(panel)!==id || gdpvalSelection(panel).task?.id!==task.id ||
        (isRunMode(mode) && currentRunStage(workflows[mode])!=="input"))return;
     const source=gdpvalReviewed.get(panel)?.find(item=>item.id===task.id);
-    if(row.id!==id || row.taskId!==task.id || row.original!==source?.prompt)throw Error("The variation receipt did not match the published task. Generate it again.");
+    if(row.id!==id || row.taskId!==task.id || row.original!==source?.prompt)throw Error("The variation receipt did not match the reviewed task. Generate it again.");
     checkedVariationSpans(row,selected);
     rows.set(task.id,row);variationDrafts.set(panel,rows);variationRequests.delete(panel);
     refreshVariationPanel(panel,task,true);
@@ -446,7 +468,7 @@ async function generateGdpvalVariation(panel:HTMLDetailsElement){
     panel.querySelector<HTMLButtonElement>("[data-use-variations]:enabled")?.focus();
   }catch(error){
     if(variationRequests.get(panel)===id && panel.isConnected)
-      gdpvalStatus(panel,errorText(error)+" You can try another condition or clear your selection to use the published task.");
+      gdpvalStatus(panel,errorText(error)+" You can try another condition or clear your selection to use the selected task.");
   }finally{
     if(variationRequests.get(panel)===id){
       variationRequests.delete(panel);

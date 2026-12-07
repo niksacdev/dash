@@ -765,11 +765,11 @@ function executionProgress(run:UiRunDetail) {
   }
   else if (active.length===1 && candidate && part && !part.grading && isAgentLane(candidate) && !saved.some(r=>r.candidateId===candidate.id && r.caseId===part.caseId))
     activity=liveAgentStage(part.agentProgress,agentProviderName(candidate.provider));
-  else if (active.length>1) activity=active.length+" cases in progress · "+active.filter(lane=>lane.grading).length+" being graded";
+  else if (active.length>1) activity=active.length+" executions in progress · "+active.filter(lane=>lane.grading).length+" being graded";
   else if (candidate && part?.grading) activity="Scoring "+candidateName(candidate)+" · "+part.grading.name+" v"+part.grading.version;
   else if (candidate) activity=saved.some(r=>r.candidateId===candidate.id && r.caseId===part?.caseId)
     ? "Recording the result for "+candidateName(candidate) : candidateName(candidate)+(manifest.mode==="dataset" && part?.caseId ? " · "+part.caseId : " · Candidate response");
-  return '<section class="run-activity" aria-label="Evaluation progress"><h2>Evaluation in progress</h2><p role="status">'+esc(activity)+'</p>'+
+  return '<section class="run-activity" aria-label="Evaluation progress"><h2>Evaluation in progress</h2><p>'+esc(runWorkload(manifest.caseIds.length,manifest.candidates.length,manifest.candidates.every(c=>c.kind==="agent")))+'</p><p role="status">'+esc(activity)+'</p>'+
     candidateRace(run)+'<div class="run-activity-counts"><div><strong>'+esc(answers)+' / '+esc(total)+'</strong><span>Answers received</span>'+
     (issues ? '<small>'+esc(issues)+' interrupted or failed</small>' : '')+'</div>'+
     (estimates ? '<div><strong>'+esc(grades)+' / '+esc(estimates)+'</strong><span>Grader assessments recorded</span>'+
@@ -998,6 +998,13 @@ async function runPage(id:string, record:string|undefined, seq:number) {
 }
 function updateLaneStream(part:UiLanePartial,cursor:UiLaneCursor,update:UiLaneUpdate) {
   const id=CSS.escape(part.candidateId);
+  if(update.contact && part.agentProgress && !part.grading){
+    part.agentProgress.contact=update.contact;
+    const label=agentStatusContact(part.agentProgress);
+    for(const slot of document.querySelectorAll<HTMLElement>('[data-agent-contact="'+id+'"][data-contact-case="'+CSS.escape(part.caseId)+'"]')){
+      if(slot.textContent!==label)slot.textContent=label;
+    }
+  }
   let outputObserved=!!update.text;
   if(update.usage) {
     const previous=part.usage;
@@ -1306,7 +1313,8 @@ document.addEventListener("change", (e) => {
   if (t.id==="pack" || t.id==="ds") {
     const previous=dataset();
     if(t.id==="pack"){
-      packId=t.value;datasetId=state.datasets.find(d=>d.pack===packId)?.id ?? "";
+      packId=t.value;datasetId=defaultDatasetForPack(packId)?.id ?? "";
+      if(!datasetId && trail()[0]==="new"){workflows.dataset.datasetId="";workflows.dataset.runStage="input";resetDatasetSetupReceipt();}
     }else datasetId=t.value;
     if(trail()[0]==="new" && dataset()?.id!==previous?.id)clearVisualSnapshot(workflows.dataset);
     if(trail()[0]==="new" && workflows.dataset.lineageParentId){

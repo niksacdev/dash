@@ -159,9 +159,30 @@ test("all five verified GDPval tasks pass through the public workspace, Ollama w
       }
       runs.set(id,detail);
     }
+    assert.deepEqual([...submissions].sort(),[...answers.keys()].sort());
+    assert.equal(runs.size,3);
+    evidence.clear();
+    for(const collection of catalog){
+      const selected=collection.tasks.filter(task=>task.writtenTitle);
+      const reviewed=await Promise.all(selected.map(async task=>{
+        const preview=await workspace.invoke("previewGdpvalTask",{collectionId:collection.id,taskId:task.id,format:"written"});
+        const pin=present(gdpvalTaskPins.find(p=>p.taskId===task.id)?.writtenQuestion);
+        assert.equal(preview.prompt,pin.prompt);
+        assert.deepEqual(preview.rubricItems?.map(item=>item.id),pin.rubricItemIds);
+        assert.ok(preview.publishedPrompt && preview.publishedPrompt!==preview.prompt);
+        evidence.set(task.id,{id:task.id,prompt:pin.prompt,items:present(preview.rubricItems),originalCount:present(preview.totalRubricItems)});
+        return {taskId:task.id,reviewDigest:present(preview.reviewDigest)};
+      }));
+      const loaded=await workspace.invoke("loadGdpvalExample",{mode:"dataset",collectionId:collection.id,scope:"occupation",format:"written",reviewed});
+      const id=await workspace.invoke("start",{mode:"dataset",datasetId:loaded.datasetId,candidateIds:[candidate.id],graderIds:[],caseJudgeId:judge.id,animation:false});
+      await workspace.waitForRun(id);
+      const detail=await workspace.invoke("detail",id);
+      assert.deepEqual(new Set(detail.manifest.caseIds),new Set(selected.map(task=>task.id)));
+      for(const row of detail.results)assert.deepEqual(row.dispatchedMessages,[{role:"user",content:present(evidence.get(row.caseId)).prompt}]);
+      runs.set(id,detail);
+    }
+    assert.equal(submissions.length,9);assert.equal(runs.size,6);
   }finally{await workspace.close();}
-  assert.deepEqual([...submissions].sort(),[...answers.keys()].sort());
-  assert.equal(runs.size,3);
   offline=true;
   const readback=openWorkspace({...options,adapters:{discover:async()=>assert.fail("Offline read attempted discovery"),invoke:async()=>assert.fail("Offline read attempted inference")}});
   try{
@@ -171,7 +192,7 @@ test("all five verified GDPval tasks pass through the public workspace, Ollama w
       assert.deepEqual(reopened.assessments,saved.assessments);assert.deepEqual(reopened.results,saved.results);
     }
     assert.deepEqual(unexpected,[]);
-    t.diagnostic(runs.size+" published occupation runs, "+submissions.length+" candidate submissions, "+
+    t.diagnostic(runs.size+" occupation runs across published and adapted formats, "+submissions.length+" candidate submissions, "+
       steps.length+" G-Eval step requests and "+scores.length+" G-Eval scoring requests, all reports reopened offline.");
   }finally{await readback.close();}
 });

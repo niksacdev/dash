@@ -11,7 +11,7 @@ import {applyVariation} from "../lib/occupational-variation.cjs";
 import {isGdpvalJudge,readGdpvalRubric} from "../lib/gdpval-grading.cjs";
 import {searchGdpvalKnowledge} from "../lib/gdpval-knowledge-search.cjs";
 import {gdpvalRevision,gdpvalSourceUrl,gdpvalTaskPins,type GdpvalTask} from "../lib/gdpval-source.cjs";
-import {isRecord,type ChatTurn,type LocalCandidate,type RuntimeAdapters} from "../lib/runtime-types.cjs";
+import {isRecord,type AgentCandidate,type ChatTurn,type LocalCandidate,type RuntimeAdapters} from "../lib/runtime-types.cjs";
 import {passages,verifiedRows} from "./gdpval-search-fixture.cjs";
 import {opikJudgeRequest} from "./opik-judge-fixture.cjs";
 import {inventory,present,reply,withoutPower} from "./runtime-fixtures.cjs";
@@ -320,4 +320,43 @@ test("an explicitly enabled fallback receives public case wording for unpinned v
   assert.deepEqual(sent,["write","review"]);
   assert.equal(result.authorModel,"test-planner");
   assert.equal(result.reviewModel,"test-planner");
+});
+
+test("regrade saved agent releases with the same GDPval points and a different local judge",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"dash-gdpval-supplement-")),file=join(dir,"profile.sqlite");
+  const agents:AgentCandidate[]=["v1","v2"].map(name=>({kind:"agent",provider:"hermes",id:"hermes/"+name,model:name,
+    revision:"fixture-"+name,endpoint:"http://127.0.0.1:8642/p/"+name,keyRequired:false,toolEvents:false}));
+  let submits=0,gradeRequests=0;
+  const bench=new Bench(file,{discover:async()=>[inventory([judge,reviewer])],invokeAgent:async(candidate,_input,options)=>{
+    submits++;
+    return {...reply(candidate.id===agents[0].id?"Complete.":"Missing.",{},"completed"),agent:{provider:"hermes",actions:[],status:"completed",
+      sessionKey:options.sessionKey,remoteRunId:randomUUID(),traceCoverage:"unavailable",runtime:{provider:"lmstudio",model:judge.model}}};
+  },invoke:async(candidate,messages)=>{
+    assert.equal(candidate.id,reviewer.id,"Only the independent replacement judge may receive saved outputs");
+    const stage=present(opikJudgeRequest(messages));gradeRequests++;
+    assert.ok(messages.at(-1)?.content.includes(industrial.source.rubric[0].criterion));
+    if(stage.stage==="geval-steps")return reply("Check the submitted response against the cited checkpoint.");
+    return reply(JSON.stringify({score:stage.evidence.output==="Complete."?10:0,reason:"The response was checked against the published item."}));
+  }},withoutPower);
+  t.after(async()=>{bench.db.close();await rm(dir,{recursive:true,force:true});});
+  t.mock.method(bench.agentEndpoints,"list",()=>agents);
+  await bench.refresh();
+  const sample=await loadGdpvalExample(bench,{collectionId:"manufacturing",mode:"dataset"},dir,async()=>industrial.source);
+  const runId=bench.start({mode:"dataset",candidateScope:"agents",candidateIds:agents.map(a=>a.id),datasetId:sample.datasetId,caseJudgeId:judge.id});
+  await present(bench.active).done;
+  const before=bench.detail(runId),original=present(before.manifest.graders.find(isGdpvalJudge));
+  assert.equal(before.status,"completed");assert.equal(gradeRequests,0);
+  assert.deepEqual(before.gdpvalReviewJudges,[{id:reviewer.id,model:reviewer.model}]);
+  const request={run:runId,caseId:industrial.source.taskId,grader:original.id,gdpvalJudgeId:reviewer.id};
+  await assert.rejects(bench.reviewSavedCase({...request,gdpvalJudgeId:judge.id}),/independent judge/);
+  await assert.rejects(bench.reviewSavedCase({...request,expectedAnswer:"replace the source"}),/published GDPval grader/);
+  await bench.reviewSavedCase(request);
+  const after=bench.detail(runId),review=present(after.savedReviews?.at(-1));
+  assert.equal(submits,2);assert.ok(gradeRequests>0);
+  assert.equal(review.gdpvalReview?.grader.judge?.id,reviewer.id);assert.equal(review.gdpvalReview?.originalGraderId,original.id);
+  assert.equal(review.gdpvalReview?.taskId,industrial.source.taskId);assert.equal(review.gdpvalReview?.points,3);
+  assert.deepEqual(review.grades.map(g=>g.value),[1,0]);assert.equal(review.finding?.status,"higher");
+  assert.deepEqual(after.assessments,before.assessments);
+  await assert.rejects(bench.reviewSavedCase(request),/already scores/);
+  assert.equal(submits,2);
 });

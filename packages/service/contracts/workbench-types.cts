@@ -204,17 +204,22 @@ export interface CandidateUsage {
 export interface CandidateUsageSample extends CandidateUsage { revision:number }
 export type UiRunProgress = {kind:"unchanged";usage?:CandidateUsageSample}|{kind:"refresh"}|{kind:"append";candidateId:string;text:string;usage?:CandidateUsageSample};
 export interface UiRunPartial {
-  agentProgress?:{status:string;remoteRunId?:string;checkpointAt?:string;rateLimit?:UiRateLimit;lastTool?:string;lastPhase?:"started"|"completed"|"failed"};
+  agentProgress?:{contact?:AgentContact;work?:AgentWorkEvent;status:string;remoteRunId?:string;checkpointAt?:string;rateLimit?:UiRateLimit;lastTool?:string;lastPhase?:"started"|"completed"|"failed"};
   stage?:string;candidateId?:string;caseId?:string;text?:string;startedAt?:string;checkedInputTokens?:number;
   usage?:CandidateUsageSample;grading?:{name:string;version:number;startedAt?:string};
 }
 export interface UiLanePartial extends UiRunPartial {candidateId:string;caseId:string}
 export interface UiLaneCursor {candidateId:string;caseId:string;offset:number;usageRevision:number}
-export interface UiLaneUpdate {candidateId:string;caseId:string;text?:string;usage?:CandidateUsageSample}
+export type AgentWorkEvent =
+  | {kind:"model";turn:number;phase:"started"|"completed"}
+  | {kind:"tool";tool:string;phase:"started"|"completed"|"failed"}
+  | {kind:"retry";attempt:number;phase:"started"|"completed"};
+export interface AgentContact {state:"confirmed"|"retrying"|"throttled";lastReplyAt?:string}
+export interface UiLaneUpdate {contact?:AgentContact;candidateId:string;caseId:string;text?:string;usage?:CandidateUsageSample}
 export type UiLaneProgress = {kind:"refresh"}|{kind:"lanes";updates:UiLaneUpdate[]};
-export interface UiSavedReview {finding?:{status:"higher"|"equal"|"inconclusive";candidateId?:string};comparisonIssue?:string;id:string;caseId:string;graderId:string;graderName:string;version:number;created:string;source:string;status:"grading"|"completed"|"interrupted";grades:(UiAssessment & {candidate:string})[]}
+export interface UiSavedReview {gdpvalReview?:{originalGraderId:string;grader:{judge:{model:string}|null};taskId:string;sourceRevision:string;rubricHash:string;criteria:number;points:number};finding?:{status:"higher"|"equal"|"inconclusive";candidateId?:string};comparisonIssue?:string;id:string;caseId:string;graderId:string;graderName:string;version:number;created:string;source:string;status:"grading"|"completed"|"interrupted";grades:(UiAssessment & {candidate:string})[]}
 export interface UiRunDetail {caseQueueReady?:boolean;receivedAnswerCount?:number;smeFeedbackTargets?:{trace:string;grader:string;target:ExpertTarget}[];lineage?:UiRunLineage;repeatSeriesId?:string;hasPrivateQuickEvidence?:boolean;
- scorecardReviewIssue?:string;scorecardReviews?:{created:string;card:UiScorecard;summary:string;winnerId?:string}[];conflictingReviewGraderIds?:string[];hasSourcedInspectionDecision?:boolean;hasInspectionReference?:boolean;hasInspectionRangeReference?:boolean;decisionReviewTargets?:Record<string,{model:string;caseIds:string[]}>;savedReviews?:UiSavedReview[];reviewedVerdict?:Pick<UiReport,"verdict"|"summary"|"winnerId">;quickFieldGraderIds?:string[];hasQuickExpectedAnswer?:boolean;liveUsageVersion?:1;liveRevision:number|null;manifest:UiManifest;status:string;results:UiResult[];assessments:UiAssessment[];report:UiReport|null;liveLaneProgressVersion?:1;candidatePartials?:UiLanePartial[];partial?:UiRunPartial|null}
+ scorecardReviewIssue?:string;scorecardReviews?:{created:string;card:UiScorecard;summary:string;winnerId?:string}[];conflictingReviewGraderIds?:string[];gdpvalReviewJudges?:{id:string;model:string}[];hasSourcedInspectionDecision?:boolean;hasInspectionReference?:boolean;hasInspectionRangeReference?:boolean;decisionReviewTargets?:Record<string,{model:string;caseIds:string[]}>;savedReviews?:UiSavedReview[];reviewedVerdict?:Pick<UiReport,"verdict"|"summary"|"winnerId">;quickFieldGraderIds?:string[];hasQuickExpectedAnswer?:boolean;liveUsageVersion?:1;liveRevision:number|null;manifest:UiManifest;status:string;results:UiResult[];assessments:UiAssessment[];report:UiReport|null;liveLaneProgressVersion?:1;candidatePartials?:UiLanePartial[];partial?:UiRunPartial|null}
 export interface UiDiagnostic {status:string;fixture:boolean;candidates:Pick<UiModel,"model"|"id">[];traces:{
   candidateId:string;caseId:string;index:number;telemetry?:UiTelemetry|null;stage:string;note:string;traceId:string;started:string;finished?:string;finishReason?:string|null;adapter?:string|null}[]}
 export interface UiPower {at:string;watts:number|null;source:string|null;
@@ -299,7 +304,7 @@ export interface WorkbenchCommands {
  draftCaseAnswer(id:string,requestId:string):Promise<UiAnswerKeyProposal>;
  quickGraderOptions(id:string,candidateScope?:UiCandidateScope):Promise<UiQuickOptions>;previewQuickBudget(id:string,models:string[]):Promise<UiLaneBudget[]>;
  reweightScorecard(request:{run:string;weights:UiWeights}):Promise<void>;
- reviewSavedCase(request:{run:string;caseId:string;grader:string;expectedAnswer?:string;allowHostedDecision?:true}):Promise<string>;
+ reviewSavedCase(request:{run:string;caseId:string;grader:string;gdpvalJudgeId?:string;expectedAnswer?:string;allowHostedDecision?:true}):Promise<string>;
  assess(request:UiGradeRequest):Promise<UiAssessment>;diagnostics(id:string):Promise<UiDiagnostic>;
  setAutomaticOpik(enabled:boolean):Promise<UiAutomaticOpik>;
  analyzeSavedTrace(id:string):Promise<void>;

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import {loadGdpvalExample} from "../../packages/service/dist/lib/gdpval-example.cjs";
+import {gdpvalTaskPins} from "../../packages/service/dist/lib/gdpval-source.cjs";
+import {industrialWindowTask} from "./gdpval-window-fixture.cjs";
 import type {Bench} from "../../packages/service/dist/lib/bench.cjs";
 
 export async function checkDatasetSourceEntry(bench:Bench,js:(code:string)=>Promise<unknown>,wait:(code:string)=>Promise<void>) {
@@ -10,16 +13,20 @@ export async function checkDatasetSourceEntry(bench:Bench,js:(code:string)=>Prom
   const checkFresh=async()=>{
     await wait("document.querySelectorAll('[data-gdpval-mode=dataset] [data-gdpval-sample]').length>=3");
     assert.deepEqual(await js("Array.from(document.querySelectorAll('[data-gdpval-sample]'),b=>[b.dataset.collection,b.querySelector('strong').textContent,b.querySelector('small').textContent])"),[
-      ["manufacturing","Industrial Engineers","Manufacturing · 1 published case"],
-      ["automotive","Buyers and Purchasing Agents","Automotive · 2 published cases"],
-      ["financial-services","Financial and Investment Analysts","Financial Services · 2 published cases"],
+      ["manufacturing","Industrial Engineers","Manufacturing · 1 written case"],
+      ["automotive","Buyers and Purchasing Agents","Automotive · 2 written cases"],
+      ["financial-services","Financial and Investment Analysts","Financial Services · 1 written case"],
     ]);
-    assert.match(String(await js("document.querySelector('[data-gdpval-score-scope]').textContent")),/selected published criteria.*text response/);
+    assert.equal(await js("document.querySelector('[data-gdpval-format-choice]').value"),"written");
     assert.equal(await js("dataset()?.id ?? null"),null);
     assert.equal(await js("document.querySelector('[data-stage-target=candidates]').disabled"),true);
     assert.equal(await js("!!document.querySelector('[data-picker-submit], #dataset-run-form, #ds')"),false);
     assert.equal(await js("document.querySelector('[data-saved-snapshot]').value"),"");
   };
+  const pin=gdpvalTaskPins.find(p=>p.collectionId==="manufacturing");assert.ok(pin);
+  const task=industrialWindowTask(pin), request={mode:"dataset",collectionId:pin.collectionId,taskId:pin.taskId};
+  const legacy=await loadGdpvalExample(bench,request,"",async()=>task);
+  const written=await loadGdpvalExample(bench,{...request,format:"written"},"",async()=>task);
   const name="Source-entry operator import";
   const id=bench.importRows("reference",name,[{case_id:"operator-case",dataset_version:"1",split:"holdout",prompt:"Give the verified answer.",reference:"Hold."}],
     {industry:"Manufacturing",family:name,category:"Review",tags:[],source:"Operator import",changeNote:"",parentId:null});
@@ -28,6 +35,11 @@ export async function checkDatasetSourceEntry(bench:Bench,js:(code:string)=>Prom
   await click("#new-run-trigger");await click('[data-new-run="dataset"]');
   await checkFresh();
   await click("[data-use-saved-dataset]");
+  assert.equal(await js("document.querySelector('[data-saved-snapshot]').value"),"");
+  assert.equal(await js("defaultDatasetForPack('reference')?.writtenGdpval"),true);
+  for(const [datasetId,label] of [[legacy.datasetId,"Original assignment"],[written.datasetId,"Written questions"]]){
+    assert.ok(await js("Array.from(document.querySelector('[data-saved-snapshot]').options).some(o=>o.value==="+q(datasetId)+" && o.text.includes("+q(label)+"))"));
+  }
   assert.equal(await js("Array.from(document.querySelector('[data-saved-snapshot]').options).some(o=>o.text.includes('DASH synthetic fixture') && o.text.includes('development'))"),true);
   assert.equal(await js("Array.from(document.querySelector('[data-saved-snapshot]').options).find(o=>o.value==="+q(id)+").text.includes('synthetic fixture')"),false);
   await js("(()=>{const s=document.querySelector('[data-saved-snapshot]');s.value="+q(id)+";s.dispatchEvent(new Event('change',{bubbles:true}));})()");

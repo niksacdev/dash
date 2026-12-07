@@ -1,4 +1,4 @@
-import type {CandidateUsage, UiStartEvidence} from "../contracts/index.cjs";
+import type {AgentContact, AgentWorkEvent, CandidateUsage, UiStartEvidence} from "../contracts/index.cjs";
 import {agentDigest,matchesSavedAgentVersion,savedAgentFlow,type AgentFlow} from "./agent-versions.cjs";
 import {z} from "zod";
 import {hasPrivateAgentChannel,publicAgentMetadata} from "./agent-public-text.cjs";
@@ -179,6 +179,7 @@ export function bindPublicRationale(receipt:AgentRunReceipt,output:string|null):
 /** A separate local trace channel. Candidate answers and shared telemetry never carry these bytes. */
 export type ProviderReasoningSink = (turn:number,text:string,truncated?:boolean)=>void;
 export interface AgentInvokeOptions {
+  onLiveObservation?:(event:{contact:AgentContact}|{work:AgentWorkEvent})=>void;
   onProviderReasoning?:ProviderReasoningSink;
   signal:AbortSignal;
   apiKey?:string;

@@ -229,7 +229,7 @@ class AgentObservation {
   private readonly openRetries=new Set<number>();
   private readonly pendingNotes=new Map<number,NonNullable<Turn["publicNote"]>>();
   constructor(readonly provider:AgentProvider,readonly runId:string,sessionKey:string,private readonly key:string,private readonly persist:AgentInvokeOptions["onReceipt"],
-      private readonly confirm:AgentInvokeOptions["onConfirmedAnswer"]){
+      private readonly confirm:AgentInvokeOptions["onConfirmedAnswer"],readonly live:AgentInvokeOptions["onLiveObservation"]){
     this.receipt={provider,sessionKey,remoteRunId:runId,status:"accepted",traceCoverage:"unavailable",actions:[]};
   }
   matches(row:Wire):boolean {
@@ -309,6 +309,7 @@ class AgentObservation {
         }
       }
       this.receipt.turns=existing?turns.map(t=>t===existing?turn:t):[...turns,turn];
+      this.live?.({work:{kind:"model",turn:number,phase:value.event==="model.started"?"started":"completed"}});
       this.attachPublicNote(number);
     }else if(value.event==="retry.started" || value.event==="retry.completed"){
       const attempt=value.attempt,retries=this.receipt.retries ?? [],phase=value.event==="retry.started"?"started":"completed";
@@ -317,6 +318,7 @@ class AgentObservation {
         if(this.openRetries.has(attempt)){this.gap=true;return;}
         this.openRetries.add(attempt);
       }else if(!this.openRetries.delete(attempt))this.gap=true;
+      this.live?.({work:{kind:"retry",attempt,phase}});
       this.receipt.retries=[...retries,{attempt,phase,...(at && {at}),...(phase==="completed" && typeof value.success==="boolean" && {success:value.success})}];
     }else return;
     this.checkpoint();
@@ -369,6 +371,7 @@ class AgentObservation {
       this.receipt.actions.push({seq,tool:value.tool,phase,...(at && {at}),...timing,
         ...(request?.success && !containsCredential(request.data.packet_id,this.key) && {request:request.data}),
         ...(callId && {callId}),...(this.provider==="pi" && boundedIndex(value.turn) && {turn:value.turn})});
+      this.live?.({work:{kind:"tool",tool:value.tool,phase}});
       if(this.provider==="pi" && boundedIndex(value.turn))this.attachPublicNote(value.turn);
       this.checkpoint();
     }
@@ -457,6 +460,7 @@ async function waitForTerminal(url:string,key:string,signal:AbortSignal,observat
         const http=error instanceof AgentStatusReadFailure ? error : undefined;
         if(http && (!transientStatusCodes.has(http.status) || failedReads>=3))throw http;
         if(failedReads>=3)throw new AgentConnectionLost();
+        observation.live?.({contact:{state:http?.status===429?"throttled":"retrying"}});
         // Preserve the reported value in the receipt. The outer deadline bounds the wait.
         pollDelayMs=Math.min(runObservationMs,Math.max(220*2**(failedReads-1),http?.retryAfterMs ?? 0));
         continue;
@@ -466,6 +470,7 @@ async function waitForTerminal(url:string,key:string,signal:AbortSignal,observat
         throw new ProviderFailure("The agent gateway returned a different run or session. Open the recorded run in its gateway.");
       const status=typeof row.status==="string" && Object.hasOwn(statuses,row.status)?statuses[row.status]:undefined;
       if(!status)throw new ProviderFailure("The agent gateway returned an unsupported run status. Open the recorded run in its gateway.");
+      observation.live?.({contact:{state:"confirmed",lastReplyAt:new Date().toISOString()}});
       if(["completed","failed","interrupted","cancelled","unknown"].includes(status)){
         observation.polled(row,status);
         if(toolEvents && !observation.terminal && !listenerSignal.aborted)
@@ -634,7 +639,7 @@ export async function invokeAgent(candidate:AgentCandidate,input:string,options:
     if((admitted.provider!=null && admitted.provider!==candidate.provider) || (admitted.session_id!=null && admitted.session_id!==options.sessionKey))
       throw new ProviderFailure("The agent gateway acknowledged a different case session. Inspect the gateway before another attempt.");
     if(!safeId(admitted.run_id,key))throw new ProviderFailure("The agent gateway returned no usable run ID. Inspect the gateway before retrying.");
-    observation=new AgentObservation(candidate.provider,admitted.run_id,options.sessionKey,key,options.onReceipt,options.onConfirmedAnswer);
+    observation=new AgentObservation(candidate.provider,admitted.run_id,options.sessionKey,key,options.onReceipt,options.onConfirmedAnswer,options.onLiveObservation);
     if(candidate.flow){
       if(admission.headers.get("x-dash-agent-version")!==candidate.flow.digest){
         observation.receipt.status="unknown";

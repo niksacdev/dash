@@ -84,8 +84,17 @@ async function checkSavedModelTiming(bench:Bench,js:RendererEval,wait:(check:str
         ...(i<gradingCount && {grading:{name:"Published content",version:1}})}));
       const live={status:"running",manifest,results:[],assessments:[],liveLaneProgressVersion:1,candidatePartials};
       const status=await js("new DOMParser().parseFromString(executionProgress("+JSON.stringify(live)+"),'text/html').querySelector('[role=status]').textContent");
-      assert.equal(status,"2 cases in progress · "+gradingCount+" being graded");
+      assert.equal(status,"2 executions in progress · "+gradingCount+" being graded");
     }
+    const agents=["v2","v3"].map(id=>({id,model:id,provider:"pi",kind:"agent"}));
+    const comparison={status:"running",results:[],assessments:[],manifest:{...manifest,candidates:agents,caseIds:["same-input"]},
+      liveLaneProgressVersion:1,candidatePartials:agents.map((c,i)=>({candidateId:c.id,caseId:"same-input",agentProgress:{
+        status:"running",remoteRunId:"remote-"+c.id,work:{kind:"model",phase:"started",turn:1},
+        contact:{state:i?"retrying":"confirmed",lastReplyAt:new Date().toISOString()}}}))};
+    const liveText=String(await js("new DOMParser().parseFromString(executionProgress("+JSON.stringify(comparison)+"),'text/html').body.textContent"));
+    assert.match(liveText,/1 input case × 2 agent releases = 2 planned executions/);
+    assert.match(liveText,/Pi model turn 1 started/);
+    assert.match(liveText,/Last status reply at/);assert.match(liveText,/Status check failed · retrying/);
     await js("location.hash='developer/"+id+"'");
     const cell=(heading:string,row:string)=>"(()=>{for(const t of document.querySelectorAll('table')){const col=[...t.querySelectorAll('th')].findIndex(h=>h.textContent==="+JSON.stringify(heading)+");if(col<0)continue;const r=[...t.querySelectorAll('tbody tr')].find(r=>r.cells[0].textContent==="+JSON.stringify(row)+");if(r)return r.cells[col].textContent;}})()";
     await wait(cell("Model TTFT","both")+"==='20.5 ms'");

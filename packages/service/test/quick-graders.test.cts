@@ -1,3 +1,4 @@
+import {createWorkspaceService} from "../lib/workspace-runtime.cjs";
 import {temporaryDatabaseDirectory} from "./temporary-database-fixture.cjs";
 import {acceptedNoiseReview,inspectionAside,inspectionRecollection,fixtureScene} from "./noise-fixture.cjs";
 import {WorkbenchDrafts} from "../lib/workbench-drafts.cjs";
@@ -1357,4 +1358,37 @@ test("Quick repeat tunes only candidates, retains or clears sampling, and compar
     assert.ok(!find(cleared,1).factors.some(s=>/top.p|top.k|settings changed/i.test(s)));
     assert.deepEqual(recovered.detail(cleared).manifest.parameters,baselineParams);
   }finally{recovered.db.close();}
+});
+
+for(const holdAt of [1,2])test("workspace close interrupts saved review during candidate "+holdAt, {timeout:8000}, async t=>{
+  const {directory,closeAfterTest}=temporaryDatabaseDirectory(t,"dash-saved-review-shutdown-");
+  const {bench,models,candidateCalls,start,save}=await setup(t,false,undefined,false,join(directory,"dash.sqlite"),closeAfterTest);
+  const run=start({inspectionOnly:true});
+  await present(bench.active).done;
+  const grader=save("Independent shutdown test",{type:"judge",judgeId:models[2].id});
+  let submissions=0,judgeAborted=false;
+  let entered=()=>{};
+  const pending=new Promise<void>(resolve=>{entered=resolve;});
+  const heldJudge:RuntimeAdapters["invoke"]=async(model,_messages,options)=>{
+    assert.equal(model.id,models[2].id);
+    if(++submissions!==holdAt)return reply(JSON.stringify({score:1,reason:"The submitted response meets the measure."}));
+    entered();
+    await new Promise<void>((_,reject)=>{
+      const fail=setTimeout(()=>reject(Error("Shutdown did not cancel the held judge")),1000);
+      options.signal.addEventListener("abort",()=>{judgeAborted=true;clearTimeout(fail);reject(options.signal.reason);},{once:true});
+    });
+    throw Error("Unreachable held judge");
+  };
+  t.mock.method(bench.adapters,"invoke",heldJudge);
+  const service=createWorkspaceService(bench,{profileDirectory:directory,backgroundProcessing:false},()=>{});
+  const work=service.invoke("reviewSavedCase",{run,caseId:"prompt",grader});
+  const rejected=assert.rejects(work);
+  await pending;
+  await service.close();
+  await rejected;
+  const review=present(bench.scoreReviews.list(run)[0]);
+  assert.equal(judgeAborted,true);assert.equal(review.status,"interrupted");assert.equal(submissions,holdAt);
+  assert.equal(review.grades.length,holdAt-1);
+  if(holdAt===2)assert.deepEqual([review.grades[0].candidate,review.grades[0].value],[models[0].id,1]);
+  assert.equal(candidateCalls.length,2);
 });

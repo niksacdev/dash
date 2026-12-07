@@ -159,8 +159,12 @@ function datasetScorerControl() {
       '<div class="wf-options"><strong>Scenario grader</strong><p>'+esc(scenario.scorer)+' · '+esc(scenario.metrics.join(" · "))+'</p></div>');
 }
 function savedSnapshotLabel(d:UiDataset) {
-  const source=d.origin==="bundled"?"DASH synthetic fixture · ":"";
+  const source=d.writtenGdpval?"Written questions · ":d.publishedGdpval?"Original assignment · ":d.origin==="bundled"?"DASH synthetic fixture · ":"";
   return (d.metadata.family || d.name)+" · "+d.version+" · "+source+d.split+" · "+d.count+(d.count===1?" case":" cases");
+}
+function defaultDatasetForPack(pack:string){
+  const choices=state.datasets.filter(d=>d.pack===pack);
+  return choices.find(d=>d.writtenGdpval) ?? choices.find(d=>!d.publishedGdpval && !d.derivedGdpval);
 }
 function savedDatasetChoice() {
   const choices=state.datasets.map(d=>opt(d.id,savedSnapshotLabel(d),"")).join("");

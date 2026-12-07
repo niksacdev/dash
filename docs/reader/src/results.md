@@ -137,3 +137,7 @@ For an issue before dispatch, [review model and grader setup](models.md#finish-a
 ## Inspect a DASH platform agent
 
 When an expert proposes an unsuitable prompt or measure, open **Developer → Platform agent traces**. Inspect which occupational expert was selected, the public GDPval material it retrieved and the proposal that followed. Revise its instructions if the evidence supports a change, then test the new version on an unfamiliar task. To inspect an external agent being evaluated, open the case journey in **Run history**.
+
+### Grade saved GDPval answers with another judge
+
+Open the finished comparison and choose **Grade saved answers**. Select the original GDPval written-content grader and an independent local judge. DASH uses the saved candidate responses, published criteria and point values for the selected case. The separate review records the judge and its versioned grader, source rubric, and grade receipts. You can compare that review with the scores recorded during the run.

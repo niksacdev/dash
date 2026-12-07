@@ -22,7 +22,7 @@ function windowLink(id:string,page:number,origin:WindowOrigin,row?:{candidateId:
   return "run/"+encodeURIComponent(id)+"/window/"+page+(row?"/"+encodeURIComponent(row.candidateId)+"/"+encodeURIComponent(row.caseId):"")+(query.size?"?"+query:"");
 }
 function runWindowCounts(page:UiRunWindow) {
-  return page.caseCount.toLocaleString()+" assigned cases · "+page.candidates.length+" candidates · "+
+  return runWorkload(page.caseCount,page.candidates.length,page.candidates.every(c=>isAgentProvider(c.provider)))+" · "+
     page.recordCount.toLocaleString()+" candidate checkpoints · "+page.assessmentCount.toLocaleString()+" grader receipts";
 }
 function windowRows(page:UiRunWindow,origin:WindowOrigin) {
@@ -36,9 +36,9 @@ function windowRows(page:UiRunWindow,origin:WindowOrigin) {
     const candidate=page.candidates.find(c=>c.id===lane.candidateId);
     const provider=agentProviderName(candidate?.provider);
     const action=lane.grading?"Grading · "+lane.grading.name:isAgentProvider(candidate?.provider)?liveAgentStage(lane.agentProgress,provider):"Candidate executing";
-    const remote=lane.agentProgress?.remoteRunId,at=lane.agentProgress?.checkpointAt;
+    const remote=lane.agentProgress?.remoteRunId;
     return '<li>'+esc(candidate?.model ?? lane.candidateId)+' · '+esc(lane.caseId)+' · '+esc(action)+
-      (remote?' · '+esc(provider)+' run <code>'+esc(remote)+'</code>':'')+(at?' · Last checkpoint '+esc(displayTime(at)):'')+'</li>';
+      (remote?' · '+esc(provider)+' run <code>'+esc(remote)+'</code>':'')+(remote && !lane.grading?' · '+esc(agentStatusContact(lane.agentProgress)):'')+'</li>';
   }).join("");
   const rows=page.rows.map(row=>[
     row.observation==="waiting" || row.observation==="unreadable"?esc(row.caseId):link(esc(row.caseId),windowLink(page.id,page.page,origin,row),"link"),

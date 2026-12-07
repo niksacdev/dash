@@ -372,6 +372,7 @@ function liveCaseCells(run:UiRunDetail,candidate:UiModel,caseId:string):string[]
     stage=result.error || result.dispatchState ? "Case needs review" : "Case result saved";
   }else if(active && isAgentLane(candidate)){
     stage=liveAgentStage(host,provider);
+    if(host?.remoteRunId)info.push(contactSlot(host,candidate.id,active.caseId));
     if(host?.lastTool && host.lastPhase)info.push(esc("Latest tool event · "+host.lastTool+" "+host.lastPhase));
     if(host?.rateLimit?.operation==="agent_status_read")info.push(esc("Status checks rate limited · "+host.rateLimit.count+" (HTTP 429)"));
   }else if(active){
@@ -385,7 +386,7 @@ function liveCaseCells(run:UiRunDetail,candidate:UiModel,caseId:string):string[]
   }
   const remote=host?.remoteRunId ?? result?.agent?.remoteRunId;
   if(remote)info.push(esc(provider)+" run "+'<code>'+esc(remote)+'</code>');
-  if(host?.checkpointAt)info.push("Last checkpoint "+esc(displayTime(host.checkpointAt)));
+
   const start=active?.grading?.startedAt ?? active?.startedAt;
   if(start)info.push((active?.grading?"Grading elapsed ":"Case elapsed ")+planningClock(Date.parse(start)));
   if(saved){
@@ -519,9 +520,26 @@ function reviewCaseGaps(run:UiRunDetail,caseId:string) {
   for(const row of run.manifest.measureGraders ?? [])if(!row.graderId)rows.push(row.metric+" — no grader was assigned. A supplementary check can score the saved answers. For a formal verdict on this measure, map it to a grader in a new comparison.");
   return rows;
 }
+function showReviewControl(element:HTMLElement) {
+  for(let parent:HTMLElement|null=element;parent;parent=parent.parentElement)if(parent instanceof HTMLDetailsElement)parent.open=true;
+  element.focus();
+}
+document.addEventListener("click", event=>{
+  if(!(event.target instanceof Element) || !event.target.closest("[data-open-gdpval-review]"))return;
+  const form=document.querySelector<HTMLFormElement>("[data-saved-review]");
+  const grader=form?.querySelector<HTMLSelectElement>("[name=reviewGrader]");
+  const original=grader && Array.from(grader.options).find(option=>current && publishedReviewGrader(current,option.value));
+  if(!form || !grader || !original)return;
+  if(grader.value!==original.value){grader.value=original.value;grader.dispatchEvent(new Event("change",{bubbles:true}));}
+  const control=form.querySelector<HTMLElement>("[name=gdpvalJudgeId]") ?? form.querySelector<HTMLElement>("[name=reviewGrader]");
+  if(control)showReviewControl(control);
+});
+function publishedReviewGrader(run:UiRunDetail,id:string) {
+  return run.gdpvalReviewJudges!==undefined && id.startsWith("gdpval-content-v1/") && run.manifest.graders.some(g=>g.id===id);
+}
 function savedAnswerGraderChoices(run:UiRunDetail) {
   const pinned=run.manifest.graders;
-  return [...new Map([...pinned,...state.graders.filter(g=>!pinned.some(p=>p.id===g.id))].filter(g=>!g.library?.automatic && !run.conflictingReviewGraderIds?.includes(g.id) &&
+  return [...new Map([...pinned,...state.graders.filter(g=>!pinned.some(p=>p.id===g.id))].filter(g=>!g.library?.automatic && (publishedReviewGrader(run,g.id) || !run.conflictingReviewGraderIds?.includes(g.id)) &&
     (!g.library?.scenario || g.library.scenario===run.manifest.pack?.id) && !g.requiredEvidence?.includes("trajectory") && g.type!=="trajectory" &&
     (pinned.some(p=>p.id===g.id) || [run.manifest.industry,"General","Cross-industry","Unclassified"].includes(g.industry))
   ).map(g=>[g.id,g])).values()];
@@ -530,7 +548,7 @@ function reviewFields(run:UiRunDetail,caseId:string,selected?:string) {
   const challenge=isReportChallenge(run);
   const completed=new Set(run.savedReviews?.filter(r=>r.caseId===caseId && r.status==="completed" &&
     (r.finding?.status==="higher" || r.finding?.status==="equal")).map(r=>r.graderId));
-  const options=savedAnswerGraderChoices(run).filter(g=>!challenge || (!completed.has(g.id) && !run.manifest.graders.some(pin=>pin.id===g.id)));
+  const options=savedAnswerGraderChoices(run).filter(g=>!challenge || publishedReviewGrader(run,g.id) || (!completed.has(g.id) && !run.manifest.graders.some(pin=>pin.id===g.id)));
   const missing=run.report?.metrics.find(m=>!m.informational && (m.comparisonIssue || m.caseScores?.find(row=>row.caseId===caseId)?.values.some(v=>v.score===null)) && options.some(g=>g.id===m.id));
   const sourcedCheck=challenge && selected===undefined ?
     options.find(g=>g.ruleKey==="inspection-sample-decision" && (run.hasSourcedInspectionDecision || run.hasInspectionReference)) ??
@@ -553,6 +571,14 @@ function reviewFields(run:UiRunDetail,caseId:string,selected?:string) {
     '<p>Use a rule or a judge outside the original candidate lineup to review these saved answers.</p>':"")+link("Choose or create a grader","graders","link");
   const select=formField("Grader version",'<select name="reviewGrader" required>'+(challenge?opt("","Choose a supplementary grader",grader?.id ?? ""):"")+options.map(g=>opt(g.id,g.name+" · v"+g.version+(run.manifest.graders.some(pin=>pin.id===g.id)?" · original grader":" · supplementary grader"),grader?.id ?? "")).join("")+'</select>');
   if(!grader)return notes+select;
+  if(publishedReviewGrader(run,grader.id)){
+    const judges=run.gdpvalReviewJudges ?? [];
+    const target=judges.length===1?judges[0].id:"";
+    return notes+select+'<p>Score the saved responses against this case’s original published criteria and points.</p>'+
+      (judges.length ? formField("Independent local judge",'<select name="gdpvalJudgeId" required>'+opt("","Choose a judge",target)+judges.map(j=>opt(j.id,j.model,target)).join("")+'</select>')+
+        '<button class="yellow" type="submit">Grade saved answers</button>':
+        '<p>Connect a local judge with a different model from the candidates to grade these answers.</p>'+link("Open local runtimes","providers","link"));
+  }
   return notes+select+
     (inspection && run.hasSourcedInspectionDecision?'<p>The saved task matches the versioned inspection sample. The deterministic grader compares each answer against that sample’s verified facts.</p>':'')+
     (alignment?'<p>'+esc(aligned?"This case already has comparable grades from "+alignment.model+". Select a case still missing this revision.":
@@ -572,7 +598,7 @@ function reportRecovery(run:UiRunDetail) {
     const revision=review.grades[0]?.decision?.actualModel;
     const alignment=target && revision && review.grades.every(g=>g.decision?.actualModel===revision) && revision!==target.model ?
       '<p>'+esc("This review used "+revision+". The reviewed comparison uses "+target.model+" across its cases.")+'</p>' : "";
-    return '<article><strong>'+esc(review.graderName+" v"+review.version+" · "+review.caseId)+'</strong><p>'+esc(review.status+" · grading evidence: "+review.source)+'</p>'+(review.status==="interrupted"?'<p>This review stopped. Check the saved receipts below before starting another review, which sends each saved answer to the grader again.</p>':'')+
+    return '<article data-review-id="'+esc(review.id)+'" tabindex="-1"><strong>'+esc(review.graderName+" v"+review.version+" · "+review.caseId)+'</strong>'+(review.gdpvalReview?'<p>'+esc(review.gdpvalReview.grader.judge?.model ?? "Local judge")+' · '+esc(review.gdpvalReview.criteria)+(review.gdpvalReview.criteria===1?' published criterion':' published criteria')+' · '+esc(review.gdpvalReview.points)+(review.gdpvalReview.points===1?' possible point':' possible points')+'</p>':"")+'<p>'+esc(review.status+" · grading evidence: "+review.source)+'</p>'+(review.status==="interrupted"?'<p>This review stopped. Check the saved receipts below before starting another review, which sends each saved answer to the grader again.</p>':'')+
     (review.comparisonIssue?'<p>'+esc(review.comparisonIssue)+' Check that one decision model can serve both answers, then choose Grade saved answers again.</p>':'')+
     (review.finding?'<p>'+esc(reviewFinding(review,r))+'</p>':'')+alignment+(review.grades.length?scoreRows(review.grades):'<p>No grade receipt was saved.</p>')+'</article>';}).join("");
   return (challenge?'<details class="er-recovery" data-verdict-challenge><summary>Challenge verdict</summary><p>Compare both saved answers with a different grader version. Each review records its own conclusion for this case.</p>':'<section class="er-recovery"><h3>Grade saved answers</h3>')+
@@ -608,8 +634,13 @@ document.addEventListener("submit",async e=>{
   if(typeof api.reviewSavedCase!=="function"){status.textContent="Quit and reopen the updated DASH app to grade both saved answers.";return;}
   button.disabled=true;status.textContent="Grading saved answers…";const stillHere=currentVisit();
   try {
-    await api.reviewSavedCase({run:run.manifest.id,caseId,grader:id,...(expectedAnswer && {expectedAnswer}),...consent});
-    if(stillHere())await render();
+    const judge=String(data.get("gdpvalJudgeId") || "");
+    const reviewId=await api.reviewSavedCase({run:run.manifest.id,caseId,grader:id,...(judge && {gdpvalJudgeId:judge}),...(expectedAnswer && {expectedAnswer}),...consent});
+    if(stillHere()){
+      await render();
+      const review=document.querySelector<HTMLElement>('[data-review-id="'+CSS.escape(reviewId)+'"]');
+      if(review && current?.manifest.id===run.manifest.id)showReviewControl(review);
+    }
   } catch(error){if(stillHere()){status.textContent=errorText(error);button.disabled=false;}}
 });
 function evaluationVerdict(run: UiRunDetail) {
@@ -625,7 +656,9 @@ function evaluationVerdict(run: UiRunDetail) {
     unsafe:"Quality winner withheld", ungraded:"No quality verdict", incomplete:"Incomplete comparison", single:"Single-candidate result"
   })[r.verdict] || "Evaluation report";
   return '<section class="er-verdict" aria-labelledby="er-title" data-verdict="'+esc(r.verdict)+'">'+
-    '<div class="er-intro"><h2 id="er-title">'+esc(headline)+'</h2><p>'+esc(summary)+'</p></div></section>';
+    '<div class="er-intro"><h2 id="er-title">'+esc(headline)+'</h2><p>'+esc(summary)+'</p>'+
+    (run.gdpvalReviewJudges && gaps.some(metric=>publishedReviewGrader(run,metric.id)) && ["incomplete","ungraded"].includes(r.verdict) ?
+      '<button type="button" class="primary-action" data-open-gdpval-review>Grade saved answers</button>':"")+'</div></section>';
 }
 function evaluationReport(run: UiRunDetail) {
   const r=run.report;

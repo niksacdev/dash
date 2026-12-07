@@ -89,6 +89,25 @@ for (const provider of ["hermes","pi"] as const) test(provider+" honors Retry-Af
   }else assert.equal(run.agent.rateLimit,undefined);
 });
 
+test("live status replies and recovery identify quiet Pi work without replaying the case or checkpointing each poll",async t=>{
+  let reads=0;
+  const {candidate,requests}=await statusGateway(t,"pi",(_req,res)=>{
+    reads++;
+    if(reads===3){res.writeHead(429).end();return;}
+    res.end(JSON.stringify({provider:"pi",session_id:"unique-case-lane",run_id:"run_fixture",
+      ...(reads<4?{status:"running"}:{status:"completed",...completed})}));
+  });
+  const {options,receipts}=runOptions();
+  const contact:string[]=[],replies:string[]=[];
+  await invokeAgent(candidate,"Review packet P7.",{...options,onLiveObservation:event=>{
+    if("contact" in event){contact.push(event.contact.state);if(event.contact.lastReplyAt)replies.push(event.contact.lastReplyAt);}
+  }});
+  assert.deepEqual(contact,["confirmed","confirmed","throttled","confirmed"]);
+  assert.ok(Date.parse(replies[1])>Date.parse(replies[0]));
+  assert.equal(receipts.filter(r=>r.status==="running" && !r.rateLimit).length,1);
+  assert.equal(requests.filter(r=>r.startsWith("POST")).length,1);
+});
+
 test("a rate-limited admission is rejected once and has no status to poll",async t=>{
   const {candidate,requests}=await statusGateway(t,"hermes",()=>assert.fail("Unexpected status poll"),true);
   const {options,receipts}=runOptions();

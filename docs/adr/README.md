@@ -191,6 +191,7 @@ Start here to learn why DASH works the way it does. Each numbered record explain
 | 2026-12-06 | [0102 · Local case concurrency](0102-local-case-concurrency.md) | Proposed | Pin a hardware-aware case limit for each dataset run and execute the work inside the bundled service. | [Operator guide](../reader/src/dataset-runs.md#choose-case-concurrency) |
 | 2026-12-06 | [0104 · GDPval condition sets](0104-gdpval-condition-sets.md) | Proposed | Keep clean and combined wording experimental conditions with the source task. Extends 0095. | [Operator guide](../reader/src/datasets.md#test-wording-on-one-task-at-a-time) |
 | 2026-12-06 | [0105 · Overlapping agent datasets](0105-overlapping-agent-datasets.md) | Proposed | Bound concurrent comparisons across a shared local service and distinguish observed agent progress from a local queue wait. Extends 0102. | [Operator guide](../reader/src/dataset-runs.md#choose-case-concurrency) |
+| 2026-12-07 | [0107 · Written questions and live agent status](0107-written-answers-and-agent-status.md) | Proposed | Separate source assignments, written-answer exercises, agent activity and judge recovery. Extends 0096 and 0105. | [Implementation](https://github.com/niksacdev/dash/pull/128) |
 
 ## Maintaining the history
 

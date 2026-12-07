@@ -16,6 +16,7 @@ export async function executeAgentCase(
   candidate:AgentCandidate, messages:ChatTurn[], result:RunResult, invoke:RuntimeAdapters["invokeAgent"],
   apiKey:string|undefined,signal:AbortSignal,save:()=>void,
   onProviderReasoning?:import("./runtime-types.cjs").ProviderReasoningSink,
+  onLiveObservation?:import("./runtime-types.cjs").AgentInvokeOptions["onLiveObservation"],
 ):Promise<void> {
   if(!invoke)throw new ProviderPreflightError("Agent dispatch is unavailable in this runner. Reopen DASH and reconnect the deployment.");
   signal.throwIfAborted();
@@ -86,6 +87,7 @@ export async function executeAgentCase(
   };
   const receive=async()=>{
     const response=await invoke(candidate,input,{apiKey,signal,sessionKey,idempotencyKey,onReceipt,onConfirmedAnswer,
+      onLiveObservation:event=>{if(observing && !confirmed && !signal.aborted)onLiveObservation?.(event);},
       ...(onProviderReasoning && {onProviderReasoning:(turn,text,truncated)=>{if(observing && !signal.aborted)onProviderReasoning(turn,text,truncated);}})});
     if(response.agent.status!=="completed")throw Error("The agent has no confirmed completed answer.");
     if(!confirmed && response.output.trim())onConfirmedAnswer(response.output,response.agent);

@@ -1,5 +1,10 @@
 # Choose cases that can reveal an error
 
+The sample picker opens with **Occupational questions · adapted from GDPval**. Each question can be answered from the case text. An industrial engineer can explain how Clearbend should route an irregular parcel. An automotive buyer can weigh a supply interruption against domestic redevelopment lead times. A financial analyst can recommend an American option pricing method and explain its operating risks. The grader uses the published criteria selected for that question.
+
+Choose **Original GDPval assignments** to inspect the full published requests, including their file deliverables. Open an adapted question’s original assignment to compare the wording. Each format saves a separate snapshot. The Latin American fintech presentation is available in the original-assignment list because its published rubric primarily assesses slides.
+
+
 <a id="import-and-version-cases"></a>
 Include an ordinary case, one close to a decision boundary and one where a record is missing. Write down what a reviewer should accept in each. This gives you a way to tell a model that follows the rule from one that usually guesses the common outcome.
 
@@ -23,9 +28,9 @@ Here is the first row. The model receives the prompt. The grader uses the refere
 
 ## Try a published GDPval task
 
-GDPval supplies professional assignments and expert-written criteria. In the **Define outcome** stage, select a published assignment to preview its request and the criteria DASH can score before using it in Quick compare or Dataset run. The original criterion IDs and point values keep the scoring basis traceable to the source task. Both use the original task and an additional instruction to respond in text. [OpenAI’s GDPval paper](https://arxiv.org/abs/2510.04374)
+GDPval supplies professional assignments and expert-written criteria. In the **Define outcome** stage, select a published assignment to preview its request and the criteria DASH can score before using it in Quick compare or Dataset run. The original criterion IDs and point values keep the scoring basis traceable to the source task. The written question is the entire candidate prompt. Choosing an original assignment instead sends its published request with a text-delivery instruction. [OpenAI’s GDPval paper](https://arxiv.org/abs/2510.04374)
 
-Each of these three occupations has five tasks in the pinned GDPval release. DASH can run one Industrial Engineers task, two Buyers and Purchasing Agents tasks and two Financial and Investment Analysts tasks as written-content assessments. The other ten include three tasks reserved for developing the experts and seven that require unavailable source files or historical valuation evidence.
+Each of these three occupations has five tasks in the pinned GDPval release. The four default questions draw on one Industrial Engineers assignment, two Buyers and Purchasing Agents assignments and one Financial and Investment Analysts assignment. Their source revisions also support five original-assignment runs. The table gives the scoring scope for those original assignments. The other ten include three tasks reserved for developing the experts and seven that require unavailable source files or historical valuation evidence.
 
 | Collection | Assignment | Criteria scored in DASH |
 | --- | --- | --- |
@@ -41,11 +46,11 @@ For a published-task comparison, keep the verified request and source revision f
 
 ## Test wording on one task at a time
 
-Open **GDPval work samples**, choose a published task and expand **Test a wording variation**. Leave all conditions unchecked to use the published wording, or select one or more for this task. **Ambiguity** makes a phrase less explicit. **Incidental detail** adds nearby work context. A **False premise** introduces a belief the supplied evidence contradicts. **Anchoring bias** tests whether a sender’s preference for one available option sways the response.
+Open **GDPval work samples**, choose a question or an original assignment and expand **Test a wording variation**. Leave all conditions unchecked to use the chosen wording, or select one or more for this task. **Ambiguity** makes a phrase less explicit. **Incidental detail** adds nearby work context. A **False premise** introduces a belief the supplied evidence contradicts. **Anchoring bias** tests whether a sender’s preference for one available option sways the response.
 
 The task’s occupation agent writes one request containing all selected changes. A model pinned in **Domain agents** runs locally. If you enabled a direct OpenAI planning fallback, an unpinned author or review step can send the public task, specialist instructions, selected guidance and proposed wording to that model. The preview shows this setting before generation. A second agent checks it against the original assignment and every selected condition. Review each labeled highlight, original request, author, model and reviewer observation. Approve it only if the same evidence still supports the same deliverable. The Developer trace shares the proposal’s ID.
 
-In Quick compare, approval gives both candidates the same reviewed request. In Dataset run, select and review each additional task separately, then choose **Approve and use**. Each selected task contributes two cases to a new snapshot, the published control and its reviewed variation. The two share the same published scoring points. The original GDPval collection remains available for a clean run. [Interpret a run](results.md)
+In Quick compare, approval gives both candidates the same reviewed request. In Dataset run, select and review each additional task separately, then choose **Approve and use**. Each selected task contributes two cases to a new snapshot, the selected control and its reviewed variation. The two share the same published scoring points. The original GDPval collection remains available for a clean run. [Interpret a run](results.md)
 
 ## Build a later version
 

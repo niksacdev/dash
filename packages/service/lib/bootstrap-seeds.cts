@@ -52,8 +52,10 @@ const published={
 };
 const taskPin=z.strictObject({
   taskId:z.uuid(),collectionId,title:label,sector:label,occupation:label,rowIndex:z.number().int().nonnegative(),sha256,
+  writtenQuestion:z.strictObject({title:label,prompt:z.string().min(20).max(2400),rubricItemIds:z.array(z.uuid()).min(2).max(6)}).optional(),
   originalRubricCount:z.number().int().min(1).max(300),rubricItemIds:z.array(z.uuid()).min(1).max(6)
-}).refine(pin=>pin.rubricItemIds.length<=pin.originalRubricCount && unique(pin.rubricItemIds));
+}).refine(pin=>pin.rubricItemIds.length<=pin.originalRubricCount && unique(pin.rubricItemIds) &&
+  (!pin.writtenQuestion || (unique(pin.writtenQuestion.rubricItemIds) && pin.writtenQuestion.rubricItemIds.every(id=>pin.rubricItemIds.includes(id)))));
 export type GdpvalTaskPin=Omit<z.infer<typeof taskPin>,"rubricItemIds"> & {rubricItemIds:readonly string[]};
 const collection=z.strictObject({id:collectionId,title:label,industry:z.enum(["Manufacturing","Financial Services"])});
 export const gdpvalLaunchSchema=z.strictObject({
